@@ -1,7 +1,8 @@
 /*
  * lpcodec.h — C99 / C++11 C-ABI for the formally verified LPCodec1 array codec.
  *
- * Licensed under CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/).
+ * Copyright 2026 HAMK Häme University of Applied Sciences
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 #ifndef LPCODEC_H

@@ -7,7 +7,7 @@ name = "lpcodec"
 version = "0.5.0"
 description = "Formally verified multi-dimensional linear-predictive array codec (LPCodec1) for NumPy, numcodecs, and Zarr v3"
 readme = "README.md"
-license = "CC0-1.0"
+license = "Apache-2.0"
 authors = [{ name = "Olli Niemitalo" }]
 requires-python = ">=3.11"
 keywords = [

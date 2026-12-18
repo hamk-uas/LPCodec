@@ -560,7 +560,7 @@ def page_shell(title: str, root_rel: str, version: str, active: str, body: str, 
   <footer>
     LPCodec v{html.escape(version)} · Wire format <code>LPCodec1</code> ·
     <a href="https://github.com/OlliNiemitalo/LPCodec">OlliNiemitalo/LPCodec</a> ·
-    Licensed under MIT OR Apache-2.0 (<code>lpcodec_micro.h</code> CC0-1.0)
+    Licensed under the Apache License, Version 2.0 · 2026 HAMK Häme University of Applied Sciences
   </footer>
   {scripts}
 </body>

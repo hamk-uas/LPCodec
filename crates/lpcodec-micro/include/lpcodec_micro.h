@@ -1,7 +1,8 @@
 /*
  * lpcodec_micro.h — Single-header C99 LPCodec1 encoder for ESP32-C6 (RV32IMAC) & MCUs
  *
- * SPDX-License-Identifier: CC0-1.0
+ * Copyright 2026 HAMK Häme University of Applied Sciences
+ * SPDX-License-Identifier: Apache-2.0
  *
  * Properties:
  *   - 100% wire-compatible with frozen LPCodec1 (decoded by Verus-verified `lpcodec`).

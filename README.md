@@ -388,4 +388,9 @@ cargo run --release -p lpcodec-bench -- --mode prod
 - Bounded signed subexponential coding follows P. G. Howard and J. S. Vitter, *"Fast Progressive Lossless Image Compression"*, Proc. IS&T/SPIE Vol. 2186 (1994).
 - Counter-based pseudorandom subtractive dithering uses `Threefry-4x32-12` (J. K. Salmon et al., *SC '11*, 2011).
 - Benchmark dataset provenance and third-party license attributions (including Copernicus C3S/Sentinel, ESA WorldCover CC BY 4.0, GWOSC LIGO, OpenNeuro, Janelia, Umbra, and Xiph.org) are documented in [docs/sample_datasets.md §7](docs/sample_datasets.md#7-upstream-provenance--license-attributions) and [docs/experiments/heldout_evaluation.md §7](docs/experiments/heldout_evaluation.md#7-dataset-provenance--license-attributions).
-- Repository code, proofs, and documentation are dedicated to the public domain under **CC0 1.0 Universal** (see [LICENSE](LICENSE)).
+- Commits until 7899d18 (16 December 2026) inclusive are in the public domain (CC0 1.0 Universal) and were produced by Olli Niemitalo on free time and personal AI expense (~2400 USD). Commits thereafter are owned by HAMK Häme University of Applied Sciences.
+- Licensed under the **Apache License, Version 2.0** ([LICENSE](LICENSE)).
+
+## Copyright
+
+2026 HAMK Häme University of Applied Sciences

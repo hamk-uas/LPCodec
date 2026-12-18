@@ -46,4 +46,4 @@ Encode-time flags (`--abs-error`, `--rel-error`, `--keepbits`) shrink compressed
 
 ## License
 
-Licensed under [CC0 1.0 Universal](https://github.com/OlliNiemitalo/LPCodec/blob/main/LICENSE).
+Licensed under the [Apache License, Version 2.0](https://github.com/OlliNiemitalo/LPCodec/blob/main/LICENSE).
