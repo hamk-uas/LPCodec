@@ -316,6 +316,20 @@ pub fn derive_chunk_key(dataset_seed: u128, chunk_coords: &[u64]) -> u128 {
     DitherMode::words_to_key_u128(state)
 }
 
+/// Domain-separated sub-chunk key derivation for deterministic per-tile reader-side `Stochastic` rounding.
+#[inline]
+pub fn derive_subchunk_key(seed: [u32; 4], tile_id: u64) -> [u32; 4] {
+    threefry4x32_12(
+        seed,
+        [
+            tile_id as u32,
+            (tile_id >> 32) as u32,
+            0x5355_4243,
+            0x484E_4B31,
+        ],
+    )
+}
+
 /// Official Random123 `Threefry-4x32-12` bijection (Salmon et al., SC 2011).
 #[inline]
 pub fn threefry4x32_12(key: [u32; 4], ctr: [u32; 4]) -> [u32; 4] {

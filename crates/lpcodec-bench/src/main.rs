@@ -4,6 +4,7 @@ mod dither_rng_boundary;
 mod gap_passes;
 mod lp2_startup;
 mod npy;
+mod regimes;
 
 use baselines::{bench_pco, bench_zstd_bit_shuffle, bench_zstd_byte_shuffle, bench_zstd_raw};
 use lpcodec_lab::{
@@ -5230,6 +5231,12 @@ fn main() {
         "profile-d-lossy" => run_profile_d(&datasets, num_threads, true),
         "efforts-d" => run_efforts_d(&datasets),
         "pipe-bound" => run_pipe_bound(&datasets),
+        "regimes" => regimes::run_regimes_study(
+            &datasets,
+            host_specs_summary(),
+            json_out.as_deref(),
+            markdown_out.as_deref(),
+        ),
         "baselines" => run_baselines(&datasets),
         "order" => run_order_ablation(&datasets),
         "flatten" => run_flatten_ablation(&datasets),

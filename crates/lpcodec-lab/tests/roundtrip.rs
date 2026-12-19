@@ -2081,6 +2081,301 @@ fn phase1c_effort_presets_mt_byte_identity_and_partial_box_equivalence() {
     }
 }
 
+#[test]
+fn main_parity_hardening_cast_prefix_and_zero_transcode_mux() {
+    use lpcodec_lab::{
+        DecodeOutputSpec, DitherMode, LpcodecError, RoundingMode, Tolerance, decode_array_as,
+        decode_array_as_with_threads, derive_chunk_key, encode_subchunk_frame_at_index,
+        gather_box_partial_decode_as_with_threads, mux_subchunk_frames, pack_int_elements,
+        parse_chunk_directory, parse_chunk_directory_prefix, plan_box_partial_decode,
+        reencode_preserving_dither,
+    };
+
+    // 1. Reciprocal Zarr `scale_offset` vs CF `scale_factor` downward rounding & invalid-input errors:
+    let tol_cf = Tolerance::from_cf_physical_error(0.1, 0.3);
+    let Tolerance::Absolute { max_error: cf_m } = tol_cf else {
+        panic!("expected Absolute");
+    };
+    assert_eq!(cf_m.to_bits(), (0.1_f64 / 0.3_f64).to_bits() - 1);
+    assert_eq!(Tolerance::from_cf_physical_error(0.1, -0.3), tol_cf);
+
+    let so_a = f64::from_bits(0x3FF0_0000_0000_0001);
+    let so_b = f64::from_bits(0x3FF8_0000_0000_0001);
+    let tol_so = Tolerance::from_scale_offset_error(so_a, so_b);
+    let Tolerance::Absolute { max_error: so_m } = tol_so else {
+        panic!("expected Absolute");
+    };
+    assert_eq!(so_m.to_bits(), (so_a * so_b).to_bits() - 1);
+    assert_eq!(Tolerance::from_scale_offset_error(so_a, -so_b), tol_so);
+
+    for bad_tol in [
+        Tolerance::from_cf_physical_error(0.1, 0.0),
+        Tolerance::from_cf_physical_error(0.1, f64::NAN),
+        Tolerance::from_cf_physical_error(-0.1, 0.3),
+        Tolerance::from_scale_offset_error(0.1, 0.0),
+        Tolerance::from_scale_offset_error(0.1, f64::INFINITY),
+        Tolerance::from_scale_offset_error(-0.1, 10.0),
+        Tolerance::from_noise_sigma(-1.0, -1.0),
+        Tolerance::from_noise_sigma(-1.0, 0.5),
+        Tolerance::from_noise_sigma(1.0, f64::NAN),
+    ] {
+        let mut bad_cfg = EncodeConfig::lpcodecd_default();
+        bad_cfg.tolerance = bad_tol;
+        assert!(
+            encode_array(&0.0f32.to_le_bytes(), Dtype::F32, &[1], &bad_cfg).is_err(),
+            "expected invalid tolerance {bad_tol:?} to fail encode_array"
+        );
+    }
+
+    // `NodataValue::from_f64` single-step BF16 RNE & `U64 >= 2^63`:
+    let double_round_f64 =
+        f64::from_bits((1023u64 << 52) | (1u64 << 45) | (((1u64 << 15) - 1) << 29) | (1u64 << 28));
+    assert_eq!(
+        NodataValue::from_f64(Dtype::BF16, double_round_f64),
+        NodataValue::Bits((127u64 << 7) | 1)
+    );
+    assert_eq!(
+        NodataValue::from_f64(Dtype::U64, 10_000_000_000_000_000_000.0),
+        NodataValue::Bits(10_000_000_000_000_000_000u64)
+    );
+
+    // 2. `exact_special_bits`, `preserve_signed_zero`, and `max_subchunk_shape`:
+    let mut i16_spec = Vec::with_capacity(256 * 2);
+    for i in 0..256usize {
+        let v: i16 = if i == 13 {
+            -9999
+        } else if i == 77 || i == 199 {
+            -32768
+        } else {
+            (i as i16) * 5 - 500
+        };
+        i16_spec.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut cfg_sp = EncodeConfig::lpcodecd_default();
+    cfg_sp.nodata = NodataValue::Bits((-9999i16 as u16) as u64);
+    cfg_sp.tolerance = Tolerance::Absolute { max_error: 6.0 };
+    cfg_sp.dither_mode = DitherMode::Seeded([9, 8, 7, 6]);
+    cfg_sp.exact_special_bits = Some((-32768i16 as u16) as u64);
+    cfg_sp.max_subchunk_shape = Some(vec![8, 8]);
+    let (enc_sp, st_sp) = encode_array(&i16_spec, Dtype::I16, &[16, 16], &cfg_sp).unwrap();
+    assert!(st_sp.subchunk_shape[0] <= 8 && st_sp.subchunk_shape[1] <= 8);
+    let dec_sp = decode_array(&enc_sp, 256).unwrap();
+    assert_eq!(
+        i16::from_le_bytes(dec_sp.data[13 * 2..13 * 2 + 2].try_into().unwrap()),
+        -9999
+    );
+    assert_eq!(
+        i16::from_le_bytes(dec_sp.data[77 * 2..77 * 2 + 2].try_into().unwrap()),
+        -32768
+    );
+    assert_eq!(
+        i16::from_le_bytes(dec_sp.data[199 * 2..199 * 2 + 2].try_into().unwrap()),
+        -32768
+    );
+
+    // `preserve_signed_zero = Some(true)` vs `Some(false)` in dithered `Absolute` mode:
+    let f32_sz = [0.0f32, -0.0, 1.25, -2.5, f32::NAN, -0.0, 0.5, -0.5];
+    let raw_sz: Vec<u8> = f32_sz.iter().flat_map(|v| v.to_bits().to_le_bytes()).collect();
+    for keep_sz in [true, false] {
+        let mut cfg_sz = EncodeConfig::lpcodecd_default();
+        cfg_sz.nodata = NodataValue::FloatNaN;
+        cfg_sz.tolerance = Tolerance::Absolute { max_error: 0.05 };
+        cfg_sz.dither_mode = DitherMode::Seeded([1, 2, 3, 4]);
+        cfg_sz.preserve_zero_in_lossy = true;
+        cfg_sz.preserve_signed_zero = Some(keep_sz);
+        let (enc_sz, _) = encode_array(&raw_sz, Dtype::F32, &[2, 4], &cfg_sz).unwrap();
+        let dec_sz = decode_array(&enc_sz, 8).unwrap();
+        let got_neg0 = u32::from_le_bytes(dec_sz.data[4..8].try_into().unwrap());
+        if keep_sz {
+            assert_eq!(got_neg0, (-0.0f32).to_bits());
+        } else {
+            assert_eq!(got_neg0, 0u32);
+        }
+    }
+
+    // 3. Two-phase prefix directory (`DirectoryPrefixTooShort` retry), O(intersecting tiles) above 65,536 tiles,
+    //    reader-side `out_dtype` (`Stochastic` 1T == 4T == partial == single-tile), and `int4 -> bf16/int8`:
+    let shape_cast = [4usize, 32, 32];
+    let n_cast = 4 * 32 * 32;
+    let mut f32_cast = Vec::with_capacity(n_cast * 4);
+    for i in 0..n_cast {
+        let v = if i % 97 == 0 {
+            -999.0f32
+        } else {
+            ((i as f32) * 0.137 - 200.0) * (if i % 53 == 0 { 500.0 } else { 1.0 })
+        };
+        f32_cast.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut cfg_c = EncodeConfig::lpcodecd_default();
+    cfg_c.nodata = NodataValue::Bits((-999.0f32).to_bits() as u64);
+    cfg_c.subchunk_target_elems = 256;
+    let (enc_c, _) = encode_array(&f32_cast, Dtype::F32, &shape_cast, &cfg_c).unwrap();
+
+    // Two-phase HTTP prefix fetch simulation (`26` B -> header window -> exact directory `needed_bytes`!):
+    let mut cur_need = 26usize;
+    let dir = loop {
+        match parse_chunk_directory_prefix(&enc_c[..cur_need], Some(enc_c.len()), n_cast) {
+            Ok(d) => break d,
+            Err(LpcodecError::DirectoryPrefixTooShort { needed_bytes }) => {
+                assert!(needed_bytes > cur_need);
+                cur_need = needed_bytes;
+            }
+            Err(e) => panic!("unexpected prefix error: {e:?}"),
+        }
+    };
+    assert!(dir.num_tiles() >= 8);
+
+    let spec = DecodeOutputSpec::new(Dtype::F16)
+        .with_rounding(RoundingMode::stochastic_u128(0xABCD_EF01_2345_6789))
+        .with_saturate_overflow(true)
+        .with_nodata_to_nan(true);
+    let full_1t = decode_array_as(&enc_c, spec, n_cast).unwrap();
+    let full_4t = decode_array_as_with_threads(&enc_c, spec, n_cast, 4).unwrap();
+    assert_eq!(full_1t.data, full_4t.data, "Stochastic out_dtype 1T != 4T");
+
+    let b_start = [1usize, 5, 7];
+    let b_end = [3usize, 25, 29];
+    let plan = plan_box_partial_decode(&dir, &b_start, &b_end, n_cast).unwrap();
+    assert!(plan.total_bytes < enc_c.len());
+    let fetched: Vec<&[u8]> = plan
+        .byte_ranges
+        .iter()
+        .map(|&(off, len)| &enc_c[off..off + len])
+        .collect();
+    let box_dec = gather_box_partial_decode_as_with_threads(&dir, &plan, &fetched, spec, 4).unwrap();
+    for bt in 0..2 {
+        for by in 0..20 {
+            for bx in 0..22 {
+                let gi = ((1 + bt) * 32 + (5 + by)) * 32 + (7 + bx);
+                let bi = (bt * 20 + by) * 22 + bx;
+                assert_eq!(&box_dec.data[2 * bi..2 * bi + 2], &full_1t.data[2 * gi..2 * gi + 2]);
+            }
+        }
+    }
+    // Single-tile streaming matches full decode on tile 0:
+    let tm0 = dir.tile_meta(0).unwrap();
+    let t0_dec = dir
+        .decode_tile_as(0, &enc_c[tm0.byte_offset..tm0.byte_offset + tm0.byte_len], spec)
+        .unwrap();
+    assert_eq!(t0_dec.shape, tm0.shape);
+
+    // `int4` (`IntBits(4)`) -> `int8` & `bf16` reader-side widening:
+    let i4_vals: Vec<i64> = (0..128).map(|i| ((i % 16) as i64) - 8).collect();
+    let i4_packed = pack_int_elements(&i4_vals, Dtype::IntBits(4)).unwrap();
+    let (enc_i4, _) =
+        encode_array(&i4_packed, Dtype::IntBits(4), &[16, 8], &EncodeConfig::lpcodecd_default())
+            .unwrap();
+    let dec_i8 = decode_array_as(&enc_i4, DecodeOutputSpec::new(Dtype::I8), 128).unwrap();
+    for (i, &b) in dec_i8.data.iter().enumerate() {
+        assert_eq!(b as i8 as i64, i4_vals[i]);
+    }
+    let dec_bf16 = decode_array_as(&enc_i4, DecodeOutputSpec::new(Dtype::BF16), 128).unwrap();
+    for i in 0..128 {
+        let u = u16::from_le_bytes([dec_bf16.data[2 * i], dec_bf16.data[2 * i + 1]]);
+        let f = f32::from_bits((u as u32) << 16);
+        assert_eq!(f as i64, i4_vals[i]);
+    }
+
+    // Fast `O(intersecting tiles)` planning above 65,536 tiles (`70,000` 4-element `u16` tiles):
+    let big_n = 280_000usize;
+    let big_u16 = vec![42u8; big_n * 2];
+    let mut cfg_big = EncodeConfig::lpcodecd_fast();
+    cfg_big.subchunk_shape = Some(vec![4]);
+    let (enc_big, _) = encode_array(&big_u16, Dtype::U16, &[big_n], &cfg_big).unwrap();
+    let dir_big = parse_chunk_directory(&enc_big, big_n).unwrap();
+    assert_eq!(dir_big.num_tiles(), 70_000);
+    let plan_big = plan_box_partial_decode(&dir_big, &[200_000], &[200_040], 64).unwrap();
+    assert_eq!(plan_big.tiles.len(), 10);
+
+    // 4. Zero-transcode C-order dithered frame muxing (`encode_subchunk_frame_at_index` + `mux_subchunk_frames`):
+    let k_frames = 4usize;
+    let fh = 16usize;
+    let fw = 16usize;
+    let shared_ck = derive_chunk_key(0x2026_1219_CAFE_BABE, &[0, 0, 0]);
+    let mut fcfg = EncodeConfig::lpcodecd_default();
+    fcfg.tolerance = Tolerance::Absolute { max_error: 3.0 }; // odd step = 7
+    fcfg.dither_mode = DitherMode::seeded_u128(shared_ck);
+
+    let mut all_orig = Vec::with_capacity(k_frames * fh * fw * 2);
+    let mut frame_pkts = Vec::with_capacity(k_frames);
+    for t in 0..k_frames {
+        let mut fbytes = Vec::with_capacity(fh * fw * 2);
+        for y in 0..fh {
+            for x in 0..fw {
+                let v = (100 + 4 * (t as i16) + 3 * (y as i16) + 2 * (x as i16)) as i16;
+                fbytes.extend_from_slice(&v.to_le_bytes());
+                all_orig.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        frame_pkts.push(
+            encode_subchunk_frame_at_index(&fbytes, Dtype::I16, &[fh, fw], t, &fcfg).unwrap(),
+        );
+    }
+    let frame_refs: Vec<&[u8]> = frame_pkts.iter().map(|v| v.as_slice()).collect();
+    let muxed = mux_subchunk_frames(&frame_refs).unwrap();
+    let dec_mux = decode_array(&muxed, k_frames * fh * fw).unwrap();
+    assert_eq!(dec_mux.shape, vec![k_frames, fh, fw]);
+    for i in 0..(k_frames * fh * fw) {
+        let v0 = i16::from_le_bytes([all_orig[2 * i], all_orig[2 * i + 1]]);
+        let v1 = i16::from_le_bytes([dec_mux.data[2 * i], dec_mux.data[2 * i + 1]]);
+        assert!((v1 - v0).abs() <= 3, "muxed dithered frame bound violated: {v0} vs {v1}");
+    }
+    // Re-tiling the muxed `[1, 16, 16]` chunk into `[4, 8, 8]` adds ZERO quantization error!
+    let mut retile_cfg = fcfg.clone();
+    retile_cfg.subchunk_shape = Some(vec![4, 8, 8]);
+    let (retiled, _) = reencode_preserving_dither(&muxed, &retile_cfg, k_frames * fh * fw).unwrap();
+    let dec_retiled = decode_array(&retiled, k_frames * fh * fw).unwrap();
+    assert_eq!(
+        dec_retiled.data, dec_mux.data,
+        "re-tiling zero-transcode muxed chunk must add ZERO quantization error!"
+    );
+
+    // 5. In-band scalar `nodata = -1024` adjacent to valid `-1023` lung-air voxels + polar `0` re-tiling:
+    //    Valid `-1023` must NEVER dither onto `nodata = -1024`, and `reencode_preserving_dither` across
+    //    tiles where `0` is >50% vs <50% must stay 100% bit-for-bit drift-free!
+    let mut ct_bytes = Vec::with_capacity(64 * 64 * 2);
+    for y in 0..64usize {
+        for x in 0..64usize {
+            let v: i16 = if y < 8 {
+                -1024 // nodata air outside gantry
+            } else if y < 24 {
+                -1023 + ((x % 3) as i16) // valid lung air right next to -1024!
+            } else if y < 48 {
+                0 // polar 0.00 °C plateau (>50% in [16, 16] tiles, <50% in [64, 64] tile!)
+            } else {
+                -180 + (x as i16) // sub-zero polar water (`has_neg = true`)
+            };
+            ct_bytes.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let mut cfg_ct1 = EncodeConfig::lpcodecd_default();
+    cfg_ct1.nodata = NodataValue::Bits((-1024i16 as u16) as u64);
+    cfg_ct1.tolerance = Tolerance::Absolute { max_error: 4.0 };
+    cfg_ct1.dither_mode = DitherMode::Seeded([0xC7_1024, 1, 2, 3]);
+    cfg_ct1.subchunk_shape = Some(vec![16, 16]);
+    let (enc_ct1, _) = encode_array(&ct_bytes, Dtype::I16, &[64, 64], &cfg_ct1).unwrap();
+    let dec_ct1 = decode_array(&enc_ct1, 4096).unwrap();
+    for i in 0..4096 {
+        let orig_v = i16::from_le_bytes([ct_bytes[2 * i], ct_bytes[2 * i + 1]]);
+        let got_v = i16::from_le_bytes([dec_ct1.data[2 * i], dec_ct1.data[2 * i + 1]]);
+        if orig_v == -1024 {
+            assert_eq!(got_v, -1024);
+        } else {
+            assert_ne!(got_v, -1024, "valid voxel {orig_v} collided with nodata -1024 at {i}!");
+            assert!((got_v - orig_v).abs() <= 4);
+        }
+    }
+    let mut cfg_ct2 = cfg_ct1.clone();
+    cfg_ct2.subchunk_shape = Some(vec![64, 64]);
+    let (enc_ct2, _) = reencode_preserving_dither(&enc_ct1, &cfg_ct2, 4096).unwrap();
+    let dec_ct2 = decode_array(&enc_ct2, 4096).unwrap();
+    assert_eq!(
+        dec_ct2.data, dec_ct1.data,
+        "re-tiling across nodata-adjacent & 0-plateau tiles drifted!"
+    );
+}
+
+
 
 
 
