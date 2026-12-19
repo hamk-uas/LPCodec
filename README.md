@@ -90,6 +90,7 @@ cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode prod
 cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode tolerance
 cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode efforts-d
 cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode pipe-bound
+cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode regimes --json-out docs/experiments/lpcodecd_regimes.json --markdown-out docs/experiments/lpcodecd_regimes.md
 
 # Build and check the standalone paper PDF
 ./scripts/build-paper

@@ -378,6 +378,7 @@ fn assemble_lossy_output(
 #[inline]
 fn choose_float_lattice_q(
     dtype: Dtype,
+    nodata: NodataValue,
     r0: u64,
     x: f64,
     q0: i64,
@@ -389,7 +390,9 @@ fn choose_float_lattice_q(
         for cq in [q0, q0 - 1, q0 + 1] {
             if cq.abs() <= MAX_FLOAT_ABS_Q - 2 {
                 let rh = recon_unclamped(cq);
-                if float_abs_elem_within_bound(dtype, r0, rh, bound_i) {
+                if !nodata.is_nodata_raw(dtype, rh)
+                    && float_abs_elem_within_bound(dtype, r0, rh, bound_i)
+                {
                     return Some(cq);
                 }
             }
@@ -400,7 +403,10 @@ fn choose_float_lattice_q(
     if q0.abs() <= MAX_FLOAT_ABS_Q - 2 {
         let rh0_raw = recon_unclamped(q0) & dtype.width_mask();
         let rh0_clamped = clamp_raw_to_valid_range(dtype, rh0_raw, valid_range);
-        if rh0_clamped == rh0_raw && float_abs_elem_within_bound(dtype, r0, rh0_raw, bound_i) {
+        if rh0_clamped == rh0_raw
+            && !nodata.is_nodata_raw(dtype, rh0_raw)
+            && float_abs_elem_within_bound(dtype, r0, rh0_raw, bound_i)
+        {
             return Some(q0);
         }
     }
@@ -411,7 +417,9 @@ fn choose_float_lattice_q(
         if cq.abs() <= MAX_FLOAT_ABS_Q - 2 {
             let rh_raw = recon_unclamped(cq);
             let rh = clamp_raw_to_valid_range(dtype, rh_raw, valid_range);
-            if float_abs_elem_within_bound(dtype, r0, rh, bound_i) {
+            if !nodata.is_nodata_raw(dtype, rh)
+                && float_abs_elem_within_bound(dtype, r0, rh, bound_i)
+            {
                 let err = (raw_float_to_f64(dtype, rh) - x).abs();
                 if err < best_err {
                     best_err = err;
@@ -526,8 +534,8 @@ fn encode_q_adaptive_scaled(
             Effort::Fast => true,
             Effort::Default => {
                 scale_kind.is_some()
-                    || q_width <= 8
-                    || (n_val > 0 && w_dc.bit_len() <= n_val * 4)
+                    || q_width <= 6
+                    || (q_width <= 8 && n_val > 0 && w_dc.bit_len() <= n_val * 2)
             }
             Effort::Best => false,
         };
@@ -667,12 +675,11 @@ fn select_lossy_background(
     if preserve_zero_in_lossy && n_zero > 0 && n_zero < n_valid {
         return Some(0);
     }
-    // On dithered floats without `preserve_zero_in_lossy`, avoid sub-50% `Some(0)` background
-    // bypassing so exact `reencode_preserving_dither` holds across arbitrary sub-chunk shapes;
-    // on non-negative integer arrays (e.g. `uint16` dry rainfall or `int16` sea-ice shelves),
-    // retain dominant background / rail-zero masking.
+    // On dithered chunks without `preserve_zero_in_lossy`, avoid sub-chunk-dependent background
+    // bypassing on BOTH floats and integers so input-independent white error and exact
+    // `reencode_preserving_dither` hold across arbitrary sub-chunk shapes and axis permutations.
     if dominant_bg_enabled
-        && !(has_active_dither && dtype.is_float())
+        && !has_active_dither
         && !has_neg
         && n_zero >= 16
         && n_zero * 12 >= n_valid
@@ -680,7 +687,7 @@ fn select_lossy_background(
     {
         return Some(0);
     }
-    if dominant_bg_enabled && !(has_active_dither && dtype.is_float()) {
+    if dominant_bg_enabled && !has_active_dither {
         // Boyer-Moore >50% majority check for arbitrary non-zero plateau constant.
         let mut cand = 0u64;
         let mut vote = 0usize;
@@ -712,6 +719,33 @@ fn select_lossy_background(
     None
 }
 
+/// Encoder-side exact bit-preservation policy for non-`nodata` special values and signed `-0.0`
+/// in lossy modes (routed bit-for-bit through `outlier_mask` + `pt_words` with zero wire-format changes).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LossyExactPolicy {
+    pub exact_special_bits: Option<u64>,
+    pub preserve_signed_zero: Option<bool>,
+}
+
+impl LossyExactPolicy {
+    #[inline]
+    pub fn must_passthrough(self, dtype: Dtype, raw: u64) -> bool {
+        let r0 = raw & dtype.width_mask();
+        if let Some(sp) = self.exact_special_bits
+            && r0 == (sp & dtype.width_mask())
+        {
+            return true;
+        }
+        if self.preserve_signed_zero == Some(true)
+            && dtype.is_float()
+            && r0 == (1u64 << (dtype.bit_width() - 1))
+        {
+            return true;
+        }
+        false
+    }
+}
+
 /// Try encoding a sub-chunk in lossy mode (after `SC_MODE_LP` + `is_lossy_subchunk = 1`).
 /// Returns `Some(writer)` if lossy quantization actively applies, or `None` to fall back to lossless LP
 /// (e.g., when `step == 1` across the entire integer sub-chunk or `keepbits >= mantissa_bits`).
@@ -726,6 +760,7 @@ pub fn try_encode_lossy_subchunk(
     nodata: NodataValue,
     tol: Tolerance,
     valid_range: ResolvedValidRange,
+    exact_policy: LossyExactPolicy,
     elem_max_err_perm: Option<&[f64]>,
     mask_coding: MaskCoding,
     dominant_bg: bool,
@@ -785,11 +820,22 @@ pub fn try_encode_lossy_subchunk(
         );
         let encode_rel_with_bg = |bg_opt: Option<u64>| -> BitWriter {
             let fg_non_bg: Vec<bool> = (0..n)
-                .map(|i| nodata_valid[i] && bg_opt != Some(wire_raw[i] & dtype.width_mask()))
+                .map(|i| {
+                    nodata_valid[i]
+                        && (exact_policy.must_passthrough(dtype, raw_perm[i])
+                            || bg_opt != Some(wire_raw[i] & dtype.width_mask()))
+                })
                 .collect();
             let mut q_perm = vec![0i64; n];
+            let mut outlier_mask = vec![false; n];
+            let mut pt_words = Vec::new();
             for i in 0..n {
                 if fg_non_bg[i] {
+                    if exact_policy.must_passthrough(dtype, raw_perm[i]) {
+                        outlier_mask[i] = true;
+                        pt_words.push(raw_perm[i] & dtype.width_mask());
+                        continue;
+                    }
                     let rw = wire_raw[i];
                     let sign = (rw >> (dtype.bit_width() - 1)) & 1;
                     let mag_s = (rw & mag_mask) >> drop;
@@ -800,6 +846,9 @@ pub fn try_encode_lossy_subchunk(
                     };
                 }
             }
+            let fg_valid: Vec<bool> = (0..n)
+                .map(|i| fg_non_bg[i] && !outlier_mask[i])
+                .collect();
             let mut w = BitWriter::new();
             w.write_bits(LOSSY_KIND_FLOAT_REL, 3);
             w.write_bits(keepbits as u64, 6);
@@ -811,14 +860,14 @@ pub fn try_encode_lossy_subchunk(
                 nan_payloads,
                 bg_opt,
                 &fg_non_bg,
-                &vec![false; n],
-                &[],
+                &outlier_mask,
+                &pt_words,
                 eff_shape,
                 dtype,
                 nodata,
                 mask_coding,
             );
-            encode_cascade_q_fn(&mut w, &q_perm, &fg_non_bg, q_width);
+            encode_cascade_q_fn(&mut w, &q_perm, &fg_valid, q_width);
             w
         };
 
@@ -889,6 +938,7 @@ pub fn try_encode_lossy_subchunk(
                 nodata,
                 Tolerance::Relative { keepbits },
                 valid_range,
+                exact_policy,
                 None,
                 mask_coding,
                 dominant_bg,
@@ -910,7 +960,7 @@ pub fn try_encode_lossy_subchunk(
                     continue;
                 }
                 let r0 = raw_perm[i] & dtype.width_mask();
-                if !raw_float_is_finite(dtype, r0) {
+                if !raw_float_is_finite(dtype, r0) || exact_policy.must_passthrough(dtype, r0) {
                     is_shot_tail[i] = true;
                     shot_words.push(r0);
                     continue;
@@ -929,13 +979,22 @@ pub fn try_encode_lossy_subchunk(
                     0
                 };
                 let q0 = (x / step + (u_odd as f64) / (2.0 * two_b_f64)).round() as i64;
-                let ok_q = choose_float_lattice_q(dtype, r0, x, q0, bound_i, valid_range, |cq| {
-                    if r64_perm.is_some() {
-                        float_abs_dither_recon(dtype, cq, scale_sub_bits, b_bits, r64)
-                    } else {
-                        soft_ieee_mul_i64(cq << (b_bits + 1), scale_sub_bits, dtype)
-                    }
-                });
+                let ok_q = choose_float_lattice_q(
+                    dtype,
+                    nodata,
+                    r0,
+                    x,
+                    q0,
+                    bound_i,
+                    valid_range,
+                    |cq| {
+                        if r64_perm.is_some() {
+                            float_abs_dither_recon(dtype, cq, scale_sub_bits, b_bits, r64)
+                        } else {
+                            soft_ieee_mul_i64(cq << (b_bits + 1), scale_sub_bits, dtype)
+                        }
+                    },
+                );
                 if let Some(cq) = ok_q {
                     q_perm[i] = cq;
                     u_q8_perm[i] = (u_odd * 128) >> b_bits;
@@ -1011,24 +1070,57 @@ pub fn try_encode_lossy_subchunk(
                 );
                 let build_int_perslice = |bg_opt: Option<u64>| -> BitWriter {
                     let fg_non_bg: Vec<bool> = (0..n)
-                        .map(|i| nodata_valid[i] && bg_opt != Some(raw_perm[i] & dtype.width_mask()))
+                        .map(|i| {
+                            nodata_valid[i]
+                                && (exact_policy.must_passthrough(dtype, raw_perm[i])
+                                    || bg_opt != Some(raw_perm[i] & dtype.width_mask()))
+                        })
                         .collect();
                     let mut q_perm = vec![0i64; n];
                     let mut u_q8_perm = vec![0i64; n];
+                    let mut outlier_mask = vec![false; n];
+                    let mut pt_words = Vec::new();
                     for i in 0..n {
                         if !fg_non_bg[i] {
+                            continue;
+                        }
+                        if exact_policy.must_passthrough(dtype, raw_perm[i]) {
+                            outlier_mask[i] = true;
+                            pt_words.push(raw_perm[i] & dtype.width_mask());
                             continue;
                         }
                         let c = (i / inner) % c_len;
                         let st = steps[c];
                         if st <= 1 {
-                            q_perm[i] = int_raw_to_signed(dtype, raw_perm[i]);
+                            let r0 = raw_perm[i] & dtype.width_mask();
+                            let r_clamped = clamp_raw_to_valid_range(dtype, r0, valid_range);
+                            if nodata.is_nodata_raw(dtype, r_clamped) {
+                                outlier_mask[i] = true;
+                                pt_words.push(r0);
+                            } else {
+                                q_perm[i] = int_raw_to_signed(dtype, r0);
+                            }
                         } else {
+                            let r0 = raw_perm[i] & dtype.width_mask();
                             let d = r64_perm.map_or(0, |a| dither_int_mulhi64(a[i], st));
-                            q_perm[i] = quantize_int_odd_step(dtype, raw_perm[i], st, d);
-                            u_q8_perm[i] = d_to_u_q8(d, st);
+                            let qi = quantize_int_odd_step(dtype, r0, st, d);
+                            let r_hat = clamp_raw_to_valid_range(
+                                dtype,
+                                int_dither_recon(dtype, qi, st, d),
+                                valid_range,
+                            );
+                            if nodata.is_nodata_raw(dtype, r_hat) {
+                                outlier_mask[i] = true;
+                                pt_words.push(clamp_raw_to_valid_range(dtype, r0, valid_range));
+                            } else {
+                                q_perm[i] = qi;
+                                u_q8_perm[i] = d_to_u_q8(d, st);
+                            }
                         }
                     }
+                    let fg_valid: Vec<bool> = (0..n)
+                        .map(|i| fg_non_bg[i] && !outlier_mask[i])
+                        .collect();
                     let mut w = BitWriter::new();
                     w.write_bits(LOSSY_KIND_INT_PERSLICE, 3);
                     w.write_bits(band_ax as u64, 4);
@@ -1044,8 +1136,8 @@ pub fn try_encode_lossy_subchunk(
                         nan_payloads,
                         bg_opt,
                         &fg_non_bg,
-                        &vec![false; n],
-                        &[],
+                        &outlier_mask,
+                        &pt_words,
                         eff_shape,
                         dtype,
                         nodata,
@@ -1055,7 +1147,7 @@ pub fn try_encode_lossy_subchunk(
                         &mut w,
                         &q_perm,
                         &u_q8_perm,
-                        &fg_non_bg,
+                        &fg_valid,
                         eff_shape,
                         mask_coding,
                         enable_dither_cond,
@@ -1095,7 +1187,11 @@ pub fn try_encode_lossy_subchunk(
                 );
                 let build_flt_perslice = |bg_opt: Option<u64>| -> BitWriter {
                     let fg_non_bg: Vec<bool> = (0..n)
-                        .map(|i| nodata_valid[i] && bg_opt != Some(raw_perm[i] & dtype.width_mask()))
+                        .map(|i| {
+                            nodata_valid[i]
+                                && (exact_policy.must_passthrough(dtype, raw_perm[i])
+                                    || bg_opt != Some(raw_perm[i] & dtype.width_mask()))
+                        })
                         .collect();
                     let mut q_perm = vec![0i64; n];
                     let mut u_q8_perm = vec![0i64; n];
@@ -1107,6 +1203,11 @@ pub fn try_encode_lossy_subchunk(
                         }
                         let c = (i / inner) % c_len;
                         let r0 = raw_perm[i] & dtype.width_mask();
+                        if exact_policy.must_passthrough(dtype, r0) {
+                            outlier_mask[i] = true;
+                            pt_words.push(r0);
+                            continue;
+                        }
                         let Some((sbits, b_bits, step)) = scales[c] else {
                             outlier_mask[i] = true;
                             pt_words.push(r0);
@@ -1134,6 +1235,7 @@ pub fn try_encode_lossy_subchunk(
                         let q0 = qf as i64;
                         let chosen = choose_float_lattice_q(
                             dtype,
+                            nodata,
                             r0,
                             x,
                             q0,
@@ -1242,7 +1344,11 @@ pub fn try_encode_lossy_subchunk(
                     continue;
                 }
                 let fg_non_bg: Vec<bool> = (0..n)
-                    .map(|i| nodata_valid[i] && bg_opt != Some(raw_perm[i] & dtype.width_mask()))
+                    .map(|i| {
+                        nodata_valid[i]
+                            && (exact_policy.must_passthrough(dtype, raw_perm[i])
+                                || bg_opt != Some(raw_perm[i] & dtype.width_mask()))
+                    })
                     .collect();
                 let mut q_perm = vec![0i64; n];
                 let mut u_q8_perm = vec![0i64; n];
@@ -1255,7 +1361,10 @@ pub fn try_encode_lossy_subchunk(
                     }
                     let r0 = raw_perm[i] & dtype.width_mask();
                     let elem_e = elem_max_err_perm.map_or(cand_e, |m| m[i]);
-                    if !elem_e.is_finite() || elem_e < 1.0 {
+                    if exact_policy.must_passthrough(dtype, r0)
+                        || !elem_e.is_finite()
+                        || elem_e < 1.0
+                    {
                         outlier_mask[i] = true;
                         pt_words.push(r0);
                         continue;
@@ -1274,7 +1383,7 @@ pub fn try_encode_lossy_subchunk(
                             - int_raw_to_signed(dtype, r0) as i128)
                             .abs() as f64
                     };
-                    if err_abs <= elem_e {
+                    if !nodata.is_nodata_raw(dtype, r_hat) && err_abs <= elem_e {
                         q_perm[i] = qi;
                         u_q8_perm[i] = d_to_u_q8(d, step);
                     } else {
@@ -1416,7 +1525,10 @@ pub fn try_encode_lossy_subchunk(
                         let r0 = raw_perm[i] & dtype.width_mask();
                         let elem_e = errs[i];
                         let st = block_steps[i >> 6];
-                        if !elem_e.is_finite() || (st > 1 && elem_e < 1.0) {
+                        if exact_policy.must_passthrough(dtype, r0)
+                            || !elem_e.is_finite()
+                            || (st > 1 && elem_e < 1.0)
+                        {
                             outlier_mask[i] = true;
                             pt_words.push(clamp_raw_to_valid_range(dtype, r0, valid_range));
                             continue;
@@ -1438,7 +1550,7 @@ pub fn try_encode_lossy_subchunk(
                                     - int_raw_to_signed(dtype, r0) as i128)
                                     .abs() as f64
                             };
-                            if err_abs <= elem_e {
+                            if !nodata.is_nodata_raw(dtype, r_hat) && err_abs <= elem_e {
                                 q_perm[i] = qi;
                                 d_vec[i] = d;
                                 u_q8_perm[i] = d_to_u_q8(d, st);
@@ -1503,7 +1615,11 @@ pub fn try_encode_lossy_subchunk(
                     continue;
                 }
                 let fg_non_bg: Vec<bool> = (0..n)
-                    .map(|i| nodata_valid[i] && bg_opt != Some(raw_perm[i] & dtype.width_mask()))
+                    .map(|i| {
+                        nodata_valid[i]
+                            && (exact_policy.must_passthrough(dtype, raw_perm[i])
+                                || bg_opt != Some(raw_perm[i] & dtype.width_mask()))
+                    })
                     .collect();
                 let mut q_perm = vec![0i64; n];
                 let mut u_q8_perm = vec![0i64; n];
@@ -1516,7 +1632,11 @@ pub fn try_encode_lossy_subchunk(
                     }
                     let r0 = raw_perm[i] & dtype.width_mask();
                     let elem_e = elem_max_err_perm.map_or(cand_e, |m| m[i]);
-                    if !raw_float_is_finite(dtype, r0) || !elem_e.is_finite() || elem_e <= 0.0 {
+                    if exact_policy.must_passthrough(dtype, r0)
+                        || !raw_float_is_finite(dtype, r0)
+                        || !elem_e.is_finite()
+                        || elem_e <= 0.0
+                    {
                         outlier_mask[i] = true;
                         pt_words.push(r0);
                         continue;
@@ -1537,6 +1657,7 @@ pub fn try_encode_lossy_subchunk(
                     let q0 = qf as i64;
                     let chosen = choose_float_lattice_q(
                         dtype,
+                        nodata,
                         r0,
                         x,
                         q0,
@@ -1718,7 +1839,8 @@ pub fn try_encode_lossy_subchunk(
                             }
                             let r0 = raw_perm[i] & dtype.width_mask();
                             let elem_e = errs[i];
-                            if !raw_float_is_finite(dtype, r0)
+                            if exact_policy.must_passthrough(dtype, r0)
+                                || !raw_float_is_finite(dtype, r0)
                                 || !elem_e.is_finite()
                                 || elem_e <= 0.0
                             {
@@ -1746,6 +1868,7 @@ pub fn try_encode_lossy_subchunk(
                             let q0 = qf as i64;
                             let chosen = choose_float_lattice_q(
                                 dtype,
+                                nodata,
                                 r0,
                                 x,
                                 q0,
@@ -1844,9 +1967,10 @@ pub fn decode_lossy_subchunk(
             let use_rel_dither = reader.read_bit()?;
             let (nodata_valid, all_canon, nan_payloads, bg_raw, fg_non_bg, outlier_mask, pt_words) =
                 read_lossy_masks_and_pt(reader, n, eff_shape, dtype, nodata)?;
+            let fg_valid: Vec<bool> = (0..n).map(|i| fg_non_bg[i] && !outlier_mask[i]).collect();
             let drop = m - keepbits;
             let q_width = dtype.bit_width() - drop;
-            let q_perm = decode_cascade_q_fn(reader, &fg_non_bg, q_width)?;
+            let q_perm = decode_cascade_q_fn(reader, &fg_valid, q_width)?;
             let mag_mask_s = (1u64 << (q_width - 1)) - 1;
             let sign_shift = dtype.bit_width() - 1;
 

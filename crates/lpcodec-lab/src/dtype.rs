@@ -518,19 +518,29 @@ pub enum NodataValue {
 impl NodataValue {
     pub fn from_int(dtype: Dtype, val: i64) -> Self {
         if dtype.is_float() {
-            Self::Bits(f64_to_raw_float_rne(dtype, val as f64))
+            let sign_bit = if val < 0 { 1 } else { 0 };
+            Self::Bits(crate::cast::sign_mag_to_float_cast(
+                sign_bit,
+                val.unsigned_abs(),
+                dtype,
+                crate::cast::RoundingMode::NearestEven,
+                0,
+                false,
+            ))
         } else {
             Self::Bits((val as u64) & dtype.width_mask())
         }
     }
 
     pub fn from_f64(dtype: Dtype, val: f64) -> Self {
-        if val.is_nan() && dtype.is_float() {
+        let bits = val.to_bits();
+        let abs_b = bits & 0x7FFF_FFFF_FFFF_FFFF;
+        if abs_b > 0x7FF0_0000_0000_0000 && dtype.is_float() {
             Self::FloatNaN
         } else if dtype.is_float() {
-            Self::Bits(f64_to_raw_float_rne(dtype, val))
+            Self::Bits(f64_bits_to_raw_float_rne(dtype, bits))
         } else {
-            Self::from_int(dtype, val as i64)
+            Self::Bits(crate::cast::f64_bits_to_int_raw(bits, dtype))
         }
     }
 

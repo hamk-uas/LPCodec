@@ -580,6 +580,138 @@ impl Default for Tolerance {
     }
 }
 
+/// Exact 1-ULP IEEE-754 `f64` ceilings `ceil_f64(10 * log10(1 + 2^(-p - 1)))` for `p in 0..=52`.
+#[inline]
+pub const fn rel_db_ceil_f64_bits(p: u32) -> u64 {
+    match p {
+        0 => 0x3FFC2CB2AE38E5FC,
+        1 => 0x3FEF02DE46A7DA10,
+        2 => 0x3FE05E6A25C635F3,
+        3 => 0x3FD0D9BBBAE08FCA,
+        4 => 0x3FC11B1A592EC2BB,
+        5 => 0x3FB13CCA271E02AA,
+        6 => 0x3FA14DE4C7553438,
+        7 => 0x3F9156831CD1AD66,
+        8 => 0x3F815AD6940B52F3,
+        9 => 0x3F715D01642F915C,
+        10 => 0x3F615E171190E133,
+        11 => 0x3F515EA1F99B043D,
+        12 => 0x3F415EE771F72AAD,
+        13 => 0x3F315F0A2F3B19E8,
+        14 => 0x3F215F1B8E228B60,
+        15 => 0x3F115F243DA7A2ED,
+        16 => 0x3F015F28956E8674,
+        17 => 0x3EF15F2AC1530E29,
+        18 => 0x3EE15F2BD745977F,
+        19 => 0x3ED15F2C623EED8A,
+        20 => 0x3EC15F2CA7BB9CE7,
+        21 => 0x3EB15F2CCA79F5AC,
+        22 => 0x3EA15F2CDBD92253,
+        23 => 0x3E915F2CE488B8B9,
+        24 => 0x3E815F2CE8E083F0,
+        25 => 0x3E715F2CEB0C698C,
+        26 => 0x3E615F2CEC225C5B,
+        27 => 0x3E515F2CECAD55C2,
+        28 => 0x3E415F2CECF2D276,
+        29 => 0x3E315F2CED1590D0,
+        30 => 0x3E215F2CED26EFFC,
+        31 => 0x3E115F2CED2F9F93,
+        32 => 0x3E015F2CED33F75E,
+        33 => 0x3DF15F2CED362344,
+        34 => 0x3DE15F2CED373937,
+        35 => 0x3DD15F2CED37C430,
+        36 => 0x3DC15F2CED3809AD,
+        37 => 0x3DB15F2CED382C6B,
+        38 => 0x3DA15F2CED383DCA,
+        39 => 0x3D915F2CED38467A,
+        40 => 0x3D815F2CED384AD2,
+        41 => 0x3D715F2CED384CFD,
+        42 => 0x3D615F2CED384E13,
+        43 => 0x3D515F2CED384E9E,
+        44 => 0x3D415F2CED384EE4,
+        45 => 0x3D315F2CED384F07,
+        46 => 0x3D215F2CED384F18,
+        47 => 0x3D115F2CED384F21,
+        48 => 0x3D015F2CED384F25,
+        49 => 0x3CF15F2CED384F27,
+        50 => 0x3CE15F2CED384F28,
+        51 => 0x3CD15F2CED384F29,
+        _ => 0x3CC15F2CED384F29,
+    }
+}
+
+#[inline]
+fn normalize_pos_f64_bits(abs_b: u64) -> (u64, u32, u32) {
+    let exp = (abs_b >> 52) & 0x7FF;
+    let mant = abs_b & 0x000F_FFFF_FFFF_FFFF;
+    if exp == 0 {
+        let la = mant.leading_zeros() - 11;
+        (mant << la, 0, la)
+    } else {
+        (0x0010_0000_0000_0000 | mant, (exp - 1) as u32, 0)
+    }
+}
+
+#[inline]
+fn pack_f64_floor_dyadic(sig53: u64, plus_exp: u32, minus_exp: u32) -> u64 {
+    if plus_exp >= minus_exp + 2046 {
+        0x7FEF_FFFF_FFFF_FFFF
+    } else if plus_exp >= minus_exp {
+        let e = plus_exp - minus_exp;
+        let exp_raw = (e + 1) as u64;
+        (exp_raw << 52) | (sig53 & 0x000F_FFFF_FFFF_FFFF)
+    } else if minus_exp - plus_exp <= 52 {
+        sig53 >> (minus_exp - plus_exp)
+    } else {
+        0
+    }
+}
+
+#[inline]
+fn f64_div_floor_nonneg(p_abs: u64, s_abs: u64) -> u64 {
+    if p_abs == 0 {
+        return 0;
+    }
+    let (na, sh_a, la) = normalize_pos_f64_bits(p_abs);
+    let (nb, sh_b, lb) = normalize_pos_f64_bits(s_abs);
+    let q = ((na as u128) << 53) / (nb as u128);
+    if q >= 0x0020_0000_0000_0000 {
+        pack_f64_floor_dyadic((q >> 1) as u64, sh_a + lb + 1022, sh_b + la)
+    } else {
+        pack_f64_floor_dyadic(q as u64, sh_a + lb + 1021, sh_b + la)
+    }
+}
+
+#[inline]
+fn f64_mul_floor_nonneg(a_abs: u64, b_abs: u64) -> u64 {
+    if a_abs == 0 || b_abs == 0 {
+        return 0;
+    }
+    let (na, sh_a, la) = normalize_pos_f64_bits(a_abs);
+    let (nb, sh_b, lb) = normalize_pos_f64_bits(b_abs);
+    let prod = (na as u128) * (nb as u128);
+    if prod >= 0x200_0000_0000_0000_0000_0000_0000u128 {
+        pack_f64_floor_dyadic((prod >> 53) as u64, sh_a + sh_b + 1, la + lb + 1022)
+    } else {
+        pack_f64_floor_dyadic((prod >> 52) as u64, sh_a + sh_b, la + lb + 1022)
+    }
+}
+
+#[inline]
+fn f64_half_mul_floor_nonneg(a_abs: u64, b_abs: u64) -> u64 {
+    if a_abs == 0 || b_abs == 0 {
+        return 0;
+    }
+    let (na, sh_a, la) = normalize_pos_f64_bits(a_abs);
+    let (nb, sh_b, lb) = normalize_pos_f64_bits(b_abs);
+    let prod = (na as u128) * (nb as u128);
+    if prod >= 0x200_0000_0000_0000_0000_0000_0000u128 {
+        pack_f64_floor_dyadic((prod >> 53) as u64, sh_a + sh_b, la + lb + 1022)
+    } else {
+        pack_f64_floor_dyadic((prod >> 52) as u64, sh_a + sh_b, la + lb + 1023)
+    }
+}
+
 impl Tolerance {
     #[inline]
     pub const fn is_lossless(self) -> bool {
@@ -587,65 +719,150 @@ impl Tolerance {
     }
 
     /// Calibrate an additive absolute error bound from standard error `sigma` and quantization
-    /// step ratio `step_over_sigma = Δ / σ` (`max_error = 0.5 * step_over_sigma * sigma`).
-    ///
-    /// - `step_over_sigma = 0.5` -> `±0.25σ` error tolerance (`+1.04%` RMS noise inflation)
-    /// - `step_over_sigma = 1.0` -> `±0.50σ` error tolerance (`+4.08%` RMS noise inflation)
-    /// - `step_over_sigma = 2.0` -> `±1.00σ` error tolerance (`+15.47%` RMS noise inflation)
+    /// step ratio `step_over_sigma = Δ / σ` (`max_error = floor_f64(0.5 * step_over_sigma * sigma)`,
+    /// 100% FPU-free; negative, `NaN`, or infinite arguments return an invalid `Absolute` rejected by `encode_array`).
     #[inline]
     pub fn from_noise_sigma(sigma: f64, step_over_sigma: f64) -> Self {
-        if !(sigma > 0.0) || !sigma.is_finite() || !(step_over_sigma > 0.0) || !step_over_sigma.is_finite() {
-            return Self::Lossless;
+        let sb = sigma.to_bits();
+        let rb = step_over_sigma.to_bits();
+        let s_abs = sb & 0x7FFF_FFFF_FFFF_FFFF;
+        let s_neg = (sb >> 63) != 0;
+        let r_abs = rb & 0x7FFF_FFFF_FFFF_FFFF;
+        let r_neg = (rb >> 63) != 0;
+        if s_abs >= 0x7FF0_0000_0000_0000
+            || (s_neg && s_abs != 0)
+            || r_abs >= 0x7FF0_0000_0000_0000
+            || (r_neg && r_abs != 0)
+        {
+            return Self::Absolute {
+                max_error: f64::from_bits(0x7FF8_0000_0000_0000),
+            };
         }
         Self::Absolute {
-            max_error: 0.5 * step_over_sigma * sigma,
+            max_error: f64::from_bits(f64_half_mul_floor_nonneg(s_abs, r_abs)),
         }
     }
 
     /// Convert a physical error bound `phys_max_error` into raw stored units for CF `scale_factor`
-    /// (`physical = stored * scale_factor + add_offset`).
+    /// (`physical = stored * scale_factor + add_offset`), downward-rounded FPU-free (`floor_f64(phys / |scale_factor|)`).
     #[inline]
     pub fn from_cf_physical_error(phys_max_error: f64, scale_factor: f64) -> Self {
-        let s = scale_factor.abs();
-        if !(phys_max_error >= 0.0) || !phys_max_error.is_finite() || !(s > 0.0) || !s.is_finite() {
-            return Self::Lossless;
+        let pb = phys_max_error.to_bits();
+        let sb = scale_factor.to_bits();
+        let p_abs = pb & 0x7FFF_FFFF_FFFF_FFFF;
+        let p_neg = (pb >> 63) != 0;
+        let s_abs = sb & 0x7FFF_FFFF_FFFF_FFFF;
+        if p_abs >= 0x7FF0_0000_0000_0000
+            || (p_neg && p_abs != 0)
+            || s_abs == 0
+            || s_abs > 0x7FF0_0000_0000_0000
+        {
+            return Self::Absolute {
+                max_error: f64::from_bits(0x7FF8_0000_0000_0000),
+            };
+        }
+        if s_abs == 0x7FF0_0000_0000_0000 {
+            return Self::Absolute { max_error: 0.0 };
         }
         Self::Absolute {
-            max_error: phys_max_error / s,
+            max_error: f64::from_bits(f64_div_floor_nonneg(p_abs, s_abs)),
         }
     }
 
-    /// Convert a physical error bound for Zarr `scale_offset` (`physical = (stored - offset) * scale`).
+    /// Convert a physical error bound into stored units for Zarr `scale_offset` (`numcodecs.fixedscaleoffset`),
+    /// where `stored = (physical - offset) * scale` (reciprocal of CF `scale_factor`), downward-rounded FPU-free
+    /// (`floor_f64(phys_max_error * |scale|)`).
     #[inline]
     pub fn from_scale_offset_error(phys_max_error: f64, scale: f64) -> Self {
-        Self::from_cf_physical_error(phys_max_error, scale)
+        let pb = phys_max_error.to_bits();
+        let sb = scale.to_bits();
+        let p_abs = pb & 0x7FFF_FFFF_FFFF_FFFF;
+        let p_neg = (pb >> 63) != 0;
+        let s_abs = sb & 0x7FFF_FFFF_FFFF_FFFF;
+        if p_abs >= 0x7FF0_0000_0000_0000
+            || (p_neg && p_abs != 0)
+            || s_abs == 0
+            || s_abs >= 0x7FF0_0000_0000_0000
+        {
+            return Self::Absolute {
+                max_error: f64::from_bits(0x7FF8_0000_0000_0000),
+            };
+        }
+        Self::Absolute {
+            max_error: f64::from_bits(f64_mul_floor_nonneg(p_abs, s_abs)),
+        }
     }
 
     /// Construct the coarsest `Relative { keepbits }` guaranteeing `1 / (2^{keepbits + 1} + 1) <= max_rel_error`
-    /// (exact IEEE-754 RNE bitround worst-case relative error bound, matching `crates/lpcodec/src/quant.rs`).
+    /// via exact dyadic `u128` comparison (zero FPU, zero `log2` rounding inaccuracy).
+    #[inline]
     pub fn relative_max_error(max_rel_error: f64) -> Self {
-        if !(max_rel_error > 0.0) || !max_rel_error.is_finite() {
+        let bits = max_rel_error.to_bits();
+        let abs_b = bits & 0x7FFF_FFFF_FFFF_FFFF;
+        let neg = (bits >> 63) != 0;
+        if neg || abs_b == 0 || abs_b >= 0x7FF0_0000_0000_0000 {
             return Self::Lossless;
         }
-        if max_rel_error >= 1.0 / 3.0 {
+        let exp = ((bits >> 52) & 0x7FF) as u32;
+        let mant = bits & 0x000F_FFFF_FFFF_FFFF;
+        let (sig, sh): (u128, u32) = if exp == 0 {
+            (mant as u128, 0)
+        } else {
+            (((1u64 << 52) | mant) as u128, exp - 1)
+        };
+        if sh >= 1074 {
             return Self::Relative { keepbits: 0 };
         }
-        let mut kb = 0u32;
-        while kb < 52 && 1.0 / (2.0_f64.powi((kb as i32) + 1) + 1.0) > max_rel_error {
-            kb += 1;
+        let need = 1074 - sh;
+        if need >= 128 {
+            return Self::Lossless;
         }
-        Self::Relative { keepbits: kb }
+        let lhs = 1u128 << need;
+        for p in 0u32..=52 {
+            let denom = (1u128 << (p + 1)) + 1;
+            if sig * denom >= lhs {
+                return Self::Relative { keepbits: p };
+            }
+        }
+        Self::Lossless
     }
 
     /// Construct `Relative { keepbits }` from a symmetric decibel error bound `max_db_error > 0`
-    /// (`10 * log10(1 + rel_err) <= max_db_error` and `-10 * log10(1 - rel_err) <= max_db_error`).
+    /// (`|10 * log10(x_hat / x)| <= max_db_error`) using the exact 1-ULP ceiling table `rel_db_ceil_f64_bits`.
+    #[inline]
     pub fn relative_db(max_db_error: f64) -> Self {
-        if !(max_db_error > 0.0) || !max_db_error.is_finite() {
+        let bits = max_db_error.to_bits();
+        let abs_b = bits & 0x7FFF_FFFF_FFFF_FFFF;
+        let neg = (bits >> 63) != 0;
+        if neg || abs_b == 0 || abs_b >= 0x7FF0_0000_0000_0000 {
             return Self::Lossless;
         }
-        let r_pos = 10.0_f64.powf(max_db_error / 10.0) - 1.0;
-        let r_neg = 1.0 - 10.0_f64.powf(-max_db_error / 10.0);
-        Self::relative_max_error(r_pos.min(r_neg))
+        for p in 0u32..=52 {
+            if rel_db_ceil_f64_bits(p) <= bits {
+                return Self::Relative { keepbits: p };
+            }
+        }
+        Self::Lossless
+    }
+
+    /// Return the active mantissa `keepbits` (`Some(0..M)` when `< M` mantissa bits of `dtype`
+    /// are retained, or `None` when lossless / non-float / `Absolute` or `keepbits >= M`).
+    #[inline]
+    pub const fn resolved_keepbits(&self, dtype: Dtype) -> Option<u32> {
+        if !dtype.is_float() {
+            return None;
+        }
+        let m = dtype.mantissa_bits();
+        match *self {
+            Self::Relative { keepbits } | Self::RelativeUnsignedZero { keepbits } => {
+                if keepbits < m {
+                    Some(keepbits)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
     }
 
     /// Construct a seam-free read-plus-shot-noise tolerance `max(0.5 * step_over_sigma * read_sigma, rel_err * |x|)`.

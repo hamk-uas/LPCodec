@@ -1,5 +1,6 @@
 use crate::bitstream::{BitReader, BitWriter};
-use crate::dither::{DitherMode, fill_subchunk_global_r64};
+use crate::cast::{DecodeOutputSpec, RoundingMode, cast_raw_element};
+use crate::dither::{DitherMode, derive_subchunk_key, dither_u64_x16, fill_subchunk_global_r64};
 use crate::dtype::{
     Dtype, NodataValue, checked_num_elements, int_raw_to_signed, int_signed_to_raw,
     raw_float_is_finite, read_raw_element, verify_packed_padding_zero, write_raw_element,
@@ -13,7 +14,8 @@ use crate::float_map::{
     screen_sign_mag_gate, write_nan_payloads,
 };
 use crate::lossy_subchunk::{
-    decode_lossy_subchunk, extract_subchunk_max_err_perm, try_encode_lossy_subchunk,
+    LossyExactPolicy, decode_lossy_subchunk, extract_subchunk_max_err_perm,
+    try_encode_lossy_subchunk,
 };
 use crate::mask::{MaskCoding, decode_mask, encode_mask};
 use crate::ols::{Ar1Gram, Ar2Gram, fit_arma2_fibers, fit_cross_gain_and_r2};
@@ -130,6 +132,9 @@ pub struct EncodeConfig {
     pub order_strategy: OrderStrategy,
     /// Explicit sub-chunk shape in original coordinates, or `None` to auto-size to `subchunk_target_elems`.
     pub subchunk_shape: Option<Vec<usize>>,
+    /// Optional per-axis maximum sub-chunk extents applied after automatic `subchunk_policy` sizing
+    /// (prevents `CorrelationAware` from stretching one axis across the entire chunk when orthogonal partial reads matter).
+    pub max_subchunk_shape: Option<Vec<usize>>,
     /// Automatic sub-chunk sizing strategy when `subchunk_shape` is `None`.
     pub subchunk_policy: SubchunkPolicy,
     /// Target element count per ND sub-chunk when `subchunk_shape` is `None`.
@@ -185,6 +190,12 @@ pub struct EncodeConfig {
     pub dither_cond: bool,
     /// Preserve exact `0` / `+0.0` values losslessly via the decoupled background mask in bounded-error modes.
     pub preserve_zero_in_lossy: bool,
+    /// Optional non-`nodata` special raw bit pattern (e.g. `-32768i16` saturation flag or `-999.0f32`)
+    /// preserved 100% bit-for-bit in bounded-error lossy modes via `pt_words`.
+    pub exact_special_bits: Option<u64>,
+    /// Optional explicit signed `-0.0` policy on floating-point dtypes (`Some(true)` preserves `-0.0` bit-exact
+    /// even in dithered `Absolute` mode; `Some(false)` canonicalizes non-`nodata` `-0.0 -> +0.0`).
+    pub preserve_signed_zero: Option<bool>,
     /// Optional physical or domain range `[min, max]` enforced on every valid finite output in lossy modes.
     pub valid_range: ValidRange,
     /// Encoder search-effort preset (`Fast`, `Default`, `Best`).
@@ -200,6 +211,7 @@ impl Default for EncodeConfig {
             float_mode: FloatMode::TotalOrderDecimal,
             order_strategy: OrderStrategy::GreedyForward,
             subchunk_shape: None,
+            max_subchunk_shape: None,
             subchunk_policy: SubchunkPolicy::CorrelationAware,
             subchunk_target_elems: 16384,
             coef_shift: 4,
@@ -227,6 +239,8 @@ impl Default for EncodeConfig {
             dither_mode: DitherMode::Auto,
             dither_cond: true,
             preserve_zero_in_lossy: false,
+            exact_special_bits: None,
+            preserve_signed_zero: None,
             valid_range: ValidRange::None,
             effort: Effort::Default,
             num_threads: 1,
@@ -4498,14 +4512,23 @@ fn encode_one_subchunk(
     let eff_shape = plan.effective_shape(sc_shape);
     let mut raw_perm = permute_slice(raw_orig, sc_shape, &plan.perm);
 
-    // Canonicalize `-0.0` -> `+0.0` (when unsigned-zero or `valid_range` lower-bounds at `+0.0`)
-    // and/or pre-apply deterministic `BitRound` (+ `valid_range` clamp) when undithered `Relative*` is requested.
+    let exact_policy = LossyExactPolicy {
+        exact_special_bits: config.exact_special_bits,
+        preserve_signed_zero: config.preserve_signed_zero,
+    };
+
+    // Canonicalize `-0.0` -> `+0.0` (when unsigned-zero, `preserve_signed_zero == Some(false)`,
+    // or `valid_range` lower-bounds at `+0.0`) and/or pre-apply deterministic `BitRound` (+ `valid_range` clamp)
+    // when undithered `Relative*` is requested.
     if dtype.is_float() {
-        let canon_neg_zero_for_vr = lossy_enabled && valid_range.min_raw == Some(0);
+        let canon_neg_zero_for_vr = (lossy_enabled && valid_range.min_raw == Some(0))
+            || config.preserve_signed_zero == Some(false);
         match config.tolerance {
             Tolerance::LosslessUnsignedZero => {
                 for r in &mut raw_perm {
-                    if !config.nodata.is_nodata_raw(dtype, *r) {
+                    if !config.nodata.is_nodata_raw(dtype, *r)
+                        && !exact_policy.must_passthrough(dtype, *r)
+                    {
                         *r = canonicalize_float_zero_raw(dtype, *r);
                     }
                 }
@@ -4516,7 +4539,9 @@ fn encode_one_subchunk(
                 let uz = matches!(config.tolerance, Tolerance::RelativeUnsignedZero { .. })
                     || canon_neg_zero_for_vr;
                 for r in &mut raw_perm {
-                    if !config.nodata.is_nodata_raw(dtype, *r) {
+                    if !config.nodata.is_nodata_raw(dtype, *r)
+                        && !exact_policy.must_passthrough(dtype, *r)
+                    {
                         let rc = if uz {
                             canonicalize_float_zero_raw(dtype, *r)
                         } else {
@@ -4528,7 +4553,9 @@ fn encode_one_subchunk(
             }
             _ if canon_neg_zero_for_vr => {
                 for r in &mut raw_perm {
-                    if !config.nodata.is_nodata_raw(dtype, *r) {
+                    if !config.nodata.is_nodata_raw(dtype, *r)
+                        && !exact_policy.must_passthrough(dtype, *r)
+                    {
                         *r = canonicalize_float_zero_raw(dtype, *r);
                     }
                 }
@@ -4589,9 +4616,12 @@ fn encode_one_subchunk(
             && (matches!(
                 config.tolerance,
                 Tolerance::LosslessUnsignedZero | Tolerance::RelativeUnsignedZero { .. }
-            ) || (lossy_enabled && valid_range.min_raw == Some(0)));
+            ) || (lossy_enabled && valid_range.min_raw == Some(0))
+                || config.preserve_signed_zero == Some(false));
         for (i, &r) in raw_o.iter().enumerate() {
-            let rc = if config.nodata.is_nodata_raw(dtype, r) {
+            let rc = if config.nodata.is_nodata_raw(dtype, r)
+                || exact_policy.must_passthrough(dtype, r)
+            {
                 r
             } else {
                 let r1 = if canon_zero {
@@ -4745,6 +4775,7 @@ fn encode_one_subchunk(
             config.nodata,
             config.tolerance,
             valid_range,
+            exact_policy,
             err_perm.as_deref(),
             config.mask_coding,
             config.dominant_bg,
@@ -5732,7 +5763,7 @@ fn encode_array_inner(
     }
 
     let ndim = shape.len();
-    let sc_shape = match &config.subchunk_shape {
+    let mut sc_shape = match &config.subchunk_shape {
         Some(s) => {
             if s.len() != ndim || (num_elems > 0 && s.iter().any(|&d| d == 0)) {
                 return Err(LpcodecError::InvalidConfig("invalid explicit subchunk_shape"));
@@ -5751,6 +5782,16 @@ fn encode_array_inner(
             ),
         },
     };
+    if let Some(max_sc) = &config.max_subchunk_shape {
+        if max_sc.len() != ndim || (num_elems > 0 && max_sc.iter().any(|&d| d == 0)) {
+            return Err(LpcodecError::InvalidConfig("invalid max_subchunk_shape"));
+        }
+        if config.subchunk_shape.is_none() {
+            for d in 0..ndim {
+                sc_shape[d] = sc_shape[d].min(max_sc[d]);
+            }
+        }
+    }
 
     let full_strides = if num_elems > 0 {
         compute_strides(shape)
@@ -6113,6 +6154,7 @@ fn encode_array_inner(
     Ok((out_bytes, stats))
 }
 
+#[derive(Debug, Clone)]
 struct ParsedChunkHeader {
     dtype: Dtype,
     ndim: usize,
@@ -6704,23 +6746,391 @@ pub fn decode_array_with_threads(
     })
 }
 
-/// Decode only the N-D bounding box `[box_start[d] .. box_end[d])`, reading ONLY the sub-chunks
-/// whose coordinates intersect the requested bounding box (via the byte-aligned subchunk directory).
-pub fn decode_subchunks_box(
+/// Metadata for a single sub-chunk tile inside a parsed [`ChunkDirectory`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubchunkTileMeta {
+    pub tile_id: usize,
+    pub origin: Vec<usize>,
+    pub shape: Vec<usize>,
+    pub byte_offset: usize,
+    pub byte_len: usize,
+}
+
+/// Parsed `LPCodecD` chunk header and byte-offset directory (usable from an HTTP `Range` prefix).
+#[derive(Debug, Clone)]
+pub struct ChunkDirectory {
+    hdr: ParsedChunkHeader,
+    grid_dims: Vec<usize>,
+    num_tiles: usize,
+    tile_ranges: Vec<(usize, usize)>,
+    total_chunk_bytes: usize,
+}
+
+/// Overlap descriptor for one intersecting tile inside a [`BoxPartialDecodePlan`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoxTileOverlap {
+    pub tile_id: usize,
+    pub range_idx: usize,
+    pub offset_in_range: usize,
+    pub byte_len: usize,
+    pub origin: Vec<usize>,
+    pub clipped: Vec<usize>,
+}
+
+/// Planned HTTP byte-range fetch & gather schedule for an N-D bounding box `[box_start .. box_end)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoxPartialDecodePlan {
+    pub box_start: Vec<usize>,
+    pub box_end: Vec<usize>,
+    pub box_shape: Vec<usize>,
+    /// Coalesced `(byte_offset, byte_len)` slices to fetch from storage.
+    pub byte_ranges: Vec<(usize, usize)>,
+    /// Total compressed bytes across `byte_ranges`.
+    pub total_bytes: usize,
+    pub tiles: Vec<BoxTileOverlap>,
+}
+
+#[inline]
+fn cast_tile_elements(
+    src_dtype: Dtype,
+    nodata: NodataValue,
+    dst_spec: DecodeOutputSpec,
+    tile_id: usize,
+    raw_orig: &[u64],
+) -> Result<Vec<u64>, LpcodecError> {
+    let dst = dst_spec.out_dtype.canonicalize()?;
+    let src = src_dtype.canonicalize()?;
+    if src == dst && !dst_spec.nodata_to_nan && !src.is_float() {
+        return Ok(raw_orig.to_vec());
+    }
+    let n = raw_orig.len();
+    let mut out = Vec::with_capacity(n);
+    match dst_spec.rounding {
+        RoundingMode::Stochastic { seed } => {
+            let sub_key = derive_subchunk_key(seed, tile_id as u64);
+            let mut i = 0usize;
+            while i + 16 <= n {
+                let r16 = dither_u64_x16(sub_key, i as u64);
+                for l in 0..16 {
+                    out.push(cast_raw_element(
+                        src,
+                        dst_spec,
+                        nodata,
+                        raw_orig[i + l],
+                        r16[l],
+                    )?);
+                }
+                i += 16;
+            }
+            if i < n {
+                let r16 = dither_u64_x16(sub_key, i as u64);
+                for l in 0..(n - i) {
+                    out.push(cast_raw_element(
+                        src,
+                        dst_spec,
+                        nodata,
+                        raw_orig[i + l],
+                        r16[l],
+                    )?);
+                }
+            }
+        }
+        _ => {
+            for &r in raw_orig {
+                out.push(cast_raw_element(src, dst_spec, nodata, r, 0)?);
+            }
+        }
+    }
+    Ok(out)
+}
+
+impl ChunkDirectory {
+    #[inline]
+    pub fn dtype(&self) -> Dtype {
+        self.hdr.dtype
+    }
+
+    #[inline]
+    pub fn shape(&self) -> &[usize] {
+        &self.hdr.shape
+    }
+
+    #[inline]
+    pub fn subchunk_shape(&self) -> &[usize] {
+        &self.hdr.sc_shape
+    }
+
+    #[inline]
+    pub fn nodata(&self) -> NodataValue {
+        self.hdr.nodata
+    }
+
+    #[inline]
+    pub fn num_tiles(&self) -> usize {
+        self.num_tiles
+    }
+
+    #[inline]
+    pub fn total_chunk_bytes(&self) -> usize {
+        self.total_chunk_bytes
+    }
+
+    pub fn tile_meta(&self, tile_id: usize) -> Option<SubchunkTileMeta> {
+        if tile_id >= self.num_tiles {
+            return None;
+        }
+        let (byte_offset, byte_len) = self.tile_ranges[tile_id];
+        if self.hdr.chunk_is_raw {
+            return Some(SubchunkTileMeta {
+                tile_id,
+                origin: vec![0; self.hdr.ndim],
+                shape: self.hdr.shape.clone(),
+                byte_offset,
+                byte_len,
+            });
+        }
+        let grid = SubchunkGrid {
+            full_shape: &self.hdr.shape,
+            sc_shape: self.hdr.sc_shape.clone(),
+            grid: self.grid_dims.clone(),
+            total_tiles: self.num_tiles,
+        };
+        let (origin, shape) = grid.tile_at(tile_id);
+        Some(SubchunkTileMeta {
+            tile_id,
+            origin,
+            shape,
+            byte_offset,
+            byte_len,
+        })
+    }
+
+    /// Bounded-memory single-tile decode (`<= L1/L2` tile footprint, zero full-chunk allocation)
+    /// with optional FPU-free reader-side `dst_spec` conversion.
+    pub fn decode_tile_as(
+        &self,
+        tile_id: usize,
+        tile_bytes: &[u8],
+        dst_spec: DecodeOutputSpec,
+    ) -> Result<DecodedArray, LpcodecError> {
+        let out_dt = dst_spec.out_dtype.canonicalize()?;
+        if !dst_spec.is_supported_from(self.hdr.dtype) {
+            return Err(LpcodecError::InvalidConfig(
+                "unsupported reader-side out_dtype conversion",
+            ));
+        }
+        let meta = self
+            .tile_meta(tile_id)
+            .ok_or(LpcodecError::InvalidConfig("tile_id out of range"))?;
+        if tile_bytes.len() != meta.byte_len {
+            return Err(LpcodecError::ShapeMismatch {
+                expected: meta.byte_len,
+                actual: tile_bytes.len(),
+            });
+        }
+        let tile_elems: usize = meta.shape.iter().product();
+        let raw_orig = if self.hdr.chunk_is_raw {
+            verify_packed_padding_zero(tile_bytes, self.hdr.dtype, tile_elems)?;
+            (0..tile_elems)
+                .map(|i| read_raw_element(tile_bytes, self.hdr.dtype, i))
+                .collect()
+        } else {
+            let full_strides = compute_strides(&self.hdr.shape);
+            decode_one_subchunk_slice(
+                tile_bytes,
+                &meta.origin,
+                &meta.shape,
+                &full_strides,
+                &self.hdr,
+            )?
+        };
+        let casted = cast_tile_elements(
+            self.hdr.dtype,
+            self.hdr.nodata,
+            dst_spec,
+            tile_id,
+            &raw_orig,
+        )?;
+        let out_len = out_dt
+            .packed_byte_len(tile_elems)
+            .ok_or(LpcodecError::InvalidHeader("tile output byte overflow"))?;
+        let mut data = vec![0u8; out_len];
+        for (i, &v) in casted.iter().enumerate() {
+            write_raw_element(&mut data, out_dt, i, v);
+        }
+        Ok(DecodedArray {
+            dtype: out_dt,
+            shape: meta.shape,
+            data,
+        })
+    }
+}
+
+/// Parse an `LPCodecD` chunk directory from an initial prefix window `prefix_bytes`
+/// (such as the first `16 KiB` fetched via HTTP `Range`).
+///
+/// If `prefix_bytes` ends inside the header or sub-chunk directory, returns
+/// `Err(LpcodecError::DirectoryPrefixTooShort { needed_bytes })` with the exact byte length
+/// required to cover the complete header + directory.
+pub fn parse_chunk_directory_prefix(
+    prefix_bytes: &[u8],
+    total_chunk_bytes: Option<usize>,
+    max_elements: usize,
+) -> Result<ChunkDirectory, LpcodecError> {
+    let hdr = match parse_chunk_header(prefix_bytes, max_elements) {
+        Ok(h) => h,
+        Err(LpcodecError::TruncatedInput)
+            if total_chunk_bytes.is_some_and(|tot| prefix_bytes.len() < tot)
+                && prefix_bytes.len() < 256 =>
+        {
+            let tot = total_chunk_bytes.unwrap();
+            return Err(LpcodecError::DirectoryPrefixTooShort {
+                needed_bytes: tot.min(256),
+            });
+        }
+        Err(e) => return Err(e),
+    };
+    if hdr.chunk_is_raw {
+        let raw_bytes = hdr
+            .dtype
+            .packed_byte_len(hdr.num_elems)
+            .ok_or(LpcodecError::InvalidHeader("raw byte count overflow"))?;
+        let end = hdr
+            .payload_offset
+            .checked_add(raw_bytes)
+            .ok_or(LpcodecError::InvalidHeader("raw chunk offset overflow"))?;
+        if let Some(tot) = total_chunk_bytes
+            && tot != end
+        {
+            return Err(if tot < end {
+                LpcodecError::TruncatedInput
+            } else {
+                LpcodecError::InvalidHeader("trailing bytes in raw chunk")
+            });
+        }
+        let tile_ranges = if hdr.num_elems == 0 {
+            Vec::new()
+        } else {
+            vec![(hdr.payload_offset, raw_bytes)]
+        };
+        return Ok(ChunkDirectory {
+            grid_dims: vec![1; hdr.ndim],
+            num_tiles: tile_ranges.len(),
+            tile_ranges,
+            total_chunk_bytes: end,
+            hdr,
+        });
+    }
+
+    if hdr.num_elems == 0 {
+        if let Some(tot) = total_chunk_bytes
+            && tot != hdr.payload_offset
+        {
+            return Err(LpcodecError::InvalidHeader("trailing bytes on empty chunk"));
+        }
+        return Ok(ChunkDirectory {
+            grid_dims: vec![0; hdr.ndim],
+            num_tiles: 0,
+            tile_ranges: Vec::new(),
+            total_chunk_bytes: hdr.payload_offset,
+            hdr,
+        });
+    }
+
+    let grid = SubchunkGrid::new(&hdr.shape, &hdr.sc_shape)?;
+    let num_tiles = grid.total_tiles();
+    if num_tiles == 1 {
+        let tot = total_chunk_bytes.unwrap_or(prefix_bytes.len());
+        if tot < hdr.payload_offset {
+            return Err(LpcodecError::TruncatedInput);
+        }
+        return Ok(ChunkDirectory {
+            grid_dims: grid.grid,
+            num_tiles: 1,
+            tile_ranges: vec![(hdr.payload_offset, tot - hdr.payload_offset)],
+            total_chunk_bytes: tot,
+            hdr,
+        });
+    }
+
+    let entry_sz = if hdr.dir_is_u32 { 4usize } else { 2usize };
+    let dir_bytes = num_tiles
+        .checked_mul(entry_sz)
+        .ok_or(LpcodecError::InvalidHeader("directory byte overflow"))?;
+    let data_start = hdr
+        .payload_offset
+        .checked_add(dir_bytes)
+        .ok_or(LpcodecError::InvalidHeader("directory offset overflow"))?;
+    if prefix_bytes.len() < data_start {
+        return Err(LpcodecError::DirectoryPrefixTooShort {
+            needed_bytes: data_start,
+        });
+    }
+
+    let mut tile_ranges = Vec::with_capacity(num_tiles);
+    let mut cur = data_start;
+    for ti in 0..num_tiles {
+        let d_off = hdr.payload_offset + ti * entry_sz;
+        let len = if hdr.dir_is_u32 {
+            u32::from_le_bytes([
+                prefix_bytes[d_off],
+                prefix_bytes[d_off + 1],
+                prefix_bytes[d_off + 2],
+                prefix_bytes[d_off + 3],
+            ]) as usize
+        } else {
+            u16::from_le_bytes([prefix_bytes[d_off], prefix_bytes[d_off + 1]]) as usize
+        };
+        let next = cur.checked_add(len).ok_or(LpcodecError::InvalidHeader("tile offset overflow"))?;
+        tile_ranges.push((cur, len));
+        cur = next;
+    }
+    if let Some(tot) = total_chunk_bytes
+        && cur != tot
+    {
+        return Err(if tot < cur {
+            LpcodecError::TruncatedInput
+        } else {
+            LpcodecError::InvalidHeader("trailing bytes after subchunk directory payload")
+        });
+    }
+    Ok(ChunkDirectory {
+        grid_dims: grid.grid,
+        num_tiles,
+        tile_ranges,
+        total_chunk_bytes: cur,
+        hdr,
+    })
+}
+
+/// Parse an `LPCodecD` chunk directory from a complete encoded chunk buffer.
+pub fn parse_chunk_directory(
     encoded: &[u8],
+    max_elements: usize,
+) -> Result<ChunkDirectory, LpcodecError> {
+    match parse_chunk_directory_prefix(encoded, Some(encoded.len()), max_elements) {
+        Err(LpcodecError::DirectoryPrefixTooShort { .. }) => Err(LpcodecError::TruncatedInput),
+        other => other,
+    }
+}
+
+/// Plan an $O(\text{intersecting tiles})$ bounding-box partial decode (`[box_start .. box_end)`),
+/// coalescing adjacent tile byte slices into minimal HTTP `Range` spans without scanning non-overlapping tiles.
+pub fn plan_box_partial_decode(
+    dir: &ChunkDirectory,
     box_start: &[usize],
     box_end: &[usize],
     max_elements: usize,
-) -> Result<DecodedArray, LpcodecError> {
-    let hdr = parse_chunk_header(encoded, usize::MAX)?;
-    if box_start.len() != hdr.ndim || box_end.len() != hdr.ndim {
+) -> Result<BoxPartialDecodePlan, LpcodecError> {
+    let ndim = dir.hdr.ndim;
+    if box_start.len() != ndim || box_end.len() != ndim {
         return Err(LpcodecError::InvalidConfig(
             "box_start / box_end rank mismatch",
         ));
     }
-    let mut box_shape = Vec::with_capacity(hdr.ndim);
-    for d in 0..hdr.ndim {
-        if box_start[d] > box_end[d] || box_end[d] > hdr.shape[d] {
+    let mut box_shape = Vec::with_capacity(ndim);
+    for d in 0..ndim {
+        if box_start[d] > box_end[d] || box_end[d] > dir.hdr.shape[d] {
             return Err(LpcodecError::InvalidConfig("box bounds out of range"));
         }
         box_shape.push(box_end[d] - box_start[d]);
@@ -6732,100 +7142,278 @@ pub fn decode_subchunks_box(
             limit: max_elements,
         });
     }
-    let box_bytes = hdr
-        .dtype
+    if box_elems == 0 {
+        return Ok(BoxPartialDecodePlan {
+            box_start: box_start.to_vec(),
+            box_end: box_end.to_vec(),
+            box_shape,
+            byte_ranges: Vec::new(),
+            total_bytes: 0,
+            tiles: Vec::new(),
+        });
+    }
+
+    if dir.hdr.chunk_is_raw {
+        let (off, len) = dir.tile_ranges[0];
+        return Ok(BoxPartialDecodePlan {
+            box_start: box_start.to_vec(),
+            box_end: box_end.to_vec(),
+            box_shape,
+            byte_ranges: vec![(off, len)],
+            total_bytes: len,
+            tiles: vec![BoxTileOverlap {
+                tile_id: 0,
+                range_idx: 0,
+                offset_in_range: 0,
+                byte_len: len,
+                origin: vec![0; ndim],
+                clipped: dir.hdr.shape.clone(),
+            }],
+        });
+    }
+
+    // Compute exact intersecting tile grid bounds `[g_lo[d] .. g_hi[d])` in O(ndim):
+    let mut g_lo = vec![0usize; ndim];
+    let mut g_hi = vec![1usize; ndim];
+    let mut g_strides = vec![1usize; ndim];
+    for d in (0..ndim.saturating_sub(1)).rev() {
+        g_strides[d] = g_strides[d + 1] * dir.grid_dims[d + 1];
+    }
+    let mut n_inter_tiles = 1usize;
+    for d in 0..ndim {
+        let s = dir.hdr.sc_shape[d].max(1).min(dir.hdr.shape[d]);
+        g_lo[d] = box_start[d] / s;
+        g_hi[d] = box_end[d].div_ceil(s).min(dir.grid_dims[d]);
+        n_inter_tiles = n_inter_tiles
+            .checked_mul(g_hi[d] - g_lo[d])
+            .ok_or(LpcodecError::InvalidConfig("box tile count overflow"))?;
+    }
+
+    let mut byte_ranges: Vec<(usize, usize)> = Vec::new();
+    let mut total_bytes = 0usize;
+    let mut tiles = Vec::with_capacity(n_inter_tiles);
+    let mut g_coord = g_lo.clone();
+
+    for _ in 0..n_inter_tiles {
+        let mut ti = 0usize;
+        let mut origin = Vec::with_capacity(ndim);
+        let mut clipped = Vec::with_capacity(ndim);
+        for d in 0..ndim {
+            let s = dir.hdr.sc_shape[d].max(1).min(dir.hdr.shape[d]);
+            ti += g_coord[d] * g_strides[d];
+            let o = g_coord[d] * s;
+            origin.push(o);
+            clipped.push((dir.hdr.shape[d] - o).min(s));
+        }
+        let (off, len) = dir.tile_ranges[ti];
+        let (range_idx, offset_in_range) = if let Some(last) = byte_ranges.last_mut()
+            && last.0 + last.1 == off
+        {
+            let oir = last.1;
+            last.1 += len;
+            (byte_ranges.len() - 1, oir)
+        } else {
+            byte_ranges.push((off, len));
+            (byte_ranges.len() - 1, 0)
+        };
+        total_bytes = total_bytes
+            .checked_add(len)
+            .ok_or(LpcodecError::InvalidHeader("partial total_bytes overflow"))?;
+        tiles.push(BoxTileOverlap {
+            tile_id: ti,
+            range_idx,
+            offset_in_range,
+            byte_len: len,
+            origin,
+            clipped,
+        });
+
+        for d in (0..ndim).rev() {
+            g_coord[d] += 1;
+            if g_coord[d] < g_hi[d] {
+                break;
+            }
+            g_coord[d] = g_lo[d];
+        }
+    }
+
+    Ok(BoxPartialDecodePlan {
+        box_start: box_start.to_vec(),
+        box_end: box_end.to_vec(),
+        box_shape,
+        byte_ranges,
+        total_bytes,
+        tiles,
+    })
+}
+
+/// Assemble a planned bounding-box partial decode from the fetched `range_slices`
+/// (`range_slices[r].len() == plan.byte_ranges[r].1`), converting on-the-fly to `dst_spec`
+/// across `num_threads` worker threads (`100%` byte-identical to slicing `decode_array_as_with_threads`).
+pub fn gather_box_partial_decode_as_with_threads(
+    dir: &ChunkDirectory,
+    plan: &BoxPartialDecodePlan,
+    range_slices: &[&[u8]],
+    dst_spec: DecodeOutputSpec,
+    num_threads: usize,
+) -> Result<DecodedArray, LpcodecError> {
+    let out_dt = dst_spec.out_dtype.canonicalize()?;
+    if !dst_spec.is_supported_from(dir.hdr.dtype) {
+        return Err(LpcodecError::InvalidConfig(
+            "unsupported reader-side out_dtype conversion",
+        ));
+    }
+    if range_slices.len() != plan.byte_ranges.len() {
+        return Err(LpcodecError::ShapeMismatch {
+            expected: plan.byte_ranges.len(),
+            actual: range_slices.len(),
+        });
+    }
+    for (r, &(_, req_len)) in plan.byte_ranges.iter().enumerate() {
+        if range_slices[r].len() != req_len {
+            return Err(LpcodecError::ShapeMismatch {
+                expected: req_len,
+                actual: range_slices[r].len(),
+            });
+        }
+    }
+
+    let box_elems = checked_num_elements(&plan.box_shape)?;
+    let box_bytes = out_dt
         .packed_byte_len(box_elems)
         .ok_or(LpcodecError::InvalidHeader("box byte count overflow"))?;
     if box_elems == 0 {
         return Ok(DecodedArray {
-            dtype: hdr.dtype,
-            shape: box_shape,
+            dtype: out_dt,
+            shape: plan.box_shape.clone(),
             data: Vec::new(),
         });
     }
 
-    let full_strides = compute_strides(&hdr.shape);
-    let box_strides = compute_strides(&box_shape);
+    let full_strides = compute_strides(&dir.hdr.shape);
+    let box_strides = compute_strides(&plan.box_shape);
     let mut out = vec![0u8; box_bytes];
 
-    if hdr.chunk_is_raw {
-        let total_bytes = hdr
-            .dtype
-            .packed_byte_len(hdr.num_elems)
-            .ok_or(LpcodecError::InvalidHeader("raw byte count overflow"))?;
-        let end = hdr
-            .payload_offset
-            .checked_add(total_bytes)
-            .ok_or(LpcodecError::TruncatedInput)?;
-        if end != encoded.len() {
-            return Err(LpcodecError::TruncatedInput);
-        }
-        let raw_payload = &encoded[hdr.payload_offset..end];
-        verify_packed_padding_zero(raw_payload, hdr.dtype, hdr.num_elems)?;
-        let mut coord = vec![0usize; hdr.ndim];
+    if dir.hdr.chunk_is_raw {
+        let raw_payload = range_slices[0];
+        verify_packed_padding_zero(raw_payload, dir.hdr.dtype, dir.hdr.num_elems)?;
+        let raw_all: Vec<u64> = (0..dir.hdr.num_elems)
+            .map(|i| read_raw_element(raw_payload, dir.hdr.dtype, i))
+            .collect();
+        let casted_all =
+            cast_tile_elements(dir.hdr.dtype, dir.hdr.nodata, dst_spec, 0, &raw_all)?;
+        let mut coord = vec![0usize; dir.hdr.ndim];
         for dst_i in 0..box_elems {
             let mut src_i = 0usize;
-            for d in 0..hdr.ndim {
-                src_i += (box_start[d] + coord[d]) * full_strides[d];
+            for d in 0..dir.hdr.ndim {
+                src_i += (plan.box_start[d] + coord[d]) * full_strides[d];
             }
-            let r = read_raw_element(raw_payload, hdr.dtype, src_i);
-            write_raw_element(&mut out, hdr.dtype, dst_i, r);
-            for d in (0..hdr.ndim).rev() {
+            write_raw_element(&mut out, out_dt, dst_i, casted_all[src_i]);
+            for d in (0..dir.hdr.ndim).rev() {
                 coord[d] += 1;
-                if coord[d] < box_shape[d] {
+                if coord[d] < plan.box_shape[d] {
                     break;
                 }
                 coord[d] = 0;
             }
         }
         return Ok(DecodedArray {
-            dtype: hdr.dtype,
-            shape: box_shape,
+            dtype: out_dt,
+            shape: plan.box_shape.clone(),
             data: out,
         });
     }
 
-    let grid = SubchunkGrid::new(&hdr.shape, &hdr.sc_shape)?;
-    let num_tiles = grid.total_tiles();
-    let dir = parse_subchunk_directory(encoded, &hdr, num_tiles)?;
-
-    for (ti, &(off, len)) in dir.iter().enumerate() {
-        let (origin, clipped) = grid.tile_at(ti);
-        let mut overlaps = true;
-        for d in 0..hdr.ndim {
-            if origin[d] + clipped[d] <= box_start[d] || origin[d] >= box_end[d] {
-                overlaps = false;
-                break;
+    let n_tiles = plan.tiles.len();
+    let decoded_tiles: Vec<Vec<u64>> = if num_threads <= 1 || n_tiles <= 1 {
+        let mut vecs = Vec::with_capacity(n_tiles);
+        for t in &plan.tiles {
+            let slice =
+                &range_slices[t.range_idx][t.offset_in_range..t.offset_in_range + t.byte_len];
+            let raw_orig = decode_one_subchunk_slice(
+                slice,
+                &t.origin,
+                &t.clipped,
+                &full_strides,
+                &dir.hdr,
+            )?;
+            vecs.push(cast_tile_elements(
+                dir.hdr.dtype,
+                dir.hdr.nodata,
+                dst_spec,
+                t.tile_id,
+                &raw_orig,
+            )?);
+        }
+        vecs
+    } else {
+        let n_workers = num_threads.min(n_tiles);
+        let chunk_sz = n_tiles.div_ceil(n_workers);
+        let res: Result<Vec<Vec<u64>>, LpcodecError> = std::thread::scope(|s| {
+            let mut handles = Vec::with_capacity(n_workers);
+            for w_idx in 0..n_workers {
+                let i0 = w_idx * chunk_sz;
+                let i1 = ((w_idx + 1) * chunk_sz).min(n_tiles);
+                if i0 >= i1 {
+                    break;
+                }
+                let tiles_slice = &plan.tiles[i0..i1];
+                let strides_ref = &full_strides;
+                let hdr_ref = &dir.hdr;
+                handles.push(s.spawn(move || -> Result<Vec<Vec<u64>>, LpcodecError> {
+                    let mut part = Vec::with_capacity(tiles_slice.len());
+                    for t in tiles_slice {
+                        let slice = &range_slices[t.range_idx]
+                            [t.offset_in_range..t.offset_in_range + t.byte_len];
+                        let raw_orig = decode_one_subchunk_slice(
+                            slice,
+                            &t.origin,
+                            &t.clipped,
+                            strides_ref,
+                            hdr_ref,
+                        )?;
+                        part.push(cast_tile_elements(
+                            hdr_ref.dtype,
+                            hdr_ref.nodata,
+                            dst_spec,
+                            t.tile_id,
+                            &raw_orig,
+                        )?);
+                    }
+                    Ok(part)
+                }));
             }
-        }
-        if !overlaps {
-            continue;
-        }
-        let tile_raw =
-            decode_one_subchunk_slice(&encoded[off..off + len], &origin, &clipped, &full_strides, &hdr)?;
-        let tile_strides = compute_strides(&clipped);
+            let mut merged = Vec::with_capacity(n_tiles);
+            for h in handles {
+                merged.extend(h.join().expect("LPCodecD partial decode worker panicked")?);
+            }
+            Ok(merged)
+        });
+        res?
+    };
 
-        // Copy only the intersection `[inter_lo .. inter_hi)` into `out`.
-        let mut inter_lo = vec![0usize; hdr.ndim];
-        let mut inter_len = vec![0usize; hdr.ndim];
-        for d in 0..hdr.ndim {
-            let lo = origin[d].max(box_start[d]);
-            let hi = (origin[d] + clipped[d]).min(box_end[d]);
+    for (t, tile_cast) in plan.tiles.iter().zip(decoded_tiles.iter()) {
+        let tile_strides = compute_strides(&t.clipped);
+        let mut inter_lo = vec![0usize; dir.hdr.ndim];
+        let mut inter_len = vec![0usize; dir.hdr.ndim];
+        for d in 0..dir.hdr.ndim {
+            let lo = t.origin[d].max(plan.box_start[d]);
+            let hi = (t.origin[d] + t.clipped[d]).min(plan.box_end[d]);
             inter_lo[d] = lo;
             inter_len[d] = hi - lo;
         }
         let inter_elems: usize = inter_len.iter().product();
-        let mut ic = vec![0usize; hdr.ndim];
+        let mut ic = vec![0usize; dir.hdr.ndim];
         for _ in 0..inter_elems {
             let mut tile_i = 0usize;
             let mut dst_i = 0usize;
-            for d in 0..hdr.ndim {
+            for d in 0..dir.hdr.ndim {
                 let g = inter_lo[d] + ic[d];
-                tile_i += (g - origin[d]) * tile_strides[d];
-                dst_i += (g - box_start[d]) * box_strides[d];
+                tile_i += (g - t.origin[d]) * tile_strides[d];
+                dst_i += (g - plan.box_start[d]) * box_strides[d];
             }
-            write_raw_element(&mut out, hdr.dtype, dst_i, tile_raw[tile_i]);
-            for d in (0..hdr.ndim).rev() {
+            write_raw_element(&mut out, out_dt, dst_i, tile_cast[tile_i]);
+            for d in (0..dir.hdr.ndim).rev() {
                 ic[d] += 1;
                 if ic[d] < inter_len[d] {
                     break;
@@ -6836,10 +7424,505 @@ pub fn decode_subchunks_box(
     }
 
     Ok(DecodedArray {
-        dtype: hdr.dtype,
-        shape: box_shape,
+        dtype: out_dt,
+        shape: plan.box_shape.clone(),
         data: out,
     })
+}
+
+pub fn gather_box_partial_decode(
+    dir: &ChunkDirectory,
+    plan: &BoxPartialDecodePlan,
+    range_slices: &[&[u8]],
+) -> Result<DecodedArray, LpcodecError> {
+    gather_box_partial_decode_as_with_threads(
+        dir,
+        plan,
+        range_slices,
+        DecodeOutputSpec::new(dir.dtype()),
+        1,
+    )
+}
+
+/// Decode an `LPCodecD` chunk directly into `dst_spec.out_dtype` (`1` thread), converting per tile
+/// in L1 scratch without allocating an intermediate source-dtype chunk buffer.
+pub fn decode_array_as(
+    encoded: &[u8],
+    dst_spec: DecodeOutputSpec,
+    max_elements: usize,
+) -> Result<DecodedArray, LpcodecError> {
+    decode_array_as_with_threads(encoded, dst_spec, max_elements, 1)
+}
+
+/// Multi-threaded FPU-free reader-side `out_dtype` decode (`100%` byte-identical across thread counts,
+/// including under `RoundingMode::Stochastic`).
+pub fn decode_array_as_with_threads(
+    encoded: &[u8],
+    dst_spec: DecodeOutputSpec,
+    max_elements: usize,
+    num_threads: usize,
+) -> Result<DecodedArray, LpcodecError> {
+    let out_dt = dst_spec.out_dtype.canonicalize()?;
+    let dir = parse_chunk_directory(encoded, max_elements)?;
+    if !dst_spec.is_supported_from(dir.hdr.dtype) {
+        return Err(LpcodecError::InvalidConfig(
+            "unsupported reader-side out_dtype conversion",
+        ));
+    }
+    let total_bytes = out_dt
+        .packed_byte_len(dir.hdr.num_elems)
+        .ok_or(LpcodecError::InvalidHeader("output byte count overflow"))?;
+    if dir.hdr.num_elems == 0 {
+        return Ok(DecodedArray {
+            dtype: out_dt,
+            shape: dir.hdr.shape,
+            data: Vec::new(),
+        });
+    }
+    if dir.hdr.chunk_is_raw {
+        let (off, len) = dir.tile_ranges[0];
+        return dir.decode_tile_as(0, &encoded[off..off + len], dst_spec);
+    }
+
+    let grid = SubchunkGrid {
+        full_shape: &dir.hdr.shape,
+        sc_shape: dir.hdr.sc_shape.clone(),
+        grid: dir.grid_dims.clone(),
+        total_tiles: dir.num_tiles,
+    };
+    let full_strides = compute_strides(&dir.hdr.shape);
+    let mut out = vec![0u8; total_bytes];
+
+    if num_threads <= 1 || dir.num_tiles <= 1 {
+        for (ti, &(off, len)) in dir.tile_ranges.iter().enumerate() {
+            let (origin, clipped) = grid.tile_at(ti);
+            let raw_orig = decode_one_subchunk_slice(
+                &encoded[off..off + len],
+                &origin,
+                &clipped,
+                &full_strides,
+                &dir.hdr,
+            )?;
+            let casted = cast_tile_elements(
+                dir.hdr.dtype,
+                dir.hdr.nodata,
+                dst_spec,
+                ti,
+                &raw_orig,
+            )?;
+            scatter_subchunk_raw(
+                &mut out,
+                out_dt,
+                &dir.hdr.shape,
+                &full_strides,
+                &origin,
+                &clipped,
+                &casted,
+            );
+        }
+    } else {
+        let n_workers = num_threads.min(dir.num_tiles);
+        let chunk_sz = dir.num_tiles.div_ceil(n_workers);
+        let decoded_tiles: Result<Vec<Vec<u64>>, LpcodecError> = std::thread::scope(|s| {
+            let mut handles = Vec::with_capacity(n_workers);
+            for w_idx in 0..n_workers {
+                let t0 = w_idx * chunk_sz;
+                let t1 = ((w_idx + 1) * chunk_sz).min(dir.num_tiles);
+                if t0 >= t1 {
+                    break;
+                }
+                let ranges_ref = &dir.tile_ranges;
+                let grid_ref = &grid;
+                let strides_ref = &full_strides;
+                let hdr_ref = &dir.hdr;
+                handles.push(s.spawn(move || -> Result<Vec<Vec<u64>>, LpcodecError> {
+                    let mut part = Vec::with_capacity(t1 - t0);
+                    for ti in t0..t1 {
+                        let (off, len) = ranges_ref[ti];
+                        let (origin, clipped) = grid_ref.tile_at(ti);
+                        let raw_orig = decode_one_subchunk_slice(
+                            &encoded[off..off + len],
+                            &origin,
+                            &clipped,
+                            strides_ref,
+                            hdr_ref,
+                        )?;
+                        part.push(cast_tile_elements(
+                            hdr_ref.dtype,
+                            hdr_ref.nodata,
+                            dst_spec,
+                            ti,
+                            &raw_orig,
+                        )?);
+                    }
+                    Ok(part)
+                }));
+            }
+            let mut all = Vec::with_capacity(dir.num_tiles);
+            for h in handles {
+                all.extend(h.join().expect("LPCodecD decode_as worker panicked")?);
+            }
+            Ok(all)
+        });
+        for (ti, casted) in decoded_tiles?.iter().enumerate() {
+            let (origin, clipped) = grid.tile_at(ti);
+            scatter_subchunk_raw(
+                &mut out,
+                out_dt,
+                &dir.hdr.shape,
+                &full_strides,
+                &origin,
+                &clipped,
+                casted,
+            );
+        }
+    }
+
+    Ok(DecodedArray {
+        dtype: out_dt,
+        shape: dir.hdr.shape,
+        data: out,
+    })
+}
+
+/// Decode only the N-D bounding box `[box_start[d] .. box_end[d])`, visiting ONLY the intersecting
+/// sub-chunks in $O(\text{intersecting tiles})$ via [`parse_chunk_directory`] + [`plan_box_partial_decode`].
+pub fn decode_subchunks_box(
+    encoded: &[u8],
+    box_start: &[usize],
+    box_end: &[usize],
+    max_elements: usize,
+) -> Result<DecodedArray, LpcodecError> {
+    let dir = parse_chunk_directory(encoded, usize::MAX)?;
+    let plan = plan_box_partial_decode(&dir, box_start, box_end, max_elements)?;
+    let slices: Vec<&[u8]> = plan
+        .byte_ranges
+        .iter()
+        .map(|&(off, len)| &encoded[off..off + len])
+        .collect();
+    gather_box_partial_decode(&dir, &plan, &slices)
+}
+
+/// Encode a single streaming C-order sensor frame `frame_data` of shape `[1, frame_tail_shape...]`
+/// at leading frame index `frame_idx` (`origin = [frame_idx, 0, ..., 0]`) so `K` consecutive frames
+/// (including **dithered** frames sharing deterministic `chunk_key`) can later be concatenated via
+/// [`mux_subchunk_frames`] into a `[K, frame_tail_shape...]` Zarr v3 chunk with **zero decompression
+/// and zero additional quantization error**.
+pub fn encode_subchunk_frame_at_index(
+    frame_data: &[u8],
+    dtype: Dtype,
+    frame_tail_shape: &[usize],
+    frame_idx: usize,
+    config: &EncodeConfig,
+) -> Result<Vec<u8>, LpcodecError> {
+    let dtype = dtype.canonicalize()?;
+    if frame_tail_shape.len() >= 15 {
+        return Err(LpcodecError::InvalidConfig(
+            "frame_tail_shape rank must be <= 14",
+        ));
+    }
+    let mut frame_shape = Vec::with_capacity(1 + frame_tail_shape.len());
+    frame_shape.push(1);
+    frame_shape.extend_from_slice(frame_tail_shape);
+    let frame_elems = checked_num_elements(&frame_shape)?;
+    let expected_bytes = dtype
+        .packed_byte_len(frame_elems)
+        .ok_or(LpcodecError::InvalidConfig("frame byte count overflow"))?;
+    if frame_data.len() != expected_bytes {
+        return Err(LpcodecError::ShapeMismatch {
+            expected: expected_bytes,
+            actual: frame_data.len(),
+        });
+    }
+    let resolved_vr = config.valid_range.resolve(dtype)?;
+    if !resolved_vr.is_none() {
+        for i in 0..frame_elems {
+            let r = read_raw_element(frame_data, dtype, i);
+            if !config.nodata.is_nodata_raw(dtype, r) && !input_elem_in_valid_range(dtype, r, resolved_vr) {
+                return Err(LpcodecError::InvalidConfig(
+                    "valid finite frame element lies outside config.valid_range",
+                ));
+            }
+        }
+    }
+
+    let lossy_enabled = !config.tolerance.is_lossless();
+    let chunk_key = if lossy_enabled && frame_elems > 0 {
+        match config.dither_mode {
+            DitherMode::Auto | DitherMode::AutoWithRelative => {
+                return Err(LpcodecError::InvalidConfig(
+                    "streaming frame encoding requires DitherMode::Seeded(chunk_key) or DitherMode::None so all frames share one chunk_key",
+                ));
+            }
+            other => other.resolve_chunk_key(dtype, config.tolerance, false),
+        }
+    } else {
+        None
+    };
+
+    let ndim = frame_shape.len();
+    let plan = match &config.order_strategy {
+        OrderStrategy::Fixed(p) => {
+            p.validate(ndim)?;
+            p.clone()
+        }
+        _ => DimPlan::identity(ndim),
+    };
+    let virtual_shape = {
+        let mut vs = frame_shape.clone();
+        vs[0] = frame_idx.checked_add(1).ok_or(LpcodecError::InvalidConfig("frame_idx overflow"))?;
+        vs
+    };
+    let full_strides = compute_strides(&virtual_shape);
+    let mut origin = vec![0usize; ndim];
+    origin[0] = frame_idx;
+    let frame_strides = compute_strides(&frame_shape);
+    let zero_orig = vec![0usize; ndim];
+    let raw = extract_subchunk_raw(
+        frame_data,
+        dtype,
+        &frame_shape,
+        &frame_strides,
+        &zero_orig,
+        &frame_shape,
+    );
+    let (tile_bytes, _, _, _) = encode_one_subchunk(
+        &raw,
+        &origin,
+        &frame_shape,
+        &virtual_shape,
+        &full_strides,
+        &plan,
+        dtype,
+        config,
+        chunk_key,
+        lossy_enabled,
+        resolved_vr,
+        None,
+        None,
+    );
+
+    let mut hdr = BitWriter::with_capacity_bytes(64 + tile_bytes.len());
+    hdr.write_aligned_bytes(&MAGIC);
+    dtype.write_header(&mut hdr)?;
+    hdr.write_bits(ndim as u64, 4);
+    hdr.write_bit(false);
+    match config.nodata {
+        NodataValue::None => hdr.write_bits(0, 2),
+        NodataValue::Bits(b) => {
+            hdr.write_bits(1, 2);
+            hdr.write_bits(b & dtype.width_mask(), dtype.bit_width());
+        }
+        NodataValue::FloatNaN => hdr.write_bits(2, 2),
+    }
+    hdr.write_bits((config.coef_shift - 1) as u64, 4);
+    hdr.write_bits(config.k_min.min(63) as u64, 6);
+    let sm_id = config.shadow_mode.to_id();
+    if sm_id < 3 {
+        hdr.write_bits(sm_id, 2);
+    } else {
+        hdr.write_bits(3, 2);
+        hdr.write_bits(sm_id - 3, 3);
+    }
+    let has_v2_ext = config.startup_mode != StartupMode::RawC1
+        || config.warmup_margin_k
+        || config.adaptive_short_gap
+        || config.palette_subchunk
+        || config.int_gcd_scale;
+    if has_v2_ext {
+        hdr.write_bits(3, 2);
+        hdr.write_bits(config.kalman_ma.order() as u64, 2);
+        hdr.write_bits(config.startup_mode.to_id(), 4);
+        hdr.write_bit(config.warmup_margin_k);
+        hdr.write_bit(config.adaptive_short_gap);
+        hdr.write_bit(config.palette_subchunk);
+        hdr.write_bit(config.int_gcd_scale);
+    } else {
+        hdr.write_bits(config.kalman_ma.order() as u64, 2);
+    }
+    let allow_per_slice_k = !matches!(config.channel_mode, ChannelMode::Off);
+    hdr.write_bit(allow_per_slice_k);
+    hdr.write_bit(config.sparse_zero);
+    hdr.write_bit(config.dominant_bg);
+    hdr.write_bit(config.enable_rice);
+    hdr.write_bit(lossy_enabled);
+    if let Some(ck) = chunk_key {
+        hdr.write_bit(true);
+        for word in ck {
+            hdr.write_bits(word as u64, 32);
+        }
+    } else {
+        hdr.write_bit(false);
+    }
+    if lossy_enabled {
+        resolved_vr.write(&mut hdr, dtype);
+    }
+    for &d in &frame_shape {
+        hdr.write_bits(d as u64, 32);
+    }
+    for &s in &frame_shape {
+        hdr.write_bits(s as u64, 32);
+    }
+    for &p in &plan.perm {
+        hdr.write_bits(p as u64, 4);
+    }
+    hdr.write_bits(plan.groups.len() as u64, 4);
+    for &g in &plan.groups {
+        hdr.write_bits(g as u64, 4);
+    }
+    let mut out = hdr.finish();
+    out.extend_from_slice(&tile_bytes);
+    Ok(out)
+}
+
+/// Concatenate `K >= 1` pre-encoded single-subchunk `[1, D_1, ..., D_{m-1}]` `LPCodecD` frames
+/// into a single `[K, D_1, ..., D_{m-1}]` `LPCodecD` Zarr v3 chunk **without decompressing or
+/// re-encoding a single payload bit**.
+pub fn mux_subchunk_frames(frames: &[&[u8]]) -> Result<Vec<u8>, LpcodecError> {
+    if frames.is_empty() {
+        return Err(LpcodecError::InvalidConfig("mux_subchunk_frames requires >= 1 frame"));
+    }
+    let h0 = parse_chunk_header(frames[0], usize::MAX)?;
+    if h0.chunk_is_raw || h0.ndim == 0 || h0.shape[0] != 1 || h0.sc_shape != h0.shape {
+        return Err(LpcodecError::InvalidHeader(
+            "mux_subchunk_frames requires non-raw [1, ...] single-subchunk frames",
+        ));
+    }
+    let mut tile_slices: Vec<&[u8]> = Vec::with_capacity(frames.len());
+    let mut payload_bytes = 0usize;
+    let mut dir_is_u32 = false;
+
+    for &f in frames {
+        let hf = parse_chunk_header(f, usize::MAX)?;
+        if hf.chunk_is_raw
+            || hf.dtype != h0.dtype
+            || hf.shape != h0.shape
+            || hf.sc_shape != h0.sc_shape
+            || hf.nodata != h0.nodata
+            || hf.coef_shift != h0.coef_shift
+            || hf.k_min != h0.k_min
+            || hf.shadow_mode != h0.shadow_mode
+            || hf.kalman_ma != h0.kalman_ma
+            || hf.startup_mode != h0.startup_mode
+            || hf.allow_warmup_margin_k != h0.allow_warmup_margin_k
+            || hf.allow_adaptive_short_gap != h0.allow_adaptive_short_gap
+            || hf.allow_palette != h0.allow_palette
+            || hf.allow_int_gcd_scale != h0.allow_int_gcd_scale
+            || hf.allow_per_slice_k != h0.allow_per_slice_k
+            || hf.allow_sparse_zero != h0.allow_sparse_zero
+            || hf.allow_dominant_bg != h0.allow_dominant_bg
+            || hf.allow_rice != h0.allow_rice
+            || hf.lossy_enabled != h0.lossy_enabled
+            || hf.chunk_key != h0.chunk_key
+            || hf.valid_range != h0.valid_range
+            || hf.plan != h0.plan
+        {
+            return Err(LpcodecError::InvalidHeader(
+                "incompatible frame headers in mux_subchunk_frames",
+            ));
+        }
+        let slice = &f[hf.payload_offset..];
+        if slice.len() > u16::MAX as usize {
+            dir_is_u32 = true;
+        }
+        payload_bytes = payload_bytes
+            .checked_add(slice.len())
+            .ok_or(LpcodecError::InvalidHeader("mux payload overflow"))?;
+        tile_slices.push(slice);
+    }
+
+    if frames.len() == 1 {
+        return Ok(frames[0].to_vec());
+    }
+
+    let mut full_shape = h0.shape.clone();
+    full_shape[0] = frames.len();
+    let _ = checked_num_elements(&full_shape)?;
+    let dir_bytes = frames.len() * if dir_is_u32 { 4 } else { 2 };
+
+    let mut hdr = BitWriter::with_capacity_bytes(64 + dir_bytes + payload_bytes);
+    hdr.write_aligned_bytes(&MAGIC);
+    h0.dtype.write_header(&mut hdr)?;
+    hdr.write_bits(h0.ndim as u64, 4);
+    hdr.write_bit(false);
+    match h0.nodata {
+        NodataValue::None => hdr.write_bits(0, 2),
+        NodataValue::Bits(b) => {
+            hdr.write_bits(1, 2);
+            hdr.write_bits(b & h0.dtype.width_mask(), h0.dtype.bit_width());
+        }
+        NodataValue::FloatNaN => hdr.write_bits(2, 2),
+    }
+    hdr.write_bits((h0.coef_shift - 1) as u64, 4);
+    hdr.write_bits(h0.k_min.min(63) as u64, 6);
+    let sm_id = h0.shadow_mode.to_id();
+    if sm_id < 3 {
+        hdr.write_bits(sm_id, 2);
+    } else {
+        hdr.write_bits(3, 2);
+        hdr.write_bits(sm_id - 3, 3);
+    }
+    let has_v2_ext = h0.startup_mode != StartupMode::RawC1
+        || h0.allow_warmup_margin_k
+        || h0.allow_adaptive_short_gap
+        || h0.allow_palette
+        || h0.allow_int_gcd_scale;
+    if has_v2_ext {
+        hdr.write_bits(3, 2);
+        hdr.write_bits(h0.kalman_ma.order() as u64, 2);
+        hdr.write_bits(h0.startup_mode.to_id(), 4);
+        hdr.write_bit(h0.allow_warmup_margin_k);
+        hdr.write_bit(h0.allow_adaptive_short_gap);
+        hdr.write_bit(h0.allow_palette);
+        hdr.write_bit(h0.allow_int_gcd_scale);
+    } else {
+        hdr.write_bits(h0.kalman_ma.order() as u64, 2);
+    }
+    hdr.write_bit(h0.allow_per_slice_k);
+    hdr.write_bit(h0.allow_sparse_zero);
+    hdr.write_bit(h0.allow_dominant_bg);
+    hdr.write_bit(h0.allow_rice);
+    hdr.write_bit(h0.lossy_enabled);
+    if let Some(ck) = h0.chunk_key {
+        hdr.write_bit(true);
+        for word in ck {
+            hdr.write_bits(word as u64, 32);
+        }
+    } else {
+        hdr.write_bit(false);
+    }
+    if h0.lossy_enabled {
+        h0.valid_range.write(&mut hdr, h0.dtype);
+    }
+    for &d in &full_shape {
+        hdr.write_bits(d as u64, 32);
+    }
+    for &s in &h0.sc_shape {
+        hdr.write_bits(s as u64, 32);
+    }
+    for &p in &h0.plan.perm {
+        hdr.write_bits(p as u64, 4);
+    }
+    hdr.write_bits(h0.plan.groups.len() as u64, 4);
+    for &g in &h0.plan.groups {
+        hdr.write_bits(g as u64, 4);
+    }
+    hdr.write_bit(dir_is_u32);
+
+    let mut out = hdr.finish();
+    if dir_is_u32 {
+        for s in &tile_slices {
+            out.extend_from_slice(&(s.len() as u32).to_le_bytes());
+        }
+    } else {
+        for s in &tile_slices {
+            out.extend_from_slice(&(s.len() as u16).to_le_bytes());
+        }
+    }
+    for s in &tile_slices {
+        out.extend_from_slice(s);
+    }
+    Ok(out)
 }
 
 /// Read the 128-bit `chunk_key` stored in an `LPCodecD` chunk header (`None` for lossless/undithered chunks).
