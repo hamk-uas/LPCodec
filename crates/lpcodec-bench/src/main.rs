@@ -5,6 +5,7 @@ mod gap_passes;
 mod lp2_startup;
 mod npy;
 mod regimes;
+mod track_a;
 
 use baselines::{bench_pco, bench_zstd_bit_shuffle, bench_zstd_byte_shuffle, bench_zstd_raw};
 use lpcodec_lab::{
@@ -77,7 +78,7 @@ pub(crate) struct DatasetEntry {
 
 /// Compute normalized stratified global scientific volume weights `w[i]` (`sum(w) == 1.0`,
 /// `0.0` for `non_scientific_reference`) over the evaluated `datasets` slice.
-fn compute_global_volume_weights(datasets: &[LoadedDataset]) -> Vec<f64> {
+pub(crate) fn compute_global_volume_weights(datasets: &[LoadedDataset]) -> Vec<f64> {
     let mut counts: std::collections::HashMap<String, (usize, f64)> =
         std::collections::HashMap::new();
     for ds in datasets {
@@ -5232,6 +5233,12 @@ fn main() {
         "efforts-d" => run_efforts_d(&datasets),
         "pipe-bound" => run_pipe_bound(&datasets),
         "regimes" => regimes::run_regimes_study(
+            &datasets,
+            host_specs_summary(),
+            json_out.as_deref(),
+            markdown_out.as_deref(),
+        ),
+        "track-a" => track_a::run_track_a_study(
             &datasets,
             host_specs_summary(),
             json_out.as_deref(),

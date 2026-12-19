@@ -1,5 +1,5 @@
 use crate::bitstream::{BitReader, BitWriter};
-use crate::cast::{DecodeOutputSpec, RoundingMode, cast_raw_element};
+use crate::cast::{DecodeOutputSpec, RoundingMode, cast_raw_element, cast_wide_int_element};
 use crate::dither::{DitherMode, derive_subchunk_key, dither_u64_x16, fill_subchunk_global_r64};
 use crate::dtype::{
     Dtype, NodataValue, checked_num_elements, int_raw_to_signed, int_signed_to_raw,
@@ -14,8 +14,11 @@ use crate::float_map::{
     screen_sign_mag_gate, write_nan_payloads,
 };
 use crate::lossy_subchunk::{
-    LossyExactPolicy, decode_lossy_subchunk, extract_subchunk_max_err_perm,
+    LossyExactPolicy, decode_lossy_subchunk_ext, extract_subchunk_max_err_perm,
     try_encode_lossy_subchunk,
+};
+use crate::step_map::{
+    AxisKnotMode, ChunkLossySpec, resolve_chunk_lossy_spec, resolve_chunk_lossy_spec_with_threads,
 };
 use crate::mask::{MaskCoding, decode_mask, encode_mask};
 use crate::ols::{Ar1Gram, Ar2Gram, fit_arma2_fibers, fit_cross_gain_and_r2};
@@ -4498,11 +4501,13 @@ fn encode_one_subchunk(
     dtype: Dtype,
     config: &EncodeConfig,
     chunk_key: Option<[u32; 4]>,
-    lossy_enabled: bool,
+    lossy_spec: Option<&ChunkLossySpec>,
+    reencode_exact: bool,
     valid_range: ResolvedValidRange,
     err_map: Option<ErrorMapSpec<'_>>,
     mut entropy_acc: Option<&mut EvalAcc>,
 ) -> (Vec<u8>, SubchunkModeStat, bool, BitBreakdown) {
+    let lossy_enabled = lossy_spec.is_some();
     let raw_payload_bytes = dtype
         .packed_byte_len(raw_orig.len())
         .unwrap_or_else(|| raw_orig.len().saturating_mul(dtype.byte_width()));
@@ -4523,44 +4528,34 @@ fn encode_one_subchunk(
     if dtype.is_float() {
         let canon_neg_zero_for_vr = (lossy_enabled && valid_range.min_raw == Some(0))
             || config.preserve_signed_zero == Some(false);
-        match config.tolerance {
-            Tolerance::LosslessUnsignedZero => {
-                for r in &mut raw_perm {
-                    if !config.nodata.is_nodata_raw(dtype, *r)
-                        && !exact_policy.must_passthrough(dtype, *r)
-                    {
-                        *r = canonicalize_float_zero_raw(dtype, *r);
-                    }
+        if let Some(ChunkLossySpec::FloatRel {
+            keepbits,
+            unsigned_zero,
+        }) = lossy_spec
+            && chunk_key.is_none()
+        {
+            let uz = *unsigned_zero || canon_neg_zero_for_vr;
+            for r in &mut raw_perm {
+                if !config.nodata.is_nodata_raw(dtype, *r)
+                    && !exact_policy.must_passthrough(dtype, *r)
+                {
+                    let rc = if uz {
+                        canonicalize_float_zero_raw(dtype, *r)
+                    } else {
+                        *r & dtype.width_mask()
+                    };
+                    *r = clamp_raw_to_valid_range(dtype, bitround_raw(dtype, rc, *keepbits), valid_range);
                 }
             }
-            Tolerance::Relative { keepbits } | Tolerance::RelativeUnsignedZero { keepbits }
-                if chunk_key.is_none() && err_map.is_none() =>
-            {
-                let uz = matches!(config.tolerance, Tolerance::RelativeUnsignedZero { .. })
-                    || canon_neg_zero_for_vr;
-                for r in &mut raw_perm {
-                    if !config.nodata.is_nodata_raw(dtype, *r)
-                        && !exact_policy.must_passthrough(dtype, *r)
-                    {
-                        let rc = if uz {
-                            canonicalize_float_zero_raw(dtype, *r)
-                        } else {
-                            *r & dtype.width_mask()
-                        };
-                        *r = clamp_raw_to_valid_range(dtype, bitround_raw(dtype, rc, keepbits), valid_range);
-                    }
+        } else if matches!(config.tolerance, Tolerance::LosslessUnsignedZero) || canon_neg_zero_for_vr
+        {
+            for r in &mut raw_perm {
+                if !config.nodata.is_nodata_raw(dtype, *r)
+                    && !exact_policy.must_passthrough(dtype, *r)
+                {
+                    *r = canonicalize_float_zero_raw(dtype, *r);
                 }
             }
-            _ if canon_neg_zero_for_vr => {
-                for r in &mut raw_perm {
-                    if !config.nodata.is_nodata_raw(dtype, *r)
-                        && !exact_policy.must_passthrough(dtype, *r)
-                    {
-                        *r = canonicalize_float_zero_raw(dtype, *r);
-                    }
-                }
-            }
-            _ => {}
         }
     }
 
@@ -4733,8 +4728,8 @@ fn encode_one_subchunk(
         }
     }
 
-    // 3. Bounded-error Lossy Sub-Chunk Mode (`lossy_enabled == true`).
-    if lossy_enabled {
+    // 3. Bounded-error Lossy Sub-Chunk Mode (`lossy_spec.is_some()`).
+    if let Some(lspec) = lossy_spec {
         let r64_perm = chunk_key.map(|ck| {
             let r64_orig = fill_subchunk_global_r64(ck, full_strides, origin, sc_shape);
             permute_slice(&r64_orig, sc_shape, &plan.perm)
@@ -4765,18 +4760,22 @@ fn encode_one_subchunk(
                 None,
             );
         };
-        if let Some(lossy_body) = try_encode_lossy_subchunk(
+        if let Some((lossy_body, recon_perm)) = try_encode_lossy_subchunk(
             &raw_perm,
             &valid,
             &nan_payloads_fast,
             r64_perm.as_deref(),
+            origin,
+            sc_shape,
+            &plan.perm,
             &eff_shape,
             dtype,
             config.nodata,
-            config.tolerance,
+            lspec,
             valid_range,
             exact_policy,
             err_perm.as_deref(),
+            reencode_exact,
             config.mask_coding,
             config.dominant_bg,
             config.preserve_zero_in_lossy,
@@ -4793,7 +4792,8 @@ fn encode_one_subchunk(
                 bd.residual_bits = lossy_body.bit_len();
                 return (lw.finish(), SubchunkModeStat::LpLossy, false, bd);
             } else {
-                return emit_raw_fallback(raw_orig);
+                let recon_orig = unpermute_slice_owned(recon_perm, sc_shape, &plan.perm);
+                return emit_raw_fallback(&recon_orig);
             }
         }
     }
@@ -5321,6 +5321,7 @@ fn select_order_greedy_forward(
                     dtype,
                     config,
                     None,
+                    None,
                     false,
                     ResolvedValidRange::default(),
                     None,
@@ -5336,6 +5337,7 @@ fn select_order_greedy_forward(
                     &plan2,
                     dtype,
                     config,
+                    None,
                     None,
                     false,
                     ResolvedValidRange::default(),
@@ -5419,6 +5421,7 @@ fn select_order_exhaustive(
                 dtype,
                 config,
                 None,
+                None,
                 false,
                 ResolvedValidRange::default(),
                 None,
@@ -5441,7 +5444,7 @@ pub fn encode_array(
     shape: &[usize],
     config: &EncodeConfig,
 ) -> Result<(Vec<u8>, EncodeStats), LpcodecError> {
-    encode_array_inner(data, dtype, shape, config, None, None)
+    encode_array_inner(data, dtype, shape, config, None, None, None)
 }
 
 /// Encode with a broadcastable little-endian `f64` pointwise `max_error` map `(max_err_f64_le, map_shape)`.
@@ -5469,7 +5472,7 @@ pub fn encode_array_max_error_map_with_policy(
         shape: map_shape,
         scale: 1.0,
     };
-    encode_array_inner(data, dtype, shape, config, Some(em), None)
+    encode_array_inner(data, dtype, shape, config, Some(em), None, None)
 }
 
 /// Encode with a broadcastable little-endian `f64` standard-error (`sigma`) map `(sigma_f64_le, sigma_shape)`
@@ -5501,14 +5504,14 @@ pub fn encode_array_noise_sigma_map_with_policy(
         policy,
     )?;
     if scale == 0.0 {
-        return encode_array_inner(data, dtype, shape, config, None, None);
+        return encode_array_inner(data, dtype, shape, config, None, None, None);
     }
     let em = ErrorMapSpec {
         le_bytes: sigma_f64_le,
         shape: sigma_shape,
         scale,
     };
-    encode_array_inner(data, dtype, shape, config, Some(em), None)
+    encode_array_inner(data, dtype, shape, config, Some(em), None, None)
 }
 
 fn validate_broadcast_error_map(
@@ -5619,7 +5622,7 @@ pub fn evaluate_entropy_coders(
     config: &EncodeConfig,
 ) -> Result<(usize, EntropyTotals), LpcodecError> {
     let mut acc = EvalAcc::Entropy(EntropyTotals::default());
-    let (enc, _stats) = encode_array_inner(data, dtype, shape, config, None, Some(&mut acc))?;
+    let (enc, _stats) = encode_array_inner(data, dtype, shape, config, None, None, Some(&mut acc))?;
     match acc {
         EvalAcc::Entropy(t) => Ok((enc.len(), t)),
         _ => unreachable!(),
@@ -5634,7 +5637,7 @@ pub fn evaluate_pair_coders(
     config: &EncodeConfig,
 ) -> Result<(usize, PairTotals), LpcodecError> {
     let mut acc = EvalAcc::Pairs(PairTotals::default());
-    let (enc, _stats) = encode_array_inner(data, dtype, shape, config, None, Some(&mut acc))?;
+    let (enc, _stats) = encode_array_inner(data, dtype, shape, config, None, None, Some(&mut acc))?;
     match acc {
         EvalAcc::Pairs(t) => Ok((enc.len(), t)),
         _ => unreachable!(),
@@ -5649,7 +5652,7 @@ pub fn evaluate_partition_coders(
     config: &EncodeConfig,
 ) -> Result<(usize, PartitionTotals), LpcodecError> {
     let mut acc = EvalAcc::Partition(PartitionTotals::default());
-    let (enc, _stats) = encode_array_inner(data, dtype, shape, config, None, Some(&mut acc))?;
+    let (enc, _stats) = encode_array_inner(data, dtype, shape, config, None, None, Some(&mut acc))?;
     match acc {
         EvalAcc::Partition(t) => Ok((enc.len(), t)),
         _ => unreachable!(),
@@ -5713,6 +5716,7 @@ fn encode_array_inner(
     shape: &[usize],
     config: &EncodeConfig,
     err_map: Option<ErrorMapSpec<'_>>,
+    forced_lossy_spec: Option<(ChunkLossySpec, bool)>,
     mut entropy_acc: Option<&mut EvalAcc>,
 ) -> Result<(Vec<u8>, EncodeStats), LpcodecError> {
     let dtype = dtype.canonicalize()?;
@@ -5801,7 +5805,22 @@ fn encode_array_inner(
     let grid = SubchunkGrid::new(shape, &sc_shape)?;
     let num_tiles = grid.total_tiles();
 
-    let lossy_enabled = err_map.is_some() || !config.tolerance.is_lossless();
+    let (lossy_spec, reencode_exact): (Option<ChunkLossySpec>, bool) =
+        if let Some((sp, rex)) = forced_lossy_spec {
+            (Some(sp), rex)
+        } else {
+            let sp = resolve_chunk_lossy_spec_with_threads(
+                data,
+                dtype,
+                shape,
+                config.nodata,
+                config.tolerance,
+                err_map.map(|em| (em.le_bytes, em.shape, em.scale)),
+                config.num_threads,
+            )?;
+            (sp, false)
+        };
+    let lossy_enabled = lossy_spec.is_some();
 
     let chosen_plan = if num_elems == 0 {
         match &config.order_strategy {
@@ -5891,10 +5910,17 @@ fn encode_array_inner(
     };
     chosen_plan.validate(ndim)?;
 
-    let chunk_key = if lossy_enabled && num_elems > 0 {
-        config
-            .dither_mode
-            .resolve_chunk_key(dtype, config.tolerance, err_map.is_some())
+    let chunk_key = if let Some(ref lspec) = lossy_spec
+        && num_elems > 0
+    {
+        let is_rel_only = matches!(lspec, ChunkLossySpec::FloatRel { .. });
+        match config.dither_mode {
+            DitherMode::None => None,
+            DitherMode::Auto => (!is_rel_only).then(crate::dither::auto_chunk_key_independent),
+            DitherMode::Seeded(k) => (!is_rel_only).then_some(k),
+            DitherMode::AutoWithRelative => Some(crate::dither::auto_chunk_key_independent()),
+            DitherMode::SeededWithRelative(k) => Some(k),
+        }
     } else {
         None
     };
@@ -5917,7 +5943,8 @@ fn encode_array_inner(
                 dtype,
                 config,
                 chunk_key,
-                lossy_enabled,
+                lossy_spec.as_ref(),
+                reencode_exact,
                 resolved_valid_range,
                 err_map,
                 entropy_acc.as_deref_mut(),
@@ -5938,6 +5965,7 @@ fn encode_array_inner(
                 let grid_ref = &grid;
                 let strides_ref = &full_strides;
                 let plan_ref = &chosen_plan;
+                let lspec_ref = lossy_spec.as_ref();
                 handles.push(s.spawn(move || {
                     let mut part = Vec::with_capacity(t1 - t0);
                     for ti in t0..t1 {
@@ -5960,7 +5988,8 @@ fn encode_array_inner(
                             dtype,
                             config,
                             chunk_key,
-                            lossy_enabled,
+                            lspec_ref,
+                            reencode_exact,
                             resolved_valid_range,
                             err_map,
                             None,
@@ -6055,11 +6084,19 @@ fn encode_array_inner(
     for &g in &chosen_plan.groups {
         hdr.write_bits(g as u64, 4);
     }
+    let knot_pkt_opt = if let Some(ref lspec) = lossy_spec {
+        lspec.write(&mut hdr, dtype)?
+    } else {
+        None
+    };
     if num_tiles >= 2 {
         hdr.write_bit(dir_is_u32);
     }
 
     let mut out_bytes = hdr.finish();
+    if let Some(ref kp) = knot_pkt_opt {
+        out_bytes.extend_from_slice(kp);
+    }
     let hdr_bits_before_tiles = (out_bytes.len() + dir_bytes) * 8;
 
     if num_tiles >= 2 {
@@ -6174,6 +6211,7 @@ struct ParsedChunkHeader {
     allow_dominant_bg: bool,
     allow_rice: bool,
     lossy_enabled: bool,
+    lossy_spec: Option<ChunkLossySpec>,
     chunk_key: Option<[u32; 4]>,
     valid_range: ResolvedValidRange,
     shape: Vec<usize>,
@@ -6187,6 +6225,15 @@ struct ParsedChunkHeader {
 fn parse_chunk_header(
     encoded: &[u8],
     max_elements: usize,
+) -> Result<ParsedChunkHeader, LpcodecError> {
+    parse_chunk_header_ext(encoded, max_elements, None, true)
+}
+
+fn parse_chunk_header_ext(
+    encoded: &[u8],
+    max_elements: usize,
+    prefix_total_bytes: Option<usize>,
+    allow_lossy_spec: bool,
 ) -> Result<ParsedChunkHeader, LpcodecError> {
     let mut reader = BitReader::new(encoded);
     let magic = reader.read_aligned_bytes(8)?;
@@ -6229,6 +6276,7 @@ fn parse_chunk_header(
             allow_dominant_bg: false,
             allow_rice: false,
             lossy_enabled: false,
+            lossy_spec: None,
             chunk_key: None,
             valid_range: ResolvedValidRange::default(),
             shape: shape.clone(),
@@ -6288,6 +6336,11 @@ fn parse_chunk_header(
     let allow_dominant_bg = reader.read_bit()?;
     let allow_rice = reader.read_bit()?;
     let lossy_enabled = reader.read_bit()?;
+    if lossy_enabled && !allow_lossy_spec {
+        return Err(LpcodecError::InvalidHeader(
+            "nested SmoothKnot packet cannot enable lossy mode",
+        ));
+    }
     let chunk_key = if reader.read_bit()? {
         let k0 = reader.read_bits(32)? as u32;
         let k1 = reader.read_bits(32)? as u32;
@@ -6335,12 +6388,49 @@ fn parse_chunk_header(
     }
     let plan = DimPlan::new(perm, groups).map_err(|_| LpcodecError::InvalidHeader("invalid dim plan"))?;
     let grid = SubchunkGrid::new(&shape, &sc_shape)?;
-    let dir_is_u32 = if grid.total_tiles() >= 2 {
+    let num_tiles = grid.total_tiles();
+
+    let (mut lossy_spec, knot_pkt_len_opt) = if lossy_enabled {
+        let (sp, klen) = ChunkLossySpec::read_header_meta(&mut reader, dtype, &shape)?;
+        (Some(sp), klen)
+    } else {
+        (None, None)
+    };
+
+    let dir_is_u32 = if num_tiles >= 2 {
         reader.read_bit()?
     } else {
         false
     };
-    let payload_offset = reader.align_zero_padded()?;
+    let mut payload_offset = reader.align_zero_padded()?;
+
+    if let Some(klen) = knot_pkt_len_opt {
+        let knot_end = payload_offset
+            .checked_add(klen)
+            .ok_or(LpcodecError::InvalidHeader("knot packet offset overflow"))?;
+        if encoded.len() < knot_end {
+            if let Some(tot) = prefix_total_bytes
+                && encoded.len() < tot
+            {
+                let dir_bytes = if num_tiles >= 2 {
+                    num_tiles
+                        .checked_mul(if dir_is_u32 { 4 } else { 2 })
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
+                let needed = knot_end.saturating_add(dir_bytes).min(tot);
+                return Err(LpcodecError::DirectoryPrefixTooShort {
+                    needed_bytes: needed.max(encoded.len() + 1),
+                });
+            }
+            return Err(LpcodecError::TruncatedInput);
+        }
+        if let Some(ref mut sp) = lossy_spec {
+            sp.attach_knot_packet(&encoded[payload_offset..knot_end])?;
+        }
+        payload_offset = knot_end;
+    }
 
     Ok(ParsedChunkHeader {
         dtype,
@@ -6361,6 +6451,7 @@ fn parse_chunk_header(
         allow_dominant_bg,
         allow_rice,
         lossy_enabled,
+        lossy_spec,
         chunk_key,
         valid_range,
         shape,
@@ -6370,6 +6461,20 @@ fn parse_chunk_header(
         dir_is_u32,
         payload_offset,
     })
+}
+
+pub(crate) fn decode_lossless_u8_knot_packet(
+    knot_pkt: &[u8],
+    expected_knots: usize,
+) -> Result<Vec<u8>, LpcodecError> {
+    let hdr = parse_chunk_header_ext(knot_pkt, expected_knots, None, false)?;
+    if hdr.dtype != Dtype::U8 || hdr.lossy_enabled {
+        return Err(LpcodecError::InvalidHeader(
+            "SmoothKnot packet must be lossless U8 LPCodecD chunk",
+        ));
+    }
+    let dec = decode_array_from_parsed_header(knot_pkt, hdr, 1)?;
+    Ok(dec.data)
 }
 
 fn parse_subchunk_directory(
@@ -6438,6 +6543,18 @@ fn decode_one_subchunk_slice(
     full_strides: &[usize],
     hdr: &ParsedChunkHeader,
 ) -> Result<Vec<u64>, LpcodecError> {
+    Ok(decode_one_subchunk_slice_ext(sc_bytes, origin, clipped, full_strides, hdr, false)?.0)
+}
+
+#[allow(clippy::type_complexity)]
+fn decode_one_subchunk_slice_ext(
+    sc_bytes: &[u8],
+    origin: &[usize],
+    clipped: &[usize],
+    full_strides: &[usize],
+    hdr: &ParsedChunkHeader,
+    want_wide_int: bool,
+) -> Result<(Vec<u64>, Option<Vec<Option<i128>>>), LpcodecError> {
     let n: usize = clipped.iter().product();
     let eff_shape = hdr.plan.effective_shape(clipped);
     let dtype = hdr.dtype;
@@ -6451,9 +6568,9 @@ fn decode_one_subchunk_slice(
     let mut reader = BitReader::new(sc_bytes);
     let sc_mode = reader.read_bits(2)?;
 
-    let out_orig = match sc_mode {
+    let (out_orig, wide_orig) = match sc_mode {
         SC_MODE_ALL_NODATA => {
-            if matches!(nodata, NodataValue::FloatNaN) && dtype.is_float() {
+            let v = if matches!(nodata, NodataValue::FloatNaN) && dtype.is_float() {
                 let all_canon = reader.read_bit()?;
                 if all_canon {
                     vec![default_nodata_bits; n]
@@ -6463,7 +6580,8 @@ fn decode_one_subchunk_slice(
                 }
             } else {
                 vec![default_nodata_bits; n]
-            }
+            };
+            (v, None)
         }
         SC_MODE_CONSTANT => {
             let is_palette = if hdr.allow_palette {
@@ -6471,7 +6589,7 @@ fn decode_one_subchunk_slice(
             } else {
                 false
             };
-            if is_palette {
+            let v = if is_palette {
                 let perm_raw = decode_palette_subchunk(&mut reader, n, &eff_shape, dtype, nodata)?;
                 unpermute_slice_owned(perm_raw, clipped, &hdr.plan.perm)
             } else {
@@ -6504,7 +6622,8 @@ fn decode_one_subchunk_slice(
                     }
                 }
                 unpermute_slice_owned(perm_raw, clipped, &hdr.plan.perm)
-            }
+            };
+            (v, None)
         }
         SC_MODE_RAW => {
             let req = dtype
@@ -6528,7 +6647,7 @@ fn decode_one_subchunk_slice(
                 }
                 orig.push(r);
             }
-            return Ok(orig);
+            return Ok((orig, None));
         }
         SC_MODE_LP => {
             let is_lossy = if hdr.lossy_enabled {
@@ -6536,7 +6655,10 @@ fn decode_one_subchunk_slice(
             } else {
                 false
             };
-            let perm_raw = if is_lossy {
+            if is_lossy {
+                let lspec = hdr.lossy_spec.as_ref().ok_or(LpcodecError::InvalidHeader(
+                    "missing ChunkLossySpec on lossy subchunk",
+                ))?;
                 let r64_perm = hdr.chunk_key.map(|ck| {
                     let r64_orig = fill_subchunk_global_r64(ck, full_strides, origin, clipped);
                     permute_slice(&r64_orig, clipped, &hdr.plan.perm)
@@ -6570,18 +6692,27 @@ fn decode_one_subchunk_slice(
                             hdr.allow_warmup_margin_k,
                         )
                     };
-                decode_lossy_subchunk(
+                let (perm_raw, perm_wide) = decode_lossy_subchunk_ext(
                     &mut reader,
                     n,
+                    origin,
+                    clipped,
+                    &hdr.plan.perm,
                     &eff_shape,
                     dtype,
                     nodata,
+                    lspec,
                     hdr.valid_range,
                     r64_perm.as_deref(),
+                    want_wide_int,
                     &decode_cascade_fn,
-                )?
+                )?;
+                let u_raw = unpermute_slice_owned(perm_raw, clipped, &hdr.plan.perm);
+                let u_wide =
+                    perm_wide.map(|pw| unpermute_slice_owned(pw, clipped, &hdr.plan.perm));
+                (u_raw, u_wide)
             } else {
-                decode_subchunk_lp_body(
+                let perm_raw = decode_subchunk_lp_body(
                     &mut reader,
                     &eff_shape,
                     n,
@@ -6599,9 +6730,12 @@ fn decode_one_subchunk_slice(
                     hdr.allow_warmup_margin_k,
                     hdr.allow_adaptive_short_gap,
                     hdr.allow_int_gcd_scale,
-                )?
-            };
-            unpermute_slice_owned(perm_raw, clipped, &hdr.plan.perm)
+                )?;
+                (
+                    unpermute_slice_owned(perm_raw, clipped, &hdr.plan.perm),
+                    None,
+                )
+            }
         }
         _ => return Err(LpcodecError::InvalidHeader("invalid subchunk mode")),
     };
@@ -6615,7 +6749,7 @@ fn decode_one_subchunk_slice(
             }
         }
     }
-    Ok(out_orig)
+    Ok((out_orig, wide_orig))
 }
 
 /// Decode an `LPCodecD` chunk buffer (`1` thread), enforcing `max_elements` before allocating output memory.
@@ -6630,6 +6764,14 @@ pub fn decode_array_with_threads(
     num_threads: usize,
 ) -> Result<DecodedArray, LpcodecError> {
     let hdr = parse_chunk_header(encoded, max_elements)?;
+    decode_array_from_parsed_header(encoded, hdr, num_threads)
+}
+
+fn decode_array_from_parsed_header(
+    encoded: &[u8],
+    hdr: ParsedChunkHeader,
+    num_threads: usize,
+) -> Result<DecodedArray, LpcodecError> {
     let total_bytes = hdr
         .dtype
         .packed_byte_len(hdr.num_elems)
@@ -6797,6 +6939,7 @@ fn cast_tile_elements(
     dst_spec: DecodeOutputSpec,
     tile_id: usize,
     raw_orig: &[u64],
+    wide_orig: Option<&[Option<i128>]>,
 ) -> Result<Vec<u64>, LpcodecError> {
     let dst = dst_spec.out_dtype.canonicalize()?;
     let src = src_dtype.canonicalize()?;
@@ -6812,32 +6955,46 @@ fn cast_tile_elements(
             while i + 16 <= n {
                 let r16 = dither_u64_x16(sub_key, i as u64);
                 for l in 0..16 {
-                    out.push(cast_raw_element(
-                        src,
-                        dst_spec,
-                        nodata,
-                        raw_orig[i + l],
-                        r16[l],
-                    )?);
+                    let idx = i + l;
+                    if let Some(v_wide) = wide_orig.and_then(|w| w[idx]) {
+                        out.push(cast_wide_int_element(v_wide, dst_spec, r16[l])?);
+                    } else {
+                        out.push(cast_raw_element(
+                            src,
+                            dst_spec,
+                            nodata,
+                            raw_orig[idx],
+                            r16[l],
+                        )?);
+                    }
                 }
                 i += 16;
             }
             if i < n {
                 let r16 = dither_u64_x16(sub_key, i as u64);
                 for l in 0..(n - i) {
-                    out.push(cast_raw_element(
-                        src,
-                        dst_spec,
-                        nodata,
-                        raw_orig[i + l],
-                        r16[l],
-                    )?);
+                    let idx = i + l;
+                    if let Some(v_wide) = wide_orig.and_then(|w| w[idx]) {
+                        out.push(cast_wide_int_element(v_wide, dst_spec, r16[l])?);
+                    } else {
+                        out.push(cast_raw_element(
+                            src,
+                            dst_spec,
+                            nodata,
+                            raw_orig[idx],
+                            r16[l],
+                        )?);
+                    }
                 }
             }
         }
         _ => {
-            for &r in raw_orig {
-                out.push(cast_raw_element(src, dst_spec, nodata, r, 0)?);
+            for (idx, &r) in raw_orig.iter().enumerate() {
+                if let Some(v_wide) = wide_orig.and_then(|w| w[idx]) {
+                    out.push(cast_wide_int_element(v_wide, dst_spec, 0)?);
+                } else {
+                    out.push(cast_raw_element(src, dst_spec, nodata, r, 0)?);
+                }
             }
         }
     }
@@ -6929,19 +7086,26 @@ impl ChunkDirectory {
             });
         }
         let tile_elems: usize = meta.shape.iter().product();
-        let raw_orig = if self.hdr.chunk_is_raw {
+        let want_wide = !self.hdr.dtype.is_float()
+            && self.hdr.valid_range.is_none()
+            && out_dt != self.hdr.dtype;
+        let (raw_orig, wide_orig) = if self.hdr.chunk_is_raw {
             verify_packed_padding_zero(tile_bytes, self.hdr.dtype, tile_elems)?;
-            (0..tile_elems)
-                .map(|i| read_raw_element(tile_bytes, self.hdr.dtype, i))
-                .collect()
+            (
+                (0..tile_elems)
+                    .map(|i| read_raw_element(tile_bytes, self.hdr.dtype, i))
+                    .collect(),
+                None,
+            )
         } else {
             let full_strides = compute_strides(&self.hdr.shape);
-            decode_one_subchunk_slice(
+            decode_one_subchunk_slice_ext(
                 tile_bytes,
                 &meta.origin,
                 &meta.shape,
                 &full_strides,
                 &self.hdr,
+                want_wide,
             )?
         };
         let casted = cast_tile_elements(
@@ -6950,6 +7114,7 @@ impl ChunkDirectory {
             dst_spec,
             tile_id,
             &raw_orig,
+            wide_orig.as_deref(),
         )?;
         let out_len = out_dt
             .packed_byte_len(tile_elems)
@@ -6977,15 +7142,15 @@ pub fn parse_chunk_directory_prefix(
     total_chunk_bytes: Option<usize>,
     max_elements: usize,
 ) -> Result<ChunkDirectory, LpcodecError> {
-    let hdr = match parse_chunk_header(prefix_bytes, max_elements) {
+    let hdr = match parse_chunk_header_ext(prefix_bytes, max_elements, total_chunk_bytes, true) {
         Ok(h) => h,
         Err(LpcodecError::TruncatedInput)
-            if total_chunk_bytes.is_some_and(|tot| prefix_bytes.len() < tot)
-                && prefix_bytes.len() < 256 =>
+            if total_chunk_bytes.is_some_and(|tot| prefix_bytes.len() < tot) =>
         {
             let tot = total_chunk_bytes.unwrap();
+            let step_up = prefix_bytes.len().saturating_mul(2).max(512).min(tot);
             return Err(LpcodecError::DirectoryPrefixTooShort {
-                needed_bytes: tot.min(256),
+                needed_bytes: step_up,
             });
         }
         Err(e) => return Err(e),
@@ -7301,7 +7466,7 @@ pub fn gather_box_partial_decode_as_with_threads(
             .map(|i| read_raw_element(raw_payload, dir.hdr.dtype, i))
             .collect();
         let casted_all =
-            cast_tile_elements(dir.hdr.dtype, dir.hdr.nodata, dst_spec, 0, &raw_all)?;
+            cast_tile_elements(dir.hdr.dtype, dir.hdr.nodata, dst_spec, 0, &raw_all, None)?;
         let mut coord = vec![0usize; dir.hdr.ndim];
         for dst_i in 0..box_elems {
             let mut src_i = 0usize;
@@ -7324,18 +7489,22 @@ pub fn gather_box_partial_decode_as_with_threads(
         });
     }
 
+    let want_wide = !dir.hdr.dtype.is_float()
+        && dir.hdr.valid_range.is_none()
+        && out_dt != dir.hdr.dtype;
     let n_tiles = plan.tiles.len();
     let decoded_tiles: Vec<Vec<u64>> = if num_threads <= 1 || n_tiles <= 1 {
         let mut vecs = Vec::with_capacity(n_tiles);
         for t in &plan.tiles {
             let slice =
                 &range_slices[t.range_idx][t.offset_in_range..t.offset_in_range + t.byte_len];
-            let raw_orig = decode_one_subchunk_slice(
+            let (raw_orig, wide_orig) = decode_one_subchunk_slice_ext(
                 slice,
                 &t.origin,
                 &t.clipped,
                 &full_strides,
                 &dir.hdr,
+                want_wide,
             )?;
             vecs.push(cast_tile_elements(
                 dir.hdr.dtype,
@@ -7343,6 +7512,7 @@ pub fn gather_box_partial_decode_as_with_threads(
                 dst_spec,
                 t.tile_id,
                 &raw_orig,
+                wide_orig.as_deref(),
             )?);
         }
         vecs
@@ -7365,12 +7535,13 @@ pub fn gather_box_partial_decode_as_with_threads(
                     for t in tiles_slice {
                         let slice = &range_slices[t.range_idx]
                             [t.offset_in_range..t.offset_in_range + t.byte_len];
-                        let raw_orig = decode_one_subchunk_slice(
+                        let (raw_orig, wide_orig) = decode_one_subchunk_slice_ext(
                             slice,
                             &t.origin,
                             &t.clipped,
                             strides_ref,
                             hdr_ref,
+                            want_wide,
                         )?;
                         part.push(cast_tile_elements(
                             hdr_ref.dtype,
@@ -7378,6 +7549,7 @@ pub fn gather_box_partial_decode_as_with_threads(
                             dst_spec,
                             t.tile_id,
                             &raw_orig,
+                            wide_orig.as_deref(),
                         )?);
                     }
                     Ok(part)
@@ -7492,16 +7664,20 @@ pub fn decode_array_as_with_threads(
     };
     let full_strides = compute_strides(&dir.hdr.shape);
     let mut out = vec![0u8; total_bytes];
+    let want_wide = !dir.hdr.dtype.is_float()
+        && dir.hdr.valid_range.is_none()
+        && out_dt != dir.hdr.dtype;
 
     if num_threads <= 1 || dir.num_tiles <= 1 {
         for (ti, &(off, len)) in dir.tile_ranges.iter().enumerate() {
             let (origin, clipped) = grid.tile_at(ti);
-            let raw_orig = decode_one_subchunk_slice(
+            let (raw_orig, wide_orig) = decode_one_subchunk_slice_ext(
                 &encoded[off..off + len],
                 &origin,
                 &clipped,
                 &full_strides,
                 &dir.hdr,
+                want_wide,
             )?;
             let casted = cast_tile_elements(
                 dir.hdr.dtype,
@@ -7509,6 +7685,7 @@ pub fn decode_array_as_with_threads(
                 dst_spec,
                 ti,
                 &raw_orig,
+                wide_orig.as_deref(),
             )?;
             scatter_subchunk_raw(
                 &mut out,
@@ -7540,12 +7717,13 @@ pub fn decode_array_as_with_threads(
                     for ti in t0..t1 {
                         let (off, len) = ranges_ref[ti];
                         let (origin, clipped) = grid_ref.tile_at(ti);
-                        let raw_orig = decode_one_subchunk_slice(
+                        let (raw_orig, wide_orig) = decode_one_subchunk_slice_ext(
                             &encoded[off..off + len],
                             &origin,
                             &clipped,
                             strides_ref,
                             hdr_ref,
+                            want_wide,
                         )?;
                         part.push(cast_tile_elements(
                             hdr_ref.dtype,
@@ -7553,6 +7731,7 @@ pub fn decode_array_as_with_threads(
                             dst_spec,
                             ti,
                             &raw_orig,
+                            wide_orig.as_deref(),
                         )?);
                     }
                     Ok(part)
@@ -7646,7 +7825,15 @@ pub fn encode_subchunk_frame_at_index(
         }
     }
 
-    let lossy_enabled = !config.tolerance.is_lossless();
+    let lossy_spec = resolve_chunk_lossy_spec(
+        frame_data,
+        dtype,
+        &frame_shape,
+        config.nodata,
+        config.tolerance,
+        None,
+    )?;
+    let lossy_enabled = lossy_spec.is_some();
     let chunk_key = if lossy_enabled && frame_elems > 0 {
         match config.dither_mode {
             DitherMode::Auto | DitherMode::AutoWithRelative => {
@@ -7696,7 +7883,8 @@ pub fn encode_subchunk_frame_at_index(
         dtype,
         config,
         chunk_key,
-        lossy_enabled,
+        lossy_spec.as_ref(),
+        false,
         resolved_vr,
         None,
         None,
@@ -7770,7 +7958,15 @@ pub fn encode_subchunk_frame_at_index(
     for &g in &plan.groups {
         hdr.write_bits(g as u64, 4);
     }
+    let knot_pkt_opt = if let Some(ref lspec) = lossy_spec {
+        lspec.write(&mut hdr, dtype)?
+    } else {
+        None
+    };
     let mut out = hdr.finish();
+    if let Some(ref kp) = knot_pkt_opt {
+        out.extend_from_slice(kp);
+    }
     out.extend_from_slice(&tile_bytes);
     Ok(out)
 }
@@ -7813,6 +8009,7 @@ pub fn mux_subchunk_frames(frames: &[&[u8]]) -> Result<Vec<u8>, LpcodecError> {
             || hf.allow_dominant_bg != h0.allow_dominant_bg
             || hf.allow_rice != h0.allow_rice
             || hf.lossy_enabled != h0.lossy_enabled
+            || hf.lossy_spec != h0.lossy_spec
             || hf.chunk_key != h0.chunk_key
             || hf.valid_range != h0.valid_range
             || hf.plan != h0.plan
@@ -7907,9 +8104,33 @@ pub fn mux_subchunk_frames(frames: &[&[u8]]) -> Result<Vec<u8>, LpcodecError> {
     for &g in &h0.plan.groups {
         hdr.write_bits(g as u64, 4);
     }
+    let knot_pkt_opt = if let Some(ref lspec) = h0.lossy_spec {
+        match lspec {
+            ChunkLossySpec::ExactSlicesInt { axis: 0, .. }
+            | ChunkLossySpec::ExactSlicesFloat { axis: 0, .. } => {
+                return Err(LpcodecError::InvalidHeader(
+                    "cannot mux axis-0 ExactSlices single-frame headers without full axis-0 table",
+                ));
+            }
+            ChunkLossySpec::SmoothKnotInt { axis_modes, .. }
+            | ChunkLossySpec::SmoothKnotFloat { axis_modes, .. }
+                if axis_modes.first().copied() != Some(AxisKnotMode::Broadcast) =>
+            {
+                return Err(LpcodecError::InvalidHeader(
+                    "cannot mux non-broadcast axis-0 SmoothKnot single-frame headers",
+                ));
+            }
+            _ => lspec.write(&mut hdr, h0.dtype)?,
+        }
+    } else {
+        None
+    };
     hdr.write_bit(dir_is_u32);
 
     let mut out = hdr.finish();
+    if let Some(ref kp) = knot_pkt_opt {
+        out.extend_from_slice(kp);
+    }
     if dir_is_u32 {
         for s in &tile_slices {
             out.extend_from_slice(&(s.len() as u32).to_le_bytes());
@@ -7938,9 +8159,11 @@ pub fn inspect_chunk_valid_range(encoded: &[u8]) -> Result<ValidRange, LpcodecEr
 }
 
 /// Re-encode an existing `LPCodecD` chunk under `new_config` (including **arbitrary changes in
-/// `subchunk_shape` and `order_strategy`**), replaying the original chunk's 128-bit `chunk_key`
-/// (and inheriting its `valid_range` if `new_config.valid_range` is `None`) so chunk-global
-/// `Threefry-4x32-12` coordinates yield **zero additional quantization error**.
+/// `subchunk_shape`, `order_strategy`, and `effort`**, and even without re-supplying `tolerance`
+/// or `sigma_map`!), replaying the original chunk's 128-bit `chunk_key`, `valid_range`, and
+/// `ChunkLossySpec` (`IntUniform`, `FloatAbsUniform`, `FloatRel`, `$C^0$ FloatShotCompand`,
+/// `ExactSlices`, or `$C^0$ SmoothKnot`) with self-detecting passthrough projection (`r_hat == r0`)
+/// so chunk-global `Threefry-4x32-12` coordinates yield **zero additional quantization error**.
 pub fn reencode_preserving_dither(
     encoded: &[u8],
     new_config: &EncodeConfig,
@@ -7950,16 +8173,25 @@ pub fn reencode_preserving_dither(
     let dec = decode_array_with_threads(encoded, max_elements, new_config.num_threads)?;
     let mut cfg = new_config.clone();
     if let Some(ck) = orig_hdr.chunk_key {
-        cfg.dither_mode = match new_config.dither_mode {
-            DitherMode::AutoWithRelative | DitherMode::SeededWithRelative(_) => {
-                DitherMode::SeededWithRelative(ck)
-            }
-            _ => DitherMode::Seeded(ck),
-        };
+        cfg.dither_mode = DitherMode::SeededWithRelative(ck);
+    } else if orig_hdr.lossy_enabled {
+        cfg.dither_mode = DitherMode::None;
     }
     if cfg.valid_range.is_none() && !orig_hdr.valid_range.is_none() {
         cfg.valid_range = orig_hdr.valid_range.to_valid_range();
     }
-    encode_array(&dec.data, dec.dtype, &dec.shape, &cfg)
+    if let Some(orig_spec) = orig_hdr.lossy_spec {
+        encode_array_inner(
+            &dec.data,
+            dec.dtype,
+            &dec.shape,
+            &cfg,
+            None,
+            Some((orig_spec, true)),
+            None,
+        )
+    } else {
+        encode_array(&dec.data, dec.dtype, &dec.shape, &cfg)
+    }
 }
 

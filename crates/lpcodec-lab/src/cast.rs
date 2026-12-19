@@ -520,3 +520,87 @@ pub fn cast_raw_element(
         Ok(int_to_int_cast(src, r, dst))
     }
 }
+
+/// Convert an unclipped wide signed integer `val` (`i128`, e.g. from `int_dither_recon_wide`
+/// near native `[T_min, T_max]` rails) directly into `dst_spec` using 100% FPU-free integer arithmetic.
+#[inline]
+pub fn cast_wide_int_element(
+    val: i128,
+    dst_spec: DecodeOutputSpec,
+    rand_u64: u64,
+) -> Result<u64, LpcodecError> {
+    let dst = dst_spec.out_dtype.canonicalize()?;
+    if dst.is_float() {
+        if val == 0 {
+            return Ok(0);
+        }
+        let sign_bit = if val < 0 { 1u64 } else { 0u64 };
+        let mag = val.unsigned_abs();
+        if mag <= (u64::MAX as u128) {
+            return Ok(sign_mag_to_float_cast(
+                sign_bit,
+                mag as u64,
+                dst,
+                dst_spec.rounding,
+                rand_u64,
+                dst_spec.saturate_overflow,
+            ));
+        }
+        // `mag in [2^64, 2^65)`: shift by `b - mbits` directly in `u128`.
+        let b = 127 - mag.leading_zeros();
+        let (w, emax_raw, mbits, bias): (u32, u64, u32, u32) = match dst {
+            Dtype::F16 => (16, 0x1F, 10, 15),
+            Dtype::BF16 => (16, 0xFF, 7, 127),
+            Dtype::F32 => (32, 0xFF, 23, 127),
+            _ => (64, 0x7FF, 52, 1023),
+        };
+        let wm = dst.width_mask();
+        let sign_out = sign_bit << (w - 1);
+        let inf_mag = emax_raw << mbits;
+        let max_fin_mag = inf_mag - 1;
+        let clamp_fin = dst_spec.saturate_overflow || matches!(dst_spec.rounding, RoundingMode::Truncate);
+        let ovf_out = sign_out | (if clamp_fin { max_fin_mag } else { inf_mag });
+        if b > bias {
+            return Ok(ovf_out & wm);
+        }
+        let exp_out = (bias + b) as u64;
+        let rsh = b - mbits;
+        let shifted = (mag >> rsh) as u64;
+        let rem128 = mag & ((1u128 << rsh) - 1);
+        // Normalize remainder to top <=63 bits for `round_carry_le63`:
+        let (rem64, eff_sh) = if rsh <= 63 {
+            (rem128 as u64, rsh)
+        } else {
+            let drop = rsh - 63;
+            let sticky = u64::from((rem128 & ((1u128 << drop) - 1)) != 0);
+            (((rem128 >> drop) as u64) | sticky, 63)
+        };
+        let round_up = round_carry_le63(shifted, rem64, eff_sh, dst_spec.rounding, rand_u64);
+        let m_full = shifted + round_up;
+        let mbits_mask = (1u64 << mbits) - 1;
+        let raw_unmasked = if m_full >= (1u64 << (mbits + 1)) {
+            let e_next = exp_out + 1;
+            if e_next >= emax_raw {
+                ovf_out
+            } else {
+                sign_out | (e_next << mbits)
+            }
+        } else {
+            sign_out | (exp_out << mbits) | (m_full & mbits_mask)
+        };
+        Ok(raw_unmasked & wm)
+    } else if dst.is_unsigned_int() {
+        let max_u = dst.width_mask() as i128;
+        Ok(val.clamp(0, max_u) as u64)
+    } else {
+        let dst_w = dst.bit_width();
+        if dst_w == 64 {
+            Ok((val.clamp(i64::MIN as i128, i64::MAX as i128) as i64) as u64)
+        } else {
+            let lim = 1i128 << (dst_w - 1);
+            let clamped = val.clamp(-lim, lim - 1) as i64;
+            Ok(int_signed_to_raw(dst, clamped) & dst.width_mask())
+        }
+    }
+}
+

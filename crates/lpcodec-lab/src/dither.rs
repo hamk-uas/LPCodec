@@ -893,20 +893,49 @@ pub enum DitherAxisPred {
 
 /// Scale model mapping quantized indices `q[i]` to common physical `Q8` predictor units and back.
 #[derive(Clone, Copy)]
-pub enum DitherScaleModel<'a> {
+enum DitherScaleModel<'a> {
     /// Uniform or per-band `Q8` grid (`y_tilde = (q << 8) - u_q8`).
     UniformQ8,
-    /// Float `64`-element half-octave micro-blocks (`shifts[i >> 6] in 0..=15`,
-    /// `step_b / base_step ≈ 2^{s_b / 2}` via integer `181/128` odd half-octaves, centered by `fine_dc`).
-    FloatMicroblock { shifts: &'a [u8], fine_dc: i64 },
-    /// Integer `64`-element micro-blocks (`steps[i >> 6] >= 1`, `d_vec[i]` integer dither, `W <= 48`).
-    IntMicroblock {
+    /// Per-element float `Q4` (`1/16`-octave) step levels `q4_levels[i] in 0..=255`
+    /// (`sbits(L) = base_sbits + (L << (m - 4))`, `r0 = (base_sbits >> (m - 4)) & 15`).
+    FloatQ4PerElem {
+        q4_levels: &'a [u8],
+        r0: u8,
+        fine_dc: i64,
+    },
+    /// Per-element integer odd steps `steps[i] >= 1` (`d_vec[i]` integer dither).
+    IntStepPerElem {
         dtype: Dtype,
         steps: &'a [u64],
         d_vec: &'a [i64],
         x_dc: i64,
     },
 }
+
+/// Public per-element scale descriptor for chunk-global `SmoothKnot` / `PerSlice` dither-conditioned coding.
+#[derive(Clone, Copy)]
+pub enum DitherElemScale<'a> {
+    FloatQ4 {
+        q4_levels: &'a [u8],
+        r0: u8,
+    },
+    IntStep {
+        dtype: Dtype,
+        steps: &'a [u64],
+        d_vec: &'a [i64],
+    },
+}
+
+const INV_16_PLUS_R_Q24: [i128; 16] = {
+    let mut lut = [0i128; 16];
+    let mut r = 0usize;
+    while r < 16 {
+        let den = (16 + r) as u64;
+        lut[r] = (((1u64 << 28) + (den / 2)) / den) as i128;
+        r += 1;
+    }
+    lut
+};
 
 struct DitherCondWorkspace {
     stages: Vec<i64>,
@@ -1061,14 +1090,6 @@ fn int_microblock_predict_q(
 }
 
 #[inline]
-fn half_octave_mul_q7(sb: u8) -> i128 {
-    // `sb = 2*k` -> `128 << k`; `sb = 2*k + 1` -> `181 << k` (`181 / 128 = 1.4140625 ≈ √2`).
-    let k = (sb >> 1) as u32;
-    let base: i128 = if (sb & 1) == 0 { 128 } else { 181 };
-    base << k
-}
-
-#[inline]
 fn eval_scale_predict_q(
     scale: DitherScaleModel<'_>,
     idx: usize,
@@ -1082,27 +1103,22 @@ fn eval_scale_predict_q(
             let f_q8 = (s_q8 - (q_hat << 8)).clamp(-128, 127);
             ((q_hat), (128 - f_q8.abs()) as u8, f_q8 < 0)
         }
-        DitherScaleModel::FloatMicroblock { shifts, fine_dc } => {
-            let sb = shifts[idx >> 6];
-            let k = (sb >> 1) as u32;
+        DitherScaleModel::FloatQ4PerElem {
+            q4_levels,
+            r0,
+            fine_dc,
+        } => {
+            let u = (r0 as u32) + (q4_levels[idx] as u32);
+            let k = u >> 4;
+            let r = (u & 15) as usize;
             let fine_q8 = (fine_dc as i128) * 256 + (y_hat_q8 as i128);
-            let y_loc = if (sb & 1) == 0 {
-                // Exact power-of-two shift (`mul_q7 = 128 << k`) — zero division!
-                if k == 0 {
-                    fine_q8
-                } else if fine_q8 >= 0 {
-                    (fine_q8 + (1i128 << (k - 1))) >> k
-                } else {
-                    -((-fine_q8 + (1i128 << (k - 1))) >> k)
-                }
+            let sh = 24 + k;
+            let half = 1i128 << (sh - 1);
+            let inv = INV_16_PLUS_R_Q24[r];
+            let y_loc = if fine_q8 >= 0 {
+                (fine_q8 * inv + half) >> sh
             } else {
-                let mul_q7 = 181i128 << k;
-                let num = fine_q8 * 128;
-                if num >= 0 {
-                    (num + mul_q7 / 2) / mul_q7
-                } else {
-                    -((-num + mul_q7 / 2) / mul_q7)
-                }
+                -((-fine_q8 * inv + half) >> sh)
             }
             .clamp(i64::MIN as i128 / 2, i64::MAX as i128 / 2) as i64;
             let s_q8 = y_loc.saturating_add(u_q8_i);
@@ -1110,12 +1126,12 @@ fn eval_scale_predict_q(
             let f_q8 = (s_q8 - (q_hat << 8)).clamp(-128, 127);
             (q_hat, (128 - f_q8.abs()) as u8, f_q8 < 0)
         }
-        DitherScaleModel::IntMicroblock {
+        DitherScaleModel::IntStepPerElem {
             dtype,
             steps,
             d_vec,
             x_dc,
-        } => int_microblock_predict_q(dtype, y_hat_q8, x_dc, steps[idx >> 6], d_vec[idx]),
+        } => int_microblock_predict_q(dtype, y_hat_q8, x_dc, steps[idx], d_vec[idx]),
     }
 }
 
@@ -1123,22 +1139,51 @@ fn eval_scale_predict_q(
 fn eval_scale_recon_y_q8(scale: DitherScaleModel<'_>, idx: usize, qi: i64, u_q8_i: i64) -> i64 {
     match scale {
         DitherScaleModel::UniformQ8 => (qi << 8).saturating_sub(u_q8_i),
-        DitherScaleModel::FloatMicroblock { shifts, fine_dc } => {
-            let mul_q7 = half_octave_mul_q7(shifts[idx >> 6]);
+        DitherScaleModel::FloatQ4PerElem {
+            q4_levels,
+            r0,
+            fine_dc,
+        } => {
+            let u = (r0 as u32) + (q4_levels[idx] as u32);
+            let k = u >> 4;
+            let r = (u & 15) as i128;
             let loc_q8 = ((qi as i128) * 256) - (u_q8_i as i128);
-            let fine_q8 = ((loc_q8 * mul_q7) >> 7) - (fine_dc as i128) * 256;
+            let fine_q8 = (((loc_q8 * (16 + r)) << k) >> 4) - (fine_dc as i128) * 256;
             fine_q8.clamp(i64::MIN as i128 / 2, i64::MAX as i128 / 2) as i64
         }
-        DitherScaleModel::IntMicroblock {
+        DitherScaleModel::IntStepPerElem {
             dtype,
             steps,
             d_vec,
             x_dc,
         } => {
-            let xm = int_microblock_recon_math(dtype, qi, steps[idx >> 6], d_vec[idx]);
+            let xm = int_microblock_recon_math(dtype, qi, steps[idx], d_vec[idx]);
             xm.saturating_sub(x_dc).saturating_mul(256)
         }
     }
+}
+
+#[inline]
+fn sanitize_dither_ar2_q4(c1: i32, c2: i32) -> Ar2Coefs {
+    if (-16..=0).contains(&c2) && c1 + c2 == 16 {
+        return Ar2Coefs { c1, c2 };
+    }
+    if c2 <= 0 && c1 + c2 > 15 {
+        let cc2 = c2.clamp(-16, 0);
+        return Ar2Coefs {
+            c1: 16 - cc2,
+            c2: cc2,
+        };
+    }
+    sanitize_ar2(c1, c2, 4)
+}
+
+#[inline]
+fn stepdown_dither_ar2_q4(coefs: Ar2Coefs) -> i32 {
+    if coefs.c2 <= 0 && coefs.c1 + coefs.c2 == 16 {
+        return 16;
+    }
+    stepdown_ar2_for_mode(coefs, 4, StartupMode::StepDownLut31B)
 }
 
 /// Fit stabilized `Q4` axis predictors `(c1[a], c2[a])` on the exact `Q8` dither-subtracted
@@ -1202,8 +1247,8 @@ fn fit_nd_product_q4_coefs(
         } else {
             Ar2Coefs::default()
         };
-        let coefs = sanitize_ar2(raw_c.c1, raw_c.c2, 4);
-        let a1 = stepdown_ar2_for_mode(coefs, 4, StartupMode::StepDownLut31B);
+        let coefs = sanitize_dither_ar2_q4(raw_c.c1, raw_c.c2);
+        let a1 = stepdown_dither_ar2_q4(coefs);
         out_preds.push(if coefs.c1 == 0 && coefs.c2 == 0 {
             DitherAxisPred::Zero
         } else {
@@ -1278,7 +1323,7 @@ fn forward_dither_cond_ws(
     let mut a1s = [0i32; 16];
     for (a, &pr) in preds.iter().enumerate() {
         if let DitherAxisPred::Ar2(c) = pr {
-            a1s[a] = stepdown_ar2_for_mode(c, 4, StartupMode::StepDownLut31B);
+            a1s[a] = stepdown_dither_ar2_q4(c);
         }
     }
 
@@ -1658,7 +1703,7 @@ fn inverse_dither_cond_with_preds(
     let mut a1s = [0i32; 16];
     for (a, &pr) in preds.iter().enumerate() {
         if let DitherAxisPred::Ar2(c) = pr {
-            a1s[a] = stepdown_ar2_for_mode(c, 4, StartupMode::StepDownLut31B);
+            a1s[a] = stepdown_dither_ar2_q4(c);
         }
     }
     let mut q_vals = vec![0i64; n];
@@ -2381,7 +2426,7 @@ fn encode_dither_cond_core(
     mask_coding: MaskCoding,
     dc_axis: Option<usize>,
     effort: Effort,
-    scale_kind: Option<(&[u8], Option<(Dtype, &[u64], &[i64])>)>,
+    elem_scale: Option<DitherElemScale<'_>>,
 ) -> (BitWriter, Option<PipeTileAudit>) {
     let mut writer = BitWriter::new();
     let n = q_perm.len();
@@ -2389,57 +2434,73 @@ fn encode_dither_cond_core(
     let strides = compute_axis_strides(eff_shape);
 
     // Determine DC centering:
-    // - For `IntMicroblock` / `FloatMicroblock`: compute scalar `dc` in common fine physical units
-    //   so non-zero signal means never jump across micro-block shift boundaries!
+    // - For `elem_scale`: compute scalar `dc` in common fine physical units so non-zero signal
+    //   means never jump across variable-step boundaries!
     // - For `UniformQ8`: compute scalar `q_dc` or per-slice `slice_dcs`.
     let (q_centered, scalar_dc, slice_dcs, scale): (Vec<i64>, i64, Vec<i64>, DitherScaleModel<'_>) =
-        if let Some((_, Some((dt, steps, d_vec)))) = scale_kind {
-            let mut sum_x: i128 = 0;
-            let mut cnt_x: i128 = 0;
-            for i in 0..n {
-                if fg_valid[i] {
-                    sum_x += int_microblock_recon_math(dt, q_perm[i], steps[i >> 6], d_vec[i]) as i128;
-                    cnt_x += 1;
+        if let Some(es) = elem_scale {
+            match es {
+                DitherElemScale::FloatQ4 { q4_levels, r0 } => {
+                    let mut sum_f: i128 = 0;
+                    let mut cnt_f: i128 = 0;
+                    for i in 0..n {
+                        if fg_valid[i] {
+                            let u = (r0 as u32) + (q4_levels[i] as u32);
+                            let k = u >> 4;
+                            let r = (u & 15) as i128;
+                            let loc_q8 = ((q_perm[i] as i128) * 256) - (u_q8_perm[i] as i128);
+                            sum_f += (((loc_q8 * (16 + r)) << k) >> 4) >> 8;
+                            cnt_f += 1;
+                        }
+                    }
+                    let fine_dc = if cnt_f > 0 {
+                        (sum_f / cnt_f).clamp(i64::MIN as i128 / 512, i64::MAX as i128 / 512) as i64
+                    } else {
+                        0
+                    };
+                    (
+                        q_perm.to_vec(),
+                        fine_dc,
+                        Vec::new(),
+                        DitherScaleModel::FloatQ4PerElem {
+                            q4_levels,
+                            r0,
+                            fine_dc,
+                        },
+                    )
                 }
-            }
-            let x_dc = if cnt_x > 0 {
-                (sum_x / cnt_x).clamp(i64::MIN as i128 + 1, i64::MAX as i128) as i64
-            } else {
-                0
-            };
-            (
-                q_perm.to_vec(),
-                x_dc,
-                Vec::new(),
-                DitherScaleModel::IntMicroblock {
+                DitherElemScale::IntStep {
                     dtype: dt,
                     steps,
                     d_vec,
-                    x_dc,
-                },
-            )
-        } else if let Some((shifts, None)) = scale_kind {
-            let mut sum_f: i128 = 0;
-            let mut cnt_f: i128 = 0;
-            for i in 0..n {
-                if fg_valid[i] {
-                    let mul_q7 = half_octave_mul_q7(shifts[i >> 6]);
-                    let loc_q8 = ((q_perm[i] as i128) * 256) - (u_q8_perm[i] as i128);
-                    sum_f += ((loc_q8 * mul_q7) >> 7) >> 8;
-                    cnt_f += 1;
+                } => {
+                    let mut sum_x: i128 = 0;
+                    let mut cnt_x: i128 = 0;
+                    for i in 0..n {
+                        if fg_valid[i] {
+                            sum_x += int_microblock_recon_math(dt, q_perm[i], steps[i], d_vec[i])
+                                as i128;
+                            cnt_x += 1;
+                        }
+                    }
+                    let x_dc = if cnt_x > 0 {
+                        (sum_x / cnt_x).clamp(i64::MIN as i128 + 1, i64::MAX as i128) as i64
+                    } else {
+                        0
+                    };
+                    (
+                        q_perm.to_vec(),
+                        x_dc,
+                        Vec::new(),
+                        DitherScaleModel::IntStepPerElem {
+                            dtype: dt,
+                            steps,
+                            d_vec,
+                            x_dc,
+                        },
+                    )
                 }
             }
-            let fine_dc = if cnt_f > 0 {
-                (sum_f / cnt_f).clamp(i64::MIN as i128 / 512, i64::MAX as i128 / 512) as i64
-            } else {
-                0
-            };
-            (
-                q_perm.to_vec(),
-                fine_dc,
-                Vec::new(),
-                DitherScaleModel::FloatMicroblock { shifts, fine_dc },
-            )
         } else if let Some(ax) = dc_axis {
             let c_len = eff_shape[ax];
             let inner = strides[ax];
@@ -2634,6 +2695,34 @@ fn encode_dither_cond_core(
         }
     }
 
+    // On variable-step `SmoothKnot` tiles (or `Effort::Best`), test exact unit-sum trend cancellation
+    // `(16, 0)`, `(24, -8)`, and `(32, -16)` (`(1 - z^{-1})^2`, zero DC/ramp leak in physical `Q8` units):
+    if ((elem_scale.is_some() && effort != Effort::Fast) || effort == Effort::Best) && init_max_d >= 7 {
+        let trend_ax = eff_shape
+            .iter()
+            .enumerate()
+            .filter(|&(a, &l)| {
+                l >= 4 && matches!(best_preds[a], DitherAxisPred::Ar2(c) if c.c1 + c.c2 >= 14)
+            })
+            .max_by_key(|&(_, &l)| l)
+            .map(|(a, _)| a);
+        if let Some(t_ax) = trend_ax {
+            let base_p = best_preds.clone();
+            for &(tc1, tc2) in &[(16i32, 0i32), (24i32, -8i32), (32i32, -16i32)] {
+                let nc = sanitize_dither_ar2_q4(tc1, tc2);
+                let mut cand = base_p.clone();
+                cand[t_ax] = DitherAxisPred::Ar2(nc);
+                eval_cand(
+                    cand,
+                    &mut best_preds,
+                    &mut best_proxy,
+                    &mut best_ws,
+                    &mut ws,
+                );
+            }
+        }
+    }
+
     // Coordinate `c1 ± 1` bit-count polish on the longest `Ar2` axis (exhaustive under `Best`, or small tiles `n <= 4096` under `Default`):
     if effort == Effort::Best || (effort == Effort::Default && n <= 4096) {
         let dom_opt = eff_shape
@@ -2645,7 +2734,7 @@ fn encode_dither_cond_core(
         if let Some((dom_ax, DitherAxisPred::Ar2(dom_c))) = dom_opt {
             let base_p = best_preds.clone();
             for dc1 in [-1i32, 1i32] {
-                let nc = sanitize_ar2(dom_c.c1 + dc1, dom_c.c2, 4);
+                let nc = sanitize_dither_ar2_q4(dom_c.c1 + dc1, dom_c.c2);
                 if nc != dom_c {
                     let mut cand = base_p.clone();
                     cand[dom_ax] = if nc.c1 == 0 && nc.c2 == 0 {
@@ -2693,7 +2782,7 @@ fn encode_dither_cond_core(
                     if has_any_ema {
                         writer.write_bit(false);
                     }
-                    write_signed_subexp(&mut writer, c.c1 as i64, 2, 6);
+                    write_signed_subexp(&mut writer, c.c1 as i64, 2, 7);
                     write_signed_subexp(&mut writer, c.c2 as i64, 2, 6);
                 }
                 DitherAxisPred::Ema(m_sh) => {
@@ -2988,7 +3077,7 @@ pub fn encode_dither_cond_payload(
     eff_shape: &[usize],
     mask_coding: MaskCoding,
 ) {
-    encode_dither_cond_payload_scaled(
+    encode_dither_cond_payload_with_effort(
         writer,
         q_perm,
         u_q8_perm,
@@ -2996,13 +3085,11 @@ pub fn encode_dither_cond_payload(
         eff_shape,
         mask_coding,
         Effort::Default,
-        None,
     );
 }
 
-/// Encode a dither-conditioned integer lattice with optional 64-element micro-block scale shifts.
-#[allow(clippy::too_many_arguments)]
-pub fn encode_dither_cond_payload_scaled(
+/// Encode a dither-conditioned integer lattice with explicit `effort` preset.
+pub fn encode_dither_cond_payload_with_effort(
     writer: &mut BitWriter,
     q_perm: &[i64],
     u_q8_perm: &[i64],
@@ -3010,7 +3097,53 @@ pub fn encode_dither_cond_payload_scaled(
     eff_shape: &[usize],
     mask_coding: MaskCoding,
     effort: Effort,
-    scale_kind: Option<(&[u8], Option<(Dtype, &[u64], &[i64])>)>,
+) {
+    encode_dither_cond_payload_scaled_ext(
+        writer,
+        q_perm,
+        u_q8_perm,
+        fg_valid,
+        eff_shape,
+        mask_coding,
+        effort,
+        None,
+    );
+}
+
+/// Encode a dither-conditioned integer lattice with per-element `SmoothKnot` step scaling.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_dither_cond_payload_elem_scale(
+    writer: &mut BitWriter,
+    q_perm: &[i64],
+    u_q8_perm: &[i64],
+    fg_valid: &[bool],
+    eff_shape: &[usize],
+    mask_coding: MaskCoding,
+    effort: Effort,
+    elem_scale: DitherElemScale<'_>,
+) {
+    encode_dither_cond_payload_scaled_ext(
+        writer,
+        q_perm,
+        u_q8_perm,
+        fg_valid,
+        eff_shape,
+        mask_coding,
+        effort,
+        Some(elem_scale),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_dither_cond_payload_scaled_ext(
+    writer: &mut BitWriter,
+    q_perm: &[i64],
+    u_q8_perm: &[i64],
+    fg_valid: &[bool],
+    eff_shape: &[usize],
+    mask_coding: MaskCoding,
+    effort: Effort,
+    elem_scale: Option<DitherElemScale<'_>>,
 ) {
     let n = q_perm.len();
     let (mut best_w, mut best_audit) = encode_dither_cond_core(
@@ -3021,12 +3154,12 @@ pub fn encode_dither_cond_payload_scaled(
         mask_coding,
         None,
         effort,
-        scale_kind,
+        elem_scale,
     );
 
     // Check if slices along any heterogeneous axis (`2 <= len <= 256`, `n / len >= 32`) have
     // materially different integer DC offsets (for `UniformQ8`).
-    let allow_slice_dc = scale_kind.is_none() && effort != Effort::Fast;
+    let allow_slice_dc = elem_scale.is_none() && effort != Effort::Fast;
     if allow_slice_dc && eff_shape.len() >= 2 {
         let strides = compute_axis_strides(eff_shape);
         let mut best_dc_ax: Option<(usize, i64)> = None;
@@ -3072,7 +3205,7 @@ pub fn encode_dither_cond_payload_scaled(
                 mask_coding,
                 Some(ax),
                 effort,
-                scale_kind,
+                elem_scale,
             );
             if cand_w.bit_len() < best_w.bit_len() {
                 best_w = cand_w;
@@ -3109,25 +3242,35 @@ pub fn decode_dither_cond_payload(
     fg_valid: &[bool],
     eff_shape: &[usize],
 ) -> Result<Vec<i64>, LpcodecError> {
-    decode_dither_cond_payload_scaled(reader, u_q8_perm, fg_valid, eff_shape, None)
+    decode_dither_cond_payload_scaled_ext(reader, u_q8_perm, fg_valid, eff_shape, None)
 }
 
-/// Decode `encode_dither_cond_payload_scaled` with optional 64-element micro-block scale shifts.
-pub fn decode_dither_cond_payload_scaled(
+/// Decode `encode_dither_cond_payload_elem_scale` with per-element `SmoothKnot` step scaling.
+pub fn decode_dither_cond_payload_elem_scale(
     reader: &mut BitReader<'_>,
     u_q8_perm: &[i64],
     fg_valid: &[bool],
     eff_shape: &[usize],
-    scale_kind: Option<(&[u8], Option<(Dtype, &[u64], &[i64])>)>,
+    elem_scale: DitherElemScale<'_>,
+) -> Result<Vec<i64>, LpcodecError> {
+    decode_dither_cond_payload_scaled_ext(reader, u_q8_perm, fg_valid, eff_shape, Some(elem_scale))
+}
+
+fn decode_dither_cond_payload_scaled_ext(
+    reader: &mut BitReader<'_>,
+    u_q8_perm: &[i64],
+    fg_valid: &[bool],
+    eff_shape: &[usize],
+    elem_scale: Option<DitherElemScale<'_>>,
 ) -> Result<Vec<i64>, LpcodecError> {
     let n = u_q8_perm.len();
     let strides = compute_axis_strides(eff_shape);
 
     let dc_is_perslice = reader.read_bit()?;
     let (scalar_dc, dc_slice_info): (i64, Option<(usize, Vec<i64>)>) = if dc_is_perslice {
-        if scale_kind.is_some() {
+        if elem_scale.is_some() {
             return Err(LpcodecError::InvalidHeader(
-                "per-slice DC invalid on micro-block scale",
+                "per-slice DC invalid on variable-scale model",
             ));
         }
         let ax = reader.read_bits(4)? as usize;
@@ -3168,9 +3311,9 @@ pub fn decode_dither_cond_payload_scaled(
                     }
                     preds.push(DitherAxisPred::Ema(m_sh));
                 } else {
-                    let c1 = read_signed_subexp(reader, 2, 6)? as i32;
+                    let c1 = read_signed_subexp(reader, 2, 7)? as i32;
                     let c2 = read_signed_subexp(reader, 2, 6)? as i32;
-                    let s = sanitize_ar2(c1, c2, 4);
+                    let s = sanitize_dither_ar2_q4(c1, c2);
                     if s.c1 != c1 || s.c2 != c2 {
                         return Err(LpcodecError::InvalidHeader(
                             "unstable dither-conditioned Q4 coefs",
@@ -3193,24 +3336,32 @@ pub fn decode_dither_cond_payload_scaled(
     let k_hdr = k_header_bits(eff_w, 0);
     let r_mode = reader.read_bits(2)?;
 
-    let (scale, is_microblock) = match scale_kind {
-        Some((_, Some((dt, steps, d_vec)))) => (
-            DitherScaleModel::IntMicroblock {
+    let (scale, is_elem_scaled) = if let Some(es) = elem_scale {
+        match es {
+            DitherElemScale::FloatQ4 { q4_levels, r0 } => (
+                DitherScaleModel::FloatQ4PerElem {
+                    q4_levels,
+                    r0,
+                    fine_dc: scalar_dc,
+                },
+                true,
+            ),
+            DitherElemScale::IntStep {
                 dtype: dt,
                 steps,
                 d_vec,
-                x_dc: scalar_dc,
-            },
-            true,
-        ),
-        Some((shifts, None)) => (
-            DitherScaleModel::FloatMicroblock {
-                shifts,
-                fine_dc: scalar_dc,
-            },
-            true,
-        ),
-        None => (DitherScaleModel::UniformQ8, false),
+            } => (
+                DitherScaleModel::IntStepPerElem {
+                    dtype: dt,
+                    steps,
+                    d_vec,
+                    x_dc: scalar_dc,
+                },
+                true,
+            ),
+        }
+    } else {
+        (DitherScaleModel::UniformQ8, false)
     };
 
     let mut q_vals = if r_mode == 1 && reader.read_bit()? {
@@ -3354,7 +3505,7 @@ pub fn decode_dither_cond_payload_scaled(
         })?
     };
 
-    if !is_microblock {
+    if !is_elem_scaled {
         if let Some((ax, dcs)) = dc_slice_info {
             let c_len = eff_shape[ax];
             let inner = strides[ax];
