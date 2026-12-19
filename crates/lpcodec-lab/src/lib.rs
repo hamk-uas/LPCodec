@@ -13,9 +13,11 @@ pub mod order;
 pub mod predictor;
 pub mod pretransform;
 pub mod quant;
+pub mod step_map;
 pub mod subexp;
 
-pub use cast::{DecodeOutputSpec, RoundingMode, cast_raw_element};
+pub use cast::{DecodeOutputSpec, RoundingMode, cast_raw_element, cast_wide_int_element};
+pub use step_map::{AxisKnotMode, ChunkLossySpec, resolve_chunk_lossy_spec};
 pub use dither::{
     DitherMode, PipeEntropyAudit, derive_chunk_key, derive_subchunk_key, fill_subchunk_global_r64,
     threefry4x32_12, with_pipe_entropy_audit,

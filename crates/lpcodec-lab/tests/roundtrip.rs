@@ -2375,6 +2375,251 @@ fn main_parity_hardening_cast_prefix_and_zero_transcode_mux() {
     );
 }
 
+#[test]
+fn track_a_closure_smooth_knot_compand_wide_rail_and_hetero_retile() {
+    use lpcodec_lab::{
+        DecodeOutputSpec, DimPlan, DitherMode, InvalidMapEntryPolicy, LpcodecError, OrderStrategy,
+        Tolerance, ValidRange, decode_array_as_with_threads,
+        encode_array_noise_sigma_map_with_policy, gather_box_partial_decode_as_with_threads,
+        pack_int_elements, parse_chunk_directory_prefix, plan_box_partial_decode,
+        reencode_preserving_dither,
+    };
+
+    // 1. Smooth 2D spatial `sigma_map` (`SmoothKnotFloat`) + isolated `sigma == 0` lossless pixels + `NaN`:
+    //    Verify bounds, two-step HTTP prefix directory parsing over `SmoothKnot`, partial-box equivalence,
+    //    AND 10-generation decode-blind arbitrary-shape `reencode_preserving_dither` (without passing
+    //    `sigma_map` or `tolerance`!).
+    let sh = [96usize, 96usize];
+    let n = sh[0] * sh[1];
+    let mut f32_bytes = Vec::with_capacity(n * 4);
+    let mut sig_bytes = Vec::with_capacity(n * 8);
+    let mut sig_vals = Vec::with_capacity(n);
+    for y in 0..sh[0] {
+        for x in 0..sh[1] {
+            let idx = y * sh[1] + x;
+            let v = if idx == 77 {
+                f32::NAN
+            } else {
+                3.0 * ((y as f32) * 0.06).sin() + 2.0 * ((x as f32) * 0.05).cos()
+            };
+            let s = if idx == 205 || idx == 4001 {
+                0.0f64 // exact lossless ROI pixels!
+            } else {
+                0.004 * 32.0_f64.powf(((x + y) as f64) / ((sh[0] + sh[1] - 2) as f64))
+            };
+            f32_bytes.extend_from_slice(&v.to_le_bytes());
+            sig_bytes.extend_from_slice(&s.to_le_bytes());
+            sig_vals.push(s);
+        }
+    }
+
+    let mut cfg1 = EncodeConfig::lpcodecd_default();
+    cfg1.nodata = NodataValue::FloatNaN;
+    cfg1.subchunk_shape = Some(vec![32, 32]);
+    cfg1.dither_mode = DitherMode::Seeded([0x11, 0x22, 0x33, 0x44]);
+    let (enc1, _) = encode_array_noise_sigma_map_with_policy(
+        &f32_bytes,
+        Dtype::F32,
+        &sh,
+        &cfg1,
+        &sig_bytes,
+        &sh,
+        1.0, // max_error_i = 0.5 * sigma_i
+        InvalidMapEntryPolicy::Lossless,
+    )
+    .unwrap();
+    let dec1 = decode_array(&enc1, n).unwrap();
+
+    for i in 0..n {
+        let b0 = &f32_bytes[4 * i..4 * i + 4];
+        let b1 = &dec1.data[4 * i..4 * i + 4];
+        let x0 = f32::from_le_bytes(b0.try_into().unwrap());
+        let x1 = f32::from_le_bytes(b1.try_into().unwrap());
+        if i == 77 {
+            assert!(x1.is_nan());
+        } else if sig_vals[i] == 0.0 {
+            assert_eq!(b0, b1, "sigma==0 pixel {i} must be preserved bit-for-bit!");
+        } else {
+            assert!(
+                ((x1 as f64) - (x0 as f64)).abs() <= 0.5 * sig_vals[i] + 1e-7,
+                "SmoothKnot bound violated at {i}: {x0} vs {x1} (bound {})",
+                0.5 * sig_vals[i]
+            );
+        }
+    }
+
+    // Two-step prefix parse starting from 24 bytes (covers `SmoothKnot` packet + directory cleanly):
+    let mut need = 24usize;
+    let dir = loop {
+        match parse_chunk_directory_prefix(&enc1[..need], Some(enc1.len()), n) {
+            Ok(d) => break d,
+            Err(LpcodecError::DirectoryPrefixTooShort { needed_bytes }) => {
+                assert!(needed_bytes > need);
+                need = needed_bytes;
+            }
+            Err(e) => panic!("unexpected SmoothKnot prefix error: {e:?}"),
+        }
+    };
+    let box_plan = plan_box_partial_decode(&dir, &[10, 15], &[70, 80], n).unwrap();
+    let slices: Vec<&[u8]> = box_plan
+        .byte_ranges
+        .iter()
+        .map(|&(o, l)| &enc1[o..o + l])
+        .collect();
+    let f16_spec = DecodeOutputSpec::new(Dtype::F16);
+    let full_f16 = decode_array_as_with_threads(&enc1, f16_spec, n, 4).unwrap();
+    let part_f16 =
+        gather_box_partial_decode_as_with_threads(&dir, &box_plan, &slices, f16_spec, 4).unwrap();
+    for ry in 0..60 {
+        for rx in 0..65 {
+            let gi = (10 + ry) * 96 + (15 + rx);
+            let pi = ry * 65 + rx;
+            assert_eq!(&part_f16.data[2 * pi..2 * pi + 2], &full_f16.data[2 * gi..2 * gi + 2]);
+        }
+    }
+
+    // 10-generation decode-blind arbitrary-shape & axis-permutation re-tiling (NO `sigma_map`, NO `tolerance`!):
+    let mut cur_enc = enc1.clone();
+    let schedules = [
+        (vec![48, 24], vec![1, 0]),
+        (vec![16, 48], vec![0, 1]),
+        (vec![24, 24], vec![1, 0]),
+        (vec![96, 16], vec![0, 1]),
+        (vec![12, 12], vec![1, 0]),
+    ];
+    for g in 0..10 {
+        let (ref sc_g, ref pm_g) = schedules[g % schedules.len()];
+        let mut rcfg = EncodeConfig::lpcodecd_default(); // Tolerance::Lossless! Inherited from header!
+        rcfg.subchunk_shape = Some(sc_g.clone());
+        rcfg.order_strategy = OrderStrategy::Fixed(DimPlan::new(pm_g.clone(), vec![1, 1]).unwrap());
+        rcfg.num_threads = 4;
+        let (next_enc, _) = reencode_preserving_dither(&cur_enc, &rcfg, n).unwrap();
+        let next_dec = decode_array(&next_enc, n).unwrap();
+        assert_eq!(
+            next_dec.data, dec1.data,
+            "SmoothKnot drifted on decode-blind re-tile generation {}!",
+            g + 2
+        );
+        cur_enc = next_enc;
+    }
+
+    // 2. $C^0$ Piecewise-Dyadic Read-Plus-Shot-Noise Companding (`Tolerance::AbsAndRel`):
+    //    Spans 6 orders of magnitude (`0.0` background up to `±50_000.0`), zero `shot_words`, zero drift!
+    let sh_shot = [4usize, 32, 32];
+    let n_shot = 4 * 32 * 32;
+    let mut shot_bytes = Vec::with_capacity(n_shot * 4);
+    for i in 0..n_shot {
+        let sign = if (i % 7) == 0 { -1.0f32 } else { 1.0f32 };
+        let mag = if i % 5 == 0 {
+            0.0f32
+        } else {
+            1e-3f32 * 10.0f32.powf(((i % 64) as f32) / 8.0)
+        };
+        shot_bytes.extend_from_slice(&(sign * mag).to_le_bytes());
+    }
+    let abs_e = 0.002f64;
+    let kb = 7u32;
+    let rel_e = 1.0 / (2.0_f64.powi((kb as i32) + 1) + 1.0);
+    let mut cfg_shot = EncodeConfig::lpcodecd_default();
+    cfg_shot.tolerance = Tolerance::AbsAndRel {
+        max_abs_error: abs_e,
+        keepbits: kb,
+    };
+    cfg_shot.dither_mode = DitherMode::Seeded([0x55, 0x66, 0x77, 0x88]);
+    cfg_shot.subchunk_shape = Some(vec![2, 16, 16]);
+    let (enc_shot, _) = encode_array(&shot_bytes, Dtype::F32, &sh_shot, &cfg_shot).unwrap();
+    let dec_shot = decode_array(&enc_shot, n_shot).unwrap();
+    for i in 0..n_shot {
+        let x0 = f32::from_le_bytes(shot_bytes[4 * i..4 * i + 4].try_into().unwrap()) as f64;
+        let x1 = f32::from_le_bytes(dec_shot.data[4 * i..4 * i + 4].try_into().unwrap()) as f64;
+        let bnd = abs_e.max(rel_e * x0.abs());
+        assert!(
+            (x1 - x0).abs() <= bnd + 1e-6 * bnd.max(1.0),
+            "AbsAndRel compand bound violated at {i}: {x0} -> {x1} (bound {bnd})"
+        );
+    }
+    let mut rcfg_shot = EncodeConfig::lpcodecd_default();
+    rcfg_shot.subchunk_shape = Some(vec![4, 8, 32]);
+    rcfg_shot.order_strategy = OrderStrategy::Fixed(DimPlan::new(vec![2, 0, 1], vec![1, 1, 1]).unwrap());
+    let (enc_shot2, _) = reencode_preserving_dither(&enc_shot, &rcfg_shot, n_shot).unwrap();
+    assert_eq!(decode_array(&enc_shot2, n_shot).unwrap().data, dec_shot.data);
+
+    // 3. Unclipped Boundary Rail Widening (`decode_array_as` `u8 -> f32` and `int4 -> bf16`):
+    //    Verify `E_U[x_hat | x = 0] ≈ 0.0` (`|bias| < 0.15` vs native-clamped `+1.87`) and
+    //    partial-vs-full bit-for-bit identity!
+    let n_rail = 4096usize;
+    let zeros_u8 = vec![0u8; n_rail];
+    let mut cfg_u8 = EncodeConfig::lpcodecd_default();
+    cfg_u8.tolerance = Tolerance::Absolute { max_error: 7.0 }; // step = 15 -> d in [-7, +7]
+    cfg_u8.dither_mode = DitherMode::Seeded([0x99, 0xAA, 0xBB, 0xCC]);
+    cfg_u8.subchunk_shape = Some(vec![16, 16]);
+    let (enc_u8, _) = encode_array(&zeros_u8, Dtype::U8, &[64, 64], &cfg_u8).unwrap();
+
+    let dec_native_u8 = decode_array(&enc_u8, n_rail).unwrap();
+    let mean_native: f64 =
+        dec_native_u8.data.iter().map(|&b| b as f64).sum::<f64>() / (n_rail as f64);
+    assert!(mean_native > 1.5, "native u8 [0,255] clamp must be positive at x=0");
+
+    let f32_out_spec = DecodeOutputSpec::new(Dtype::F32);
+    let dec_wide_f32 = decode_array_as_with_threads(&enc_u8, f32_out_spec, n_rail, 4).unwrap();
+    let mut sum_wide = 0.0f64;
+    let mut saw_neg = false;
+    for i in 0..n_rail {
+        let fv = f32::from_le_bytes(dec_wide_f32.data[4 * i..4 * i + 4].try_into().unwrap()) as f64;
+        if fv < 0.0 {
+            saw_neg = true;
+        }
+        assert!(fv.abs() <= 7.0);
+        sum_wide += fv;
+    }
+    assert!(saw_neg, "wide decode_array_as(F32) must emit unclipped negative rail offsets");
+    assert!(
+        (sum_wide / (n_rail as f64)).abs() < 0.15,
+        "wide decode_array_as(F32) rail bias too large: {}",
+        sum_wide / (n_rail as f64)
+    );
+
+    // Partial box wide `decode_array_as` matches full wide `decode_array_as` bit-for-bit:
+    let dir_u8 = parse_chunk_directory_prefix(&enc_u8, Some(enc_u8.len()), n_rail).unwrap();
+    let bp_u8 = plan_box_partial_decode(&dir_u8, &[8, 8], &[40, 48], n_rail).unwrap();
+    let sl_u8: Vec<&[u8]> = bp_u8
+        .byte_ranges
+        .iter()
+        .map(|&(o, l)| &enc_u8[o..o + l])
+        .collect();
+    let box_wide =
+        gather_box_partial_decode_as_with_threads(&dir_u8, &bp_u8, &sl_u8, f32_out_spec, 4)
+            .unwrap();
+    for ry in 0..32 {
+        for rx in 0..40 {
+            let gi = (8 + ry) * 64 + (8 + rx);
+            let bi = ry * 40 + rx;
+            assert_eq!(
+                &box_wide.data[4 * bi..4 * bi + 4],
+                &dec_wide_f32.data[4 * gi..4 * gi + 4]
+            );
+        }
+    }
+
+    // When `ValidRange::NonNegative` is explicitly configured on `int4`, wide `decode_array_as` respects `>= 0`:
+    let i4_z = vec![0i64; 256];
+    let i4_pk = pack_int_elements(&i4_z, Dtype::IntBits(4)).unwrap();
+    let mut cfg_i4 = EncodeConfig::lpcodecd_default();
+    cfg_i4.tolerance = Tolerance::Absolute { max_error: 2.0 };
+    cfg_i4.valid_range = ValidRange::NonNegative;
+    cfg_i4.dither_mode = DitherMode::Seeded([1, 3, 5, 7]);
+    let (enc_i4_nn, _) = encode_array(&i4_pk, Dtype::IntBits(4), &[16, 16], &cfg_i4).unwrap();
+    let dec_i4_bf =
+        decode_array_as_with_threads(&enc_i4_nn, DecodeOutputSpec::new(Dtype::BF16), 256, 2)
+            .unwrap();
+    for i in 0..256 {
+        let u = u16::from_le_bytes([dec_i4_bf.data[2 * i], dec_i4_bf.data[2 * i + 1]]);
+        let fv = f32::from_bits((u as u32) << 16);
+        assert!(fv >= 0.0, "ValidRange::NonNegative violated under wide decode_array_as: {fv}");
+    }
+}
+
+
 
 
 
