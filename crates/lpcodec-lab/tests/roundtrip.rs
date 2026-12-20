@@ -2820,6 +2820,72 @@ fn unified_categorical_values_segmentation_lossy_collisions_partial_and_retile()
     }
 }
 
+#[test]
+fn relative_dither_binade_boundary_strict_rne_bound_and_retile() {
+    use lpcodec_lab::{DitherMode, Tolerance, reencode_preserving_dither};
+    // Adversarial binade-boundary floats (`2^e`, `2^e * (1 + 2^{-23})`, `2^e * (1 - 2^{-23})`, negative, 0.0, NaN)
+    // across `keepbits in [0, 1, 3, 4, 5, 8, 12]` under `DitherMode::SeededWithRelative`!
+    let shape = [16usize, 32];
+    let n = 512usize;
+    let mut f32_bytes = Vec::with_capacity(n * 4);
+    let mut vals = Vec::with_capacity(n);
+    for i in 0..n {
+        let e = -12 + ((i % 25) as i32);
+        let base = 2.0_f32.powi(e);
+        let v = match i % 7 {
+            0 => base,
+            1 => f32::from_bits(base.to_bits() + 1),
+            2 => f32::from_bits(base.to_bits() - 1),
+            3 => -base,
+            4 => base * (1.0 + 0.5_f32.powi(6)),
+            5 => 0.0,
+            _ => f32::NAN,
+        };
+        vals.push(v);
+        f32_bytes.extend_from_slice(&v.to_le_bytes());
+    }
+
+    for kb in [0u32, 1, 3, 4, 5, 8, 12] {
+        let tol = Tolerance::Relative { keepbits: kb };
+        let inv_rel = ((1u64 << (kb + 1)) + 1) as f64;
+        let mut cfg = EncodeConfig::lpcodecd_default();
+        cfg.nodata = NodataValue::FloatNaN;
+        cfg.tolerance = tol;
+        cfg.dither_mode = DitherMode::SeededWithRelative([0xB14A_DE01, kb, 77, 99]);
+        cfg.subchunk_shape = Some(vec![8, 16]);
+
+        let (enc, _) = encode_array(&f32_bytes, Dtype::F32, &shape, &cfg).unwrap();
+        let dec = decode_array(&enc, n).unwrap();
+        for i in 0..n {
+            let v0 = vals[i];
+            let v1 = f32::from_le_bytes(dec.data[4 * i..4 * i + 4].try_into().unwrap());
+            if v0.is_nan() {
+                assert!(v1.is_nan());
+            } else if v0 == 0.0 {
+                assert_eq!(v1.to_bits(), v0.to_bits());
+            } else {
+                let d = ((v1 as f64) - (v0 as f64)).abs();
+                assert!(
+                    d * inv_rel <= (v0 as f64).abs(),
+                    "kb={kb} idx={i} v0={v0:e} v1={v1:e}: |e|/|x|={} > 1/{inv_rel}",
+                    d / (v0 as f64).abs()
+                );
+            }
+        }
+
+        // Verify zero-drift decode-blind `reencode_preserving_dither` across tile shape change:
+        let mut rcfg = EncodeConfig::lpcodecd_fast();
+        rcfg.subchunk_shape = Some(vec![4, 32]);
+        let (re_pkt, _) = reencode_preserving_dither(&enc, &rcfg, n).unwrap();
+        let dec_re = decode_array(&re_pkt, n).unwrap();
+        assert_eq!(
+            dec_re.data, dec.data,
+            "Relative dither re-tiling drifted at keepbits={kb}"
+        );
+    }
+}
+
+
 
 
 

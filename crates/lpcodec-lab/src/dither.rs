@@ -11,7 +11,7 @@ use crate::dtype::{
 use crate::error::LpcodecError;
 use crate::float_map::{bitround_raw, mantissa_bits, soft_ieee_mul_i64};
 use crate::mask::{MaskCoding, decode_mask, encode_mask};
-use crate::nd::Effort;
+use crate::nd::{Effort, channel_hdr_bit_cost, read_channel_refs, write_channel_refs};
 use crate::ols::{Ar1Gram, Ar2Gram};
 use crate::order::{ permute_slice, unpermute_slice };
 use crate::predictor::{Ar2Coefs, StartupMode, sanitize_ar2, stepdown_ar2_for_mode};
@@ -25,7 +25,108 @@ use crate::subexp::{
     write_signed_subexp, write_unsigned_subexp,
 };
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+/// Predictor Wiener attenuation strategy for Track B ablations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DitherWienerMode {
+    /// Default: direct OLS on known dither-subtracted `y_tilde = x + E`
+    /// (which automatically equals `(R_X + sigma_E^2 I)^{-1} r_X` with `0` extra wire bits).
+    #[default]
+    DirectNoisyOls = 0,
+    /// Subtract quantization variance `256^2 / 12` from lag-0 diagonal to recover unattenuated clean `Q4` `AR(2)`.
+    CleanOlsUnattenuated = 1,
+    /// Fit clean `Q4` `AR(2)` and apply symmetric integer SNR attenuation from `(c1, c2)` + residual scale `k` (`0` wire bits).
+    DecoderDerivedCleanQ4PlusK = 2,
+}
+
+/// Lossy trailing-axis inter-band `ChannelRef` policy for Track D ablations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LossyChannelMode {
+    /// Production default: keep `dither_cond` predictor enum minimal (`Zero / Ar2 / Ema`, `0` lossy `ChannelRef` wire bits),
+    /// using `PerSliceK` + `PerSliceDC` for heterogeneous bands.
+    #[default]
+    DefaultNoLossyChRef = 0,
+    /// Research candidate: enable trailing-axis in-loop `ChannelRef` (`0 <= ref_c < c`) + `elem_scale` slice DC inside `dither_cond`.
+    ResearchLossyChRef = 1,
+    AdjacentOnly = 2,
+    Off = 3,
+}
+
+/// Process-wide atomic research override options (visible across scoped worker threads) for Track B,
+/// Track D, and leave-one-out ablations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DitherResearchOpts {
+    pub pass0_only_cascade: bool,
+    pub wiener_mode: DitherWienerMode,
+    pub disable_stage2_search: bool,
+    pub disable_ema: bool,
+    pub disable_pipe: bool,
+    pub lossy_channel_mode: LossyChannelMode,
+}
+
+impl DitherResearchOpts {
+    fn pack(self) -> u32 {
+        let mut v = 0u32;
+        if self.pass0_only_cascade {
+            v |= 1 << 0;
+        }
+        if self.disable_stage2_search {
+            v |= 1 << 1;
+        }
+        if self.disable_ema {
+            v |= 1 << 2;
+        }
+        if self.disable_pipe {
+            v |= 1 << 3;
+        }
+        v |= (self.wiener_mode as u32) << 4;
+        v |= (self.lossy_channel_mode as u32) << 8;
+        v
+    }
+
+    fn unpack(v: u32) -> Self {
+        let wiener_mode = match (v >> 4) & 3 {
+            1 => DitherWienerMode::CleanOlsUnattenuated,
+            2 => DitherWienerMode::DecoderDerivedCleanQ4PlusK,
+            _ => DitherWienerMode::DirectNoisyOls,
+        };
+        let lossy_channel_mode = match (v >> 8) & 3 {
+            1 => LossyChannelMode::ResearchLossyChRef,
+            2 => LossyChannelMode::AdjacentOnly,
+            3 => LossyChannelMode::Off,
+            _ => LossyChannelMode::DefaultNoLossyChRef,
+        };
+        Self {
+            pass0_only_cascade: (v & (1 << 0)) != 0,
+            disable_stage2_search: (v & (1 << 1)) != 0,
+            disable_ema: (v & (1 << 2)) != 0,
+            disable_pipe: (v & (1 << 3)) != 0,
+            wiener_mode,
+            lossy_channel_mode,
+        }
+    }
+}
+
+static DITHER_RESEARCH_PACKED: AtomicU32 = AtomicU32::new(0);
+
+#[inline]
+pub fn current_dither_research_opts() -> DitherResearchOpts {
+    DitherResearchOpts::unpack(DITHER_RESEARCH_PACKED.load(Ordering::Relaxed))
+}
+
+/// Execute `f` under temporary `DitherResearchOpts` (visible across worker threads; restored on return).
+pub fn with_dither_research_opts<R>(opts: DitherResearchOpts, f: impl FnOnce() -> R) -> R {
+    struct Guard(u32);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            DITHER_RESEARCH_PACKED.store(self.0, Ordering::SeqCst);
+        }
+    }
+    let prev = DITHER_RESEARCH_PACKED.swap(opts.pack(), Ordering::SeqCst);
+    let _g = Guard(prev);
+    f()
+}
 
 /// Accumulated diagnostic comparison of `LPCodecD` (`PIPE`/dense/sparse) residual coding against
 /// causal 16-bucket Krichevsky–Trofimov (`KT`) adaptive range coding and oracle conditional entropy.
@@ -878,6 +979,39 @@ pub fn quantize_float_rel_dither(
 // =========================================================================
 
 const PIPE_RUN_WIDTH: u32 = 20;
+const MAX_DITHER_CH_SLICES: usize = 32;
+
+/// Fixed-capacity `Copy` reference-band descriptor (`c_len <= 32`, `refs[c - 1] = (ref_c, g)` in `Q4`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DitherChannelRefs {
+    pub len: u8,
+    pub refs: [(u8, i8); 31],
+}
+
+impl DitherChannelRefs {
+    pub fn from_pairs(pairs: &[(usize, i32)]) -> Option<Self> {
+        if pairs.is_empty() || pairs.len() > 31 || pairs.iter().all(|&(_, g)| g == 0) {
+            return None;
+        }
+        let mut refs = [(0u8, 0i8); 31];
+        for (i, &(rc, g)) in pairs.iter().enumerate() {
+            refs[i] = (rc as u8, g.clamp(-63, 63) as i8);
+        }
+        Some(Self {
+            len: pairs.len() as u8,
+            refs,
+        })
+    }
+
+    pub fn to_pairs(self) -> Vec<(usize, i32)> {
+        (0..self.len as usize)
+            .map(|i| {
+                let (rc, g) = self.refs[i];
+                (rc as usize, g as i32)
+            })
+            .collect()
+    }
+}
 
 /// Per-axis closed-loop dither-conditioned predictor mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -889,6 +1023,28 @@ pub enum DitherAxisPred {
     /// 1-register shift-add `IMA(1,1)` / steady-state Kalman exponential moving average
     /// (`m_shift in 1..=3`, smoothing window `~3..15` noisy samples with `0` multiplies).
     Ema(u8),
+    /// Trailing-axis (`a == m - 1`, `2 <= c_len <= 32`) reference-band prediction `s[c] - g[c]*s[ref_c]`.
+    ChannelRef(DitherChannelRefs),
+}
+
+#[derive(Clone, Copy)]
+struct DcLookup<'a> {
+    scalar: i64,
+    slice_dcs: &'a [i64],
+    slice_inner: usize,
+}
+
+impl<'a> DcLookup<'a> {
+    #[inline(always)]
+    fn at(self, idx: usize) -> i64 {
+        if self.slice_dcs.is_empty() {
+            self.scalar
+        } else if self.slice_inner == 1 {
+            self.slice_dcs[idx % self.slice_dcs.len()]
+        } else {
+            self.slice_dcs[(idx / self.slice_inner) % self.slice_dcs.len()]
+        }
+    }
 }
 
 /// Scale model mapping quantized indices `q[i]` to common physical `Q8` predictor units and back.
@@ -901,14 +1057,14 @@ enum DitherScaleModel<'a> {
     FloatQ4PerElem {
         q4_levels: &'a [u8],
         r0: u8,
-        fine_dc: i64,
+        fine_dc: DcLookup<'a>,
     },
     /// Per-element integer odd steps `steps[i] >= 1` (`d_vec[i]` integer dither).
     IntStepPerElem {
         dtype: Dtype,
         steps: &'a [u64],
         d_vec: &'a [i64],
-        x_dc: i64,
+        x_dc: DcLookup<'a>,
     },
 }
 
@@ -1111,7 +1267,8 @@ fn eval_scale_predict_q(
             let u = (r0 as u32) + (q4_levels[idx] as u32);
             let k = u >> 4;
             let r = (u & 15) as usize;
-            let fine_q8 = (fine_dc as i128) * 256 + (y_hat_q8 as i128);
+            let f_dc = fine_dc.at(idx);
+            let fine_q8 = (f_dc as i128) * 256 + (y_hat_q8 as i128);
             let sh = 24 + k;
             let half = 1i128 << (sh - 1);
             let inv = INV_16_PLUS_R_Q24[r];
@@ -1131,7 +1288,7 @@ fn eval_scale_predict_q(
             steps,
             d_vec,
             x_dc,
-        } => int_microblock_predict_q(dtype, y_hat_q8, x_dc, steps[idx], d_vec[idx]),
+        } => int_microblock_predict_q(dtype, y_hat_q8, x_dc.at(idx), steps[idx], d_vec[idx]),
     }
 }
 
@@ -1147,8 +1304,9 @@ fn eval_scale_recon_y_q8(scale: DitherScaleModel<'_>, idx: usize, qi: i64, u_q8_
             let u = (r0 as u32) + (q4_levels[idx] as u32);
             let k = u >> 4;
             let r = (u & 15) as i128;
+            let f_dc = fine_dc.at(idx);
             let loc_q8 = ((qi as i128) * 256) - (u_q8_i as i128);
-            let fine_q8 = (((loc_q8 * (16 + r)) << k) >> 4) - (fine_dc as i128) * 256;
+            let fine_q8 = (((loc_q8 * (16 + r)) << k) >> 4) - (f_dc as i128) * 256;
             fine_q8.clamp(i64::MIN as i128 / 2, i64::MAX as i128 / 2) as i64
         }
         DitherScaleModel::IntStepPerElem {
@@ -1158,7 +1316,7 @@ fn eval_scale_recon_y_q8(scale: DitherScaleModel<'_>, idx: usize, qi: i64, u_q8_
             x_dc,
         } => {
             let xm = int_microblock_recon_math(dtype, qi, steps[idx], d_vec[idx]);
-            xm.saturating_sub(x_dc).saturating_mul(256)
+            xm.saturating_sub(x_dc.at(idx)).saturating_mul(256)
         }
     }
 }
@@ -1187,20 +1345,25 @@ fn stepdown_dither_ar2_q4(coefs: Ar2Coefs) -> i32 {
 }
 
 /// Fit stabilized `Q4` axis predictors `(c1[a], c2[a])` on the exact `Q8` dither-subtracted
-/// trajectory `y_tilde[i]`.
+/// trajectory `y_tilde[i]`, plus optional trailing-axis `DitherChannelRefs` candidate.
 fn fit_nd_product_q4_coefs(
     y_tilde: &[i64],
     valid: &[bool],
     eff_shape: &[usize],
-) -> Vec<DitherAxisPred> {
+    wiener_mode: DitherWienerMode,
+    lossy_ch_mode: LossyChannelMode,
+) -> (Vec<DitherAxisPred>, Option<DitherChannelRefs>) {
     let m = eff_shape.len();
     let n = y_tilde.len();
     let mut stage = y_tilde.to_vec();
     let mut next_stage = vec![0i64; n];
     let mut out_preds = Vec::with_capacity(m);
+    let mut trailing_ch_cand: Option<DitherChannelRefs> = None;
     let all_valid = valid.iter().all(|&v| v);
 
     let strides = compute_axis_strides(eff_shape);
+    // Quantization error variance in `Q8^2` units (`256^2 / 12 = 5461.33`):
+    let mut cur_noise_var = (256.0 * 256.0) / 12.0;
 
     for a in 0..m {
         let axis_len = eff_shape[a];
@@ -1208,6 +1371,22 @@ fn fit_nd_product_q4_coefs(
             out_preds.push(DitherAxisPred::Zero);
             continue;
         }
+        if a + 1 == m
+            && m >= 2
+            && (2..=MAX_DITHER_CH_SLICES).contains(&axis_len)
+            && matches!(
+                lossy_ch_mode,
+                LossyChannelMode::ResearchLossyChRef | LossyChannelMode::AdjacentOnly
+            )
+        {
+            trailing_ch_cand = fit_dither_channel_refs(
+                &stage,
+                valid,
+                axis_len,
+                matches!(lossy_ch_mode, LossyChannelMode::AdjacentOnly),
+            );
+        }
+
         let inner = strides[a];
         let block = axis_len * inner;
         let outer = n / block;
@@ -1238,7 +1417,29 @@ fn fit_nd_product_q4_coefs(
             }
         }
         let raw_c = if axis_len >= 3 && gram.count() >= 2 {
-            gram.solve(4)
+            match wiener_mode {
+                DitherWienerMode::DirectNoisyOls => gram.solve(4),
+                DitherWienerMode::CleanOlsUnattenuated => gram.solve_debiased(4, cur_noise_var),
+                DitherWienerMode::DecoderDerivedCleanQ4PlusK => {
+                    let clean = gram.solve_debiased(4, cur_noise_var);
+                    // Estimate integer residual scale `k` (`2^{2k}` in `Q0` = `256^2 * 2^{2k}` in `Q8`)
+                    // and apply deterministic integer SNR attenuation `alpha_q8 = sig_x^2 / (sig_x^2 + sig_e^2)`:
+                    let m2 = gram.mean_second_moment();
+                    let sig_x2 = (m2 - cur_noise_var).max(0.0);
+                    // Quantize SNR to 4-bit `k`-step integer table (emulating 0-byte decoder derivation from `k` + `(c1, c2)`):
+                    let k_est = if sig_x2 <= cur_noise_var * 0.25 {
+                        0u32
+                    } else {
+                        ((sig_x2 / cur_noise_var).log2() * 0.5).round().clamp(0.0, 12.0) as u32
+                    };
+                    let num = 1i32 << (2 * k_est).min(24);
+                    let den = num + 1;
+                    Ar2Coefs {
+                        c1: ((clean.c1 * num + den / 2) / den).clamp(-31, 31),
+                        c2: ((clean.c2 * num + den / 2) / den).clamp(-16, 15),
+                    }
+                }
+            }
         } else if g1.count() >= 2 {
             Ar2Coefs {
                 c1: g1.solve(4, false).clamp(-15, 15),
@@ -1254,6 +1455,10 @@ fn fit_nd_product_q4_coefs(
         } else {
             DitherAxisPred::Ar2(coefs)
         });
+        let gain_amp = 1.0
+            + ((coefs.c1 as f64) / 16.0).powi(2)
+            + ((coefs.c2 as f64) / 16.0).powi(2);
+        cur_noise_var *= gain_amp;
 
         if a + 1 < m {
             if all_valid {
@@ -1298,7 +1503,143 @@ fn fit_nd_product_q4_coefs(
             core::mem::swap(&mut stage, &mut next_stage);
         }
     }
-    out_preds
+    (out_preds, trailing_ch_cand)
+}
+
+/// Fit trailing-axis (`a == m - 1`, `2 <= c_len <= 32`) reference-band `Q4` gains on spatial innovations `stage`.
+fn fit_dither_channel_refs(
+    stage: &[i64],
+    valid: &[bool],
+    c_len: usize,
+    adj_only: bool,
+) -> Option<DitherChannelRefs> {
+    let outer = stage.len() / c_len;
+    if outer < 4 {
+        return None;
+    }
+    let mut diag = [0.0f64; MAX_DITHER_CH_SLICES];
+    let mut cross = [0.0f64; MAX_DITHER_CH_SLICES * MAX_DITHER_CH_SLICES];
+    let mut pair_cnt = [0u64; MAX_DITHER_CH_SLICES * MAX_DITHER_CH_SLICES];
+    let mut diag_pair = [0.0f64; MAX_DITHER_CH_SLICES * MAX_DITHER_CH_SLICES];
+
+    let all_valid = valid.iter().all(|&v| v);
+    if all_valid {
+        for o in 0..outer {
+            let row = &stage[o * c_len..(o + 1) * c_len];
+            let mut vf = [0.0f64; MAX_DITHER_CH_SLICES];
+            for c in 0..c_len {
+                let x = row[c] as f64;
+                vf[c] = x;
+                diag[c] += x * x;
+            }
+            for r in 0..c_len {
+                let xr = vf[r];
+                let r_off = r * MAX_DITHER_CH_SLICES;
+                for c in (r + 1)..c_len {
+                    cross[r_off + c] += xr * vf[c];
+                }
+            }
+        }
+        let mut pairs = Vec::with_capacity(c_len - 1);
+        for c in 1..c_len {
+            let eval_pair = |r: usize| -> (i32, f64) {
+                let xx = diag[r];
+                let yy = diag[c];
+                let xy = cross[r * MAX_DITHER_CH_SLICES + c];
+                if !(xx > 0.0) || !xx.is_finite() {
+                    return (0, 0.0);
+                }
+                let ratio = (xy / xx) * 16.0;
+                let g = if !ratio.is_finite() {
+                    0
+                } else {
+                    ratio.round().clamp(-63.0, 63.0) as i32
+                };
+                let r2 = if yy > 0.0 && yy.is_finite() {
+                    ((xy * xy) / (xx * yy)).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                (g, r2)
+            };
+            let (mut best_g, mut best_r2) = eval_pair(c - 1);
+            let mut best_rc = c - 1;
+            if !adj_only {
+                for r in 0..(c - 1) {
+                    let (gr, r2r) = eval_pair(r);
+                    if gr != 0 && r2r > best_r2 + 0.03 {
+                        best_rc = r;
+                        best_g = gr;
+                        best_r2 = r2r;
+                    }
+                }
+            }
+            if best_r2 < 0.04 {
+                best_g = 0;
+                best_rc = c - 1;
+            }
+            pairs.push((best_rc, best_g));
+        }
+        return DitherChannelRefs::from_pairs(&pairs);
+    }
+
+    for o in 0..outer {
+        let base = o * c_len;
+        for r in 0..c_len {
+            if !valid[base + r] {
+                continue;
+            }
+            let xr = stage[base + r] as f64;
+            let r_off = r * MAX_DITHER_CH_SLICES;
+            for c in (r + 1)..c_len {
+                if valid[base + c] {
+                    let xc = stage[base + c] as f64;
+                    diag_pair[r_off + c] += xr * xr;
+                    diag[c] += xc * xc;
+                    cross[r_off + c] += xr * xc;
+                    pair_cnt[r_off + c] += 1;
+                }
+            }
+        }
+    }
+    let mut pairs = Vec::with_capacity(c_len - 1);
+    for c in 1..c_len {
+        let eval_pair = |r: usize| -> (i32, f64) {
+            let idx = r * MAX_DITHER_CH_SLICES + c;
+            let xx = diag_pair[idx];
+            let xy = cross[idx];
+            if pair_cnt[idx] < 4 || !(xx > 0.0) || !xx.is_finite() {
+                return (0, 0.0);
+            }
+            let ratio = (xy / xx) * 16.0;
+            let g = if !ratio.is_finite() {
+                0
+            } else {
+                ratio.round().clamp(-63.0, 63.0) as i32
+            };
+            let yy = diag[c].max(1.0);
+            let r2 = ((xy * xy) / (xx * yy)).clamp(0.0, 1.0);
+            (g, r2)
+        };
+        let (mut best_g, mut best_r2) = eval_pair(c - 1);
+        let mut best_rc = c - 1;
+        if !adj_only {
+            for r in 0..(c - 1) {
+                let (gr, r2r) = eval_pair(r);
+                if gr != 0 && r2r > best_r2 + 0.03 {
+                    best_rc = r;
+                    best_g = gr;
+                    best_r2 = r2r;
+                }
+            }
+        }
+        if best_r2 < 0.04 {
+            best_g = 0;
+            best_rc = c - 1;
+        }
+        pairs.push((best_rc, best_g));
+    }
+    DitherChannelRefs::from_pairs(&pairs)
 }
 
 /// Forward closed-loop `Q8` single-pass N-D product residual computation into reusable `ws`.
@@ -1377,7 +1718,7 @@ fn forward_dither_cond_ws(
                 let a_off = a * n;
                 let st_a = strides[a];
                 match preds[a] {
-                    DitherAxisPred::Zero => sp_a.fill(0),
+                    DitherAxisPred::Zero | DitherAxisPred::ChannelRef(_) => sp_a.fill(0),
                     DitherAxisPred::Ema(_) => {
                         let prev =
                             &ws.stages[a_off + row_base - st_a..a_off + row_base - st_a + row_len];
@@ -1420,6 +1761,7 @@ fn forward_dither_cond_ws(
 
             let mut last_s1 = 0i64;
             let mut last_s2 = 0i64;
+            let mut pix_innov = [0i64; MAX_DITHER_CH_SLICES];
             if is_uniform {
                 for c in 0..row_len {
                     let idx = row_base + c;
@@ -1430,6 +1772,18 @@ fn forward_dither_cond_ws(
                         match last_pred {
                             DitherAxisPred::Zero => 0,
                             DitherAxisPred::Ema(_) => if c >= 1 { last_s1 } else { 0 },
+                            DitherAxisPred::ChannelRef(cr) => {
+                                if c >= 1 && c <= MAX_DITHER_CH_SLICES {
+                                    let (rc, g) = cr.refs[c - 1];
+                                    if g != 0 {
+                                        eval_q4_1lag_fast(pix_innov[rc as usize], g as i32)
+                                    } else {
+                                        0
+                                    }
+                                } else {
+                                    0
+                                }
+                            }
                             DitherAxisPred::Ar2(lc) => {
                                 if c >= 2 {
                                     eval_q4_pair_fast(last_s1, last_s2, lc.c1, lc.c2)
@@ -1452,6 +1806,9 @@ fn forward_dither_cond_ws(
                     let cur0 = (qi << 8).saturating_sub(u_q8[idx]);
                     ws.row_cur[c] = cur0;
                     let cur_last = cur0.saturating_sub(out_s);
+                    if c < MAX_DITHER_CH_SLICES {
+                        pix_innov[c] = cur_last;
+                    }
                     let next_s1 = match last_pred {
                         DitherAxisPred::Ema(m_sh) if c >= 1 => {
                             let round_half = 1i64 << (m_sh - 1);
@@ -1474,6 +1831,18 @@ fn forward_dither_cond_ws(
                         match last_pred {
                             DitherAxisPred::Zero => 0,
                             DitherAxisPred::Ema(_) => if c >= 1 { last_s1 } else { 0 },
+                            DitherAxisPred::ChannelRef(cr) => {
+                                if c >= 1 && c <= MAX_DITHER_CH_SLICES {
+                                    let (rc, g) = cr.refs[c - 1];
+                                    if g != 0 {
+                                        eval_q4_1lag_fast(pix_innov[rc as usize], g as i32)
+                                    } else {
+                                        0
+                                    }
+                                } else {
+                                    0
+                                }
+                            }
                             DitherAxisPred::Ar2(lc) => {
                                 if c >= 2 {
                                     eval_q4_pair_fast(last_s1, last_s2, lc.c1, lc.c2)
@@ -1495,6 +1864,9 @@ fn forward_dither_cond_ws(
                     let cur0 = eval_scale_recon_y_q8(scale, idx, qi, u_q8[idx]);
                     ws.row_cur[c] = cur0;
                     let cur_last = cur0.saturating_sub(out_s);
+                    if c < MAX_DITHER_CH_SLICES {
+                        pix_innov[c] = cur_last;
+                    }
                     let next_s1 = match last_pred {
                         DitherAxisPred::Ema(m_sh) if c >= 1 => {
                             let round_half = 1i64 << (m_sh - 1);
@@ -1539,6 +1911,8 @@ fn forward_dither_cond_ws(
             let mut last_s2 = 0i64;
             let mut last_v1 = false;
             let mut last_v2 = false;
+            let mut pix_innov = [0i64; MAX_DITHER_CH_SLICES];
+            let mut pix_valid = [false; MAX_DITHER_CH_SLICES];
             for c in 0..row_len {
                 let idx = row_base + c;
                 if valid[idx] {
@@ -1550,7 +1924,7 @@ fn forward_dither_cond_ws(
                         } else {
                             let a_off = a * n;
                             match preds[a] {
-                                DitherAxisPred::Zero => 0,
+                                DitherAxisPred::Zero | DitherAxisPred::ChannelRef(_) => 0,
                                 DitherAxisPred::Ar2(coef) => eval_axis_q4_at(
                                     &ws.stages[a_off..a_off + n],
                                     valid,
@@ -1578,6 +1952,18 @@ fn forward_dither_cond_ws(
                         match last_pred {
                             DitherAxisPred::Zero => 0,
                             DitherAxisPred::Ema(_) => if last_v1 { last_s1 } else { 0 },
+                            DitherAxisPred::ChannelRef(cr) => {
+                                if c >= 1 && c <= MAX_DITHER_CH_SLICES {
+                                    let (rc, g) = cr.refs[c - 1];
+                                    if pix_valid[rc as usize] && g != 0 {
+                                        eval_q4_1lag_fast(pix_innov[rc as usize], g as i32)
+                                    } else {
+                                        0
+                                    }
+                                } else {
+                                    0
+                                }
+                            }
                             DitherAxisPred::Ar2(lc) => {
                                 if last_v1 && last_v2 {
                                     eval_q4_pair_fast(last_s1, last_s2, lc.c1, lc.c2)
@@ -1611,6 +1997,10 @@ fn forward_dither_cond_ws(
                             _ => cur_r,
                         };
                         cur_r = cur_r.saturating_sub(stage_preds[a]);
+                    }
+                    if c < MAX_DITHER_CH_SLICES {
+                        pix_innov[c] = cur_r;
+                        pix_valid[c] = true;
                     }
                     let next_s1 = match last_pred {
                         DitherAxisPred::Ema(m_sh) if last_v1 => {
@@ -1736,7 +2126,7 @@ fn inverse_dither_cond_with_preds(
                 let a_off = a * n;
                 let st_a = strides[a];
                 match preds[a] {
-                    DitherAxisPred::Zero => sp_a.fill(0),
+                    DitherAxisPred::Zero | DitherAxisPred::ChannelRef(_) => sp_a.fill(0),
                     DitherAxisPred::Ema(_) => {
                         let prev =
                             &stages[a_off + row_base - st_a..a_off + row_base - st_a + row_len];
@@ -1779,6 +2169,7 @@ fn inverse_dither_cond_with_preds(
 
             let mut last_s1 = 0i64;
             let mut last_s2 = 0i64;
+            let mut pix_innov = [0i64; MAX_DITHER_CH_SLICES];
             for c in 0..row_len {
                 let idx = row_base + c;
                 let out_s = row_outer_sum[c];
@@ -1788,6 +2179,18 @@ fn inverse_dither_cond_with_preds(
                     match last_pred {
                         DitherAxisPred::Zero => 0,
                         DitherAxisPred::Ema(_) => if c >= 1 { last_s1 } else { 0 },
+                        DitherAxisPred::ChannelRef(cr) => {
+                            if c >= 1 && c <= MAX_DITHER_CH_SLICES {
+                                let (rc, g) = cr.refs[c - 1];
+                                if g != 0 {
+                                    eval_q4_1lag_fast(pix_innov[rc as usize], g as i32)
+                                } else {
+                                    0
+                                }
+                            } else {
+                                0
+                            }
+                        }
                         DitherAxisPred::Ar2(lc) => {
                             if c >= 2 {
                                 eval_q4_pair_fast(last_s1, last_s2, lc.c1, lc.c2)
@@ -1816,6 +2219,9 @@ fn inverse_dither_cond_with_preds(
                 q_vals[idx] = qi;
                 row_cur[c] = cur0;
                 let cur_last = cur0.saturating_sub(out_s);
+                if c < MAX_DITHER_CH_SLICES {
+                    pix_innov[c] = cur_last;
+                }
                 let next_s1 = match last_pred {
                     DitherAxisPred::Ema(m_sh) if c >= 1 => {
                         let round_half = 1i64 << (m_sh - 1);
@@ -1893,6 +2299,20 @@ fn inverse_dither_cond_with_preds(
                         DitherAxisPred::Ema(_) => {
                             if coord[a] >= 1 && valid[idx - strides[a]] {
                                 stages[a_off + idx - strides[a]]
+                            } else {
+                                0
+                            }
+                        }
+                        DitherAxisPred::ChannelRef(cr) => {
+                            let c_pos = coord[a];
+                            if a + 1 == m && c_pos >= 1 && c_pos <= MAX_DITHER_CH_SLICES {
+                                let (rc, g) = cr.refs[c_pos - 1];
+                                let ref_idx = idx - c_pos + (rc as usize);
+                                if valid[ref_idx] && g != 0 {
+                                    eval_q4_1lag_fast(stages[a_off + ref_idx], g as i32)
+                                } else {
+                                    0
+                                }
                             } else {
                                 0
                             }
@@ -2284,14 +2704,32 @@ fn price_dither_candidate(
     fg_valid: &[bool],
     all_valid: bool,
     preds: &[DitherAxisPred],
+    disable_pipe: bool,
 ) -> (u64, u32) {
-    let has_ema = preds.iter().any(|p| matches!(p, DitherAxisPred::Ema(_)));
+    let has_ext = preds
+        .iter()
+        .any(|p| matches!(p, DitherAxisPred::Ema(_) | DitherAxisPred::ChannelRef(_)));
+    let research_ch = matches!(
+        current_dither_research_opts().lossy_channel_mode,
+        LossyChannelMode::ResearchLossyChRef | LossyChannelMode::AdjacentOnly
+    );
+    let m = preds.len();
     let mut hdr_bits = 17u64;
-    for &p in preds {
+    for (a, &p) in preds.iter().enumerate() {
         hdr_bits += match p {
             DitherAxisPred::Zero => 1,
-            DitherAxisPred::Ar2(_) => if has_ema { 10 } else { 9 },
-            DitherAxisPred::Ema(_) => 4,
+            DitherAxisPred::Ar2(_) => if has_ext { 10 } else { 9 },
+            DitherAxisPred::Ema(_) => {
+                if research_ch && a + 1 == m && m >= 2 {
+                    5
+                } else {
+                    4
+                }
+            }
+            DitherAxisPred::ChannelRef(cr) => {
+                let pairs = cr.to_pairs();
+                3 + channel_hdr_bit_cost(&pairs, (cr.len as usize) + 1, 4)
+            }
         };
     }
 
@@ -2365,7 +2803,7 @@ fn price_dither_candidate(
         best = best.min(hdr_bits + 11 + mask_est.min(ws.res.len() as u64) + nz_b);
     }
 
-    if n_val >= 32 && (tau < 120 || n_zero * 5 > n_val * 2) {
+    if !disable_pipe && n_val >= 32 && (tau < 120 || n_zero * 5 > n_val * 2) {
         let mut b_hists = [
             DualEntropyHist::new(eff_w),
             DualEntropyHist::new(eff_w),
@@ -2434,71 +2872,114 @@ fn encode_dither_cond_core(
     let strides = compute_axis_strides(eff_shape);
 
     // Determine DC centering:
-    // - For `elem_scale`: compute scalar `dc` in common fine physical units so non-zero signal
-    //   means never jump across variable-step boundaries!
+    // - For `elem_scale`: compute scalar `dc` or per-slice physical `slice_dcs` in common fine units
+    //   so multi-band arrays (`GOES-18`, `Sentinel-2`, `HLS`) never leak cross-band DC jumps!
     // - For `UniformQ8`: compute scalar `q_dc` or per-slice `slice_dcs`.
-    let (q_centered, scalar_dc, slice_dcs, scale): (Vec<i64>, i64, Vec<i64>, DitherScaleModel<'_>) =
+    let opts = current_dither_research_opts();
+    let mut elem_slice_dcs: Vec<i64> = Vec::new();
+    let (q_centered, scalar_dc, slice_dcs, elem_dc_inner): (Vec<i64>, i64, Vec<i64>, usize) =
         if let Some(es) = elem_scale {
             match es {
                 DitherElemScale::FloatQ4 { q4_levels, r0 } => {
-                    let mut sum_f: i128 = 0;
-                    let mut cnt_f: i128 = 0;
-                    for i in 0..n {
-                        if fg_valid[i] {
-                            let u = (r0 as u32) + (q4_levels[i] as u32);
-                            let k = u >> 4;
-                            let r = (u & 15) as i128;
-                            let loc_q8 = ((q_perm[i] as i128) * 256) - (u_q8_perm[i] as i128);
-                            sum_f += (((loc_q8 * (16 + r)) << k) >> 4) >> 8;
-                            cnt_f += 1;
+                    if let Some(ax) = dc_axis {
+                        let c_len = eff_shape[ax];
+                        let inner = strides[ax];
+                        let mut sums = vec![0i128; c_len];
+                        let mut cnts = vec![0i128; c_len];
+                        for i in 0..n {
+                            if fg_valid[i] {
+                                let c = (i / inner) % c_len;
+                                let u = (r0 as u32) + (q4_levels[i] as u32);
+                                let k = u >> 4;
+                                let r = (u & 15) as i128;
+                                let loc_q8 = ((q_perm[i] as i128) * 256) - (u_q8_perm[i] as i128);
+                                sums[c] += (((loc_q8 * (16 + r)) << k) >> 4) >> 8;
+                                cnts[c] += 1;
+                            }
                         }
-                    }
-                    let fine_dc = if cnt_f > 0 {
-                        (sum_f / cnt_f).clamp(i64::MIN as i128 / 512, i64::MAX as i128 / 512) as i64
+                        let mut dcs = vec![0i64; c_len];
+                        let mut prev = 0i64;
+                        for c in 0..c_len {
+                            if cnts[c] > 0 {
+                                prev = (sums[c] / cnts[c])
+                                    .clamp(i64::MIN as i128 / 512, i64::MAX as i128 / 512)
+                                    as i64;
+                            }
+                            dcs[c] = prev;
+                        }
+                        elem_slice_dcs = dcs.clone();
+                        (q_perm.to_vec(), 0, dcs, inner)
                     } else {
-                        0
-                    };
-                    (
-                        q_perm.to_vec(),
-                        fine_dc,
-                        Vec::new(),
-                        DitherScaleModel::FloatQ4PerElem {
-                            q4_levels,
-                            r0,
-                            fine_dc,
-                        },
-                    )
+                        let mut sum_f: i128 = 0;
+                        let mut cnt_f: i128 = 0;
+                        for i in 0..n {
+                            if fg_valid[i] {
+                                let u = (r0 as u32) + (q4_levels[i] as u32);
+                                let k = u >> 4;
+                                let r = (u & 15) as i128;
+                                let loc_q8 = ((q_perm[i] as i128) * 256) - (u_q8_perm[i] as i128);
+                                sum_f += (((loc_q8 * (16 + r)) << k) >> 4) >> 8;
+                                cnt_f += 1;
+                            }
+                        }
+                        let fine_dc = if cnt_f > 0 {
+                            (sum_f / cnt_f).clamp(i64::MIN as i128 / 512, i64::MAX as i128 / 512)
+                                as i64
+                        } else {
+                            0
+                        };
+                        (q_perm.to_vec(), fine_dc, Vec::new(), 1)
+                    }
                 }
                 DitherElemScale::IntStep {
                     dtype: dt,
                     steps,
                     d_vec,
                 } => {
-                    let mut sum_x: i128 = 0;
-                    let mut cnt_x: i128 = 0;
-                    for i in 0..n {
-                        if fg_valid[i] {
-                            sum_x += int_microblock_recon_math(dt, q_perm[i], steps[i], d_vec[i])
-                                as i128;
-                            cnt_x += 1;
+                    if let Some(ax) = dc_axis {
+                        let c_len = eff_shape[ax];
+                        let inner = strides[ax];
+                        let mut sums = vec![0i128; c_len];
+                        let mut cnts = vec![0i128; c_len];
+                        for i in 0..n {
+                            if fg_valid[i] {
+                                let c = (i / inner) % c_len;
+                                sums[c] += int_microblock_recon_math(
+                                    dt, q_perm[i], steps[i], d_vec[i],
+                                ) as i128;
+                                cnts[c] += 1;
+                            }
                         }
-                    }
-                    let x_dc = if cnt_x > 0 {
-                        (sum_x / cnt_x).clamp(i64::MIN as i128 + 1, i64::MAX as i128) as i64
+                        let mut dcs = vec![0i64; c_len];
+                        let mut prev = 0i64;
+                        for c in 0..c_len {
+                            if cnts[c] > 0 {
+                                prev = (sums[c] / cnts[c])
+                                    .clamp(i64::MIN as i128 + 1, i64::MAX as i128)
+                                    as i64;
+                            }
+                            dcs[c] = prev;
+                        }
+                        elem_slice_dcs = dcs.clone();
+                        (q_perm.to_vec(), 0, dcs, inner)
                     } else {
-                        0
-                    };
-                    (
-                        q_perm.to_vec(),
-                        x_dc,
-                        Vec::new(),
-                        DitherScaleModel::IntStepPerElem {
-                            dtype: dt,
-                            steps,
-                            d_vec,
-                            x_dc,
-                        },
-                    )
+                        let mut sum_x: i128 = 0;
+                        let mut cnt_x: i128 = 0;
+                        for i in 0..n {
+                            if fg_valid[i] {
+                                sum_x += int_microblock_recon_math(
+                                    dt, q_perm[i], steps[i], d_vec[i],
+                                ) as i128;
+                                cnt_x += 1;
+                            }
+                        }
+                        let x_dc = if cnt_x > 0 {
+                            (sum_x / cnt_x).clamp(i64::MIN as i128 + 1, i64::MAX as i128) as i64
+                        } else {
+                            0
+                        };
+                        (q_perm.to_vec(), x_dc, Vec::new(), 1)
+                    }
                 }
             }
         } else if let Some(ax) = dc_axis {
@@ -2531,7 +3012,7 @@ fn encode_dither_cond_core(
                     }
                 })
                 .collect();
-            (qc, 0, dcs, DitherScaleModel::UniformQ8)
+            (qc, 0, dcs, 1)
         } else {
             let mut sum_q: i128 = 0;
             let mut cnt_q: i128 = 0;
@@ -2551,8 +3032,32 @@ fn encode_dither_cond_core(
                 .zip(fg_valid.iter())
                 .map(|(&q, &ok)| if ok { q.wrapping_sub(q_dc) } else { 0 })
                 .collect();
-            (qc, q_dc, Vec::new(), DitherScaleModel::UniformQ8)
+            (qc, q_dc, Vec::new(), 1)
         };
+
+    let dc_lookup = DcLookup {
+        scalar: scalar_dc,
+        slice_dcs: &elem_slice_dcs,
+        slice_inner: elem_dc_inner,
+    };
+    let scale = match elem_scale {
+        Some(DitherElemScale::FloatQ4 { q4_levels, r0 }) => DitherScaleModel::FloatQ4PerElem {
+            q4_levels,
+            r0,
+            fine_dc: dc_lookup,
+        },
+        Some(DitherElemScale::IntStep {
+            dtype: dt,
+            steps,
+            d_vec,
+        }) => DitherScaleModel::IntStepPerElem {
+            dtype: dt,
+            steps,
+            d_vec,
+            x_dc: dc_lookup,
+        },
+        None => DitherScaleModel::UniformQ8,
+    };
 
     let y_tilde: Vec<i64> = (0..n)
         .map(|i| {
@@ -2563,7 +3068,21 @@ fn encode_dither_cond_core(
             }
         })
         .collect();
-    let mut best_preds = fit_nd_product_q4_coefs(&y_tilde, fg_valid, eff_shape);
+    let (mut best_preds, trailing_ch_cand) = fit_nd_product_q4_coefs(
+        &y_tilde,
+        fg_valid,
+        eff_shape,
+        opts.wiener_mode,
+        opts.lossy_channel_mode,
+    );
+    if opts.pass0_only_cascade && m >= 2 {
+        for p in &mut best_preds[..m - 1] {
+            *p = DitherAxisPred::Zero;
+        }
+        if matches!(best_preds[m - 1], DitherAxisPred::ChannelRef(_)) {
+            best_preds[m - 1] = DitherAxisPred::Zero;
+        }
+    }
     let all_valid = fg_valid.iter().all(|&v| v);
 
     let mut ws = DitherCondWorkspace::new(n, eff_shape);
@@ -2578,15 +3097,16 @@ fn encode_dither_cond_core(
         all_valid,
         &mut best_ws,
     );
+    let disable_pipe_eff = opts.disable_pipe || opts.pass0_only_cascade;
     let (mut best_proxy, init_max_d) =
-        price_dither_candidate(&best_ws, fg_valid, all_valid, &best_preds);
+        price_dither_candidate(&best_ws, fg_valid, all_valid, &best_preds, disable_pipe_eff);
 
     let init_preds = best_preds.clone();
     let eval_cand = |cand: Vec<DitherAxisPred>,
                      best_p: &mut Vec<DitherAxisPred>,
-                         best_pr: &mut u64,
-                         b_ws: &mut DitherCondWorkspace,
-                         tmp_ws: &mut DitherCondWorkspace| {
+                     best_pr: &mut u64,
+                     b_ws: &mut DitherCondWorkspace,
+                     tmp_ws: &mut DitherCondWorkspace| {
         if cand == *best_p {
             return;
         }
@@ -2600,7 +3120,8 @@ fn encode_dither_cond_core(
             all_valid,
             tmp_ws,
         );
-        let (cost, _) = price_dither_candidate(tmp_ws, fg_valid, all_valid, &cand);
+        let (cost, _) =
+            price_dither_candidate(tmp_ws, fg_valid, all_valid, &cand, disable_pipe_eff);
         let wins = if cand.iter().all(|&p| p == DitherAxisPred::Zero) {
             cost <= *best_pr
         } else {
@@ -2613,9 +3134,25 @@ fn encode_dither_cond_core(
         }
     };
 
+    // Track D: evaluate trailing-axis (`a == m - 1`) in-loop `ChannelRef` candidate if non-zero!
+    if !opts.pass0_only_cascade
+        && effort != Effort::Fast
+        && let Some(cr) = trailing_ch_cand
+    {
+        let mut ch_cand = init_preds.clone();
+        ch_cand[m - 1] = DitherAxisPred::ChannelRef(cr);
+        eval_cand(
+            ch_cand,
+            &mut best_preds,
+            &mut best_proxy,
+            &mut best_ws,
+            &mut ws,
+        );
+    }
+
     // Stage 2 (Track B): compare against Zero, attenuated `AR(2)/2`, shift-add `EMA(2)` (`α=1/4`,
     // gated to coarse steps `init_max_d <= 5`), and `c1 ± 1` discrete bit-count polish.
-    if init_preds.iter().any(|&p| p != DitherAxisPred::Zero) {
+    if !opts.disable_stage2_search && init_preds.iter().any(|&p| p != DitherAxisPred::Zero) {
         eval_cand(
             vec![DitherAxisPred::Zero; m],
             &mut best_preds,
@@ -2628,13 +3165,13 @@ fn encode_dither_cond_core(
                 .iter()
                 .map(|&p| match p {
                     DitherAxisPred::Ar2(c) => {
-                            let hc =
-                                sanitize_ar2((c.c1 + (c.c1 >> 31)) / 2, (c.c2 + (c.c2 >> 31)) / 2, 4);
-                            if hc.c1 == 0 && hc.c2 == 0 {
-                                DitherAxisPred::Zero
-                            } else {
-                                DitherAxisPred::Ar2(hc)
-                            }
+                        let hc =
+                            sanitize_ar2((c.c1 + (c.c1 >> 31)) / 2, (c.c2 + (c.c2 >> 31)) / 2, 4);
+                        if hc.c1 == 0 && hc.c2 == 0 {
+                            DitherAxisPred::Zero
+                        } else {
+                            DitherAxisPred::Ar2(hc)
+                        }
                     }
                     other => other,
                 })
@@ -2650,7 +3187,12 @@ fn encode_dither_cond_core(
     }
 
     // Test shift-add `EMA(2)` (`α = 1/4`, 7-sample smoothing) on coarse/moderate SNR tiles (`init_max_d <= 5`):
-    if effort != Effort::Fast && init_max_d <= 5 && eff_shape.iter().any(|&l| l >= 4) {
+    if !opts.disable_ema
+        && !opts.disable_stage2_search
+        && effort != Effort::Fast
+        && init_max_d <= 5
+        && eff_shape.iter().any(|&l| l >= 4)
+    {
         let ema2_preds: Vec<DitherAxisPred> = eff_shape
             .iter()
             .zip(init_preds.iter())
@@ -2697,7 +3239,11 @@ fn encode_dither_cond_core(
 
     // On variable-step `SmoothKnot` tiles (or `Effort::Best`), test exact unit-sum trend cancellation
     // `(16, 0)`, `(24, -8)`, and `(32, -16)` (`(1 - z^{-1})^2`, zero DC/ramp leak in physical `Q8` units):
-    if ((elem_scale.is_some() && effort != Effort::Fast) || effort == Effort::Best) && init_max_d >= 7 {
+    if !opts.disable_stage2_search
+        && !opts.pass0_only_cascade
+        && ((elem_scale.is_some() && effort != Effort::Fast) || effort == Effort::Best)
+        && init_max_d >= 7
+    {
         let trend_ax = eff_shape
             .iter()
             .enumerate()
@@ -2724,7 +3270,9 @@ fn encode_dither_cond_core(
     }
 
     // Coordinate `c1 ± 1` bit-count polish on the longest `Ar2` axis (exhaustive under `Best`, or small tiles `n <= 4096` under `Default`):
-    if effort == Effort::Best || (effort == Effort::Default && n <= 4096) {
+    if !opts.disable_stage2_search
+        && (effort == Effort::Best || (effort == Effort::Default && n <= 4096))
+    {
         let dom_opt = eff_shape
             .iter()
             .enumerate()
@@ -2754,6 +3302,81 @@ fn encode_dither_cond_core(
         }
     }
 
+    // Optional Track B ablation: after Pass-0-only `Q8` dither conditioning, run integer `Q4`
+    // `AR(2)` cascade passes along outer axes `0..m-1` on the Pass-0 integer residuals `best_ws.res`!
+    let mut pass0_outer_coefs: Vec<Ar2Coefs> = Vec::new();
+    if opts.pass0_only_cascade && m >= 2 {
+        let mut stage_r = best_ws.res.clone();
+        let mut next_r = vec![0i64; n];
+        for a in 0..(m - 1) {
+            let axis_len = eff_shape[a];
+            if axis_len < 2 {
+                pass0_outer_coefs.push(Ar2Coefs::default());
+                continue;
+            }
+            let inner = strides[a];
+            let block = axis_len * inner;
+            let outer = n / block;
+            let mut gram = Ar2Gram::new();
+            let mut g1 = Ar1Gram::new();
+            if all_valid && axis_len >= 3 {
+                for o in 0..outer {
+                    gram.push_block_all_valid(&stage_r, o * block, axis_len, inner, false);
+                }
+            } else {
+                let mut fvals = vec![0i64; axis_len];
+                let mut fvalid = vec![false; axis_len];
+                for o in 0..outer {
+                    let base = o * block;
+                    for j in 0..inner {
+                        for t in 0..axis_len {
+                            let idx = base + t * inner + j;
+                            fvals[t] = stage_r[idx];
+                            fvalid[t] = fg_valid[idx];
+                        }
+                        if axis_len >= 3 {
+                            gram.push_fiber(&fvals, &fvalid, true);
+                        } else {
+                            g1.push_fiber_all_pairs(&fvals, &fvalid);
+                        }
+                    }
+                }
+            }
+            let raw_c = if axis_len >= 3 && gram.count() >= 2 {
+                gram.solve(4)
+            } else if g1.count() >= 2 {
+                Ar2Coefs {
+                    c1: g1.solve(4, false).clamp(-15, 15),
+                    c2: 0,
+                }
+            } else {
+                Ar2Coefs::default()
+            };
+            let coefs = sanitize_dither_ar2_q4(raw_c.c1, raw_c.c2);
+            let a1 = stepdown_dither_ar2_q4(coefs);
+            pass0_outer_coefs.push(coefs);
+            if coefs.c1 != 0 || coefs.c2 != 0 {
+                for o in 0..outer {
+                    let base = o * block;
+                    for t in 0..axis_len {
+                        for j in 0..inner {
+                            let idx = base + t * inner + j;
+                            if fg_valid[idx] {
+                                let pred =
+                                    eval_axis_q4_at(&stage_r, fg_valid, idx, t, inner, coefs, a1);
+                                next_r[idx] = stage_r[idx].wrapping_sub(pred);
+                            } else {
+                                next_r[idx] = 0;
+                            }
+                        }
+                    }
+                }
+                core::mem::swap(&mut stage_r, &mut next_r);
+            }
+        }
+        best_ws.res = stage_r;
+    }
+
     // 1. Emit DC header (`0`: scalar `q_dc`; `1`: per-slice `q_dc[0..c_len]` along `dc_ax`).
     if let Some(ax) = dc_axis
         && !slice_dcs.is_empty()
@@ -2770,16 +3393,39 @@ fn encode_dither_cond_core(
         write_signed_subexp(&mut writer, scalar_dc, 4, 64);
     }
 
-    // 2. Emit per-axis predictors (`axis_len >= 2` only), gated by 1-bit `has_any_ema`:
-    let has_any_ema = best_preds.iter().any(|p| matches!(p, DitherAxisPred::Ema(_)));
-    writer.write_bit(has_any_ema);
+    if opts.pass0_only_cascade && m >= 2 {
+        for (a, &ax_len) in eff_shape[..m - 1].iter().enumerate() {
+            if ax_len >= 2 {
+                let c = pass0_outer_coefs[a];
+                if c.c1 == 0 && c.c2 == 0 {
+                    writer.write_bit(false);
+                } else {
+                    writer.write_bit(true);
+                    write_signed_subexp(&mut writer, c.c1 as i64, 2, 7);
+                    write_signed_subexp(&mut writer, c.c2 as i64, 2, 6);
+                }
+            }
+        }
+    }
+
+    // 2. Emit per-axis predictors (`axis_len >= 2` only), gated by 1-bit `has_any_ext`:
+    let research_ch = matches!(
+        opts.lossy_channel_mode,
+        LossyChannelMode::ResearchLossyChRef | LossyChannelMode::AdjacentOnly
+    );
+    let has_any_ext = best_preds
+        .iter()
+        .any(|p| matches!(p, DitherAxisPred::Ema(_) | DitherAxisPred::ChannelRef(_)));
+    writer.write_bit(has_any_ext);
     for (a, &ax_len) in eff_shape.iter().enumerate() {
         if ax_len >= 2 {
+            let can_ch =
+                research_ch && a + 1 == m && m >= 2 && (2..=MAX_DITHER_CH_SLICES).contains(&ax_len);
             match best_preds[a] {
                 DitherAxisPred::Zero => writer.write_bit(false),
                 DitherAxisPred::Ar2(c) => {
                     writer.write_bit(true);
-                    if has_any_ema {
+                    if has_any_ext {
                         writer.write_bit(false);
                     }
                     write_signed_subexp(&mut writer, c.c1 as i64, 2, 7);
@@ -2788,7 +3434,18 @@ fn encode_dither_cond_core(
                 DitherAxisPred::Ema(m_sh) => {
                     writer.write_bit(true);
                     writer.write_bit(true);
+                    if can_ch {
+                        writer.write_bit(false);
+                    }
                     writer.write_bits((m_sh - 1) as u64, 2);
+                }
+                DitherAxisPred::ChannelRef(cr) => {
+                    debug_assert!(can_ch);
+                    writer.write_bit(true);
+                    writer.write_bit(true);
+                    writer.write_bit(true);
+                    let pairs = cr.to_pairs();
+                    write_channel_refs(&mut writer, &pairs, ax_len, 4);
                 }
             }
         }
@@ -2896,7 +3553,7 @@ fn encode_dither_cond_core(
 
     // Candidate Mode 1b (`1` + `1`): Track C zero-table `PIPE` 3-band dither-distance conditional
     // coder (`tau` zero-skip gate + nearest-boundary sign orientation + 3 byte-framed band streams).
-    if n_val >= 32 && (tau_max < 120 || n_zero * 5 > n_val * 2) {
+    if !disable_pipe_eff && n_val >= 32 && (tau_max < 120 || n_zero * 5 > n_val * 2) {
         let mut band_ori = [Vec::new(), Vec::new(), Vec::new()];
         let mut band_raw = [Vec::new(), Vec::new(), Vec::new()];
         let mut max_ori_d = 0u32;
@@ -2946,7 +3603,11 @@ fn encode_dither_cond_core(
     }
 
     // Candidate Mode 3: per-slice delta-coded `k[0..c_len]` along a heterogeneous band/Matryoshka axis (`eff_w >= 3`).
-    if eff_w >= 3 && k_hdr > 0 && eff_shape.len() >= 2 {
+    if !matches!(opts.lossy_channel_mode, LossyChannelMode::Off)
+        && eff_w >= 3
+        && k_hdr > 0
+        && eff_shape.len() >= 2
+    {
         let mut cand_axes = Vec::with_capacity(3);
         if let Some(ax) = dc_axis {
             cand_axes.push(ax);
@@ -3158,13 +3819,23 @@ fn encode_dither_cond_payload_scaled_ext(
     );
 
     // Check if slices along any heterogeneous axis (`2 <= len <= 256`, `n / len >= 32`) have
-    // materially different integer DC offsets (for `UniformQ8`).
-    let allow_slice_dc = elem_scale.is_none() && effort != Effort::Fast;
+    // materially different DC offsets (`UniformQ8` or per-band `elem_scale`).
+    let opts = current_dither_research_opts();
+    let research_ch = matches!(
+        opts.lossy_channel_mode,
+        LossyChannelMode::ResearchLossyChRef | LossyChannelMode::AdjacentOnly
+    );
+    let allow_slice_dc = effort != Effort::Fast
+        && !matches!(opts.lossy_channel_mode, LossyChannelMode::Off)
+        && (elem_scale.is_none() || research_ch);
     if allow_slice_dc && eff_shape.len() >= 2 {
         let strides = compute_axis_strides(eff_shape);
         let mut best_dc_ax: Option<(usize, i64)> = None;
         for (ax, &c_len) in eff_shape.iter().enumerate() {
             if !(2..=256).contains(&c_len) || n / c_len < 32 {
+                continue;
+            }
+            if elem_scale.is_some() && ax + 1 != eff_shape.len() {
                 continue;
             }
             let inner = strides[ax];
@@ -3179,7 +3850,28 @@ fn encode_dither_cond_payload_scaled_ext(
                     for j in 0..inner {
                         let idx = base + j;
                         if fg_valid[idx] {
-                            s += q_perm[idx] as i128;
+                            let val = match elem_scale {
+                                None => q_perm[idx] as i128,
+                                Some(DitherElemScale::FloatQ4 { q4_levels, r0 }) => {
+                                    let u = (r0 as u32) + (q4_levels[idx] as u32);
+                                    let k = u >> 4;
+                                    let r = (u & 15) as i128;
+                                    let loc_q8 =
+                                        ((q_perm[idx] as i128) * 256) - (u_q8_perm[idx] as i128);
+                                    (((loc_q8 * (16 + r)) << k) >> 4) >> 8
+                                }
+                                Some(DitherElemScale::IntStep {
+                                    dtype: dt,
+                                    steps,
+                                    d_vec,
+                                }) => int_microblock_recon_math(
+                                    dt,
+                                    q_perm[idx],
+                                    steps[idx],
+                                    d_vec[idx],
+                                ) as i128,
+                            };
+                            s += val;
                             cnt += 1;
                         }
                     }
@@ -3266,15 +3958,12 @@ fn decode_dither_cond_payload_scaled_ext(
     let n = u_q8_perm.len();
     let strides = compute_axis_strides(eff_shape);
 
+    let opts = current_dither_research_opts();
+    let m = eff_shape.len();
     let dc_is_perslice = reader.read_bit()?;
     let (scalar_dc, dc_slice_info): (i64, Option<(usize, Vec<i64>)>) = if dc_is_perslice {
-        if elem_scale.is_some() {
-            return Err(LpcodecError::InvalidHeader(
-                "per-slice DC invalid on variable-scale model",
-            ));
-        }
         let ax = reader.read_bits(4)? as usize;
-        if ax >= eff_shape.len() || !(2..=256).contains(&eff_shape[ax]) {
+        if ax >= m || !(2..=256).contains(&eff_shape[ax]) {
             return Err(LpcodecError::InvalidHeader("invalid per-slice DC axis"));
         }
         let c_len = eff_shape[ax];
@@ -3293,23 +3982,55 @@ fn decode_dither_cond_payload_scaled_ext(
         (read_signed_subexp(reader, 4, 64)?, None)
     };
 
-    let has_any_ema = reader.read_bit()?;
-    let mut preds = Vec::with_capacity(eff_shape.len());
-    for &ax_len in eff_shape {
+    let mut pass0_outer_coefs: Vec<Ar2Coefs> = Vec::new();
+    if opts.pass0_only_cascade && m >= 2 {
+        for &ax_len in &eff_shape[..m - 1] {
+            if ax_len >= 2 {
+                if reader.read_bit()? {
+                    let c1 = read_signed_subexp(reader, 2, 7)? as i32;
+                    let c2 = read_signed_subexp(reader, 2, 6)? as i32;
+                    pass0_outer_coefs.push(sanitize_dither_ar2_q4(c1, c2));
+                } else {
+                    pass0_outer_coefs.push(Ar2Coefs::default());
+                }
+            } else {
+                pass0_outer_coefs.push(Ar2Coefs::default());
+            }
+        }
+    }
+
+    let research_ch = matches!(
+        opts.lossy_channel_mode,
+        LossyChannelMode::ResearchLossyChRef | LossyChannelMode::AdjacentOnly
+    );
+    let has_any_ext = reader.read_bit()?;
+    let mut preds = Vec::with_capacity(m);
+    for (a, &ax_len) in eff_shape.iter().enumerate() {
         if ax_len >= 2 {
+            let can_ch =
+                research_ch && a + 1 == m && m >= 2 && (2..=MAX_DITHER_CH_SLICES).contains(&ax_len);
             let active = reader.read_bit()?;
             if active {
-                let is_ema = if has_any_ema {
+                let is_ext = if has_any_ext {
                     reader.read_bit()?
                 } else {
                     false
                 };
-                if is_ema {
-                    let m_sh = (reader.read_bits(2)? as u8) + 1;
-                    if m_sh > 3 {
-                        return Err(LpcodecError::InvalidHeader("invalid EMA shift"));
+                if is_ext {
+                    let is_ch = if can_ch { reader.read_bit()? } else { false };
+                    if is_ch {
+                        let pairs = read_channel_refs(reader, ax_len, 4)?;
+                        let cr = DitherChannelRefs::from_pairs(&pairs).ok_or(
+                            LpcodecError::InvalidHeader("all-zero dither channel_ref"),
+                        )?;
+                        preds.push(DitherAxisPred::ChannelRef(cr));
+                    } else {
+                        let m_sh = (reader.read_bits(2)? as u8) + 1;
+                        if m_sh > 3 {
+                            return Err(LpcodecError::InvalidHeader("invalid EMA shift"));
+                        }
+                        preds.push(DitherAxisPred::Ema(m_sh));
                     }
-                    preds.push(DitherAxisPred::Ema(m_sh));
                 } else {
                     let c1 = read_signed_subexp(reader, 2, 7)? as i32;
                     let c2 = read_signed_subexp(reader, 2, 6)? as i32;
@@ -3336,13 +4057,27 @@ fn decode_dither_cond_payload_scaled_ext(
     let k_hdr = k_header_bits(eff_w, 0);
     let r_mode = reader.read_bits(2)?;
 
+    let (elem_slice_ref, elem_inner): (&[i64], usize) = if elem_scale.is_some() {
+        if let Some((ax, ref dcs)) = dc_slice_info {
+            (dcs.as_slice(), strides[ax])
+        } else {
+            (&[], 1)
+        }
+    } else {
+        (&[], 1)
+    };
+    let dc_lookup = DcLookup {
+        scalar: scalar_dc,
+        slice_dcs: elem_slice_ref,
+        slice_inner: elem_inner,
+    };
     let (scale, is_elem_scaled) = if let Some(es) = elem_scale {
         match es {
             DitherElemScale::FloatQ4 { q4_levels, r0 } => (
                 DitherScaleModel::FloatQ4PerElem {
                     q4_levels,
                     r0,
-                    fine_dc: scalar_dc,
+                    fine_dc: dc_lookup,
                 },
                 true,
             ),
@@ -3355,7 +4090,7 @@ fn decode_dither_cond_payload_scaled_ext(
                     dtype: dt,
                     steps,
                     d_vec,
-                    x_dc: scalar_dc,
+                    x_dc: dc_lookup,
                 },
                 true,
             ),
@@ -3499,6 +4234,34 @@ fn decode_dither_cond_payload_scaled_ext(
                 }
             }
             _ => unreachable!(),
+        }
+        if opts.pass0_only_cascade && m >= 2 {
+            for a in (0..(m - 1)).rev() {
+                let axis_len = eff_shape[a];
+                let coefs = pass0_outer_coefs[a];
+                if axis_len < 2 || (coefs.c1 == 0 && coefs.c2 == 0) {
+                    continue;
+                }
+                let a1 = stepdown_dither_ar2_q4(coefs);
+                let inner = strides[a];
+                let block = axis_len * inner;
+                let outer = n / block;
+                for o in 0..outer {
+                    let base = o * block;
+                    for t in 0..axis_len {
+                        for j in 0..inner {
+                            let idx = base + t * inner + j;
+                            if fg_valid[idx] {
+                                let pred =
+                                    eval_axis_q4_at(&res, fg_valid, idx, t, inner, coefs, a1);
+                                res[idx] = res[idx].wrapping_add(pred);
+                            } else {
+                                res[idx] = 0;
+                            }
+                        }
+                    }
+                }
+            }
         }
         inverse_dither_cond_with_preds(u_q8_perm, fg_valid, eff_shape, &preds, scale, |idx, _, _| {
             Ok(res[idx])

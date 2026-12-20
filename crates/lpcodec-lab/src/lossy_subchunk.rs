@@ -797,7 +797,17 @@ pub fn try_encode_lossy_subchunk(
                         float_rel_dither_recon(dtype, nodata, cw, drop, r64s[i]),
                         valid_range,
                     );
-                    if exact_policy.is_forbidden_recon(dtype, nodata, rh) {
+                    let x0 = raw_float_to_f64(dtype, r0);
+                    let xh = raw_float_to_f64(dtype, rh);
+                    let inv_rel = ((1u64 << (*keepbits + 1)) + 1) as f64;
+                    let within_rel = if x0 == 0.0 {
+                        xh == 0.0
+                    } else {
+                        x0.is_finite()
+                            && xh.is_finite()
+                            && (xh - x0).abs() * inv_rel <= x0.abs()
+                    };
+                    if exact_policy.is_forbidden_recon(dtype, nodata, rh) || !within_rel {
                         must_pt[i] = true;
                         wire_raw[i] = clamp_raw_to_valid_range(dtype, r0, valid_range);
                     } else {

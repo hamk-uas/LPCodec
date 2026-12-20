@@ -85,6 +85,10 @@ pub enum Effort {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelMode {
     Off,
+    /// Allow per-slice `k[c]` entropy parameters, without `ChannelRef` cross-band prediction.
+    PerSliceKOnly,
+    /// Allow per-slice `k[c]` + adjacent-band (`ref_c = c - 1`) `ChannelRef` (`LPCodec1` parity).
+    AdjacentOnly,
     Auto,
     Force,
 }
@@ -296,7 +300,6 @@ impl EncodeConfig {
         Self {
             order_strategy: OrderStrategy::Exhaustive,
             order_sample_subchunks: 4,
-            warmup_margin_k: true,
             effort: Effort::Best,
             ..Self::lpcodecd_default()
         }
@@ -313,7 +316,6 @@ impl EncodeConfig {
             Effort::Best => {
                 self.order_strategy = OrderStrategy::Exhaustive;
                 self.order_sample_subchunks = 4;
-                self.warmup_margin_k = true;
             }
         }
         self
@@ -1288,7 +1290,7 @@ fn channel_ref_idx_bits(c: usize) -> u32 {
     }
 }
 
-fn channel_hdr_bit_cost(refs: &[(usize, i32)], c_len: usize, shift: u32) -> u64 {
+pub(crate) fn channel_hdr_bit_cost(refs: &[(usize, i32)], c_len: usize, shift: u32) -> u64 {
     let has_non_adj = c_len >= 3
         && refs
             .iter()
@@ -1313,7 +1315,12 @@ fn channel_hdr_bit_cost(refs: &[(usize, i32)], c_len: usize, shift: u32) -> u64 
     bits
 }
 
-fn write_channel_refs(writer: &mut BitWriter, refs: &[(usize, i32)], c_len: usize, shift: u32) {
+pub(crate) fn write_channel_refs(
+    writer: &mut BitWriter,
+    refs: &[(usize, i32)],
+    c_len: usize,
+    shift: u32,
+) {
     let has_non_adj = c_len >= 3
         && refs
             .iter()
@@ -1343,7 +1350,7 @@ fn write_channel_refs(writer: &mut BitWriter, refs: &[(usize, i32)], c_len: usiz
     }
 }
 
-fn read_channel_refs(
+pub(crate) fn read_channel_refs(
     reader: &mut BitReader<'_>,
     c_len: usize,
     shift: u32,
@@ -1385,8 +1392,13 @@ fn read_channel_refs(
     Ok(refs)
 }
 
-/// Fit per-slice reference-band cross-gain `(ref_c, g)` (`0 <= ref_c < c`) on the last axis `p == m - 1`.
-fn fit_channel_gains(layers: &[Layer], c_len: usize, shift: u32) -> Vec<(usize, i32)> {
+/// Fit per-slice reference-band cross-gain `(ref_c, g)` (`0 <= ref_c < c`, or `ref_c = c - 1` when `adj_only`) on the last axis `p == m - 1`.
+fn fit_channel_gains(
+    layers: &[Layer],
+    c_len: usize,
+    shift: u32,
+    adj_only: bool,
+) -> Vec<(usize, i32)> {
     debug_assert!(c_len <= MAX_CHANNEL_SLICES);
     let mut diag = [0.0f64; MAX_CHANNEL_SLICES];
     let mut cross = [0.0f64; MAX_CHANNEL_SLICES * MAX_CHANNEL_SLICES];
@@ -1454,12 +1466,14 @@ fn fit_channel_gains(layers: &[Layer], c_len: usize, shift: u32) -> Vec<(usize, 
             };
             let (mut best_g, mut best_r2) = eval_pair(c - 1);
             let mut best_rc = c - 1;
-            for r in 0..(c - 1) {
-                let (gr, r2r) = eval_pair(r);
-                if gr != 0 && r2r > best_r2 + 0.03 {
-                    best_rc = r;
-                    best_g = gr;
-                    best_r2 = r2r;
+            if !adj_only {
+                for r in 0..(c - 1) {
+                    let (gr, r2r) = eval_pair(r);
+                    if gr != 0 && r2r > best_r2 + 0.03 {
+                        best_rc = r;
+                        best_g = gr;
+                        best_r2 = r2r;
+                    }
                 }
             }
             refs.push((best_rc, best_g));
@@ -1486,13 +1500,20 @@ fn fit_channel_gains(layers: &[Layer], c_len: usize, shift: u32) -> Vec<(usize, 
         let (mut best_g, mut best_r2) =
             fit_cross_gain_and_r2(&slice_v[c - 1], &slice_m[c - 1], &slice_v[c], &slice_m[c], shift);
         let mut best_rc = c - 1;
-        for r in 0..(c - 1) {
-            let (gr, r2r) =
-                fit_cross_gain_and_r2(&slice_v[r], &slice_m[r], &slice_v[c], &slice_m[c], shift);
-            if gr != 0 && r2r > best_r2 + 0.03 {
-                best_rc = r;
-                best_g = gr;
-                best_r2 = r2r;
+        if !adj_only {
+            for r in 0..(c - 1) {
+                let (gr, r2r) = fit_cross_gain_and_r2(
+                    &slice_v[r],
+                    &slice_m[r],
+                    &slice_v[c],
+                    &slice_m[c],
+                    shift,
+                );
+                if gr != 0 && r2r > best_r2 + 0.03 {
+                    best_rc = r;
+                    best_g = gr;
+                    best_r2 = r2r;
+                }
             }
         }
         refs.push((best_rc, best_g));
@@ -2721,7 +2742,11 @@ fn encode_subchunk_lp_cascade_tail(
         let can_channel = p + 1 == m
             && axis_len <= MAX_CHANNEL_SLICES
             && !diff_layers.is_empty()
-            && !matches!(config.channel_mode, ChannelMode::Off);
+            && !matches!(
+                config.channel_mode,
+                ChannelMode::Off | ChannelMode::PerSliceKOnly
+            );
+        let ch_adj_only = matches!(config.channel_mode, ChannelMode::AdjacentOnly);
 
         let body_pass = if diff_layers.is_empty() {
             BodyPass::Identity
@@ -2734,13 +2759,13 @@ fn encode_subchunk_lp_cascade_tail(
                 BodyPass::Homogeneous(coefs, a1, ma)
             }
         } else if matches!(config.channel_mode, ChannelMode::Force) {
-            let gains = fit_channel_gains(&diff_layers, axis_len, shift);
+            let gains = fit_channel_gains(&diff_layers, axis_len, shift, ch_adj_only);
             for layer in &mut diff_layers {
                 apply_channel_forward_layer(layer, axis_len, &gains, shift, eff_width);
             }
             BodyPass::Channel(gains)
         } else {
-            // Auto: compare homogeneous AR(2)/ARMA vs per-slice cross-gain on `diff_layers`.
+            // Auto / AdjacentOnly: compare homogeneous AR(2)/ARMA vs per-slice cross-gain on `diff_layers`.
             let (coefs_h, a1_h, ma_h, trial_h, _) = fit_best_body_homo(&diff_layers);
             let cost_h: u64 = coef_bit_cost(coefs_h, shift)
                 + explicit_a1_bit_cost(coefs_h, a1_h, startup, shift)
@@ -2760,7 +2785,7 @@ fn encode_subchunk_lp_cascade_tail(
                     })
                     .sum::<u64>();
 
-            let gains = fit_channel_gains(&diff_layers, axis_len, shift);
+            let gains = fit_channel_gains(&diff_layers, axis_len, shift, ch_adj_only);
             let mut trial_c = diff_layers.clone();
             for layer in &mut trial_c {
                 apply_channel_forward_layer(layer, axis_len, &gains, shift, eff_width);

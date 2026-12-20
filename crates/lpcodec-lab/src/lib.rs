@@ -21,8 +21,9 @@ pub use cast::{DecodeOutputSpec, RoundingMode, cast_raw_element, cast_wide_int_e
 pub use categorical::{ChunkCategoricalDict, MAX_CHUNK_CAT_DICT, MAX_TILE_PALETTE};
 pub use step_map::{AxisKnotMode, ChunkLossySpec, resolve_chunk_lossy_spec};
 pub use dither::{
-    DitherMode, PipeEntropyAudit, derive_chunk_key, derive_subchunk_key, fill_subchunk_global_r64,
-    threefry4x32_12, with_pipe_entropy_audit,
+    DitherMode, DitherResearchOpts, DitherWienerMode, LossyChannelMode, PipeEntropyAudit,
+    derive_chunk_key, derive_subchunk_key, fill_subchunk_global_r64, threefry4x32_12,
+    with_dither_research_opts, with_pipe_entropy_audit,
 };
 pub use dtype::{
     Dtype, NodataValue, f64_to_raw_float_rne, int_raw_to_signed, int_signed_to_raw,

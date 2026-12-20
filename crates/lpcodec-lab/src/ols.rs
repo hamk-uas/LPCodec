@@ -254,6 +254,49 @@ impl Ar2Gram {
         sanitize_ar2(q1, q2, shift)
     }
 
+    /// Solve clean-signal AR(2) coefficients by subtracting per-sample white noise variance `noise_var`
+    /// from the lag-0 diagonal (clamped PSD so `a11*a22 >= a12^2 + eps`).
+    pub fn solve_debiased(&self, shift: u32, noise_var: f64) -> Ar2Coefs {
+        if self.count < 2 {
+            return Ar2Coefs::default();
+        }
+        let n_f = self.count as f64;
+        let sub = (n_f * noise_var).max(0.0);
+        let d11 = (self.g11 - sub).max(self.g11 * 0.05);
+        let d22 = (self.g22 - sub).max(self.g22 * 0.05);
+        let trace = d11 + d22;
+        if !(trace > 0.0) || !trace.is_finite() {
+            return Ar2Coefs::default();
+        }
+        let min_diag = self.g12.abs() * 1.02 + trace * 1e-4 + 1.0;
+        let a11 = d11.max(min_diag);
+        let a22 = d22.max(min_diag);
+        let a12 = self.g12;
+        let det = a11 * a22 - a12 * a12;
+        let (mut c1, mut c2) = if det.abs() > 1e-18 && det.is_finite() {
+            (
+                (a22 * self.b1 - a12 * self.b2) / det,
+                (a11 * self.b2 - a12 * self.b1) / det,
+            )
+        } else if a11 > 0.0 {
+            (self.b1 / a11, 0.0)
+        } else {
+            (0.0, 0.0)
+        };
+        stabilize_ar2_f64(&mut c1, &mut c2);
+        let scale = (1u32 << shift) as f64;
+        sanitize_ar2(quantize_i32(c1 * scale), quantize_i32(c2 * scale), shift)
+    }
+
+    /// Mean per-sample lag-0 second moment `0.5 * (g11 + g22) / count`.
+    pub fn mean_second_moment(&self) -> f64 {
+        if self.count == 0 {
+            0.0
+        } else {
+            0.5 * (self.g11 + self.g22) / (self.count as f64)
+        }
+    }
+
     /// Solve Cauchy/directional outlier-robust AR(2) coefficients.
     pub fn solve_robust(&self, shift: u32) -> Ar2Coefs {
         if self.count < 2 {
