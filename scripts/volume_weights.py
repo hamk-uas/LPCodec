@@ -4,16 +4,16 @@
 Because no benchmark corpus can literally include every dataset on Earth—and because
 local sample crops vary arbitrarily in file size (from 80 KB light curves to 45 MB
 hyperspectral scenes)—we partition worldwide scientific gridded/waveform numerical array
-storage into 12 mutually exclusive, collectively exhaustive modality strata grounded in
+storage into 13 mutually exclusive, collectively exhaustive modality strata grounded in
 published agency and repository holdings (NASA EOSDIS, ESA Copernicus CDSE, ECMWF MARS,
 CMIP6, NOAA NODD/NCEI, UK Biobank, NIH IDC, LOFAR/MWA/NRAO/SKA, DOE SDRBench/JHTDB,
-EMBL-EBI EMPIAR/BIA, STScI MAST/Rubin/DESI/SDO, and EarthScope/PubDAS/MBARI).
+EMBL-EBI EMPIAR/BIA, STScI MAST/Rubin/DESI/SDO, EarthScope/PubDAS, and LIFEPLAN/A2O/MBARI
+biodiversity passive acoustic monitoring).
 
 Each stratum `s` carries an estimated global scientific array volume share `W_s`
 (`sum_s W_s == 1.0`), split equally across the `n_s` corpus datasets representing that
 stratum (`w_i = W_s / n_s`, applied to size-normalized compression ratios `comp_i / raw_i`
-so arbitrary local crop sizes cancel out). Non-scientific reference files (`xiph_audio`
-film soundtrack) carry `W_0 = 0.0` in scientific global-volume aggregates.
+so arbitrary local crop sizes cancel out).
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ VOLUME_STRATA: List[Dict[str, Any]] = [
     {
         "id": "nwp_climate_ocean_grids",
         "label": "Weather NWP, Climate Reanalysis & Ocean Grids",
-        "global_share": 0.280,
+        "global_share": 0.275,
         "approx_global_pb_note": ">500 PB primary (ECMWF MARS >450 PB primary / 700 PB w/ backup, +175 PB/yr; CMIP6 ~21 PB; NOAA NODD GFS/GEFS/HRRR >7 PiB; ERA5 ~5 PB)",
         "citations": [
             "ECMWF MARS Focus 2026 (>450 PB primary, +480 TB/day)",
@@ -35,7 +35,7 @@ VOLUME_STRATA: List[Dict[str, Any]] = [
     {
         "id": "sar_backscatter_slc",
         "label": "Spaceborne & Airborne SAR (SLC, RTC & Ice Velocity)",
-        "global_share": 0.160,
+        "global_share": 0.155,
         "approx_global_pb_note": "~90-120+ PB (NASA EOSDIS 127.7 PB FY24 -> 400 PB by 2030 led by ASF SAR + NISAR +29.2 PB/yr; CDSE Sentinel-1 32.8 PB)",
         "citations": [
             "NASA ESDIS FY2024 Repository Metrics (127.7 PB, +28 PB/yr)",
@@ -115,11 +115,22 @@ VOLUME_STRATA: List[Dict[str, Any]] = [
     },
     {
         "id": "seismology_das_radar_acoustics",
-        "label": "Geophysics: Seismology, Fiber-Optic DAS, Altimetry/Cloud Radar & Ocean Acoustics",
+        "label": "Geophysics: Seismology, Fiber-Optic DAS & Altimetry/Cloud Radar",
         "global_share": 0.020,
-        "approx_global_pb_note": "~5-15+ PB (EarthScope/IRIS ~1-2 PB; Fiber-Optic DAS ~1.7 TB/day/cable, PubDAS 90 TB; NOAA NEXRAD 1.1 PB compressed / ~10 PB raw; MBARI/NOAA ocean acoustics >0.5 PB; GWOSC)",
+        "approx_global_pb_note": "~5-15+ PB (EarthScope/IRIS ~1-2 PB; Fiber-Optic DAS ~1.7 TB/day/cable, PubDAS 90 TB; NOAA NEXRAD 1.1 PB compressed / ~10 PB raw; GWOSC)",
         "citations": [
-            "Spica et al. / PubDAS 2023 (IRIS ~882 TB, FOSSA DAS ~1.67 TB/day); NOAA NCEI NEXRAD (1.1 PB compressed); MBARI Open Acoustic Data",
+            "Spica et al. / PubDAS 2023 (IRIS ~882 TB, FOSSA DAS ~1.67 TB/day); NOAA NCEI NEXRAD (1.1 PB compressed)",
+        ],
+    },
+    {
+        "id": "bioacoustics_pam_audio",
+        "label": "Biodiversity Passive Acoustic Monitoring, Ecoacoustics & Digital Audio",
+        "global_share": 0.010,
+        "approx_global_pb_note": "~4-10+ PB (Australian Acoustic Observatory A2O ~2 PB continuous 400-sensor archive; LIFEPLAN 225-site global 48 kHz + 384 kHz AudioMoth survey; NOAA/MBARI marine passive acoustics >0.7 PB; Arbimon >160M recordings; Macaulay Library)",
+        "citations": [
+            "Ovaskainen et al. 2025 (LIFEPLAN, doi:10.23729/7cb32a39-1419-413b-8862-ad7d7b904cb0); Hardwick et al., PLoS ONE 19(12), e0313353 (2024)",
+            "Roe et al., Future Gener. Comput. Syst. 116, 242-254 (2021) (Australian Acoustic Observatory ~2 PB)",
+            "NOAA NCEI / MBARI MARS Passive Acoustic Data Archive",
         ],
     },
     {
@@ -139,13 +150,6 @@ VOLUME_STRATA: List[Dict[str, Any]] = [
         "citations": [
             "AmeriFlux / NEON / OpenAQ environmental telemetry archives",
         ],
-    },
-    {
-        "id": "non_scientific_reference",
-        "label": "Non-Scientific Reference Data (Excluded from Scientific Volume Weighting)",
-        "global_share": 0.000,
-        "approx_global_pb_note": "0% scientific weight (film soundtrack audio retained solely for general audio codec regression checks)",
-        "citations": [],
     },
 ]
 
@@ -218,28 +222,30 @@ DATASET_TO_STRATUM: Dict[str, str] = {
     "desi_galaxy_spectra_2d": "optical_ir_solar_astro",
     "tess_wasp18b_lc_1d": "optical_ir_solar_astro",
     "wmap_cmb_healpix_1d": "optical_ir_solar_astro",
-    # S10: Geophysics: Seismology, Fiber-Optic DAS, Radar & Ocean Acoustics (2.0%)
+    # S10: Geophysics: Seismology, Fiber-Optic DAS & Altimetry/Cloud Radar (2.0%)
     "porotomo_das_2d": "seismology_das_radar_acoustics",
-    "mbari_hydrophone_1d": "seismology_das_radar_acoustics",
     "jason3_altitude_1d": "seismology_das_radar_acoustics",
     "jason3_range_ocean_1d": "seismology_das_radar_acoustics",
     "jason3_waveforms_2d": "seismology_das_radar_acoustics",
     "cloudnet_radar_z_2d": "seismology_das_radar_acoustics",
     "cloudnet_lidar_beta_2d": "seismology_das_radar_acoustics",
     "ligo_gw150914_strain_1d": "seismology_das_radar_acoustics",
-    # S11: Planetary Geospatial Foundation-Model Embeddings (0.5%)
+    # S11: Biodiversity Passive Acoustic Monitoring, Ecoacoustics & Digital Audio (1.0%)
+    "pam_audiomoth_bird_1d": "bioacoustics_pam_audio",
+    "pam_bat_ultrasound_1d": "bioacoustics_pam_audio",
+    "mbari_hydrophone_1d": "bioacoustics_pam_audio",
+    "xiph_ed_audio_mono_1d": "bioacoustics_pam_audio",
+    "xiph_ed_audio_stereo_2d": "bioacoustics_pam_audio",
+    # S12: Planetary Geospatial Foundation-Model Embeddings (0.5%)
     "tessera_embeddings_4d": "geospatial_embeddings",
     "tessera_scales_3d": "geospatial_embeddings",
     "tessera_v2_matryoshka_4d": "geospatial_embeddings",
     "tessera_v2_matryoshka_int8_4d": "geospatial_embeddings",
-    # S12: Environmental Station & Sensor Telemetry Columns (0.5%)
+    # S13: Environmental Station & Sensor Telemetry Columns (0.5%)
     "pco_airq_timestamp_1d": "environmental_sensor_tables",
     "pco_airq_kafkats_1d": "environmental_sensor_tables",
     "pco_airq_pm25_1d": "environmental_sensor_tables",
     "pco_airq_p03_1d": "environmental_sensor_tables",
-    # Non-scientific general audio reference (0.0% scientific weight)
-    "xiph_ed_audio_mono_1d": "non_scientific_reference",
-    "xiph_ed_audio_stereo_2d": "non_scientific_reference",
 }
 
 

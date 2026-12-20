@@ -262,28 +262,46 @@ impl FloatTransformMeta {
     pub fn write(&self, writer: &mut BitWriter, dtype: Dtype, has_nodata_nan: bool) {
         match self.kind {
             FloatEncodingKind::TotalOrderTzSqueeze => {
-                writer.write_bits(0, 2);
-                let tz_bits = tz_hdr_bits(dtype);
-                let e_bits = exp_bits(dtype);
-                writer.write_bits(self.tz as u64, tz_bits);
-                writer.write_bits(self.e_min as u64, e_bits);
+                // `0` (1 bit) + `has_tz` (1 bit) + `has_emin` (1 bit): 3 bits when `tz == 0 && e_min == 0`!
+                writer.write_bit(false);
+                let has_tz = self.tz > 0;
+                writer.write_bit(has_tz);
+                if has_tz {
+                    writer.write_bits((self.tz - 1) as u64, tz_hdr_bits(dtype));
+                }
+                let has_emin = self.e_min > 0;
+                writer.write_bit(has_emin);
+                if has_emin {
+                    writer.write_bits(self.e_min as u64, exp_bits(dtype));
+                }
             }
-            FloatEncodingKind::UniformQuant => {
-                writer.write_bits(1, 2);
-                writer.write_bits(self.scale_bits, 64);
-                writer.write_bits((self.eff_width - 1) as u64, 6);
+            FloatEncodingKind::SignSplitCenteredMag => {
+                // `10` (2 bits) + `has_tz` (1 bit) + `mag_ref`:
+                writer.write_bit(true);
+                writer.write_bit(false);
+                let has_tz = self.tz > 0;
+                writer.write_bit(has_tz);
+                if has_tz {
+                    writer.write_bits((self.tz - 1) as u64, tz_hdr_bits(dtype));
+                }
+                writer.write_bits(self.scale_bits, self.eff_width);
             }
             FloatEncodingKind::DecimalScale => {
-                writer.write_bits(2, 2);
+                // `110` (3 bits):
+                writer.write_bit(true);
+                writer.write_bit(true);
+                writer.write_bit(false);
                 writer.write_bits(self.scale_bits, dtype.bit_width());
                 writer.write_bits((self.eff_width - 1) as u64, 6);
                 writer.write_bit(self.all_ulp_zero);
             }
-            FloatEncodingKind::SignSplitCenteredMag => {
-                writer.write_bits(3, 2);
-                let tz_bits = tz_hdr_bits(dtype);
-                writer.write_bits(self.tz as u64, tz_bits);
-                writer.write_bits(self.scale_bits, self.eff_width);
+            FloatEncodingKind::UniformQuant => {
+                // `111` (3 bits): legacy lab UniformQuant
+                writer.write_bit(true);
+                writer.write_bit(true);
+                writer.write_bit(true);
+                writer.write_bits(self.scale_bits, 64);
+                writer.write_bits((self.eff_width - 1) as u64, 6);
             }
         }
         if has_nodata_nan {
@@ -296,74 +314,80 @@ impl FloatTransformMeta {
         dtype: Dtype,
         has_nodata_nan: bool,
     ) -> Result<Self, LpcodecError> {
-        let kind_id = reader.read_bits(2)?;
-        let (kind, tz, e_min, eff_width, scale_bits, all_ulp_zero) = match kind_id {
-            0 => {
-                let tz_bits = tz_hdr_bits(dtype);
-                let e_bits = exp_bits(dtype);
-                let tz = reader.read_bits(tz_bits)? as u32;
-                if tz > mantissa_bits(dtype) {
-                    return Err(LpcodecError::InvalidHeader("tz exceeds mantissa width"));
-                }
-                let e_min = reader.read_bits(e_bits)? as u32;
-                (
-                    FloatEncodingKind::TotalOrderTzSqueeze,
-                    tz,
-                    e_min,
-                    dtype.bit_width() - tz,
-                    0,
-                    true,
-                )
+        let (kind, tz, e_min, eff_width, scale_bits, all_ulp_zero) = if !reader.read_bit()? {
+            let tz = if reader.read_bit()? {
+                (reader.read_bits(tz_hdr_bits(dtype))? as u32) + 1
+            } else {
+                0
+            };
+            if tz > mantissa_bits(dtype) {
+                return Err(LpcodecError::InvalidHeader("tz exceeds mantissa width"));
             }
-            1 => {
-                let scale_bits = reader.read_bits(64)?;
-                let eff_width = (reader.read_bits(6)? as u32) + 1;
-                if eff_width > 64 {
-                    return Err(LpcodecError::InvalidHeader("invalid quantized width"));
+            let e_min = if reader.read_bit()? {
+                let em = reader.read_bits(exp_bits(dtype))? as u32;
+                if em == 0 {
+                    return Err(LpcodecError::InvalidHeader("zero e_min with has_emin=1"));
                 }
-                (
-                    FloatEncodingKind::UniformQuant,
-                    0,
-                    0,
-                    eff_width,
-                    scale_bits,
-                    true,
-                )
+                em
+            } else {
+                0
+            };
+            (
+                FloatEncodingKind::TotalOrderTzSqueeze,
+                tz,
+                e_min,
+                dtype.bit_width() - tz,
+                0,
+                true,
+            )
+        } else if !reader.read_bit()? {
+            let tz = if reader.read_bit()? {
+                (reader.read_bits(tz_hdr_bits(dtype))? as u32) + 1
+            } else {
+                0
+            };
+            if tz > mantissa_bits(dtype) {
+                return Err(LpcodecError::InvalidHeader("tz exceeds mantissa width"));
             }
-            2 => {
-                let scale_bits = reader.read_bits(dtype.bit_width())?;
-                let eff_width = (reader.read_bits(6)? as u64 + 1) as u32;
-                if eff_width > 64 {
-                    return Err(LpcodecError::InvalidHeader("invalid decimal q width"));
-                }
-                let all_ulp_zero = reader.read_bit()?;
-                (
-                    FloatEncodingKind::DecimalScale,
-                    0,
-                    0,
-                    eff_width,
-                    scale_bits,
-                    all_ulp_zero,
-                )
+            let eff_width = dtype.bit_width() - 1 - tz;
+            let mag_ref = reader.read_bits(eff_width)?;
+            (
+                FloatEncodingKind::SignSplitCenteredMag,
+                tz,
+                0,
+                eff_width,
+                mag_ref,
+                true,
+            )
+        } else if !reader.read_bit()? {
+            let scale_bits = reader.read_bits(dtype.bit_width())?;
+            let eff_width = (reader.read_bits(6)? as u64 + 1) as u32;
+            if eff_width > 64 {
+                return Err(LpcodecError::InvalidHeader("invalid decimal q width"));
             }
-            3 => {
-                let tz_bits = tz_hdr_bits(dtype);
-                let tz = reader.read_bits(tz_bits)? as u32;
-                if tz > mantissa_bits(dtype) {
-                    return Err(LpcodecError::InvalidHeader("tz exceeds mantissa width"));
-                }
-                let eff_width = dtype.bit_width() - 1 - tz;
-                let mag_ref = reader.read_bits(eff_width)?;
-                (
-                    FloatEncodingKind::SignSplitCenteredMag,
-                    tz,
-                    0,
-                    eff_width,
-                    mag_ref,
-                    true,
-                )
+            let all_ulp_zero = reader.read_bit()?;
+            (
+                FloatEncodingKind::DecimalScale,
+                0,
+                0,
+                eff_width,
+                scale_bits,
+                all_ulp_zero,
+            )
+        } else {
+            let scale_bits = reader.read_bits(64)?;
+            let eff_width = (reader.read_bits(6)? as u32) + 1;
+            if eff_width > 64 {
+                return Err(LpcodecError::InvalidHeader("invalid quantized width"));
             }
-            _ => unreachable!(),
+            (
+                FloatEncodingKind::UniformQuant,
+                0,
+                0,
+                eff_width,
+                scale_bits,
+                true,
+            )
         };
         let all_nans_canonical = if has_nodata_nan {
             reader.read_bit()?

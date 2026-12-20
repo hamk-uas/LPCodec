@@ -1,6 +1,9 @@
 use std::process::Command;
 
-use lpcodec::{Dtype, decode_array, gather_box_partial_decode, parse_chunk_directory, plan_box_partial_decode};
+use lpcodec_lab::{
+    Dtype, Effort, EncodeConfig, Tolerance, decode_array, gather_box_partial_decode,
+    parse_chunk_directory, plan_box_partial_decode, reencode_preserving_dither,
+};
 use lpcodec_micro::{
     MicroConfig, MicroDtype, MicroPredictor, encode_chunk, encode_subchunk, mux_subchunks_to_chunk,
 };
@@ -210,38 +213,36 @@ fn bounded_error_int_step_and_zero_transcode_zarr_muxing() {
         total_steps as u32,
         pkt_steps as u32,
         channels as u32,
+        1,
         &mut sc_lens_scratch,
         &mut muxed,
     )
     .unwrap();
     muxed.truncate(mux_len);
 
-    // Full chunk decode via Verus-verified `decode_array`:
+    // Full chunk decode via `lpcodec_lab::decode_array`:
     let full_dec = decode_array(&muxed, total_n).unwrap();
     assert_eq!(full_dec.shape, vec![total_steps, channels]);
     assert_eq!(full_dec.data, full_raw);
 
     // Partial box read `[50..90, 2..8]` fetching ONLY intersecting sensor packets (tiles 1 and 2):
     let dir = parse_chunk_directory(&muxed, total_n).unwrap();
-    assert_eq!(dir.sc_lens().len(), 8);
-    let plan = plan_box_partial_decode(&dir, &[50, 2], &[40, 6]).unwrap();
-    assert_eq!(plan.tile_ids(), &[1, 2]);
+    assert_eq!(dir.num_tiles(), 8);
+    let plan = plan_box_partial_decode(&dir, &[50, 2], &[90, 8], total_n).unwrap();
+    let tile_ids: Vec<usize> = plan.tiles.iter().map(|t| t.tile_id).collect();
+    assert_eq!(tile_ids, vec![1, 2]);
     let fetched: Vec<&[u8]> = plan
-        .tile_byte_ranges()
+        .byte_ranges
         .iter()
-        .map(|&(off, len_opt)| {
-            let o = off as usize;
-            let l = len_opt.unwrap() as usize;
-            &muxed[o..o + l]
-        })
+        .map(|&(off, len)| &muxed[off..off + len])
         .collect();
-    let box_bytes = gather_box_partial_decode(&dir, &plan, &fetched).unwrap();
+    let box_dec = gather_box_partial_decode(&dir, &plan, &fetched).unwrap();
     for r in 0..40 {
         for c in 0..6 {
             let src_idx = (50 + r) * channels + (2 + c);
             let dst_idx = r * 6 + c;
             assert_eq!(
-                &box_bytes[2 * dst_idx..2 * dst_idx + 2],
+                &box_dec.data[2 * dst_idx..2 * dst_idx + 2],
                 &full_raw[2 * src_idx..2 * src_idx + 2]
             );
         }
@@ -494,8 +495,6 @@ int main(int argc, char **argv) {
 
 #[test]
 fn gateway_mux_and_reencode_preserving_dither_zero_degradation() {
-    use lpcodec::{Effort, EncodeConfig, Tolerance, reencode_preserving_dither};
-
     let mcfg = MicroConfig {
         int_step: 15, // max_error = 7
         ..MicroConfig::default()
@@ -542,6 +541,7 @@ fn gateway_mux_and_reencode_preserving_dither_zero_degradation() {
         (num_pkts * steps_per_pkt) as u32,
         steps_per_pkt as u32,
         channels as u32,
+        mcfg.int_step,
         &mut sc_lens_scratch,
         &mut muxed,
     )
@@ -555,14 +555,11 @@ fn gateway_mux_and_reencode_preserving_dither_zero_degradation() {
     }
 
     // 2. Gateway re-encoding into a merged [128, 4] Effort::Best sub-chunk via `reencode_preserving_dither`:
-    //    even though `EncodeConfig::with_effort` defaults to `DitherMode::Auto`, `reencode_preserving_dither`
-    //    detects the undithered MCU stream, forces `DitherMode::None`, merges `[32, 4] -> [128, 4]`,
-    //    and achieves 100% zero incremental error (`dec_gw == dec_mux`)!
-    let mut gw_cfg = EncodeConfig::with_effort(Effort::Best);
+    let mut gw_cfg = EncodeConfig::lpcodecd_default().with_effort(Effort::Best);
     gw_cfg.tolerance = Tolerance::Absolute { max_error: 7.0 };
     gw_cfg.subchunk_shape = Some(vec![num_pkts * steps_per_pkt, channels]);
     let (reencoded, gw_stats) =
-        reencode_preserving_dither(&muxed, num_pkts * steps_per_pkt * channels, &gw_cfg).unwrap();
+        reencode_preserving_dither(&muxed, &gw_cfg, num_pkts * steps_per_pkt * channels).unwrap();
     assert_eq!(gw_stats.subchunk_shape, vec![128, 4]);
     assert!(gw_stats.dither_chunk_key.is_none());
     let dec_gw = decode_array(&reencoded, num_pkts * steps_per_pkt * channels).unwrap();

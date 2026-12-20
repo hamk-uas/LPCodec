@@ -2376,6 +2376,144 @@ fn pipe_band_index(d_bound: u8) -> usize {
     }
 }
 
+#[inline]
+fn dither_ar2_c1_width(c2: i32) -> u32 {
+    (33 - ((15 - c2) as u32).leading_zeros()).clamp(2, 6)
+}
+
+#[inline]
+fn dither_ar2_q4_bit_cost(c: Ar2Coefs) -> u64 {
+    let dc2 = signed_bit_depth(c.c2 as i64).min(5);
+    let b2 = crate::subexp::signed_subexp_len(dc2, 3, 5) as u64;
+    if c.c2 == 15 || c.c2 == -16 {
+        b2
+    } else {
+        let w1 = dither_ar2_c1_width(c.c2);
+        let k1 = (w1 - 1).min(4);
+        let d1 = signed_bit_depth((c.c1 - 1) as i64).min(w1);
+        b2 + (crate::subexp::signed_subexp_len(d1, k1, w1) as u64)
+    }
+}
+
+#[inline]
+fn write_dither_ar2_q4(writer: &mut BitWriter, c: Ar2Coefs) {
+    write_signed_subexp(writer, c.c2 as i64, 3, 5);
+    if c.c2 == 15 {
+        debug_assert_eq!(c.c1, 0);
+    } else if c.c2 == -16 {
+        debug_assert_eq!(c.c1, 32);
+    } else {
+        let w1 = dither_ar2_c1_width(c.c2);
+        let k1 = (w1 - 1).min(4);
+        write_signed_subexp(writer, (c.c1 - 1) as i64, k1, w1);
+    }
+}
+
+#[inline]
+fn read_dither_ar2_q4(reader: &mut BitReader<'_>) -> Result<Ar2Coefs, LpcodecError> {
+    let c2 = read_signed_subexp(reader, 3, 5)? as i32;
+    let c1 = if c2 == 15 {
+        0
+    } else if c2 == -16 {
+        32
+    } else {
+        let w1 = dither_ar2_c1_width(c2);
+        let k1 = (w1 - 1).min(4);
+        (read_signed_subexp(reader, k1, w1)? as i32) + 1
+    };
+    let s = sanitize_dither_ar2_q4(c1, c2);
+    if s.c1 != c1 || s.c2 != c2 {
+        return Err(LpcodecError::InvalidHeader(
+            "unstable dither-conditioned Q4 coefs",
+        ));
+    }
+    Ok(s)
+}
+
+#[inline]
+fn can_dither_perslice_dc(eff_shape: &[usize], n: usize) -> bool {
+    eff_shape.len() >= 2
+        && eff_shape
+            .iter()
+            .any(|&l| (2..=256).contains(&l) && n / l >= 32)
+}
+
+#[inline]
+fn can_dither_perslice_rmode(eff_shape: &[usize], n: usize) -> bool {
+    eff_shape.len() >= 2
+        && eff_shape
+            .iter()
+            .any(|&l| (2..=256).contains(&l) && n / l >= 16)
+}
+
+#[inline]
+fn write_dither_scalar_dc(writer: &mut BitWriter, v: i64) {
+    if v == 0 {
+        writer.write_bit(false);
+    } else {
+        writer.write_bit(true);
+        let sv = if v > 0 { v - 1 } else { v };
+        write_signed_subexp(writer, sv, 4, 64);
+    }
+}
+
+#[inline]
+fn read_dither_scalar_dc(reader: &mut BitReader<'_>) -> Result<i64, LpcodecError> {
+    if !reader.read_bit()? {
+        Ok(0)
+    } else {
+        let sv = read_signed_subexp(reader, 4, 64)?;
+        if sv >= 0 {
+            sv.checked_add(1)
+                .ok_or(LpcodecError::InvalidHeader("scalar_dc overflow"))
+        } else {
+            Ok(sv)
+        }
+    }
+}
+
+#[inline]
+fn write_dither_eff_w(writer: &mut BitWriter, eff_w: u32) {
+    write_unsigned_subexp(writer, (eff_w - 2) as u64, 2, 6);
+}
+
+#[inline]
+fn read_dither_eff_w(reader: &mut BitReader<'_>) -> Result<u32, LpcodecError> {
+    let ew = (read_unsigned_subexp(reader, 2, 6)? as u32) + 2;
+    if ew > 64 {
+        return Err(LpcodecError::InvalidHeader("invalid dither residual width"));
+    }
+    Ok(ew)
+}
+
+#[inline]
+fn pipe_len_k_for_n(n: usize) -> u32 {
+    (usize::BITS - 1 - n.max(1).leading_zeros())
+        .saturating_sub(2)
+        .clamp(3, 12)
+}
+
+#[inline]
+fn write_pipe_band_len(writer: &mut BitWriter, bit_len: usize, k_len: u32) {
+    if bit_len == 0 {
+        writer.write_bit(false);
+    } else {
+        writer.write_bit(true);
+        write_unsigned_subexp(writer, (bit_len - 1) as u64, k_len, 28);
+    }
+}
+
+#[inline]
+fn read_pipe_band_len(reader: &mut BitReader<'_>, k_len: u32) -> Result<usize, LpcodecError> {
+    if !reader.read_bit()? {
+        Ok(0)
+    } else {
+        let m1 = read_unsigned_subexp(reader, k_len, 28)? as usize;
+        m1.checked_add(1)
+            .ok_or(LpcodecError::InvalidHeader("PIPE band bit_len overflow"))
+    }
+}
+
 /// Encode one `PIPE` distance-band sequence of boundary-oriented residuals (`+1` dominant).
 /// Returns an empty `BitWriter` (`0` bits!) when all residuals in this band are zero.
 fn encode_pipe_band_stream(vals: &[i64], orig_vals: &[i64], eff_w: u32, k_hdr: u32) -> BitWriter {
@@ -2426,7 +2564,7 @@ fn encode_pipe_band_stream(vals: &[i64], orig_vals: &[i64], eff_w: u32, k_hdr: u
         let mut wr = BitWriter::new();
         wr.write_bit(true); // is_rlc = 1
         write_unsigned_subexp(&mut wr, (runs_and_nz.len() - 1) as u64, 3, 24);
-        wr.write_bits(k_run as u64, 5);
+        write_unsigned_subexp(&mut wr, k_run as u64, 2, 5);
         wr.write_bit(all_plus_one);
         if !all_plus_one {
             wr.write_bits(k_mag as u64, k_hdr);
@@ -2496,6 +2634,7 @@ enum PipeBandDecoder<'a> {
     Rlc {
         reader: BitReader<'a>,
         bit_limit: usize,
+        hdr_bits: usize,
         rem_after_pending: usize,
         zero_rem: u64,
         has_pending: bool,
@@ -2508,6 +2647,7 @@ enum PipeBandDecoder<'a> {
     Dense {
         reader: BitReader<'a>,
         bit_limit: usize,
+        hdr_bits: usize,
         orient: bool,
         use_rice: bool,
         k_dense: u32,
@@ -2516,6 +2656,13 @@ enum PipeBandDecoder<'a> {
 }
 
 impl<'a> PipeBandDecoder<'a> {
+    fn hdr_bits(&self) -> usize {
+        match self {
+            Self::AllZero => 0,
+            Self::Rlc { hdr_bits, .. } | Self::Dense { hdr_bits, .. } => *hdr_bits,
+        }
+    }
+
     fn new(slice: &'a [u8], bit_limit: usize, eff_w: u32, k_hdr: u32) -> Result<Self, LpcodecError> {
         if bit_limit == 0 {
             return Ok(Self::AllZero);
@@ -2524,7 +2671,7 @@ impl<'a> PipeBandDecoder<'a> {
         let is_rlc = reader.read_bit()?;
         if is_rlc {
             let num_nz_m1 = read_unsigned_subexp(&mut reader, 3, 24)? as usize;
-            let k_run = reader.read_bits(5)? as u32;
+            let k_run = read_unsigned_subexp(&mut reader, 2, 5)? as u32;
             if k_run >= PIPE_RUN_WIDTH {
                 return Err(LpcodecError::InvalidHeader("pipe k_run out of range"));
             }
@@ -2538,6 +2685,7 @@ impl<'a> PipeBandDecoder<'a> {
                 }
                 km
             };
+            let hdr_bits = reader.bits_read();
             let first_run = read_unsigned_subexp(&mut reader, k_run, PIPE_RUN_WIDTH)?;
             let first_val = if all_plus_one {
                 1
@@ -2556,6 +2704,7 @@ impl<'a> PipeBandDecoder<'a> {
             Ok(Self::Rlc {
                 reader,
                 bit_limit,
+                hdr_bits,
                 rem_after_pending: num_nz_m1,
                 zero_rem: first_run,
                 has_pending: true,
@@ -2572,12 +2721,14 @@ impl<'a> PipeBandDecoder<'a> {
             if k_dense >= eff_w {
                 return Err(LpcodecError::InvalidHeader("pipe k_dense out of range"));
             }
-            if reader.bits_read() > bit_limit {
+            let hdr_bits = reader.bits_read();
+            if hdr_bits > bit_limit {
                 return Err(LpcodecError::TruncatedInput);
             }
             Ok(Self::Dense {
                 reader,
                 bit_limit,
+                hdr_bits,
                 orient,
                 use_rice,
                 k_dense,
@@ -2601,6 +2752,7 @@ impl<'a> PipeBandDecoder<'a> {
                 all_plus_one,
                 k_mag,
                 eff_w,
+                ..
             } => {
                 if !*has_pending {
                     return Ok(0);
@@ -2643,6 +2795,7 @@ impl<'a> PipeBandDecoder<'a> {
                 use_rice,
                 k_dense,
                 eff_w,
+                ..
             } => {
                 let v = if *use_rice {
                     read_rice_esc(reader, *k_dense, *eff_w)?
@@ -2714,11 +2867,13 @@ fn price_dither_candidate(
         LossyChannelMode::ResearchLossyChRef | LossyChannelMode::AdjacentOnly
     );
     let m = preds.len();
-    let mut hdr_bits = 17u64;
+    let mut hdr_bits = 10u64;
     for (a, &p) in preds.iter().enumerate() {
         hdr_bits += match p {
             DitherAxisPred::Zero => 1,
-            DitherAxisPred::Ar2(_) => if has_ext { 10 } else { 9 },
+            DitherAxisPred::Ar2(c) => {
+                (if has_ext { 2 } else { 1 }) + dither_ar2_q4_bit_cost(c)
+            }
             DitherAxisPred::Ema(_) => {
                 if research_ch && a + 1 == m && m >= 2 {
                     5
@@ -3377,20 +3532,24 @@ fn encode_dither_cond_core(
         best_ws.res = stage_r;
     }
 
-    // 1. Emit DC header (`0`: scalar `q_dc`; `1`: per-slice `q_dc[0..c_len]` along `dc_ax`).
+    // 1. Emit DC header (`can_dither_perslice_dc` gates the 1-bit `dc_is_perslice` flag off on 1D/small tiles!).
+    let can_ps_dc = can_dither_perslice_dc(eff_shape, n);
     if let Some(ax) = dc_axis
         && !slice_dcs.is_empty()
     {
+        debug_assert!(can_ps_dc);
         writer.write_bit(true);
         writer.write_bits(ax as u64, 4);
-        write_signed_subexp(&mut writer, slice_dcs[0], 4, 64);
+        write_dither_scalar_dc(&mut writer, slice_dcs[0]);
         for c in 1..slice_dcs.len() {
             let dq = slice_dcs[c].saturating_sub(slice_dcs[c - 1]);
             write_signed_subexp(&mut writer, dq, 2, 64);
         }
     } else {
-        writer.write_bit(false);
-        write_signed_subexp(&mut writer, scalar_dc, 4, 64);
+        if can_ps_dc {
+            writer.write_bit(false);
+        }
+        write_dither_scalar_dc(&mut writer, scalar_dc);
     }
 
     if opts.pass0_only_cascade && m >= 2 {
@@ -3401,8 +3560,7 @@ fn encode_dither_cond_core(
                     writer.write_bit(false);
                 } else {
                     writer.write_bit(true);
-                    write_signed_subexp(&mut writer, c.c1 as i64, 2, 7);
-                    write_signed_subexp(&mut writer, c.c2 as i64, 2, 6);
+                    write_dither_ar2_q4(&mut writer, c);
                 }
             }
         }
@@ -3428,8 +3586,7 @@ fn encode_dither_cond_core(
                     if has_any_ext {
                         writer.write_bit(false);
                     }
-                    write_signed_subexp(&mut writer, c.c1 as i64, 2, 7);
-                    write_signed_subexp(&mut writer, c.c2 as i64, 2, 6);
+                    write_dither_ar2_q4(&mut writer, c);
                 }
                 DitherAxisPred::Ema(m_sh) => {
                     writer.write_bit(true);
@@ -3460,9 +3617,9 @@ fn encode_dither_cond_core(
         .max()
         .unwrap_or(0);
     let eff_w = (max_d + 1).clamp(2, 64);
-    writer.write_bits((eff_w - 2) as u64, 6);
     let hdr_prefix_bits = writer.bit_len() as u64;
     let mut chose_pipe = false;
+    let can_ps_rmode = can_dither_perslice_rmode(eff_shape, n);
 
     let mut n_val = 0usize;
     let mut n_zero = 0usize;
@@ -3482,7 +3639,13 @@ fn encode_dither_cond_core(
     }
 
     if n_val == 0 || n_zero == n_val {
-        writer.write_bits(0, 2); // mode 0: all-zero residuals
+        // Conditional `AllZero` prefix: `1111` (4b) when `can_ps_rmode`, `111` (3b) otherwise — ZERO `eff_w` bits!
+        writer.write_bit(true);
+        writer.write_bit(true);
+        writer.write_bit(true);
+        if can_ps_rmode {
+            writer.write_bit(true);
+        }
         let audit = if PIPE_AUDIT_ENABLED.load(Ordering::Relaxed) {
             Some(compute_tile_pipe_audit(
                 best_res,
@@ -3504,10 +3667,11 @@ fn encode_dither_cond_core(
     let ((sk, sb), (rk, rb)) = hist.solve_both(0);
     let (use_rice_dense, k_dense) = if rb < sb { (true, rk) } else { (false, sk) };
 
-    // Build Candidate Mode 2 (dense Subexp / Rice+Esc16):
+    // Build Candidate `Dense` (`0` = 1-bit prefix + `use_rice` + `eff_w` + `k_dense`):
     let mut w_dense = writer.clone();
-    w_dense.write_bits(2, 2);
+    w_dense.write_bit(false);
     w_dense.write_bit(use_rice_dense);
+    write_dither_eff_w(&mut w_dense, eff_w);
     w_dense.write_bits(k_dense as u64, k_hdr);
     for (&v, &ok) in best_res.iter().zip(fg_valid.iter()) {
         if ok {
@@ -3520,7 +3684,7 @@ fn encode_dither_cond_core(
     }
     let mut best_out = w_dense;
 
-    // Candidate Mode 1a (`1` + `0`): classic N-D `encode_mask` sparse-zero + shifted nonzero Subexp.
+    // Candidate `SparseMask` (`1110` when `can_ps_rmode`, `110` otherwise):
     if n_zero * 2 > n_val && n_val >= 16 {
         let nz_mask: Vec<bool> = best_res
             .iter()
@@ -3536,8 +3700,15 @@ fn encode_dither_cond_core(
         }
         let (k_nz, _) = best_signed_subexp_k(&cnt, eff_w, 0);
         let mut w_sp = writer.clone();
-        w_sp.write_bits(1, 2);
-        w_sp.write_bit(false); // submode 0 = classic N-D mask sparse-zero
+        w_sp.write_bit(true);
+        w_sp.write_bit(true);
+        if can_ps_rmode {
+            w_sp.write_bit(true);
+            w_sp.write_bit(false);
+        } else {
+            w_sp.write_bit(false);
+        }
+        write_dither_eff_w(&mut w_sp, eff_w);
         encode_mask(&mut w_sp, &nz_mask, eff_shape, mask_coding);
         w_sp.write_bits(k_nz as u64, k_hdr);
         for (&v, &is_nz) in best_res.iter().zip(nz_mask.iter()) {
@@ -3551,8 +3722,7 @@ fn encode_dither_cond_core(
         }
     }
 
-    // Candidate Mode 1b (`1` + `1`): Track C zero-table `PIPE` 3-band dither-distance conditional
-    // coder (`tau` zero-skip gate + nearest-boundary sign orientation + 3 byte-framed band streams).
+    // Candidate `PIPE` (`10` = 2-bit prefix + `pipe_eff_w` + `tau` + 3 band lengths + 3 bands):
     if !disable_pipe_eff && n_val >= 32 && (tau_max < 120 || n_zero * 5 > n_val * 2) {
         let mut band_ori = [Vec::new(), Vec::new(), Vec::new()];
         let mut band_raw = [Vec::new(), Vec::new(), Vec::new()];
@@ -3581,18 +3751,19 @@ fn encode_dither_cond_core(
         let b2 = encode_pipe_band_stream(&band_ori[2], &band_raw[2], pipe_eff_w, pipe_khdr);
 
         let mut w_pipe = writer.clone();
-        w_pipe.write_bits(1, 2);
-        w_pipe.write_bit(true); // submode 1 = PIPE 3-band dither-distance conditional coder
-        if pipe_eff_w != eff_w {
-            w_pipe.write_bit(true);
-            w_pipe.write_bits((pipe_eff_w - 2) as u64, 6);
-        } else {
+        w_pipe.write_bit(true);
+        w_pipe.write_bit(false);
+        write_dither_eff_w(&mut w_pipe, pipe_eff_w);
+        if tau_max >= 128 {
             w_pipe.write_bit(false);
+        } else {
+            w_pipe.write_bit(true);
+            w_pipe.write_bits(tau_max as u64, 7);
         }
-        w_pipe.write_bits(tau_max as u64, 8);
-        write_unsigned_subexp(&mut w_pipe, b0.bit_len() as u64, 6, 28);
-        write_unsigned_subexp(&mut w_pipe, b1.bit_len() as u64, 6, 28);
-        write_unsigned_subexp(&mut w_pipe, b2.bit_len() as u64, 6, 28);
+        let k_plen = pipe_len_k_for_n(n);
+        write_pipe_band_len(&mut w_pipe, b0.bit_len(), k_plen);
+        write_pipe_band_len(&mut w_pipe, b1.bit_len(), k_plen);
+        write_pipe_band_len(&mut w_pipe, b2.bit_len(), k_plen);
         w_pipe.append_bitwriter(&b0);
         w_pipe.append_bitwriter(&b1);
         w_pipe.append_bitwriter(&b2);
@@ -3602,11 +3773,11 @@ fn encode_dither_cond_core(
         }
     }
 
-    // Candidate Mode 3: per-slice delta-coded `k[0..c_len]` along a heterogeneous band/Matryoshka axis (`eff_w >= 3`).
+    // Candidate `PerSliceK` (`110` = 3-bit prefix when `can_ps_rmode`, `eff_w >= 3`):
     if !matches!(opts.lossy_channel_mode, LossyChannelMode::Off)
+        && can_ps_rmode
         && eff_w >= 3
         && k_hdr > 0
-        && eff_shape.len() >= 2
     {
         let mut cand_axes = Vec::with_capacity(3);
         if let Some(ax) = dc_axis {
@@ -3618,6 +3789,11 @@ fn encode_dither_cond_core(
             }
         }
         let dk_w = (k_hdr + 1).max(2);
+        let ew_bits = crate::subexp::unsigned_subexp_len(
+            crate::subexp::unsigned_bit_depth((eff_w - 2) as u64).min(6),
+            2,
+            6,
+        ) as u64;
         let mut best_ps: Option<(usize, bool, Vec<u32>, u64)> = None;
         for ax in cand_axes {
             let c_len = eff_shape[ax];
@@ -3658,7 +3834,7 @@ fn encode_dither_cond_core(
                 }
             }
             for (is_r, ks, body) in [(false, sub_ks, sub_body), (true, rice_ks, rice_body)] {
-                let mut hdr_b = 2u64 + 4u64 + 1u64 + (k_hdr as u64);
+                let mut hdr_b = 3u64 + ew_bits + 4u64 + 1u64 + (k_hdr as u64);
                 for c in 1..c_len {
                     let dk = (ks[c] as i64) - (ks[c - 1] as i64);
                     if dk == 0 {
@@ -3681,7 +3857,10 @@ fn encode_dither_cond_core(
             let inner = strides[ax];
             let dk_w = (k_hdr + 1).max(2);
             let mut w_ps = writer;
-            w_ps.write_bits(3, 2);
+            w_ps.write_bit(true);
+            w_ps.write_bit(true);
+            w_ps.write_bit(false);
+            write_dither_eff_w(&mut w_ps, eff_w);
             w_ps.write_bits(ax as u64, 4);
             w_ps.write_bit(is_r);
             w_ps.write_bits(ks[0] as u64, k_hdr);
@@ -3960,7 +4139,13 @@ fn decode_dither_cond_payload_scaled_ext(
 
     let opts = current_dither_research_opts();
     let m = eff_shape.len();
-    let dc_is_perslice = reader.read_bit()?;
+    let b_pred0 = reader.bits_read();
+    let can_ps_dc = can_dither_perslice_dc(eff_shape, n);
+    let dc_is_perslice = if can_ps_dc {
+        reader.read_bit()?
+    } else {
+        false
+    };
     let (scalar_dc, dc_slice_info): (i64, Option<(usize, Vec<i64>)>) = if dc_is_perslice {
         let ax = reader.read_bits(4)? as usize;
         if ax >= m || !(2..=256).contains(&eff_shape[ax]) {
@@ -3968,18 +4153,34 @@ fn decode_dither_cond_payload_scaled_ext(
         }
         let c_len = eff_shape[ax];
         let mut dcs = Vec::with_capacity(c_len);
-        let dc0 = read_signed_subexp(reader, 4, 64)?;
+        let dc0 = read_dither_scalar_dc(reader)?;
+        crate::header_audit::with_audit_mut(|a| {
+            a.dither_nd_dc_perslice_hist[1] += 1;
+            a.dither_scalar_dc_depth_hist[signed_bit_depth(dc0).min(64) as usize] += 1;
+        });
         dcs.push(dc0);
-        for c in 1..c_len {
+        for _ in 1..c_len {
             let dq = read_signed_subexp(reader, 2, 64)?;
-            let next_dc = dcs[c - 1]
+            crate::header_audit::with_audit_mut(|a| {
+                a.dither_dq_depth_hist[signed_bit_depth(dq).min(64) as usize] += 1;
+            });
+            let next_dc = dcs
+                .last()
+                .unwrap()
                 .checked_add(dq)
                 .ok_or(LpcodecError::InvalidHeader("per-slice DC overflow"))?;
             dcs.push(next_dc);
         }
         (0, Some((ax, dcs)))
     } else {
-        (read_signed_subexp(reader, 4, 64)?, None)
+        let sdc = read_dither_scalar_dc(reader)?;
+        crate::header_audit::with_audit_mut(|a| {
+            if can_ps_dc {
+                a.dither_nd_dc_perslice_hist[0] += 1;
+            }
+            a.dither_scalar_dc_depth_hist[signed_bit_depth(sdc).min(64) as usize] += 1;
+        });
+        (sdc, None)
     };
 
     let mut pass0_outer_coefs: Vec<Ar2Coefs> = Vec::new();
@@ -3987,9 +4188,7 @@ fn decode_dither_cond_payload_scaled_ext(
         for &ax_len in &eff_shape[..m - 1] {
             if ax_len >= 2 {
                 if reader.read_bit()? {
-                    let c1 = read_signed_subexp(reader, 2, 7)? as i32;
-                    let c2 = read_signed_subexp(reader, 2, 6)? as i32;
-                    pass0_outer_coefs.push(sanitize_dither_ar2_q4(c1, c2));
+                    pass0_outer_coefs.push(read_dither_ar2_q4(reader)?);
                 } else {
                     pass0_outer_coefs.push(Ar2Coefs::default());
                 }
@@ -4032,15 +4231,7 @@ fn decode_dither_cond_payload_scaled_ext(
                         preds.push(DitherAxisPred::Ema(m_sh));
                     }
                 } else {
-                    let c1 = read_signed_subexp(reader, 2, 7)? as i32;
-                    let c2 = read_signed_subexp(reader, 2, 6)? as i32;
-                    let s = sanitize_dither_ar2_q4(c1, c2);
-                    if s.c1 != c1 || s.c2 != c2 {
-                        return Err(LpcodecError::InvalidHeader(
-                            "unstable dither-conditioned Q4 coefs",
-                        ));
-                    }
-                    preds.push(DitherAxisPred::Ar2(s));
+                    preds.push(DitherAxisPred::Ar2(read_dither_ar2_q4(reader)?));
                 }
             } else {
                 preds.push(DitherAxisPred::Zero);
@@ -4050,12 +4241,27 @@ fn decode_dither_cond_payload_scaled_ext(
         }
     }
 
-    let eff_w = (reader.read_bits(6)? as u32) + 2;
-    if eff_w > 64 {
-        return Err(LpcodecError::InvalidHeader("invalid dither residual width"));
-    }
-    let k_hdr = k_header_bits(eff_w, 0);
-    let r_mode = reader.read_bits(2)?;
+    let eff_w_pos0 = reader.bits_read();
+    crate::header_audit::with_audit_mut(|a| {
+        a.sc_pred_param_bits += (eff_w_pos0 - b_pred0) as u64;
+        for (&p, &ax_len) in preds.iter().zip(eff_shape.iter()) {
+            if ax_len < 2 {
+                continue;
+            }
+            match p {
+                DitherAxisPred::Zero => a.dither_axis_pred_kind_hist[0] += 1,
+                DitherAxisPred::Ar2(c) => {
+                    a.dither_axis_pred_kind_hist[1] += 1;
+                    *a.dither_ar2_pairs.entry((c.c1, c.c2)).or_insert(0) += 1;
+                }
+                DitherAxisPred::Ema(m_sh) => {
+                    a.dither_axis_pred_kind_hist[2] += 1;
+                    a.dither_ema_shift_hist[(m_sh as usize).min(3)] += 1;
+                }
+                DitherAxisPred::ChannelRef(_) => a.dither_axis_pred_kind_hist[3] += 1,
+            }
+        }
+    });
 
     let (elem_slice_ref, elem_inner): (&[i64], usize) = if elem_scale.is_some() {
         if let Some((ax, ref dcs)) = dc_slice_info {
@@ -4099,34 +4305,65 @@ fn decode_dither_cond_payload_scaled_ext(
         (DitherScaleModel::UniformQ8, false)
     };
 
-    let mut q_vals = if r_mode == 1 && reader.read_bit()? {
-        // Submode 1b: causal 3-band `PIPE` dither-distance conditional decoder!
-        let has_override_w = reader.read_bit()?;
-        let pipe_eff_w = if has_override_w {
-            let pw = (reader.read_bits(6)? as u32) + 2;
-            if pw > 64 {
-                return Err(LpcodecError::InvalidHeader("invalid PIPE eff_w"));
-            }
-            pw
+    let can_ps_rmode = can_dither_perslice_rmode(eff_shape, n);
+    // Decode conditional `r_mode` prefix:
+    // `0` -> Dense (2); `10` -> PIPE;
+    // when `can_ps_rmode`: `110` -> PerSlice (3), `1110` -> SparseMask (1), `1111` -> AllZero (0);
+    // else: `110` -> SparseMask (1), `111` -> AllZero (0).
+    let decoded_rmode: u8 = if !reader.read_bit()? {
+        2 // Dense
+    } else if !reader.read_bit()? {
+        4 // PIPE
+    } else if can_ps_rmode {
+        if !reader.read_bit()? {
+            3 // PerSlice
+        } else if !reader.read_bit()? {
+            1 // SparseMask
         } else {
-            eff_w
-        };
-        let pipe_khdr = k_header_bits(pipe_eff_w, 0);
-        let tau = reader.read_bits(8)? as u8;
-        if tau > 128 {
-            return Err(LpcodecError::InvalidHeader("PIPE tau > 128"));
+            0 // AllZero
         }
-        let bit_len0 = read_unsigned_subexp(reader, 6, 28)? as usize;
-        let bit_len1 = read_unsigned_subexp(reader, 6, 28)? as usize;
-        let bit_len2 = read_unsigned_subexp(reader, 6, 28)? as usize;
+    } else if !reader.read_bit()? {
+        1 // SparseMask
+    } else {
+        0 // AllZero
+    };
+
+    let mut q_vals = if decoded_rmode == 4 {
+        let pipe_eff_w = read_dither_eff_w(reader)?;
+        let pipe_khdr = k_header_bits(pipe_eff_w, 0);
+        let tau = if !reader.read_bit()? {
+            128u8
+        } else {
+            reader.read_bits(7)? as u8
+        };
+        let k_plen = pipe_len_k_for_n(n);
+        let blen_pos0 = reader.bits_read();
+        let bit_len0 = read_pipe_band_len(reader, k_plen)?;
+        let bit_len1 = read_pipe_band_len(reader, k_plen)?;
+        let bit_len2 = read_pipe_band_len(reader, k_plen)?;
+        let blen_pos1 = reader.bits_read();
         let s0 = extract_substream_bytes(reader, bit_len0)?;
         let s1 = extract_substream_bytes(reader, bit_len1)?;
         let s2 = extract_substream_bytes(reader, bit_len2)?;
-        let mut decs = [
-            PipeBandDecoder::new(&s0, bit_len0, pipe_eff_w, pipe_khdr)?,
-            PipeBandDecoder::new(&s1, bit_len1, pipe_eff_w, pipe_khdr)?,
-            PipeBandDecoder::new(&s2, bit_len2, pipe_eff_w, pipe_khdr)?,
-        ];
+        let dec0 = PipeBandDecoder::new(&s0, bit_len0, pipe_eff_w, pipe_khdr)?;
+        let dec1 = PipeBandDecoder::new(&s1, bit_len1, pipe_eff_w, pipe_khdr)?;
+        let dec2 = PipeBandDecoder::new(&s2, bit_len2, pipe_eff_w, pipe_khdr)?;
+        let band_hdr_bits = (dec0.hdr_bits() + dec1.hdr_bits() + dec2.hdr_bits()) as u64;
+        let total_band_bits = (bit_len0 + bit_len1 + bit_len2) as u64;
+        crate::header_audit::with_audit_mut(|a| {
+            a.dither_rmode_hist[2] += 1;
+            a.dither_effw_nonzero_hist[pipe_eff_w.min(64) as usize] += 1;
+            a.dither_pipe_tau_hist[tau as usize] += 1;
+            let logn = (usize::BITS - 1 - n.max(1).leading_zeros()).min(19) as usize;
+            for bl in [bit_len0, bit_len1, bit_len2] {
+                let d = (64 - (bl as u64).leading_zeros()).min(29) as usize;
+                a.dither_pipe_len_depth_by_logn[logn][d] += 1;
+            }
+            a.dither_pipe_len_bits_spent += (blen_pos1 - blen_pos0) as u64;
+            a.sc_entropy_hdr_bits += ((blen_pos1 - eff_w_pos0) as u64) + band_hdr_bits;
+            a.sc_payload_bits += total_band_bits.saturating_sub(band_hdr_bits);
+        });
+        let mut decs = [dec0, dec1, dec2];
         let qv = inverse_dither_cond_with_preds(
             u_q8_perm,
             fg_valid,
@@ -4148,15 +4385,24 @@ fn decode_dither_cond_payload_scaled_ext(
         qv
     } else {
         let mut res = vec![0i64; n];
-        match r_mode {
-            0 => {}
+        match decoded_rmode {
+            0 => {
+                crate::header_audit::with_audit_mut(|a| {
+                    a.dither_rmode_hist[0] += 1;
+                    a.sc_entropy_hdr_bits += (reader.bits_read() - eff_w_pos0) as u64;
+                });
+            }
             1 => {
-                // Note: the `0` submode bit (`is_pipe == false`) was already consumed above!
+                let eff_w = read_dither_eff_w(reader)?;
+                let k_hdr = k_header_bits(eff_w, 0);
+                let bm0 = reader.bits_read();
                 let nz_mask = decode_mask(reader, n, eff_shape)?;
+                let bm1 = reader.bits_read();
                 if nz_mask.len() != n {
                     return Err(LpcodecError::InvalidHeader("sparse dither mask mismatch"));
                 }
                 let k_nz = reader.read_bits(k_hdr)? as u32;
+                let bk1 = reader.bits_read();
                 if k_nz >= eff_w {
                     return Err(LpcodecError::InvalidHeader("k_nz out of range"));
                 }
@@ -4171,10 +4417,20 @@ fn decode_dither_cond_payload_scaled_ext(
                         };
                     }
                 }
+                crate::header_audit::with_audit_mut(|a| {
+                    a.dither_rmode_hist[1] += 1;
+                    a.dither_effw_nonzero_hist[eff_w.min(64) as usize] += 1;
+                    a.sc_entropy_hdr_bits += ((bm0 - eff_w_pos0) + (bk1 - bm1)) as u64;
+                    a.sc_mask_and_dict_bits += (bm1 - bm0) as u64;
+                    a.sc_payload_bits += (reader.bits_read() - bk1) as u64;
+                });
             }
             2 => {
                 let use_rice = reader.read_bit()?;
+                let eff_w = read_dither_eff_w(reader)?;
+                let k_hdr = k_header_bits(eff_w, 0);
                 let k_dense = reader.read_bits(k_hdr)? as u32;
+                let bk1 = reader.bits_read();
                 if k_dense >= eff_w {
                     return Err(LpcodecError::InvalidHeader("k_dense out of range"));
                 }
@@ -4187,8 +4443,16 @@ fn decode_dither_cond_payload_scaled_ext(
                         };
                     }
                 }
+                crate::header_audit::with_audit_mut(|a| {
+                    a.dither_rmode_hist[if use_rice { 4 } else { 3 }] += 1;
+                    a.dither_effw_nonzero_hist[eff_w.min(64) as usize] += 1;
+                    a.sc_entropy_hdr_bits += (bk1 - eff_w_pos0) as u64;
+                    a.sc_payload_bits += (reader.bits_read() - bk1) as u64;
+                });
             }
             3 => {
+                let eff_w = read_dither_eff_w(reader)?;
+                let k_hdr = k_header_bits(eff_w, 0);
                 if k_hdr == 0 {
                     return Err(LpcodecError::InvalidHeader("per-slice k invalid at eff_w=2"));
                 }
@@ -4222,6 +4486,7 @@ fn decode_dither_cond_payload_scaled_ext(
                     };
                     ks.push(kc);
                 }
+                let bk1 = reader.bits_read();
                 for i in 0..n {
                     if fg_valid[i] {
                         let kc = ks[(i / inner) % c_len];
@@ -4232,6 +4497,12 @@ fn decode_dither_cond_payload_scaled_ext(
                         };
                     }
                 }
+                crate::header_audit::with_audit_mut(|a| {
+                    a.dither_rmode_hist[if is_r { 6 } else { 5 }] += 1;
+                    a.dither_effw_nonzero_hist[eff_w.min(64) as usize] += 1;
+                    a.sc_entropy_hdr_bits += (bk1 - eff_w_pos0) as u64;
+                    a.sc_payload_bits += (reader.bits_read() - bk1) as u64;
+                });
             }
             _ => unreachable!(),
         }

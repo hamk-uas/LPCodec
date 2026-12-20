@@ -45,17 +45,129 @@ use crate::quant::{
 };
 use crate::subexp::{
     DualEntropyHist, best_signed_subexp_k, k_header_bits, read_rice_esc, read_signed_subexp,
-    sign_extend, signed_bit_depth, wrap_add, wrap_sub, write_rice_esc, write_signed_subexp,
+    read_unsigned_subexp, sign_extend, signed_bit_depth, wrap_add, wrap_sub, write_rice_esc,
+    write_signed_subexp, write_unsigned_subexp,
 };
 
 pub const MAGIC: [u8; 8] = *b"LPCodecD";
+/// Baseline monotonic format revision supported by this reader (`0` = initial `LPCodecD` / `LPCodec2` baseline).
+pub const FORMAT_REV: u32 = 0;
+const EXT_TAG_LAB_RESEARCH: u8 = 0x7F;
 const MAX_CHANNEL_SLICES: usize = 32;
 const MAX_PER_SLICE_K: usize = 256;
 
-const SC_MODE_ALL_NODATA: u64 = 0;
-const SC_MODE_CONSTANT: u64 = 1;
-const SC_MODE_RAW: u64 = 2;
-const SC_MODE_LP: u64 = 3;
+/// Length-delimited chunk header extension block (`tag in 0..=127`).
+///
+/// - `must_understand == false`: ancillary metadata (e.g., integrity checksum, provenance, spatial min/max
+///   summary); readers that do not recognize `tag` deterministically skip `payload` without error.
+/// - `must_understand == true`: critical decoding capability; readers that do not recognize `tag`
+///   deterministically fail with [`LpcodecError::UnsupportedExtension`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChunkExtensionBlock {
+    pub tag: u8,
+    pub must_understand: bool,
+    pub payload: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DirWidth {
+    U8,
+    U16,
+    U32,
+}
+
+impl DirWidth {
+    #[inline]
+    const fn entry_bytes(self) -> usize {
+        match self {
+            Self::U8 => 1,
+            Self::U16 => 2,
+            Self::U32 => 4,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScMode {
+    Lp,
+    Constant,
+    Palette,
+    AllNodata,
+    Raw,
+}
+
+#[inline]
+fn write_sc_mode(writer: &mut BitWriter, mode: ScMode, chunk_has_nodata: bool) {
+    match mode {
+        ScMode::Lp => writer.write_bit(false),
+        ScMode::Constant => {
+            writer.write_bit(true);
+            writer.write_bit(false);
+        }
+        ScMode::AllNodata => {
+            debug_assert!(chunk_has_nodata);
+            writer.write_bit(true);
+            writer.write_bit(true);
+            writer.write_bit(false);
+        }
+        ScMode::Palette => {
+            writer.write_bit(true);
+            writer.write_bit(true);
+            if chunk_has_nodata {
+                writer.write_bit(true);
+                writer.write_bit(false);
+            } else {
+                writer.write_bit(false);
+            }
+        }
+        ScMode::Raw => {
+            writer.write_bit(true);
+            writer.write_bit(true);
+            if chunk_has_nodata {
+                writer.write_bit(true);
+                writer.write_bit(true);
+            } else {
+                writer.write_bit(true);
+            }
+        }
+    }
+}
+
+#[inline]
+fn read_sc_mode(reader: &mut BitReader<'_>, chunk_has_nodata: bool) -> Result<ScMode, LpcodecError> {
+    if !reader.read_bit()? {
+        Ok(ScMode::Lp)
+    } else if !reader.read_bit()? {
+        Ok(ScMode::Constant)
+    } else if chunk_has_nodata {
+        if !reader.read_bit()? {
+            Ok(ScMode::AllNodata)
+        } else if !reader.read_bit()? {
+            Ok(ScMode::Palette)
+        } else {
+            Ok(ScMode::Raw)
+        }
+    } else if !reader.read_bit()? {
+        Ok(ScMode::Palette)
+    } else {
+        Ok(ScMode::Raw)
+    }
+}
+
+#[inline]
+fn chunk_lp_uses_lossy_subchunk(
+    lossy_spec: Option<&ChunkLossySpec>,
+    dtype: Dtype,
+    chunk_key: Option<[u32; 4]>,
+) -> bool {
+    match lossy_spec {
+        None => false,
+        Some(ChunkLossySpec::FloatRel { keepbits, .. }) => {
+            *keepbits < dtype.mantissa_bits() && chunk_key.is_some()
+        }
+        Some(_) => true,
+    }
+}
 
 /// Policy for applying first-order delta transform on undifferentiated anchor layers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,6 +329,8 @@ pub struct EncodeConfig {
     pub effort: Effort,
     /// Number of worker threads (`1` = single-threaded; `> 1` = deterministic scoped thread pool, byte-identical to `1`).
     pub num_threads: usize,
+    /// Optional forward-extendability TLV blocks written into the chunk header (`tag in 0..=126`).
+    pub custom_extensions: Vec<ChunkExtensionBlock>,
 }
 
 impl Default for EncodeConfig {
@@ -260,6 +374,7 @@ impl Default for EncodeConfig {
             valid_range: ValidRange::None,
             effort: Effort::Default,
             num_threads: 1,
+            custom_extensions: Vec::new(),
         }
     }
 }
@@ -772,6 +887,17 @@ fn coef_bit_cost(coefs: Ar2Coefs, shift: u32) -> u64 {
     if coefs.c1 == 0 && coefs.c2 == 0 {
         return 1;
     }
+    if shift == 4 {
+        let dc2 = signed_bit_depth(coefs.c2 as i64).min(5);
+        let b2 = crate::subexp::signed_subexp_len(dc2, 3, 5) as u64;
+        if coefs.c2 == 15 {
+            return 1 + b2;
+        }
+        let w1 = (33 - ((15 - coefs.c2) as u32).leading_zeros()).clamp(2, 6);
+        let k1 = (w1 - 1).min(4);
+        let d1 = signed_bit_depth((coefs.c1 - 1) as i64).min(w1);
+        return 1 + b2 + (crate::subexp::signed_subexp_len(d1, k1, w1) as u64);
+    }
     let k = shift.saturating_sub(1);
     let w1 = shift + 2;
     let w2 = shift + 1;
@@ -785,6 +911,15 @@ fn write_ar2_coefs(writer: &mut BitWriter, coefs: Option<Ar2Coefs>, shift: u32) 
     match coefs {
         None => writer.write_bit(false),
         Some(c) if c.c1 == 0 && c.c2 == 0 => writer.write_bit(false),
+        Some(c) if shift == 4 => {
+            writer.write_bit(true);
+            write_signed_subexp(writer, c.c2 as i64, 3, 5);
+            if c.c2 != 15 {
+                let w1 = (33 - ((15 - c.c2) as u32).leading_zeros()).clamp(2, 6);
+                let k1 = (w1 - 1).min(4);
+                write_signed_subexp(writer, (c.c1 - 1) as i64, k1, w1);
+            }
+        }
         Some(c) => {
             writer.write_bit(true);
             let k = shift.saturating_sub(1);
@@ -797,6 +932,24 @@ fn write_ar2_coefs(writer: &mut BitWriter, coefs: Option<Ar2Coefs>, shift: u32) 
 fn read_ar2_coefs(reader: &mut BitReader<'_>, shift: u32) -> Result<Ar2Coefs, LpcodecError> {
     if !reader.read_bit()? {
         return Ok(Ar2Coefs::default());
+    }
+    if shift == 4 {
+        let c2 = read_signed_subexp(reader, 3, 5)? as i32;
+        if c2 == -16 {
+            return Err(LpcodecError::InvalidHeader("c2 = -16 out of lossless Q4 triangle"));
+        }
+        let c1 = if c2 == 15 {
+            0
+        } else {
+            let w1 = (33 - ((15 - c2) as u32).leading_zeros()).clamp(2, 6);
+            let k1 = (w1 - 1).min(4);
+            (read_signed_subexp(reader, k1, w1)? as i32) + 1
+        };
+        let s = sanitize_ar2(c1, c2, 4);
+        if s.c1 != c1 || s.c2 != c2 {
+            return Err(LpcodecError::InvalidHeader("unstable lossless Q4 AR(2) coefs"));
+        }
+        return Ok(s);
     }
     let k = shift.saturating_sub(1);
     let c1 = read_signed_subexp(reader, k, shift + 2)? as i32;
@@ -1994,12 +2147,47 @@ fn compute_layer_margin_mask(
     }
 }
 
-/// Bit cost of delta-coding `dk = k_cur - k_prev` for per-slice `k[c]`.
+/// Bit cost of delta-coding `dk = k_cur - k_prev` for per-slice `k[c]` (`0` -> 1 bit).
 #[inline]
 fn slice_k_delta_len(dk: i64, k_hdr_bits: u32) -> u64 {
-    let w = (k_hdr_bits + 1).max(2);
-    let d = signed_bit_depth(dk).min(w);
-    crate::subexp::signed_subexp_len(d, 1.min(w - 1), w) as u64
+    if dk == 0 {
+        1
+    } else {
+        let w = (k_hdr_bits + 1).max(2);
+        let sv = if dk > 0 { dk - 1 } else { dk };
+        let d = signed_bit_depth(sv).min(w);
+        1 + crate::subexp::signed_subexp_len(d, 1.min(w - 1), w) as u64
+    }
+}
+
+#[inline]
+fn write_slice_k_delta(writer: &mut BitWriter, dk: i64, k_delta_param: u32, k_delta_w: u32) {
+    if dk == 0 {
+        writer.write_bit(false);
+    } else {
+        writer.write_bit(true);
+        let sv = if dk > 0 { dk - 1 } else { dk };
+        write_signed_subexp(writer, sv, k_delta_param, k_delta_w);
+    }
+}
+
+#[inline]
+fn read_slice_k_delta(
+    reader: &mut BitReader<'_>,
+    k_delta_param: u32,
+    k_delta_w: u32,
+) -> Result<i64, LpcodecError> {
+    if !reader.read_bit()? {
+        Ok(0)
+    } else {
+        let sv = read_signed_subexp(reader, k_delta_param, k_delta_w)?;
+        if sv >= 0 {
+            sv.checked_add(1)
+                .ok_or(LpcodecError::InvalidHeader("slice k delta overflow"))
+        } else {
+            Ok(sv)
+        }
+    }
 }
 
 /// Layer residual `k`-grouping mode.
@@ -2332,17 +2520,20 @@ fn encode_subchunk_lp_body(
     ulp_errs: &[i64],
     float_signs: &[bool],
     has_nodata: bool,
+    chunk_int_mult: Option<u64>,
     config: &EncodeConfig,
     bd: &mut BitBreakdown,
     entropy_acc: Option<&mut EvalAcc>,
 ) {
-    let b0 = writer.bit_len();
-    writer.write_bit(has_nodata);
-    bd.sc_mode_bits += writer.bit_len() - b0;
-    if has_nodata {
-        let bm = writer.bit_len();
-        encode_mask(writer, nodata_valid, eff_shape, config.mask_coding);
-        bd.mask_bits += writer.bit_len() - bm;
+    if !matches!(config.nodata, NodataValue::None) {
+        let b0 = writer.bit_len();
+        writer.write_bit(has_nodata);
+        bd.sc_mode_bits += writer.bit_len() - b0;
+        if has_nodata {
+            let bm = writer.bit_len();
+            encode_mask(writer, nodata_valid, eff_shape, config.mask_coding);
+            bd.mask_bits += writer.bit_len() - bm;
+        }
     }
 
     let mut has_any_cat_overlay = false;
@@ -2430,6 +2621,7 @@ fn encode_subchunk_lp_body(
                 eff_shape,
                 eff_width,
                 has_nodata_or_cat,
+                false,
                 config,
                 &mut bd_plain,
                 None,
@@ -2440,9 +2632,19 @@ fn encode_subchunk_lp_body(
             let b0_g = w_gcd.bit_len();
             w_gcd.write_bit(true);
             w_gcd.write_bits((base as u64) & dtype.width_mask(), eff_width);
-            w_gcd.write_bits((q_width - 2) as u64, 6);
-            write_signed_subexp(&mut w_gcd, (mult - 2) as i64, 4, 64);
+            write_unsigned_subexp(&mut w_gcd, (q_width - 2) as u64, 3, 6);
+            if let Some(cm) = chunk_int_mult {
+                if mult == cm {
+                    w_gcd.write_bit(true);
+                } else {
+                    w_gcd.write_bit(false);
+                    write_unsigned_subexp(&mut w_gcd, mult - 2, 4, 64);
+                }
+            } else {
+                write_unsigned_subexp(&mut w_gcd, mult - 2, 4, 64);
+            }
             bd_gcd.bg_meta_bits += w_gcd.bit_len() - b0_g;
+            let skip_zero_corner = eff_valid.first() == Some(&true);
             let mut ent_gcd = entropy_acc.as_deref().map(EvalAcc::empty_like);
             encode_subchunk_lp_shadow_and_cascade(
                 &mut w_gcd,
@@ -2451,6 +2653,7 @@ fn encode_subchunk_lp_body(
                 eff_shape,
                 q_width,
                 has_nodata_or_cat,
+                skip_zero_corner,
                 config,
                 &mut bd_gcd,
                 ent_gcd.as_mut(),
@@ -2482,6 +2685,7 @@ fn encode_subchunk_lp_body(
         eff_shape,
         active_eff_width,
         has_nodata_or_cat,
+        false,
         config,
         bd,
         entropy_acc,
@@ -2496,6 +2700,7 @@ fn encode_subchunk_lp_shadow_and_cascade(
     eff_shape: &[usize],
     eff_width: u32,
     has_nodata: bool,
+    skip_zero_corner_anchor: bool,
     config: &EncodeConfig,
     bd: &mut BitBreakdown,
     entropy_acc: Option<&mut EvalAcc>,
@@ -2517,6 +2722,7 @@ fn encode_subchunk_lp_shadow_and_cascade(
                 eff_shape,
                 eff_width,
                 config.shadow_mode,
+                skip_zero_corner_anchor,
                 config,
                 &mut bd_zero,
                 ent_zero.as_mut(),
@@ -2531,6 +2737,7 @@ fn encode_subchunk_lp_shadow_and_cascade(
                 eff_shape,
                 eff_width,
                 ShadowMode::ShortGapKalman,
+                skip_zero_corner_anchor,
                 config,
                 &mut bd_sg,
                 ent_sg.as_mut(),
@@ -2565,6 +2772,7 @@ fn encode_subchunk_lp_shadow_and_cascade(
         eff_shape,
         eff_width,
         config.shadow_mode,
+        skip_zero_corner_anchor,
         config,
         bd,
         entropy_acc,
@@ -2579,6 +2787,7 @@ fn encode_subchunk_lp_cascade_tail(
     eff_shape: &[usize],
     eff_width: u32,
     eff_shadow: ShadowMode,
+    skip_zero_corner_anchor: bool,
     config: &EncodeConfig,
     bd: &mut BitBreakdown,
     mut entropy_acc: Option<&mut EvalAcc>,
@@ -3084,14 +3293,18 @@ fn encode_subchunk_lp_cascade_tail(
     }
     bd.pass_hdr_bits += writer.bit_len() - bp;
 
-    // Write corner scalar U_m if present and valid.
+    // Write corner scalar U_m if present and valid (unless `skip_zero_corner_anchor`, where `U_m[0] == 0` identically).
     if let Some(ref u) = undiff
         && !u.vals.is_empty()
         && u.valid[0]
     {
-        let bc = writer.bit_len();
-        writer.write_bits(u.vals[0] as u64, eff_width);
-        bd.corner_bits += writer.bit_len() - bc;
+        if skip_zero_corner_anchor {
+            debug_assert_eq!(u.vals[0], 0);
+        } else {
+            let bc = writer.bit_len();
+            writer.write_bits(u.vals[0] as u64, eff_width);
+            bd.corner_bits += writer.bit_len() - bc;
+        }
     }
 
     // Write residuals for every layer in diff_layers.
@@ -3319,7 +3532,7 @@ fn encode_subchunk_lp_cascade_tail(
                             let bk = writer.bit_len();
                             match prev_k {
                                 None => writer.write_bits((kc - k_min_eff) as u64, k_hdr_bits),
-                                Some(pk) => write_signed_subexp(
+                                Some(pk) => write_slice_k_delta(
                                     writer,
                                     kc as i64 - pk as i64,
                                     k_delta_param,
@@ -3351,7 +3564,7 @@ fn encode_subchunk_lp_cascade_tail(
                             let bk = writer.bit_len();
                             match prev_k {
                                 None => writer.write_bits((kc - k_min_eff) as u64, k_hdr_bits),
-                                Some(pk) => write_signed_subexp(
+                                Some(pk) => write_slice_k_delta(
                                     writer,
                                     kc as i64 - pk as i64,
                                     k_delta_param,
@@ -3434,7 +3647,7 @@ fn encode_subchunk_lp_cascade_tail(
                     let bk = writer.bit_len();
                     match prev_k {
                         None => writer.write_bits((kc - k_min_eff) as u64, k_hdr_bits),
-                        Some(pk) => write_signed_subexp(
+                        Some(pk) => write_slice_k_delta(
                             writer,
                             kc as i64 - pk as i64,
                             k_delta_param,
@@ -3479,7 +3692,7 @@ fn encode_subchunk_lp_cascade_tail(
                     let bk = writer.bit_len();
                     match prev_k {
                         None => writer.write_bits((kc - k_min_eff) as u64, k_hdr_bits),
-                        Some(pk) => write_signed_subexp(
+                        Some(pk) => write_slice_k_delta(
                             writer,
                             kc as i64 - pk as i64,
                             k_delta_param,
@@ -3548,6 +3761,7 @@ fn decode_subchunk_lp_body(
     dtype: Dtype,
     nodata: NodataValue,
     sem_cat_dict: Option<&ChunkCategoricalDict>,
+    chunk_int_mult: Option<u64>,
     shift: u32,
     k_min: u32,
     shadow: ShadowMode,
@@ -3561,7 +3775,17 @@ fn decode_subchunk_lp_body(
     allow_adaptive_short_gap: bool,
     allow_int_gcd_scale: bool,
 ) -> Result<Vec<u64>, LpcodecError> {
-    let has_nodata = reader.read_bit()?;
+    let has_nodata = if matches!(nodata, NodataValue::None) {
+        false
+    } else {
+        let b = reader.read_bit()?;
+        crate::header_audit::with_audit_mut(|a| {
+            a.sc_mode_and_flags_bits += 1;
+            a.nodata_chunk_tile_has_nodata[b as usize] += 1;
+        });
+        b
+    };
+    let bm0 = reader.bits_read();
     let nodata_valid = if has_nodata {
         decode_mask(reader, n, eff_shape)?
     } else {
@@ -3573,57 +3797,105 @@ fn decode_subchunk_lp_body(
     } else {
         vec![None; n]
     };
+    crate::header_audit::with_audit_mut(|a| {
+        a.sc_mask_and_dict_bits += (reader.bits_read() - bm0) as u64;
+    });
     let has_any_cat_overlay = cat_overlay.iter().any(Option::is_some);
     let cont_valid: Vec<bool> = (0..n)
         .map(|i| nodata_valid[i] && cat_overlay[i].is_none())
         .collect();
 
-    let (bg_raw, valid) = if allow_dominant_bg && reader.read_bit()? {
-        let bg = reader.read_bits(dtype.bit_width())?;
-        let fg_mask = decode_mask(reader, n, eff_shape)?;
-        for (&fg, &cv) in fg_mask.iter().zip(cont_valid.iter()) {
-            if fg && !cv {
-                return Err(LpcodecError::InvalidHeader(
-                    "foreground mask set on nodata or categorical element",
-                ));
+    let (bg_raw, valid) = if allow_dominant_bg {
+        let has_bg = reader.read_bit()?;
+        crate::header_audit::with_audit_mut(|a| {
+            a.sc_mode_and_flags_bits += 1;
+            a.lossless_dom_bg_hist[has_bg as usize] += 1;
+        });
+        if has_bg {
+            let bbg0 = reader.bits_read();
+            let bg = reader.read_bits(dtype.bit_width())?;
+            let fg_mask = decode_mask(reader, n, eff_shape)?;
+            crate::header_audit::with_audit_mut(|a| {
+                a.sc_mask_and_dict_bits += (reader.bits_read() - bbg0) as u64;
+            });
+            for (&fg, &cv) in fg_mask.iter().zip(cont_valid.iter()) {
+                if fg && !cv {
+                    return Err(LpcodecError::InvalidHeader(
+                        "foreground mask set on nodata or categorical element",
+                    ));
+                }
             }
+            (Some(bg), fg_mask)
+        } else {
+            (None, cont_valid)
         }
-        (Some(bg), fg_mask)
     } else {
         (None, cont_valid)
     };
 
     let (orig_eff_width, float_meta, nan_payloads, ulp_errs, float_signs) = if dtype.is_float() {
         let has_nan_nodata = has_nodata && matches!(nodata, NodataValue::FloatNaN);
+        let bf0 = reader.bits_read();
         let fmeta = FloatTransformMeta::read(reader, dtype, has_nan_nodata)?;
+        let fm_bits = (reader.bits_read() - bf0) as u64;
+        crate::header_audit::with_audit_mut(|a| {
+            a.sc_transform_meta_bits += fm_bits;
+            let kid = match fmeta.kind {
+                FloatEncodingKind::TotalOrderTzSqueeze => 0u8,
+                FloatEncodingKind::UniformQuant => 1u8,
+                FloatEncodingKind::DecimalScale => 2u8,
+                FloatEncodingKind::SignSplitCenteredMag => 3u8,
+            };
+            let entry = a
+                .float_meta_hist
+                .entry((dtype.bit_width(), kid, fmeta.tz > 0, fmeta.e_min > 0))
+                .or_insert((0, 0));
+            entry.0 += 1;
+            entry.1 += fm_bits;
+        });
         let mut payloads = Vec::new();
         if has_nan_nodata && !fmeta.all_nans_canonical {
+            let bn0 = reader.bits_read();
             let n_invalid = nodata_valid.iter().filter(|&&v| !v).count();
             payloads = read_nan_payloads(reader, n_invalid, dtype.bit_width())?;
+            crate::header_audit::with_audit_mut(|a| {
+                a.sc_mask_and_dict_bits += (reader.bits_read() - bn0) as u64;
+            });
         }
         let mut uerrs = Vec::new();
         if fmeta.kind == FloatEncodingKind::DecimalScale && !fmeta.all_ulp_zero {
             let w = dtype.bit_width();
-            let k_ulp = reader.read_bits(k_header_bits(w, 0))? as u32;
+            let kh = k_header_bits(w, 0);
+            let k_ulp = reader.read_bits(kh)? as u32;
+            crate::header_audit::with_audit_mut(|a| a.sc_entropy_hdr_bits += kh as u64);
             if k_ulp >= w {
                 return Err(LpcodecError::InvalidHeader("ulp k out of range"));
             }
+            let bu0 = reader.bits_read();
             uerrs.resize(n, 0);
             for i in 0..n {
                 if valid[i] {
                     uerrs[i] = read_signed_subexp(reader, k_ulp, w)?;
                 }
             }
+            crate::header_audit::with_audit_mut(|a| {
+                a.sc_payload_bits += (reader.bits_read() - bu0) as u64;
+            });
         }
         let fsigns = if fmeta.kind == FloatEncodingKind::SignSplitCenteredMag {
+            let bs0 = reader.bits_read();
             let n_fg_valid = valid.iter().filter(|&&v| v).count();
-            if n_fg_valid == n {
+            let s = if n_fg_valid == n {
                 decode_mask(reader, n, eff_shape)?
             } else if n_fg_valid > 0 {
                 decode_mask(reader, n_fg_valid, &[n_fg_valid])?
             } else {
                 Vec::new()
-            }
+            };
+            crate::header_audit::with_audit_mut(|a| {
+                a.sc_mask_and_dict_bits += (reader.bits_read() - bs0) as u64;
+            });
+            s
         } else {
             Vec::new()
         };
@@ -3632,28 +3904,52 @@ fn decode_subchunk_lp_body(
         (dtype.bit_width(), None, Vec::new(), Vec::new(), Vec::new())
     };
 
-    let gcd_meta = if allow_int_gcd_scale && !dtype.is_float() && reader.read_bit()? {
-        let base_raw = reader.read_bits(orig_eff_width)?;
-        let base = sign_extend(base_raw, orig_eff_width);
-        let q_width = (reader.read_bits(6)? as u32) + 2;
-        if q_width > orig_eff_width {
-            return Err(LpcodecError::InvalidHeader("gcd q_width exceeds eff_width"));
+    let gcd_meta = if allow_int_gcd_scale && !dtype.is_float() {
+        let has_gcd = reader.read_bit()?;
+        crate::header_audit::with_audit_mut(|a| {
+            a.sc_mode_and_flags_bits += 1;
+            a.lossless_int_gcd_hist[has_gcd as usize] += 1;
+        });
+        if has_gcd {
+            let bg0 = reader.bits_read();
+            let base_raw = reader.read_bits(orig_eff_width)?;
+            let base = sign_extend(base_raw, orig_eff_width);
+            let q_width = (read_unsigned_subexp(reader, 3, 6)? as u32) + 2;
+            if q_width > orig_eff_width {
+                return Err(LpcodecError::InvalidHeader("gcd q_width exceeds eff_width"));
+            }
+            let mult = if let Some(cm) = chunk_int_mult {
+                if reader.read_bit()? {
+                    cm
+                } else {
+                    let mult_off = read_unsigned_subexp(reader, 4, 64)?;
+                    mult_off
+                        .checked_add(2)
+                        .ok_or(LpcodecError::InvalidHeader("gcd multiplier overflow"))?
+                }
+            } else {
+                let mult_off = read_unsigned_subexp(reader, 4, 64)?;
+                mult_off
+                    .checked_add(2)
+                    .ok_or(LpcodecError::InvalidHeader("gcd multiplier overflow"))?
+            };
+            crate::header_audit::with_audit_mut(|a| {
+                a.sc_transform_meta_bits += (reader.bits_read() - bg0) as u64;
+            });
+            Some((base, mult, q_width))
+        } else {
+            None
         }
-        let mult_off = read_signed_subexp(reader, 4, 64)?;
-        if mult_off < 0 {
-            return Err(LpcodecError::InvalidHeader("negative gcd multiplier"));
-        }
-        let mult = (mult_off as u64)
-            .checked_add(2)
-            .ok_or(LpcodecError::InvalidHeader("gcd multiplier overflow"))?;
-        Some((base, mult, q_width))
     } else {
         None
     };
 
     let eff_width = gcd_meta.map_or(orig_eff_width, |(_, _, qw)| qw);
+    let skip_zero_corner = gcd_meta.is_some() && valid.first() == Some(&true);
     let eff_shadow = if allow_adaptive_short_gap && (has_nodata || has_any_cat_overlay) {
-        if reader.read_bit()? {
+        let b = reader.read_bit()?;
+        crate::header_audit::with_audit_mut(|a| a.sc_mode_and_flags_bits += 1);
+        if b {
             ShadowMode::ShortGapKalman
         } else {
             shadow
@@ -3677,6 +3973,7 @@ fn decode_subchunk_lp_body(
         allow_sparse_zero,
         allow_rice,
         allow_warmup_margin_k,
+        skip_zero_corner,
     )?;
     if let Some((base, mult, _)) = gcd_meta {
         reconstructed_vals =
@@ -3772,12 +4069,14 @@ fn decode_subchunk_lp_cascade_tail(
     allow_sparse_zero: bool,
     allow_rice: bool,
     allow_warmup_margin_k: bool,
+    skip_zero_corner_anchor: bool,
 ) -> Result<Vec<i64>, LpcodecError> {
     let m = eff_shape.len();
     let k_min_eff = k_min.min(eff_width - 1);
     let k_hdr_bits = k_header_bits(eff_width, k_min_eff);
 
     // 1. Read pass headers and reconstruct deterministic layer validity masks.
+    let bp_hdr0 = reader.bits_read();
     let mut headers = Vec::with_capacity(m);
     let mut cur_undiff_valid: Option<Vec<bool>> = Some(valid.to_vec());
     let mut saved_undiff_valids: Vec<Option<Vec<bool>>> = Vec::with_capacity(m);
@@ -3895,12 +4194,44 @@ fn decode_subchunk_lp_cascade_tail(
             undiff_ma,
         });
     }
+    crate::header_audit::with_audit_mut(|a| {
+        a.sc_pred_param_bits += (reader.bits_read() - bp_hdr0) as u64;
+        for h in &headers {
+            if h.axis_len <= 1 {
+                continue;
+            }
+            if h.has_undiff {
+                a.lossless_use_delta_hist[h.use_delta as usize] += 1;
+                if let Some(c) = h.undiff_coefs {
+                    if h.use_delta {
+                        *a.lossless_ar2_undiff_delta.entry((c.c1, c.c2)).or_insert(0) += 1;
+                    } else {
+                        *a.lossless_ar2_undiff_nodelta.entry((c.c1, c.c2)).or_insert(0) += 1;
+                    }
+                }
+            }
+            match &h.body {
+                BodyPass::Identity => {
+                    if !h.has_undiff {
+                        a.lossless_body_identity_count += 1;
+                    }
+                }
+                BodyPass::Homogeneous(c, _, _) => {
+                    *a.lossless_ar2_body.entry((c.c1, c.c2)).or_insert(0) += 1;
+                }
+                BodyPass::Channel(_) => {
+                    a.lossless_body_channel_count += 1;
+                }
+            }
+        }
+    });
 
-    // 2. Read scalar corner U_m if present and valid.
+    // 2. Read scalar corner U_m if present and valid (0 bits when `skip_zero_corner_anchor`, since `U_m[0] == 0`).
     let mut undiff: Option<Layer> = if let Some(u_valid) = cur_undiff_valid {
         let mut vals = vec![0i64; u_valid.len()];
-        if !u_valid.is_empty() && u_valid[0] {
+        if !u_valid.is_empty() && u_valid[0] && !skip_zero_corner_anchor {
             let raw = reader.read_bits(eff_width)?;
+            crate::header_audit::with_audit_mut(|a| a.sc_payload_bits += eff_width as u64);
             vals[0] = sign_extend(raw, eff_width);
         }
         Some(Layer {
@@ -3934,31 +4265,48 @@ fn decode_subchunk_lp_cascade_tail(
             && first_len >= 2
             && first_len <= MAX_PER_SLICE_K;
 
-        if allow_sparse_zero && reader.read_bit()? {
-            let all_zero = reader.read_bit()?;
-            if all_zero {
+        if allow_sparse_zero {
+            let is_sp = reader.read_bit()?;
+            crate::header_audit::with_audit_mut(|a| a.sc_entropy_hdr_bits += 1);
+            if is_sp {
+                let all_zero = reader.read_bit()?;
+                crate::header_audit::with_audit_mut(|a| {
+                    a.sc_entropy_hdr_bits += 1;
+                    a.lossless_layer_mode_hist[if all_zero { 0 } else { 1 }] += 1;
+                });
+                if all_zero {
+                    continue;
+                }
+                let bsp_m0 = reader.bits_read();
+                let nz_mask = decode_mask(reader, layer.vals.len(), layer_shape)?;
+                crate::header_audit::with_audit_mut(|a| {
+                    a.sc_mask_and_dict_bits += (reader.bits_read() - bsp_m0) as u64;
+                    a.sc_entropy_hdr_bits += k_hdr_bits as u64;
+                });
+                let k_nz = k_min_eff + reader.read_bits(k_hdr_bits)? as u32;
+                if k_nz >= eff_width {
+                    return Err(LpcodecError::InvalidHeader("sparse layer k out of range"));
+                }
+                let bsp_r0 = reader.bits_read();
+                for i in 0..layer.vals.len() {
+                    if nz_mask[i] {
+                        if !layer.valid[i] {
+                            return Err(LpcodecError::InvalidHeader(
+                                "sparse residual on invalid position",
+                            ));
+                        }
+                        let u = read_signed_subexp(reader, k_nz, eff_width)?;
+                        if u == max_signed {
+                            return Err(LpcodecError::InvalidHeader("sparse residual overflow"));
+                        }
+                        layer.vals[i] = if u >= 0 { u + 1 } else { u };
+                    }
+                }
+                crate::header_audit::with_audit_mut(|a| {
+                    a.sc_payload_bits += (reader.bits_read() - bsp_r0) as u64;
+                });
                 continue;
             }
-            let nz_mask = decode_mask(reader, layer.vals.len(), layer_shape)?;
-            let k_nz = k_min_eff + reader.read_bits(k_hdr_bits)? as u32;
-            if k_nz >= eff_width {
-                return Err(LpcodecError::InvalidHeader("sparse layer k out of range"));
-            }
-            for i in 0..layer.vals.len() {
-                if nz_mask[i] {
-                    if !layer.valid[i] {
-                        return Err(LpcodecError::InvalidHeader(
-                            "sparse residual on invalid position",
-                        ));
-                    }
-                    let u = read_signed_subexp(reader, k_nz, eff_width)?;
-                    if u == max_signed {
-                        return Err(LpcodecError::InvalidHeader("sparse residual overflow"));
-                    }
-                    layer.vals[i] = if u >= 0 { u + 1 } else { u };
-                }
-            }
-            continue;
         }
 
         let active_valid: std::borrow::Cow<'_, [bool]> = if allow_warmup_margin_k
@@ -3996,6 +4344,7 @@ fn decode_subchunk_lp_cascade_tail(
             std::borrow::Cow::Borrowed(layer.valid.as_slice())
         };
 
+        let b_sm0 = reader.bits_read();
         let slice_mode = if can_last && can_first {
             match reader.read_bits(2)? {
                 0 => SliceKMode::Single,
@@ -4024,6 +4373,18 @@ fn decode_subchunk_lp_cascade_tail(
         } else {
             false
         };
+        crate::header_audit::with_audit_mut(|a| {
+            a.sc_entropy_hdr_bits += (reader.bits_read() - b_sm0) as u64;
+            let idx = match (slice_mode, use_rice) {
+                (SliceKMode::Single, false) => 2,
+                (SliceKMode::Single, true) => 3,
+                (SliceKMode::LastAxis, false) => 4,
+                (SliceKMode::LastAxis, true) => 5,
+                (SliceKMode::FirstAxis, false) => 6,
+                (SliceKMode::FirstAxis, true) => 7,
+            };
+            a.lossless_layer_mode_hist[idx] += 1;
+        });
         let read_sym = |r: &mut BitReader<'_>, k: u32| -> Result<i64, LpcodecError> {
             if use_rice {
                 read_rice_esc(r, k, eff_width)
@@ -4047,10 +4408,18 @@ fn decode_subchunk_lp_cascade_tail(
                     if !s_has_valid {
                         continue;
                     }
+                    let bk0 = reader.bits_read();
                     let kc = match prev_k {
                         None => k_min_eff + reader.read_bits(k_hdr_bits)? as u32,
                         Some(pk) => {
-                            let dk = read_signed_subexp(reader, k_delta_param, k_delta_w)?;
+                            let bdk0 = reader.bits_read();
+                            let dk = read_slice_k_delta(reader, k_delta_param, k_delta_w)?;
+                            let bdk = (reader.bits_read() - bdk0) as u64;
+                            crate::header_audit::with_audit_mut(|a| {
+                                let e = a.lossless_dk_hist.entry(dk).or_insert((0, 0));
+                                e.0 += 1;
+                                e.1 += bdk;
+                            });
                             let next_k = pk as i64 + dk;
                             if next_k < k_min_eff as i64 || next_k >= eff_width as i64 {
                                 return Err(LpcodecError::InvalidHeader(
@@ -4060,16 +4429,23 @@ fn decode_subchunk_lp_cascade_tail(
                             next_k as u32
                         }
                     };
+                    crate::header_audit::with_audit_mut(|a| {
+                        a.sc_entropy_hdr_bits += (reader.bits_read() - bk0) as u64;
+                    });
                     if kc >= eff_width {
                         return Err(LpcodecError::InvalidHeader("slice k out of range"));
                     }
                     prev_k = Some(kc);
+                    let br0 = reader.bits_read();
                     for o in 0..outer {
                         let idx = o * last_len + c;
                         if active_valid[idx] {
                             layer.vals[idx] = read_sym(reader, kc)?;
                         }
                     }
+                    crate::header_audit::with_audit_mut(|a| {
+                        a.sc_payload_bits += (reader.bits_read() - br0) as u64;
+                    });
                 }
             }
             SliceKMode::FirstAxis => {
@@ -4087,10 +4463,18 @@ fn decode_subchunk_lp_cascade_tail(
                     if !s_has_valid {
                         continue;
                     }
+                    let bk0 = reader.bits_read();
                     let kc = match prev_k {
                         None => k_min_eff + reader.read_bits(k_hdr_bits)? as u32,
                         Some(pk) => {
-                            let dk = read_signed_subexp(reader, k_delta_param, k_delta_w)?;
+                            let bdk0 = reader.bits_read();
+                            let dk = read_slice_k_delta(reader, k_delta_param, k_delta_w)?;
+                            let bdk = (reader.bits_read() - bdk0) as u64;
+                            crate::header_audit::with_audit_mut(|a| {
+                                let e = a.lossless_dk_hist.entry(dk).or_insert((0, 0));
+                                e.0 += 1;
+                                e.1 += bdk;
+                            });
                             let next_k = pk as i64 + dk;
                             if next_k < k_min_eff as i64 || next_k >= eff_width as i64 {
                                 return Err(LpcodecError::InvalidHeader(
@@ -4100,28 +4484,42 @@ fn decode_subchunk_lp_cascade_tail(
                             next_k as u32
                         }
                     };
+                    crate::header_audit::with_audit_mut(|a| {
+                        a.sc_entropy_hdr_bits += (reader.bits_read() - bk0) as u64;
+                    });
                     if kc >= eff_width {
                         return Err(LpcodecError::InvalidHeader("first-axis slice k out of range"));
                     }
                     prev_k = Some(kc);
+                    let br0 = reader.bits_read();
                     for i in 0..inner {
                         let idx = base + i;
                         if active_valid[idx] {
                             layer.vals[idx] = read_sym(reader, kc)?;
                         }
                     }
+                    crate::header_audit::with_audit_mut(|a| {
+                        a.sc_payload_bits += (reader.bits_read() - br0) as u64;
+                    });
                 }
             }
             SliceKMode::Single => {
                 let k = k_min_eff + reader.read_bits(k_hdr_bits)? as u32;
+                crate::header_audit::with_audit_mut(|a| {
+                    a.sc_entropy_hdr_bits += k_hdr_bits as u64;
+                });
                 if k >= eff_width {
                     return Err(LpcodecError::InvalidHeader("layer k out of range"));
                 }
+                let br0 = reader.bits_read();
                 for i in 0..layer.vals.len() {
                     if active_valid[i] {
                         layer.vals[i] = read_sym(reader, k)?;
                     }
                 }
+                crate::header_audit::with_audit_mut(|a| {
+                    a.sc_payload_bits += (reader.bits_read() - br0) as u64;
+                });
             }
         }
     }
@@ -4575,6 +4973,7 @@ fn encode_one_subchunk(
     dtype: Dtype,
     config: &EncodeConfig,
     chunk_key: Option<[u32; 4]>,
+    chunk_int_mult: Option<u64>,
     lossy_spec: Option<&ChunkLossySpec>,
     cat_dict: Option<&ChunkCategoricalDict>,
     reencode_exact: bool,
@@ -4583,6 +4982,7 @@ fn encode_one_subchunk(
     mut entropy_acc: Option<&mut EvalAcc>,
 ) -> (Vec<u8>, SubchunkModeStat, bool, BitBreakdown) {
     let lossy_enabled = lossy_spec.is_some();
+    let chunk_has_nodata = !matches!(config.nodata, NodataValue::None);
     let sem_cat_dict = cat_dict.filter(|d| d.is_semantic_protected);
     let raw_payload_bytes = dtype
         .packed_byte_len(raw_orig.len())
@@ -4682,7 +5082,7 @@ fn encode_one_subchunk(
 
     let emit_raw_fallback = |raw_o: &[u64]| -> (Vec<u8>, SubchunkModeStat, bool, BitBreakdown) {
         let mut rw = BitWriter::with_capacity_bytes(raw_bytes_cost);
-        rw.write_bits(SC_MODE_RAW, 2);
+        write_sc_mode(&mut rw, ScMode::Raw, chunk_has_nodata);
         let mut raw_bytes = vec![0u8; raw_payload_bytes];
         let canon_zero = dtype.is_float()
             && (matches!(
@@ -4716,10 +5116,10 @@ fn encode_one_subchunk(
         (bytes, SubchunkModeStat::Raw, false, rbd)
     };
 
-    // 1. ALL_NODATA mode.
-    if num_valid == 0 {
+    // 1. ALL_NODATA mode (`chunk_has_nodata` is guaranteed true whenever `num_valid == 0 && n > 0`).
+    if num_valid == 0 && chunk_has_nodata {
         let mut trial = BitWriter::new();
-        trial.write_bits(SC_MODE_ALL_NODATA, 2);
+        write_sc_mode(&mut trial, ScMode::AllNodata, true);
         if matches!(config.nodata, NodataValue::FloatNaN) && dtype.is_float() {
             let all_canon = nan_payloads_fast.is_empty();
             trial.write_bit(all_canon);
@@ -4780,13 +5180,11 @@ fn encode_one_subchunk(
                 raw_perm[first_idx] & dtype.width_mask()
             };
             let mut trial = BitWriter::new();
-            trial.write_bits(SC_MODE_CONSTANT, 2);
-            if config.palette_subchunk {
-                trial.write_bit(false);
-                bd.sc_mode_bits += 1;
+            write_sc_mode(&mut trial, ScMode::Constant, chunk_has_nodata);
+            if chunk_has_nodata {
+                trial.write_bit(has_nodata);
             }
-            trial.write_bit(has_nodata);
-            bd.sc_mode_bits += 3;
+            bd.sc_mode_bits += trial.bit_len();
             if has_nodata {
                 let bm = trial.bit_len();
                 encode_mask(&mut trial, &valid, &eff_shape, config.mask_coding);
@@ -4829,7 +5227,6 @@ fn encode_one_subchunk(
             has_nodata,
             &nan_payloads_fast,
             config.mask_coding,
-            SC_MODE_CONSTANT,
             cat_dict,
         )
         && pal_w.byte_len() <= raw_bytes_cost
@@ -4858,7 +5255,6 @@ fn encode_one_subchunk(
             has_nodata,
             &nan_payloads_fast,
             config.mask_coding,
-            SC_MODE_CONSTANT,
             cat_dict,
         )
         && pal_w.byte_len() <= raw_bytes_cost
@@ -4872,6 +5268,9 @@ fn encode_one_subchunk(
 
     // 3. Bounded-error Lossy Sub-Chunk Mode (`lossy_spec.is_some()`).
     if let Some(lspec) = lossy_spec {
+        if num_valid == 0 {
+            return emit_raw_fallback(raw_orig);
+        }
         let r64_perm = chunk_key.map(|ck| {
             let r64_orig = fill_subchunk_global_r64(ck, full_strides, origin, sc_shape);
             permute_slice(&r64_orig, sc_shape, &plan.perm)
@@ -4897,6 +5296,7 @@ fn encode_one_subchunk(
                 &eff_shape,
                 q_width,
                 q_has_invalid,
+                false,
                 config,
                 &mut tmp_bd,
                 None,
@@ -4926,11 +5326,10 @@ fn encode_one_subchunk(
             &cascade_fn,
         ) {
             let mut lw = BitWriter::with_capacity_bytes(lossy_body.byte_len() + 4);
-            lw.write_bits(SC_MODE_LP, 2);
-            lw.write_bit(true); // is_lossy_subchunk = 1
+            write_sc_mode(&mut lw, ScMode::Lp, chunk_has_nodata);
             lw.append_bitwriter(&lossy_body);
             if lw.byte_len() <= raw_bytes_cost {
-                bd.sc_mode_bits = 3;
+                bd.sc_mode_bits = 1;
                 bd.residual_bits = lossy_body.bit_len();
                 return (lw.finish(), SubchunkModeStat::LpLossy, false, bd);
             } else {
@@ -4991,7 +5390,7 @@ fn encode_one_subchunk(
         };
 
     // 4. Lossless LP mode (plus AdaptiveSignMag, >50% dominant_bg, sub-50% zero bg, and Palette).
-    let lp_prefix_bits = if lossy_enabled { 3usize } else { 2usize };
+    let lp_prefix_bits = 1usize;
     let mut best_lp = BitWriter::with_capacity_bytes(raw_payload_bytes + 32);
     let mut best_bd = BitBreakdown::default();
     let mut best_ent = entropy_acc.as_deref().map(EvalAcc::empty_like);
@@ -5012,6 +5411,7 @@ fn encode_one_subchunk(
         &ulp_errs,
         &float_signs,
         has_nodata,
+        chunk_int_mult,
         config,
         &mut best_bd,
         best_ent.as_mut(),
@@ -5048,6 +5448,7 @@ fn encode_one_subchunk(
             &[],
             &sm_signs,
             has_nodata,
+            chunk_int_mult,
             config,
             &mut sm_bd,
             sm_ent.as_mut(),
@@ -5117,6 +5518,7 @@ fn encode_one_subchunk(
             &fg_ulps,
             &fg_signs,
             has_nodata,
+            chunk_int_mult,
             config,
             &mut bg_bd,
             bg_ent.as_mut(),
@@ -5160,6 +5562,7 @@ fn encode_one_subchunk(
                 &[],
                 &sm_signs,
                 has_nodata,
+                chunk_int_mult,
                 config,
                 &mut sm_bg_bd,
                 sm_bg_ent.as_mut(),
@@ -5186,7 +5589,6 @@ fn encode_one_subchunk(
             has_nodata,
             &nan_payloads,
             config.mask_coding,
-            SC_MODE_CONSTANT,
             cat_dict,
         )
     {
@@ -5202,10 +5604,7 @@ fn encode_one_subchunk(
 
     let lp_bits = lp_prefix_bits + best_lp.bit_len();
     if lp_bits <= raw_bits_cost {
-        writer.write_bits(SC_MODE_LP, 2);
-        if lossy_enabled {
-            writer.write_bit(false); // is_lossy_subchunk = 0 (lossless LP fallback)
-        }
+        write_sc_mode(&mut writer, ScMode::Lp, chunk_has_nodata);
         bd.sc_mode_bits += lp_prefix_bits;
         bd.add_assign(&best_bd);
         if let (Some(acc), Some(ref ent)) = (entropy_acc.as_deref_mut(), best_ent) {
@@ -5516,6 +5915,7 @@ fn select_order_greedy_forward(
                     None,
                     None,
                     None,
+                    None,
                     false,
                     ResolvedValidRange::default(),
                     None,
@@ -5531,6 +5931,7 @@ fn select_order_greedy_forward(
                     &plan2,
                     dtype,
                     config,
+                    None,
                     None,
                     None,
                     None,
@@ -5615,6 +6016,7 @@ fn select_order_exhaustive(
                 &plan,
                 dtype,
                 config,
+                None,
                 None,
                 None,
                 None,
@@ -5864,15 +6266,20 @@ fn build_chunk_raw_packet(
     nodata: NodataValue,
     tol: Tolerance,
     valid_range: ResolvedValidRange,
+    custom_exts: &[ChunkExtensionBlock],
 ) -> Result<Vec<u8>, LpcodecError> {
-    let hdr_bytes = 10 + 4 * shape.len();
+    let hdr_bytes = 12 + 5 * shape.len();
     let mut w = BitWriter::with_capacity_bytes(hdr_bytes + data.len());
     w.write_aligned_bytes(&MAGIC);
     dtype.write_header(&mut w)?;
     w.write_bits(shape.len() as u64, 4);
     w.write_bit(true); // chunk_is_raw = 1
+    write_extension_envelope(&mut w, custom_exts, None)?;
     for &d in shape {
-        w.write_bits(d as u64, 32);
+        if d > u32::MAX as usize {
+            return Err(LpcodecError::InvalidConfig("dimension exceeds u32::MAX"));
+        }
+        write_unsigned_subexp(&mut w, d as u64, 10, 32);
     }
     let canon_zero = dtype.is_float()
         && (matches!(
@@ -6162,6 +6569,17 @@ fn encode_array_inner(
         None
     };
 
+    let chunk_int_mult: Option<u64> = if !lossy_enabled
+        && !dtype.is_float()
+        && config.int_gcd_scale
+        && dtype.bit_width() >= 2
+        && num_elems >= 8
+    {
+        probe_chunk_int_mult(data, dtype, num_elems, config.nodata, sem_cat_dict)
+    } else {
+        None
+    };
+
     // Encode all sub-chunks independently (sequentially or deterministically across worker threads).
     let encoded_tiles: Vec<(Vec<u8>, SubchunkModeStat, bool, BitBreakdown)> = if num_elems == 0 {
         Vec::new()
@@ -6180,6 +6598,7 @@ fn encode_array_inner(
                 dtype,
                 config,
                 chunk_key,
+                chunk_int_mult,
                 lossy_spec.as_ref(),
                 cat_dict.as_ref(),
                 reencode_exact,
@@ -6227,6 +6646,7 @@ fn encode_array_inner(
                             dtype,
                             config,
                             chunk_key,
+                            chunk_int_mult,
                             lspec_ref,
                             cdict_ref,
                             reencode_exact,
@@ -6246,122 +6666,53 @@ fn encode_array_inner(
         })
     };
 
-    let dir_is_u32 = encoded_tiles.iter().any(|(b, _, _, _)| b.len() > u16::MAX as usize);
+    let dir_width = choose_dir_width(encoded_tiles.iter().map(|(b, _, _, _)| b.len()));
     let payload_bytes: usize = encoded_tiles.iter().map(|(b, _, _, _)| b.len()).sum();
     let dir_bytes = if num_tiles >= 2 {
-        num_tiles * if dir_is_u32 { 4 } else { 2 }
+        num_tiles * dir_width.entry_bytes()
     } else {
         0
     };
+    let allow_lossy_bg = chunk_key.is_none() || config.preserve_zero_in_lossy;
+    let lab_ovr = LabResearchOverrides::from_config(config);
 
-    let mut hdr = BitWriter::with_capacity_bytes(64 + dir_bytes + payload_bytes);
-    hdr.write_aligned_bytes(&MAGIC);
-    dtype.write_header(&mut hdr)?;
-    hdr.write_bits(ndim as u64, 4);
-    hdr.write_bit(false); // chunk_is_raw = 0
-
-    match config.nodata {
-        NodataValue::None => hdr.write_bits(0, 2),
-        NodataValue::Bits(b) => {
-            hdr.write_bits(1, 2);
-            hdr.write_bits(b & dtype.width_mask(), dtype.bit_width());
-        }
-        NodataValue::FloatNaN => hdr.write_bits(2, 2),
-    }
-    hdr.write_bits((config.coef_shift - 1) as u64, 4);
-    hdr.write_bits(config.k_min.min(63) as u64, 6);
-    let sm_id = config.shadow_mode.to_id();
-    if sm_id < 3 {
-        hdr.write_bits(sm_id, 2);
-    } else {
-        hdr.write_bits(3, 2);
-        hdr.write_bits(sm_id - 3, 3);
-    }
-    let has_v2_ext = config.startup_mode != StartupMode::RawC1
-        || config.warmup_margin_k
-        || config.adaptive_short_gap
-        || config.palette_subchunk
-        || config.int_gcd_scale;
-    if has_v2_ext {
-        hdr.write_bits(3, 2);
-        hdr.write_bits(config.kalman_ma.order() as u64, 2);
-        hdr.write_bits(config.startup_mode.to_id(), 4);
-        hdr.write_bit(config.warmup_margin_k);
-        hdr.write_bit(config.adaptive_short_gap);
-        hdr.write_bit(config.palette_subchunk);
-        hdr.write_bit(config.int_gcd_scale);
-    } else {
-        hdr.write_bits(config.kalman_ma.order() as u64, 2);
-    }
-    let allow_per_slice_k = !matches!(config.channel_mode, ChannelMode::Off);
-    hdr.write_bit(allow_per_slice_k);
-    hdr.write_bit(config.sparse_zero);
-    hdr.write_bit(config.dominant_bg);
-    hdr.write_bit(config.enable_rice);
-    hdr.write_bit(lossy_enabled);
-    if let Some(ck) = chunk_key {
-        hdr.write_bit(true);
-        for word in ck {
-            hdr.write_bits(word as u64, 32);
-        }
-    } else {
-        hdr.write_bit(false);
-    }
-    if lossy_enabled {
-        resolved_valid_range.write(&mut hdr, dtype);
-    }
-
-    for &d in shape {
-        hdr.write_bits(d as u64, 32);
-    }
-    for &s in &sc_shape {
-        hdr.write_bits(s as u64, 32);
-    }
-    for &p in &chosen_plan.perm {
-        hdr.write_bits(p as u64, 4);
-    }
-    hdr.write_bits(chosen_plan.groups.len() as u64, 4);
-    for &g in &chosen_plan.groups {
-        hdr.write_bits(g as u64, 4);
-    }
-    let knot_pkt_opt = if let Some(ref lspec) = lossy_spec {
-        lspec.write(&mut hdr, dtype)?
-    } else {
-        None
-    };
-    ChunkCategoricalDict::write_opt(cat_dict.as_ref(), &mut hdr, dtype);
-    if num_tiles >= 2 {
-        hdr.write_bit(dir_is_u32);
-    }
-
-    let mut out_bytes = hdr.finish();
-    if let Some(ref kp) = knot_pkt_opt {
-        out_bytes.extend_from_slice(kp);
-    }
+    let mut out_bytes = write_chunk_header_and_knot(
+        dtype,
+        shape,
+        &sc_shape,
+        &chosen_plan,
+        config.nodata,
+        &config.custom_extensions,
+        lab_ovr,
+        lossy_spec.as_ref(),
+        chunk_key,
+        allow_lossy_bg,
+        resolved_valid_range,
+        chunk_int_mult,
+        cat_dict.as_ref(),
+        num_tiles,
+        dir_width,
+        dir_bytes + payload_bytes,
+    )?;
     let hdr_bits_before_tiles = (out_bytes.len() + dir_bytes) * 8;
-
-    if num_tiles >= 2 {
-        if dir_is_u32 {
-            for (b, _, _, _) in &encoded_tiles {
-                out_bytes.extend_from_slice(&(b.len() as u32).to_le_bytes());
-            }
-        } else {
-            for (b, _, _, _) in &encoded_tiles {
-                out_bytes.extend_from_slice(&(b.len() as u16).to_le_bytes());
-            }
-        }
-    }
+    append_tile_directory(
+        &mut out_bytes,
+        num_tiles,
+        dir_width,
+        encoded_tiles.iter().map(|(b, _, _, _)| b.len()),
+    );
     for (b, _, _, _) in &encoded_tiles {
         out_bytes.extend_from_slice(b);
     }
 
-    // Chunk-level `CHUNK_MODE_RAW` worst-case expansion guard (`<= 10 + 4*ndim + data.len()` bytes)!
-    let raw_bypass_len = 10 + 4 * ndim + data.len();
+    // Chunk-level `CHUNK_MODE_RAW` worst-case expansion guard!
     if num_elems > 0
         && chunk_key.is_none()
         && (!lossy_enabled || resolved_valid_range.is_none())
         && sem_cat_dict.is_none()
-        && out_bytes.len() > raw_bypass_len
+        && config.custom_extensions.is_empty()
+        && lab_ovr.is_none()
+        && out_bytes.len() > 8 + data.len()
     {
         let raw_pkt = build_chunk_raw_packet(
             data,
@@ -6371,27 +6722,31 @@ fn encode_array_inner(
             config.nodata,
             config.tolerance,
             resolved_valid_range,
+            &config.custom_extensions,
         )?;
-        let stats = EncodeStats {
-            chosen_plan,
-            subchunk_shape: sc_shape,
-            num_subchunks: 1,
-            chunk_raw_bypass: true,
-            dither_chunk_key: None,
-            mode_all_nodata: 0,
-            mode_constant: 0,
-            mode_palette: 0,
-            mode_raw: 1,
-            mode_lp: 0,
-            mode_lossy: 0,
-            mode_sign_mag: 0,
-            bits: BitBreakdown {
-                chunk_hdr_bits: (10 + 4 * ndim) * 8,
-                raw_bits: data.len() * 8,
-                ..BitBreakdown::default()
-            },
-        };
-        return Ok((raw_pkt, stats));
+        if raw_pkt.len() < out_bytes.len() {
+            let raw_hdr_bytes = raw_pkt.len().saturating_sub(data.len());
+            let stats = EncodeStats {
+                chosen_plan,
+                subchunk_shape: sc_shape,
+                num_subchunks: 1,
+                chunk_raw_bypass: true,
+                dither_chunk_key: None,
+                mode_all_nodata: 0,
+                mode_constant: 0,
+                mode_palette: 0,
+                mode_raw: 1,
+                mode_lp: 0,
+                mode_lossy: 0,
+                mode_sign_mag: 0,
+                bits: BitBreakdown {
+                    chunk_hdr_bits: raw_hdr_bytes * 8,
+                    raw_bits: data.len() * 8,
+                    ..BitBreakdown::default()
+                },
+            };
+            return Ok((raw_pkt, stats));
+        }
     }
 
     let mut stats = EncodeStats {
@@ -6433,11 +6788,415 @@ fn encode_array_inner(
     Ok((out_bytes, stats))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LabResearchOverrides {
+    coef_shift: u32,
+    k_min: u32,
+    shadow_mode: ShadowMode,
+    kalman_ma: KalmanMaMode,
+    startup_mode: StartupMode,
+    allow_warmup_margin_k: bool,
+    allow_adaptive_short_gap: bool,
+    allow_palette: bool,
+    allow_int_gcd_scale: bool,
+    allow_per_slice_k: bool,
+    allow_sparse_zero: bool,
+    allow_dominant_bg: bool,
+    allow_rice: bool,
+}
+
+impl Default for LabResearchOverrides {
+    fn default() -> Self {
+        Self {
+            coef_shift: 4,
+            k_min: 0,
+            shadow_mode: ShadowMode::ZeroReset,
+            kalman_ma: KalmanMaMode::Off,
+            startup_mode: StartupMode::StepDownLut31B,
+            allow_warmup_margin_k: false,
+            allow_adaptive_short_gap: true,
+            allow_palette: true,
+            allow_int_gcd_scale: true,
+            allow_per_slice_k: true,
+            allow_sparse_zero: true,
+            allow_dominant_bg: true,
+            allow_rice: true,
+        }
+    }
+}
+
+impl LabResearchOverrides {
+    fn from_config(c: &EncodeConfig) -> Option<Self> {
+        let cand = Self {
+            coef_shift: c.coef_shift,
+            k_min: c.k_min.min(63),
+            shadow_mode: c.shadow_mode,
+            kalman_ma: c.kalman_ma,
+            startup_mode: c.startup_mode,
+            allow_warmup_margin_k: c.warmup_margin_k,
+            allow_adaptive_short_gap: c.adaptive_short_gap,
+            allow_palette: c.palette_subchunk,
+            allow_int_gcd_scale: c.int_gcd_scale,
+            allow_per_slice_k: !matches!(c.channel_mode, ChannelMode::Off),
+            allow_sparse_zero: c.sparse_zero,
+            allow_dominant_bg: c.dominant_bg,
+            allow_rice: c.enable_rice,
+        };
+        (cand != Self::default()).then_some(cand)
+    }
+
+    fn to_bytes(self) -> [u8; 4] {
+        let b0 = ((self.coef_shift - 1) as u8 & 0x0F) | (((self.k_min as u8) & 0x0F) << 4);
+        let b1 = (((self.k_min as u8) >> 4) & 0x03)
+            | (((self.shadow_mode.to_id() as u8) & 0x07) << 2)
+            | (((self.kalman_ma.order() as u8) & 0x03) << 5);
+        let b2 = ((self.startup_mode.to_id() as u8) & 0x0F)
+            | ((self.allow_warmup_margin_k as u8) << 4)
+            | ((self.allow_adaptive_short_gap as u8) << 5)
+            | ((self.allow_palette as u8) << 6)
+            | ((self.allow_int_gcd_scale as u8) << 7);
+        let b3 = (self.allow_per_slice_k as u8)
+            | ((self.allow_sparse_zero as u8) << 1)
+            | ((self.allow_dominant_bg as u8) << 2)
+            | ((self.allow_rice as u8) << 3);
+        [b0, b1, b2, b3]
+    }
+
+    fn from_bytes(b: &[u8]) -> Result<Self, LpcodecError> {
+        if b.len() != 4 {
+            return Err(LpcodecError::InvalidHeader("invalid lab research ext length"));
+        }
+        let coef_shift = ((b[0] & 0x0F) as u32) + 1;
+        if !(1..=12).contains(&coef_shift) {
+            return Err(LpcodecError::InvalidHeader("invalid coef_shift"));
+        }
+        let k_min = (((b[0] >> 4) & 0x0F) | ((b[1] & 0x03) << 4)) as u32;
+        let shadow_mode = ShadowMode::from_id(((b[1] >> 2) & 0x07) as u64)
+            .ok_or(LpcodecError::InvalidHeader("invalid shadow mode"))?;
+        let kalman_ma = KalmanMaMode::from_id(((b[1] >> 5) & 0x03) as u64)
+            .ok_or(LpcodecError::InvalidHeader("invalid kalman_ma mode"))?;
+        let startup_mode = StartupMode::from_id((b[2] & 0x0F) as u64)
+            .ok_or(LpcodecError::InvalidHeader("invalid startup mode"))?;
+        Ok(Self {
+            coef_shift,
+            k_min,
+            shadow_mode,
+            kalman_ma,
+            startup_mode,
+            allow_warmup_margin_k: (b[2] & 0x10) != 0,
+            allow_adaptive_short_gap: (b[2] & 0x20) != 0,
+            allow_palette: (b[2] & 0x40) != 0,
+            allow_int_gcd_scale: (b[2] & 0x80) != 0,
+            allow_per_slice_k: (b[3] & 0x01) != 0,
+            allow_sparse_zero: (b[3] & 0x02) != 0,
+            allow_dominant_bg: (b[3] & 0x04) != 0,
+            allow_rice: (b[3] & 0x08) != 0,
+        })
+    }
+}
+
+fn probe_chunk_int_mult(
+    data: &[u8],
+    dtype: Dtype,
+    num_elems: usize,
+    nodata: NodataValue,
+    sem_cat_dict: Option<&ChunkCategoricalDict>,
+) -> Option<u64> {
+    let sample_cnt = num_elems.min(64);
+    let mut first_base: Option<i64> = None;
+    let mut gcd: u128 = 0;
+    let mut n_valid = 0usize;
+    for s in 0..sample_cnt {
+        let idx = if num_elems <= 64 {
+            s
+        } else {
+            ((s as u128 * (num_elems as u128)) / (sample_cnt as u128)) as usize
+        };
+        let r = read_raw_element(data, dtype, idx);
+        if nodata.is_nodata_raw(dtype, r) || sem_cat_dict.is_some_and(|sd| sd.contains(dtype, r)) {
+            continue;
+        }
+        let v = int_raw_to_signed(dtype, r);
+        n_valid += 1;
+        match first_base {
+            None => first_base = Some(v),
+            Some(b) => {
+                let diff = ((v as i128) - (b as i128)).unsigned_abs();
+                if diff > 0 {
+                    gcd = crate::pretransform::binary_gcd_u128(gcd, diff);
+                    if gcd <= 1 {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    if n_valid >= 4 && (2..=(u64::MAX as u128)).contains(&gcd) {
+        Some(gcd as u64)
+    } else {
+        None
+    }
+}
+
+fn choose_dir_width<I: IntoIterator<Item = usize>>(lens: I) -> DirWidth {
+    let mut all_u8 = true;
+    let mut any_u32 = false;
+    for l in lens {
+        if l == 0 || l > 256 {
+            all_u8 = false;
+        }
+        if l > u16::MAX as usize {
+            any_u32 = true;
+        }
+    }
+    if any_u32 {
+        DirWidth::U32
+    } else if all_u8 {
+        DirWidth::U8
+    } else {
+        DirWidth::U16
+    }
+}
+
+fn write_dir_width(writer: &mut BitWriter, dw: DirWidth) {
+    match dw {
+        DirWidth::U16 => writer.write_bit(false),
+        DirWidth::U8 => {
+            writer.write_bit(true);
+            writer.write_bit(false);
+        }
+        DirWidth::U32 => {
+            writer.write_bit(true);
+            writer.write_bit(true);
+        }
+    }
+}
+
+fn read_dir_width(reader: &mut BitReader<'_>) -> Result<DirWidth, LpcodecError> {
+    if !reader.read_bit()? {
+        Ok(DirWidth::U16)
+    } else if !reader.read_bit()? {
+        Ok(DirWidth::U8)
+    } else {
+        Ok(DirWidth::U32)
+    }
+}
+
+fn append_tile_directory<I: IntoIterator<Item = usize>>(
+    out: &mut Vec<u8>,
+    num_tiles: usize,
+    dw: DirWidth,
+    lens: I,
+) {
+    if num_tiles < 2 {
+        return;
+    }
+    match dw {
+        DirWidth::U8 => {
+            for l in lens {
+                debug_assert!((1..=256).contains(&l));
+                out.push((l - 1) as u8);
+            }
+        }
+        DirWidth::U16 => {
+            for l in lens {
+                out.extend_from_slice(&(l as u16).to_le_bytes());
+            }
+        }
+        DirWidth::U32 => {
+            for l in lens {
+                out.extend_from_slice(&(l as u32).to_le_bytes());
+            }
+        }
+    }
+}
+
+fn write_extension_envelope(
+    writer: &mut BitWriter,
+    custom_exts: &[ChunkExtensionBlock],
+    lab_ovr: Option<LabResearchOverrides>,
+) -> Result<(), LpcodecError> {
+    let total_blocks = custom_exts.len() + usize::from(lab_ovr.is_some());
+    if total_blocks == 0 {
+        writer.write_bit(false);
+        return Ok(());
+    }
+    if total_blocks > 64 {
+        return Err(LpcodecError::InvalidConfig("at most 64 chunk extension blocks allowed"));
+    }
+    for blk in custom_exts {
+        if blk.tag >= 0x7F {
+            return Err(LpcodecError::InvalidConfig(
+                "custom extension tag must be in 0..=126",
+            ));
+        }
+    }
+    writer.write_bit(true);
+    write_unsigned_subexp(writer, FORMAT_REV as u64, 2, 16);
+    write_unsigned_subexp(writer, (total_blocks - 1) as u64, 2, 6);
+    for blk in custom_exts {
+        let hdr_byte = (blk.tag << 1) | u8::from(blk.must_understand);
+        writer.write_bits(hdr_byte as u64, 8);
+        write_unsigned_subexp(writer, blk.payload.len() as u64, 4, 32);
+        writer.write_aligned_bytes(&blk.payload);
+    }
+    if let Some(ovr) = lab_ovr {
+        let hdr_byte = (EXT_TAG_LAB_RESEARCH << 1) | 1;
+        writer.write_bits(hdr_byte as u64, 8);
+        let bytes = ovr.to_bytes();
+        write_unsigned_subexp(writer, bytes.len() as u64, 4, 32);
+        writer.write_aligned_bytes(&bytes);
+    }
+    Ok(())
+}
+
+fn read_extension_envelope(
+    reader: &mut BitReader<'_>,
+) -> Result<(Vec<ChunkExtensionBlock>, LabResearchOverrides), LpcodecError> {
+    let mut ovr = LabResearchOverrides::default();
+    if !reader.read_bit()? {
+        return Ok((Vec::new(), ovr));
+    }
+    let min_rev = read_unsigned_subexp(reader, 2, 16)? as u32;
+    if min_rev > FORMAT_REV {
+        return Err(LpcodecError::UnsupportedRevision {
+            required: min_rev,
+            supported: FORMAT_REV,
+        });
+    }
+    let num_blocks = (read_unsigned_subexp(reader, 2, 6)? as usize) + 1;
+    let mut custom = Vec::with_capacity(num_blocks);
+    for _ in 0..num_blocks {
+        let hdr_byte = reader.read_bits(8)? as u8;
+        let must_understand = (hdr_byte & 1) != 0;
+        let tag = hdr_byte >> 1;
+        let byte_len = read_unsigned_subexp(reader, 4, 32)? as usize;
+        let _ = reader.align_zero_padded()?;
+        let payload = reader.read_aligned_bytes(byte_len)?.to_vec();
+        if tag == EXT_TAG_LAB_RESEARCH {
+            ovr = LabResearchOverrides::from_bytes(&payload)?;
+        } else if must_understand {
+            return Err(LpcodecError::UnsupportedExtension { tag });
+        } else {
+            custom.push(ChunkExtensionBlock {
+                tag,
+                must_understand: false,
+                payload,
+            });
+        }
+    }
+    Ok((custom, ovr))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_chunk_header_and_knot(
+    dtype: Dtype,
+    shape: &[usize],
+    sc_shape: &[usize],
+    plan: &DimPlan,
+    nodata: NodataValue,
+    custom_exts: &[ChunkExtensionBlock],
+    lab_ovr: Option<LabResearchOverrides>,
+    lossy_spec: Option<&ChunkLossySpec>,
+    chunk_key: Option<[u32; 4]>,
+    allow_lossy_bg: bool,
+    valid_range: ResolvedValidRange,
+    chunk_int_mult: Option<u64>,
+    cat_dict: Option<&ChunkCategoricalDict>,
+    num_tiles: usize,
+    dir_width: DirWidth,
+    extra_cap_bytes: usize,
+) -> Result<Vec<u8>, LpcodecError> {
+    let ndim = shape.len();
+    let lossy_enabled = lossy_spec.is_some();
+    let mut hdr = BitWriter::with_capacity_bytes(32 + extra_cap_bytes);
+    hdr.write_aligned_bytes(&MAGIC);
+    dtype.write_header(&mut hdr)?;
+    hdr.write_bits(ndim as u64, 4);
+    hdr.write_bit(false); // chunk_is_raw = 0
+    write_extension_envelope(&mut hdr, custom_exts, lab_ovr)?;
+
+    match nodata {
+        NodataValue::None => hdr.write_bits(0, 2),
+        NodataValue::Bits(b) => {
+            hdr.write_bits(1, 2);
+            hdr.write_bits(b & dtype.width_mask(), dtype.bit_width());
+        }
+        NodataValue::FloatNaN => hdr.write_bits(2, 2),
+    }
+
+    hdr.write_bit(lossy_enabled);
+    if lossy_enabled {
+        if let Some(ck) = chunk_key {
+            hdr.write_bit(true);
+            for word in ck {
+                hdr.write_bits(word as u64, 32);
+            }
+            hdr.write_bit(allow_lossy_bg);
+        } else {
+            hdr.write_bit(false);
+        }
+        valid_range.write(&mut hdr, dtype);
+    } else if !dtype.is_float() {
+        if let Some(cm) = chunk_int_mult {
+            hdr.write_bit(true);
+            write_unsigned_subexp(&mut hdr, cm - 2, 4, 64);
+        } else {
+            hdr.write_bit(false);
+        }
+    }
+
+    for &d in shape {
+        if d > u32::MAX as usize {
+            return Err(LpcodecError::InvalidConfig("dimension exceeds u32::MAX"));
+        }
+        write_unsigned_subexp(&mut hdr, d as u64, 10, 32);
+    }
+    let single_tile = sc_shape == shape;
+    hdr.write_bit(single_tile);
+    if !single_tile {
+        for &s in sc_shape {
+            write_unsigned_subexp(&mut hdr, s.saturating_sub(1) as u64, 8, 32);
+        }
+    }
+    if ndim >= 2 {
+        let is_canon = plan.perm.iter().copied().eq(0..ndim) && plan.groups.iter().all(|&g| g == 1);
+        hdr.write_bit(is_canon);
+        if !is_canon {
+            for &p in &plan.perm {
+                hdr.write_bits(p as u64, 4);
+            }
+            hdr.write_bits(plan.groups.len() as u64, 4);
+            for &g in &plan.groups {
+                hdr.write_bits(g as u64, 4);
+            }
+        }
+    }
+
+    let knot_pkt_opt = if let Some(lspec) = lossy_spec {
+        lspec.write(&mut hdr, dtype)?
+    } else {
+        None
+    };
+    ChunkCategoricalDict::write_opt(cat_dict, &mut hdr, dtype);
+    if num_tiles >= 2 {
+        write_dir_width(&mut hdr, dir_width);
+    }
+
+    let mut out = hdr.finish();
+    if let Some(ref kp) = knot_pkt_opt {
+        out.extend_from_slice(kp);
+    }
+    Ok(out)
+}
+
 #[derive(Debug, Clone)]
 struct ParsedChunkHeader {
     dtype: Dtype,
     ndim: usize,
     chunk_is_raw: bool,
+    extensions: Vec<ChunkExtensionBlock>,
+    lab_ovr: Option<LabResearchOverrides>,
     nodata: NodataValue,
     coef_shift: u32,
     k_min: u32,
@@ -6453,6 +7212,8 @@ struct ParsedChunkHeader {
     allow_dominant_bg: bool,
     allow_rice: bool,
     lossy_enabled: bool,
+    allow_lossy_bg: bool,
+    chunk_int_mult: Option<u64>,
     lossy_spec: Option<ChunkLossySpec>,
     cat_dict: Option<ChunkCategoricalDict>,
     chunk_key: Option<[u32; 4]>,
@@ -6461,7 +7222,7 @@ struct ParsedChunkHeader {
     num_elems: usize,
     sc_shape: Vec<usize>,
     plan: DimPlan,
-    dir_is_u32: bool,
+    dir_width: DirWidth,
     payload_offset: usize,
 }
 
@@ -6499,11 +7260,16 @@ fn parse_chunk_header_ext(
     let dtype = Dtype::read_header(&mut reader)?;
     let ndim = reader.read_bits(4)? as usize;
     let chunk_is_raw = reader.read_bit()?;
+    let b_before_ext = reader.bits_read();
+    let (extensions, ovr) = read_extension_envelope(&mut reader)?;
+    let b_after_ext = reader.bits_read();
+    let lab_ovr = (ovr != LabResearchOverrides::default()).then_some(ovr);
 
     if chunk_is_raw {
+        let b_sh0 = reader.bits_read();
         let mut shape = Vec::with_capacity(ndim);
         for _ in 0..ndim {
-            shape.push(reader.read_bits(32)? as usize);
+            shape.push(read_unsigned_subexp(&mut reader, 10, 32)? as usize);
         }
         let num_elems = checked_num_elements(&shape)?;
         if num_elems > max_elements {
@@ -6512,17 +7278,33 @@ fn parse_chunk_header_ext(
                 limit: max_elements,
             });
         }
+        let b_pad0 = reader.bits_read();
         let payload_offset = reader.align_zero_padded()?;
+        if allow_lossy_spec && prefix_total_bytes.is_none() {
+            crate::header_audit::with_audit_mut(|a| {
+                a.num_chunks += 1;
+                a.num_raw_chunks += 1;
+                a.total_encoded_bits += (encoded.len() as u64) * 8;
+                a.total_raw_data_bits += (num_elems as u64) * (dtype.bit_width() as u64);
+                a.chunk_magic_dtype_ndim_bits += b_before_ext as u64;
+                a.chunk_legacy_flags_bits += (b_after_ext - b_before_ext) as u64;
+                a.chunk_shape_scshape_bits += (b_pad0 - b_sh0) as u64;
+                a.chunk_hdr_pad_bits += ((payload_offset * 8) - b_pad0) as u64;
+                a.sc_payload_bits += ((encoded.len() - payload_offset) as u64) * 8;
+            });
+        }
         return Ok(ParsedChunkHeader {
             dtype,
             ndim,
             chunk_is_raw: true,
+            extensions,
+            lab_ovr,
             nodata: NodataValue::None,
             coef_shift: 4,
             k_min: 0,
             shadow_mode: ShadowMode::ZeroReset,
             kalman_ma: KalmanMaMode::Off,
-            startup_mode: StartupMode::RawC1,
+            startup_mode: StartupMode::StepDownLut31B,
             allow_warmup_margin_k: false,
             allow_adaptive_short_gap: false,
             allow_palette: false,
@@ -6532,6 +7314,8 @@ fn parse_chunk_header_ext(
             allow_dominant_bg: false,
             allow_rice: false,
             lossy_enabled: false,
+            allow_lossy_bg: false,
+            chunk_int_mult: None,
             lossy_spec: None,
             cat_dict: None,
             chunk_key: None,
@@ -6540,7 +7324,7 @@ fn parse_chunk_header_ext(
             num_elems,
             sc_shape: shape,
             plan: DimPlan::identity(ndim),
-            dir_is_u32: false,
+            dir_width: DirWidth::U16,
             payload_offset,
         });
     }
@@ -6552,70 +7336,45 @@ fn parse_chunk_header_ext(
         2 => NodataValue::FloatNaN,
         _ => return Err(LpcodecError::InvalidHeader("invalid nodata kind")),
     };
-    let coef_shift = (reader.read_bits(4)? as u32) + 1;
-    if !(1..=12).contains(&coef_shift) {
-        return Err(LpcodecError::InvalidHeader("invalid coef_shift"));
-    }
-    let k_min = reader.read_bits(6)? as u32;
-    let sm_tag = reader.read_bits(2)?;
-    let sm_id = if sm_tag < 3 {
-        sm_tag
-    } else {
-        3 + reader.read_bits(3)?
-    };
-    let shadow_mode =
-        ShadowMode::from_id(sm_id).ok_or(LpcodecError::InvalidHeader("invalid shadow mode"))?;
-    let ma_raw = reader.read_bits(2)?;
-    let (
-        kalman_ma,
-        startup_mode,
-        allow_warmup_margin_k,
-        allow_adaptive_short_gap,
-        allow_palette,
-        allow_int_gcd_scale,
-    ) = if ma_raw == 3 {
-        let km = KalmanMaMode::from_id(reader.read_bits(2)?)
-            .ok_or(LpcodecError::InvalidHeader("invalid kalman_ma mode"))?;
-        let su = StartupMode::from_id(reader.read_bits(4)?)
-            .ok_or(LpcodecError::InvalidHeader("invalid startup mode"))?;
-        let wm = reader.read_bit()?;
-        let asg = reader.read_bit()?;
-        let pal = reader.read_bit()?;
-        let igcd = reader.read_bit()?;
-        (km, su, wm, asg, pal, igcd)
-    } else {
-        let km = KalmanMaMode::from_id(ma_raw)
-            .ok_or(LpcodecError::InvalidHeader("invalid kalman_ma mode"))?;
-        (km, StartupMode::RawC1, false, false, false, false)
-    };
-    let allow_per_slice_k = reader.read_bit()?;
-    let allow_sparse_zero = reader.read_bit()?;
-    let allow_dominant_bg = reader.read_bit()?;
-    let allow_rice = reader.read_bit()?;
     let lossy_enabled = reader.read_bit()?;
     if lossy_enabled && !allow_lossy_spec {
         return Err(LpcodecError::InvalidHeader(
             "nested SmoothKnot packet cannot enable lossy mode",
         ));
     }
-    let chunk_key = if reader.read_bit()? {
-        let k0 = reader.read_bits(32)? as u32;
-        let k1 = reader.read_bits(32)? as u32;
-        let k2 = reader.read_bits(32)? as u32;
-        let k3 = reader.read_bits(32)? as u32;
-        Some([k0, k1, k2, k3])
+    let b_after_nodata_lossy = reader.bits_read();
+
+    let (chunk_key, allow_lossy_bg, valid_range, chunk_int_mult) = if lossy_enabled {
+        let (ck, allow_bg) = if reader.read_bit()? {
+            let k0 = reader.read_bits(32)? as u32;
+            let k1 = reader.read_bits(32)? as u32;
+            let k2 = reader.read_bits(32)? as u32;
+            let k3 = reader.read_bits(32)? as u32;
+            let abg = reader.read_bit()?;
+            (Some([k0, k1, k2, k3]), abg)
+        } else {
+            (None, true)
+        };
+        let vr = ResolvedValidRange::read(&mut reader, dtype)?;
+        (ck, allow_bg, vr, None)
     } else {
-        None
+        let cm = if !dtype.is_float() && reader.read_bit()? {
+            let m_off = read_unsigned_subexp(&mut reader, 4, 64)?;
+            Some(
+                m_off
+                    .checked_add(2)
+                    .ok_or(LpcodecError::InvalidHeader("chunk int_mult overflow"))?,
+            )
+        } else {
+            None
+        };
+        (None, false, ResolvedValidRange::default(), cm)
     };
-    let valid_range = if lossy_enabled {
-        ResolvedValidRange::read(&mut reader, dtype)?
-    } else {
-        ResolvedValidRange::default()
-    };
+    let b_after_key_vr = reader.bits_read();
 
     let mut shape = Vec::with_capacity(ndim);
     for _ in 0..ndim {
-        shape.push(reader.read_bits(32)? as usize);
+        shape.push(read_unsigned_subexp(&mut reader, 10, 32)? as usize);
     }
     let num_elems = checked_num_elements(&shape)?;
     if num_elems > max_elements {
@@ -6625,25 +7384,43 @@ fn parse_chunk_header_ext(
         });
     }
 
-    let mut sc_shape = Vec::with_capacity(ndim);
-    for _ in 0..ndim {
-        let s = reader.read_bits(32)? as usize;
-        if s == 0 && !shape.contains(&0) {
-            return Err(LpcodecError::InvalidHeader("zero subchunk dimension"));
+    let single_tile = reader.read_bit()?;
+    let sc_shape = if single_tile {
+        shape.clone()
+    } else {
+        let mut sc = Vec::with_capacity(ndim);
+        for _ in 0..ndim {
+            let s_m1 = read_unsigned_subexp(&mut reader, 8, 32)? as usize;
+            let s = if shape.contains(&0) && s_m1 == 0 {
+                0
+            } else {
+                s_m1.checked_add(1)
+                    .ok_or(LpcodecError::InvalidHeader("subchunk dim overflow"))?
+            };
+            if s == 0 && !shape.contains(&0) {
+                return Err(LpcodecError::InvalidHeader("zero subchunk dimension"));
+            }
+            sc.push(s);
         }
-        sc_shape.push(s);
-    }
+        sc
+    };
+    let b_after_shapes = reader.bits_read();
 
-    let mut perm = Vec::with_capacity(ndim);
-    for _ in 0..ndim {
-        perm.push(reader.read_bits(4)? as usize);
-    }
-    let num_groups = reader.read_bits(4)? as usize;
-    let mut groups = Vec::with_capacity(num_groups);
-    for _ in 0..num_groups {
-        groups.push(reader.read_bits(4)? as usize);
-    }
-    let plan = DimPlan::new(perm, groups).map_err(|_| LpcodecError::InvalidHeader("invalid dim plan"))?;
+    let plan = if ndim < 2 || reader.read_bit()? {
+        DimPlan::identity(ndim)
+    } else {
+        let mut perm = Vec::with_capacity(ndim);
+        for _ in 0..ndim {
+            perm.push(reader.read_bits(4)? as usize);
+        }
+        let num_groups = reader.read_bits(4)? as usize;
+        let mut groups = Vec::with_capacity(num_groups);
+        for _ in 0..num_groups {
+            groups.push(reader.read_bits(4)? as usize);
+        }
+        DimPlan::new(perm, groups).map_err(|_| LpcodecError::InvalidHeader("invalid dim plan"))?
+    };
+    let b_after_plan = reader.bits_read();
     let grid = SubchunkGrid::new(&shape, &sc_shape)?;
     let num_tiles = grid.total_tiles();
 
@@ -6654,13 +7431,16 @@ fn parse_chunk_header_ext(
         (None, None)
     };
     let cat_dict = ChunkCategoricalDict::read_opt(&mut reader, dtype, nodata)?;
+    let b_after_specs = reader.bits_read();
 
-    let dir_is_u32 = if num_tiles >= 2 {
-        reader.read_bit()?
+    let dir_width = if num_tiles >= 2 {
+        read_dir_width(&mut reader)?
     } else {
-        false
+        DirWidth::U16
     };
+    let b_after_dirflag = reader.bits_read();
     let mut payload_offset = reader.align_zero_padded()?;
+    let hdr_pad_bits = (payload_offset * 8) - b_after_dirflag;
 
     if let Some(klen) = knot_pkt_len_opt {
         let knot_end = payload_offset
@@ -6671,9 +7451,7 @@ fn parse_chunk_header_ext(
                 && encoded.len() < tot
             {
                 let dir_bytes = if num_tiles >= 2 {
-                    num_tiles
-                        .checked_mul(if dir_is_u32 { 4 } else { 2 })
-                        .unwrap_or(0)
+                    num_tiles.checked_mul(dir_width.entry_bytes()).unwrap_or(0)
                 } else {
                     0
                 };
@@ -6685,30 +7463,75 @@ fn parse_chunk_header_ext(
             return Err(LpcodecError::TruncatedInput);
         }
         if let Some(ref mut sp) = lossy_spec {
-            sp.attach_knot_packet(&encoded[payload_offset..knot_end])?;
+            let prev_audit = crate::header_audit::HEADER_AUDIT_ACTIVE
+                .swap(false, std::sync::atomic::Ordering::Relaxed);
+            let attach_res = sp.attach_knot_packet(&encoded[payload_offset..knot_end]);
+            crate::header_audit::HEADER_AUDIT_ACTIVE
+                .store(prev_audit, std::sync::atomic::Ordering::Relaxed);
+            attach_res?;
         }
         payload_offset = knot_end;
+    }
+
+    if allow_lossy_spec && prefix_total_bytes.is_none() {
+        crate::header_audit::with_audit_mut(|a| {
+            a.num_chunks += 1;
+            a.num_tiles += num_tiles as u64;
+            a.total_encoded_bits += (encoded.len() as u64) * 8;
+            a.total_raw_data_bits += (num_elems as u64) * (dtype.bit_width() as u64);
+            let ext_bits = b_after_ext - b_before_ext;
+            a.chunk_magic_dtype_ndim_bits += (b_after_nodata_lossy - ext_bits) as u64;
+            a.chunk_legacy_flags_bits += ext_bits as u64;
+            a.chunk_key_vrange_bits += (b_after_key_vr - b_after_nodata_lossy) as u64;
+            a.chunk_shape_scshape_bits += (b_after_shapes - b_after_key_vr) as u64;
+            a.chunk_plan_bits += (b_after_plan - b_after_shapes) as u64;
+            a.chunk_lossy_cat_spec_bits += (b_after_specs - b_after_plan) as u64;
+            a.chunk_hdr_pad_bits += hdr_pad_bits as u64;
+            if let Some(kl) = knot_pkt_len_opt {
+                a.chunk_knot_pkt_bits += (kl as u64) * 8;
+            }
+            let dir_flag_bits = (b_after_dirflag - b_after_specs) as u64;
+            let dir_entry_bits = if num_tiles >= 2 {
+                (num_tiles as u64) * ((dir_width.entry_bytes() as u64) * 8)
+            } else {
+                0
+            };
+            a.tile_dir_bits += dir_flag_bits + dir_entry_bits;
+            if shape == sc_shape {
+                a.chunks_single_tile_shape_eq += 1;
+            }
+            let is_canon = plan.perm.iter().copied().eq(0..ndim)
+                && plan.groups.iter().all(|&g| g == 1);
+            if is_canon {
+                a.chunks_canonical_plan += 1;
+            }
+            a.shape_compact_hyp_bits += (b_after_shapes - b_after_key_vr) as u64;
+        });
     }
 
     Ok(ParsedChunkHeader {
         dtype,
         ndim,
         chunk_is_raw: false,
+        extensions,
+        lab_ovr,
         nodata,
-        coef_shift,
-        k_min,
-        shadow_mode,
-        kalman_ma,
-        startup_mode,
-        allow_warmup_margin_k,
-        allow_adaptive_short_gap,
-        allow_palette,
-        allow_int_gcd_scale,
-        allow_per_slice_k,
-        allow_sparse_zero,
-        allow_dominant_bg,
-        allow_rice,
+        coef_shift: ovr.coef_shift,
+        k_min: ovr.k_min,
+        shadow_mode: ovr.shadow_mode,
+        kalman_ma: ovr.kalman_ma,
+        startup_mode: ovr.startup_mode,
+        allow_warmup_margin_k: ovr.allow_warmup_margin_k,
+        allow_adaptive_short_gap: ovr.allow_adaptive_short_gap,
+        allow_palette: ovr.allow_palette,
+        allow_int_gcd_scale: ovr.allow_int_gcd_scale,
+        allow_per_slice_k: ovr.allow_per_slice_k,
+        allow_sparse_zero: ovr.allow_sparse_zero,
+        allow_dominant_bg: ovr.allow_dominant_bg,
+        allow_rice: ovr.allow_rice,
         lossy_enabled,
+        allow_lossy_bg,
+        chunk_int_mult,
         lossy_spec,
         cat_dict,
         chunk_key,
@@ -6717,7 +7540,7 @@ fn parse_chunk_header_ext(
         num_elems,
         sc_shape,
         plan,
-        dir_is_u32,
+        dir_width,
         payload_offset,
     })
 }
@@ -6754,7 +7577,7 @@ fn parse_subchunk_directory(
         return Ok(vec![(hdr.payload_offset, encoded.len() - hdr.payload_offset)]);
     }
 
-    let entry_sz = if hdr.dir_is_u32 { 4usize } else { 2usize };
+    let entry_sz = hdr.dir_width.entry_bytes();
     let dir_bytes = num_tiles
         .checked_mul(entry_sz)
         .ok_or(LpcodecError::InvalidHeader("directory byte overflow"))?;
@@ -6770,15 +7593,15 @@ fn parse_subchunk_directory(
     let mut cur = data_start;
     for ti in 0..num_tiles {
         let d_off = hdr.payload_offset + ti * entry_sz;
-        let len = if hdr.dir_is_u32 {
-            u32::from_le_bytes([
+        let len = match hdr.dir_width {
+            DirWidth::U8 => (encoded[d_off] as usize) + 1,
+            DirWidth::U16 => u16::from_le_bytes([encoded[d_off], encoded[d_off + 1]]) as usize,
+            DirWidth::U32 => u32::from_le_bytes([
                 encoded[d_off],
                 encoded[d_off + 1],
                 encoded[d_off + 2],
                 encoded[d_off + 3],
-            ]) as usize
-        } else {
-            u16::from_le_bytes([encoded[d_off], encoded[d_off + 1]]) as usize
+            ]) as usize,
         };
         let next = cur.checked_add(len).ok_or(LpcodecError::TruncatedInput)?;
         if next > encoded.len() {
@@ -6825,16 +7648,36 @@ fn decode_one_subchunk_slice_ext(
     };
 
     let mut reader = BitReader::new(sc_bytes);
-    let sc_mode = reader.read_bits(2)?;
+    let chunk_has_nd = !matches!(nodata, NodataValue::None);
+        let sc_mode = read_sc_mode(&mut reader, chunk_has_nd)?;
+        let mode_bits_read = reader.bits_read() as u64;
+    crate::header_audit::with_audit_mut(|a| {
+            a.sc_mode_and_flags_bits += mode_bits_read;
+        if sc_bytes.len() <= 256 && !sc_bytes.is_empty() {
+            a.dir_tiles_fit_u8 += 1;
+        } else if sc_bytes.len() <= 65535 {
+            a.dir_tiles_fit_u16 += 1;
+        } else {
+            a.dir_tiles_u32 += 1;
+        }
+    });
 
     let (out_orig, wide_orig) = match sc_mode {
-        SC_MODE_ALL_NODATA => {
+            ScMode::AllNodata => {
+            crate::header_audit::with_audit_mut(|a| {
+                a.sc_mode_hist[hdr.lossy_enabled as usize][chunk_has_nd as usize][4] += 1;
+            });
             let v = if matches!(nodata, NodataValue::FloatNaN) && dtype.is_float() {
                 let all_canon = reader.read_bit()?;
+                crate::header_audit::with_audit_mut(|a| a.sc_mode_and_flags_bits += 1);
                 if all_canon {
                     vec![default_nodata_bits; n]
                 } else {
+                    let bn0 = reader.bits_read();
                     let perm_raw = read_nan_payloads(&mut reader, n, dtype.bit_width())?;
+                    crate::header_audit::with_audit_mut(|a| {
+                        a.sc_mask_and_dict_bits += (reader.bits_read() - bn0) as u64;
+                    });
                     unpermute_slice_owned(perm_raw, clipped, &hdr.plan.perm)
                 }
             } else {
@@ -6842,13 +7685,14 @@ fn decode_one_subchunk_slice_ext(
             };
             (v, None)
         }
-        SC_MODE_CONSTANT => {
-            let is_palette = if hdr.allow_palette {
-                reader.read_bit()?
-            } else {
-                false
-            };
-            let v = if is_palette {
+            ScMode::Palette => {
+                if !hdr.allow_palette {
+                    return Err(LpcodecError::InvalidHeader("palette mode disabled in lab override"));
+                }
+                crate::header_audit::with_audit_mut(|a| {
+                    a.sc_mode_hist[hdr.lossy_enabled as usize][chunk_has_nd as usize][3] += 1;
+                });
+                let bp0 = reader.bits_read();
                 let perm_raw = decode_palette_subchunk(
                     &mut reader,
                     n,
@@ -6857,9 +7701,27 @@ fn decode_one_subchunk_slice_ext(
                     nodata,
                     hdr.cat_dict.as_ref(),
                 )?;
-                unpermute_slice_owned(perm_raw, clipped, &hdr.plan.perm)
+                let pal_nd_bit = usize::from(chunk_has_nd);
+                crate::header_audit::with_audit_mut(|a| {
+                    a.sc_payload_bits += (reader.bits_read() - bp0 - pal_nd_bit) as u64;
+                });
+                (unpermute_slice_owned(perm_raw, clipped, &hdr.plan.perm), None)
+            }
+            ScMode::Constant => {
+                crate::header_audit::with_audit_mut(|a| {
+                    a.sc_mode_hist[hdr.lossy_enabled as usize][chunk_has_nd as usize][2] += 1;
+                });
+                let has_nodata = if !chunk_has_nd {
+                false
             } else {
-                let has_nodata = reader.read_bit()?;
+                    let b = reader.read_bit()?;
+                crate::header_audit::with_audit_mut(|a| {
+                    a.sc_mode_and_flags_bits += 1;
+                        a.nodata_chunk_tile_has_nodata[b as usize] += 1;
+                });
+                    b
+                };
+                let bc0 = reader.bits_read();
                 let valid = if has_nodata {
                     decode_mask(&mut reader, n, &eff_shape)?
                 } else {
@@ -6872,9 +7734,12 @@ fn decode_one_subchunk_slice_ext(
                     if !all_canon {
                         let n_inv = valid.iter().filter(|&&v| !v).count();
                         nan_payloads = read_nan_payloads(&mut reader, n_inv, dtype.bit_width())?;
-                    }
+                }
                 }
                 let val_raw = reader.read_bits(dtype.bit_width())? & dtype.width_mask();
+                crate::header_audit::with_audit_mut(|a| {
+                    a.sc_mask_and_dict_bits += (reader.bits_read() - bc0) as u64;
+                });
                 let mut perm_raw = Vec::with_capacity(n);
                 let mut ni = 0usize;
                 for &ok in &valid {
@@ -6887,131 +7752,147 @@ fn decode_one_subchunk_slice_ext(
                         perm_raw.push(default_nodata_bits);
                     }
                 }
-                unpermute_slice_owned(perm_raw, clipped, &hdr.plan.perm)
-            };
-            (v, None)
-        }
-        SC_MODE_RAW => {
-            let req = dtype
-                .packed_byte_len(n)
-                .ok_or(LpcodecError::InvalidHeader("raw subchunk overflow"))?;
-            let off = reader.align_zero_padded()?;
-            if off + req != sc_bytes.len() {
-                return Err(if off + req > sc_bytes.len() {
-                    LpcodecError::TruncatedInput
-                } else {
-                    LpcodecError::InvalidHeader("trailing bytes in raw subchunk")
-                });
+                (unpermute_slice_owned(perm_raw, clipped, &hdr.plan.perm), None)
             }
-            let slice = &sc_bytes[off..off + req];
-            verify_packed_padding_zero(slice, dtype, n)?;
-            let mut orig = Vec::with_capacity(n);
-            for i in 0..n {
-                let mut r = read_raw_element(slice, dtype, i);
-                if !hdr.valid_range.is_none()
-                    && !nodata.is_nodata_raw(dtype, r)
-                    && !hdr.is_semantic_categorical_raw(r)
-                {
-                    r = clamp_raw_to_valid_range(dtype, r, hdr.valid_range);
+            ScMode::Raw => {
+                let req = dtype
+                    .packed_byte_len(n)
+                    .ok_or(LpcodecError::InvalidHeader("raw subchunk overflow"))?;
+                let b_pre_align = reader.bits_read();
+                let off = reader.align_zero_padded()?;
+                if off + req != sc_bytes.len() {
+                    return Err(if off + req > sc_bytes.len() {
+                        LpcodecError::TruncatedInput
+                    } else {
+                        LpcodecError::InvalidHeader("trailing bytes in raw subchunk")
+                    });
                 }
-                orig.push(r);
-            }
-            return Ok((orig, None));
-        }
-        SC_MODE_LP => {
-            let is_lossy = if hdr.lossy_enabled {
-                reader.read_bit()?
-            } else {
-                false
-            };
-            if is_lossy {
-                let lspec = hdr.lossy_spec.as_ref().ok_or(LpcodecError::InvalidHeader(
-                    "missing ChunkLossySpec on lossy subchunk",
-                ))?;
-                let r64_perm = hdr.chunk_key.map(|ck| {
-                    let r64_orig = fill_subchunk_global_r64(ck, full_strides, origin, clipped);
-                    permute_slice(&r64_orig, clipped, &hdr.plan.perm)
+                crate::header_audit::with_audit_mut(|a| {
+                    a.sc_mode_hist[hdr.lossy_enabled as usize][chunk_has_nd as usize][5] += 1;
+                    a.sc_byte_pad_bits += ((off * 8) - b_pre_align) as u64;
+                    a.sc_payload_bits += (req as u64) * 8;
                 });
-                let decode_cascade_fn =
-                    |r: &mut BitReader<'_>, fg_valid: &[bool], q_width: u32| {
-                        let has_any_inv = fg_valid.iter().any(|&v| !v);
-                        let eff_sh = if hdr.allow_adaptive_short_gap && has_any_inv {
-                            if r.read_bit()? {
-                                ShadowMode::ShortGapKalman
+                let slice = &sc_bytes[off..off + req];
+                verify_packed_padding_zero(slice, dtype, n)?;
+                let mut orig = Vec::with_capacity(n);
+                for i in 0..n {
+                    let mut r = read_raw_element(slice, dtype, i);
+                    if !hdr.valid_range.is_none()
+                        && !nodata.is_nodata_raw(dtype, r)
+                        && !hdr.is_semantic_categorical_raw(r)
+                    {
+                        r = clamp_raw_to_valid_range(dtype, r, hdr.valid_range);
+                    }
+                    orig.push(r);
+                }
+                return Ok((orig, None));
+            }
+            ScMode::Lp => {
+                let is_lossy = chunk_lp_uses_lossy_subchunk(
+                    hdr.lossy_spec.as_ref(),
+                    dtype,
+                    hdr.chunk_key,
+                );
+                crate::header_audit::with_audit_mut(|a| {
+                    a.sc_mode_hist[hdr.lossy_enabled as usize][chunk_has_nd as usize]
+                        [if is_lossy { 1 } else { 0 }] += 1;
+                });
+                if is_lossy {
+                    let lspec = hdr.lossy_spec.as_ref().ok_or(LpcodecError::InvalidHeader(
+                        "missing ChunkLossySpec on lossy subchunk",
+                    ))?;
+                    let r64_perm = hdr.chunk_key.map(|ck| {
+                        let r64_orig = fill_subchunk_global_r64(ck, full_strides, origin, clipped);
+                        permute_slice(&r64_orig, clipped, &hdr.plan.perm)
+                    });
+                    let decode_cascade_fn =
+                        |r: &mut BitReader<'_>, fg_valid: &[bool], q_width: u32| {
+                            let has_any_inv = fg_valid.iter().any(|&v| !v);
+                            let eff_sh = if hdr.allow_adaptive_short_gap && has_any_inv {
+                                let b = r.read_bit()?;
+                                crate::header_audit::with_audit_mut(|a| a.sc_mode_and_flags_bits += 1);
+                                if b {
+                                    ShadowMode::ShortGapKalman
+                                } else {
+                                    hdr.shadow_mode
+                                }
                             } else {
                                 hdr.shadow_mode
-                            }
-                        } else {
-                            hdr.shadow_mode
+                            };
+                            decode_subchunk_lp_cascade_tail(
+                                r,
+                                &eff_shape,
+                                n,
+                                fg_valid,
+                                q_width,
+                                hdr.coef_shift,
+                                hdr.k_min,
+                                eff_sh,
+                                hdr.startup_mode,
+                                hdr.kalman_ma.order(),
+                                hdr.allow_per_slice_k,
+                                hdr.allow_sparse_zero,
+                                hdr.allow_rice,
+                                hdr.allow_warmup_margin_k,
+                                false,
+                            )
                         };
-                        decode_subchunk_lp_cascade_tail(
-                            r,
-                            &eff_shape,
-                            n,
-                            fg_valid,
-                            q_width,
-                            hdr.coef_shift,
-                            hdr.k_min,
-                            eff_sh,
-                            hdr.startup_mode,
-                            hdr.kalman_ma.order(),
-                            hdr.allow_per_slice_k,
-                            hdr.allow_sparse_zero,
-                            hdr.allow_rice,
-                            hdr.allow_warmup_margin_k,
-                        )
-                    };
-                let (perm_raw, perm_wide) = decode_lossy_subchunk_ext(
-                    &mut reader,
-                    n,
-                    origin,
-                    clipped,
-                    &hdr.plan.perm,
-                    &eff_shape,
-                    dtype,
-                    nodata,
-                    lspec,
-                    hdr.valid_range,
-                    hdr.sem_cat_dict(),
-                    r64_perm.as_deref(),
-                    want_wide_int,
-                    &decode_cascade_fn,
-                )?;
-                let u_raw = unpermute_slice_owned(perm_raw, clipped, &hdr.plan.perm);
-                let u_wide =
-                    perm_wide.map(|pw| unpermute_slice_owned(pw, clipped, &hdr.plan.perm));
-                (u_raw, u_wide)
-            } else {
-                let perm_raw = decode_subchunk_lp_body(
-                    &mut reader,
-                    &eff_shape,
-                    n,
-                    dtype,
-                    nodata,
-                    hdr.sem_cat_dict(),
-                    hdr.coef_shift,
-                    hdr.k_min,
-                    hdr.shadow_mode,
-                    hdr.startup_mode,
-                    hdr.kalman_ma.order(),
-                    hdr.allow_per_slice_k,
-                    hdr.allow_sparse_zero,
-                    hdr.allow_dominant_bg,
-                    hdr.allow_rice,
-                    hdr.allow_warmup_margin_k,
-                    hdr.allow_adaptive_short_gap,
-                    hdr.allow_int_gcd_scale,
-                )?;
-                (
-                    unpermute_slice_owned(perm_raw, clipped, &hdr.plan.perm),
-                    None,
-                )
+                    let (perm_raw, perm_wide) = decode_lossy_subchunk_ext(
+                        &mut reader,
+                        n,
+                        origin,
+                        clipped,
+                        &hdr.plan.perm,
+                        &eff_shape,
+                        dtype,
+                        nodata,
+                        lspec,
+                        hdr.valid_range,
+                        hdr.allow_lossy_bg,
+                        hdr.sem_cat_dict(),
+                        r64_perm.as_deref(),
+                        want_wide_int,
+                        &decode_cascade_fn,
+                    )?;
+                    let u_raw = unpermute_slice_owned(perm_raw, clipped, &hdr.plan.perm);
+                    let u_wide =
+                        perm_wide.map(|pw| unpermute_slice_owned(pw, clipped, &hdr.plan.perm));
+                    (u_raw, u_wide)
+                } else {
+                    let perm_raw = decode_subchunk_lp_body(
+                        &mut reader,
+                        &eff_shape,
+                        n,
+                        dtype,
+                        nodata,
+                        hdr.sem_cat_dict(),
+                        hdr.chunk_int_mult,
+                        hdr.coef_shift,
+                        hdr.k_min,
+                        hdr.shadow_mode,
+                        hdr.startup_mode,
+                        hdr.kalman_ma.order(),
+                        hdr.allow_per_slice_k,
+                        hdr.allow_sparse_zero,
+                        hdr.allow_dominant_bg,
+                        hdr.allow_rice,
+                        hdr.allow_warmup_margin_k,
+                        hdr.allow_adaptive_short_gap,
+                        hdr.allow_int_gcd_scale,
+                    )?;
+                    (
+                        unpermute_slice_owned(perm_raw, clipped, &hdr.plan.perm),
+                        None,
+                    )
+                }
             }
-        }
-        _ => return Err(LpcodecError::InvalidHeader("invalid subchunk mode")),
-    };
+        };
 
+    let used_bits = reader.bits_read();
     reader.finish_exact()?;
+    crate::header_audit::with_audit_mut(|a| {
+        a.sc_byte_pad_bits += ((sc_bytes.len() * 8) - used_bits) as u64;
+    });
     let mut out_orig = out_orig;
     if !hdr.valid_range.is_none() {
         for r in &mut out_orig {
@@ -7489,7 +8370,7 @@ pub fn parse_chunk_directory_prefix(
         });
     }
 
-    let entry_sz = if hdr.dir_is_u32 { 4usize } else { 2usize };
+    let entry_sz = hdr.dir_width.entry_bytes();
     let dir_bytes = num_tiles
         .checked_mul(entry_sz)
         .ok_or(LpcodecError::InvalidHeader("directory byte overflow"))?;
@@ -7507,15 +8388,17 @@ pub fn parse_chunk_directory_prefix(
     let mut cur = data_start;
     for ti in 0..num_tiles {
         let d_off = hdr.payload_offset + ti * entry_sz;
-        let len = if hdr.dir_is_u32 {
-            u32::from_le_bytes([
+        let len = match hdr.dir_width {
+            DirWidth::U8 => (prefix_bytes[d_off] as usize) + 1,
+            DirWidth::U16 => {
+                u16::from_le_bytes([prefix_bytes[d_off], prefix_bytes[d_off + 1]]) as usize
+            }
+            DirWidth::U32 => u32::from_le_bytes([
                 prefix_bytes[d_off],
                 prefix_bytes[d_off + 1],
                 prefix_bytes[d_off + 2],
                 prefix_bytes[d_off + 3],
-            ]) as usize
-        } else {
-            u16::from_le_bytes([prefix_bytes[d_off], prefix_bytes[d_off + 1]]) as usize
+            ]) as usize,
         };
         let next = cur.checked_add(len).ok_or(LpcodecError::InvalidHeader("tile offset overflow"))?;
         tile_ranges.push((cur, len));
@@ -8179,6 +9062,7 @@ pub fn encode_subchunk_frame_at_index(
         dtype,
         config,
         chunk_key,
+        None,
         lossy_spec.as_ref(),
         frame_cat_dict.as_ref(),
         false,
@@ -8187,84 +9071,26 @@ pub fn encode_subchunk_frame_at_index(
         None,
     );
 
-    let mut hdr = BitWriter::with_capacity_bytes(64 + tile_bytes.len());
-    hdr.write_aligned_bytes(&MAGIC);
-    dtype.write_header(&mut hdr)?;
-    hdr.write_bits(ndim as u64, 4);
-    hdr.write_bit(false);
-    match config.nodata {
-        NodataValue::None => hdr.write_bits(0, 2),
-        NodataValue::Bits(b) => {
-            hdr.write_bits(1, 2);
-            hdr.write_bits(b & dtype.width_mask(), dtype.bit_width());
-        }
-        NodataValue::FloatNaN => hdr.write_bits(2, 2),
-    }
-    hdr.write_bits((config.coef_shift - 1) as u64, 4);
-    hdr.write_bits(config.k_min.min(63) as u64, 6);
-    let sm_id = config.shadow_mode.to_id();
-    if sm_id < 3 {
-        hdr.write_bits(sm_id, 2);
-    } else {
-        hdr.write_bits(3, 2);
-        hdr.write_bits(sm_id - 3, 3);
-    }
-    let has_v2_ext = config.startup_mode != StartupMode::RawC1
-        || config.warmup_margin_k
-        || config.adaptive_short_gap
-        || config.palette_subchunk
-        || config.int_gcd_scale;
-    if has_v2_ext {
-        hdr.write_bits(3, 2);
-        hdr.write_bits(config.kalman_ma.order() as u64, 2);
-        hdr.write_bits(config.startup_mode.to_id(), 4);
-        hdr.write_bit(config.warmup_margin_k);
-        hdr.write_bit(config.adaptive_short_gap);
-        hdr.write_bit(config.palette_subchunk);
-        hdr.write_bit(config.int_gcd_scale);
-    } else {
-        hdr.write_bits(config.kalman_ma.order() as u64, 2);
-    }
-    let allow_per_slice_k = !matches!(config.channel_mode, ChannelMode::Off);
-    hdr.write_bit(allow_per_slice_k);
-    hdr.write_bit(config.sparse_zero);
-    hdr.write_bit(config.dominant_bg);
-    hdr.write_bit(config.enable_rice);
-    hdr.write_bit(lossy_enabled);
-    if let Some(ck) = chunk_key {
-        hdr.write_bit(true);
-        for word in ck {
-            hdr.write_bits(word as u64, 32);
-        }
-    } else {
-        hdr.write_bit(false);
-    }
-    if lossy_enabled {
-        resolved_vr.write(&mut hdr, dtype);
-    }
-    for &d in &frame_shape {
-        hdr.write_bits(d as u64, 32);
-    }
-    for &s in &frame_shape {
-        hdr.write_bits(s as u64, 32);
-    }
-    for &p in &plan.perm {
-        hdr.write_bits(p as u64, 4);
-    }
-    hdr.write_bits(plan.groups.len() as u64, 4);
-    for &g in &plan.groups {
-        hdr.write_bits(g as u64, 4);
-    }
-    let knot_pkt_opt = if let Some(ref lspec) = lossy_spec {
-        lspec.write(&mut hdr, dtype)?
-    } else {
-        None
-    };
-    ChunkCategoricalDict::write_opt(frame_cat_dict.as_ref(), &mut hdr, dtype);
-    let mut out = hdr.finish();
-    if let Some(ref kp) = knot_pkt_opt {
-        out.extend_from_slice(kp);
-    }
+    let allow_lossy_bg = chunk_key.is_none() || config.preserve_zero_in_lossy;
+    let lab_ovr = LabResearchOverrides::from_config(config);
+    let mut out = write_chunk_header_and_knot(
+        dtype,
+        &frame_shape,
+        &frame_shape,
+        &plan,
+        config.nodata,
+        &config.custom_extensions,
+        lab_ovr,
+        lossy_spec.as_ref(),
+        chunk_key,
+        allow_lossy_bg,
+        resolved_vr,
+        None,
+        frame_cat_dict.as_ref(),
+        1,
+        DirWidth::U16,
+        tile_bytes.len(),
+    )?;
     out.extend_from_slice(&tile_bytes);
     Ok(out)
 }
@@ -8282,128 +9108,7 @@ pub fn mux_subchunk_frames(frames: &[&[u8]]) -> Result<Vec<u8>, LpcodecError> {
             "mux_subchunk_frames requires non-raw [1, ...] single-subchunk frames",
         ));
     }
-    let mut tile_slices: Vec<&[u8]> = Vec::with_capacity(frames.len());
-    let mut payload_bytes = 0usize;
-    let mut dir_is_u32 = false;
-
-    for &f in frames {
-        let hf = parse_chunk_header(f, usize::MAX)?;
-        if hf.chunk_is_raw
-            || hf.dtype != h0.dtype
-            || hf.shape != h0.shape
-            || hf.sc_shape != h0.sc_shape
-            || hf.nodata != h0.nodata
-            || hf.coef_shift != h0.coef_shift
-            || hf.k_min != h0.k_min
-            || hf.shadow_mode != h0.shadow_mode
-            || hf.kalman_ma != h0.kalman_ma
-            || hf.startup_mode != h0.startup_mode
-            || hf.allow_warmup_margin_k != h0.allow_warmup_margin_k
-            || hf.allow_adaptive_short_gap != h0.allow_adaptive_short_gap
-            || hf.allow_palette != h0.allow_palette
-            || hf.allow_int_gcd_scale != h0.allow_int_gcd_scale
-            || hf.allow_per_slice_k != h0.allow_per_slice_k
-            || hf.allow_sparse_zero != h0.allow_sparse_zero
-            || hf.allow_dominant_bg != h0.allow_dominant_bg
-            || hf.allow_rice != h0.allow_rice
-            || hf.lossy_enabled != h0.lossy_enabled
-            || hf.lossy_spec != h0.lossy_spec
-            || hf.cat_dict != h0.cat_dict
-            || hf.chunk_key != h0.chunk_key
-            || hf.valid_range != h0.valid_range
-            || hf.plan != h0.plan
-        {
-            return Err(LpcodecError::InvalidHeader(
-                "incompatible frame headers in mux_subchunk_frames",
-            ));
-        }
-        let slice = &f[hf.payload_offset..];
-        if slice.len() > u16::MAX as usize {
-            dir_is_u32 = true;
-        }
-        payload_bytes = payload_bytes
-            .checked_add(slice.len())
-            .ok_or(LpcodecError::InvalidHeader("mux payload overflow"))?;
-        tile_slices.push(slice);
-    }
-
-    if frames.len() == 1 {
-        return Ok(frames[0].to_vec());
-    }
-
-    let mut full_shape = h0.shape.clone();
-    full_shape[0] = frames.len();
-    let _ = checked_num_elements(&full_shape)?;
-    let dir_bytes = frames.len() * if dir_is_u32 { 4 } else { 2 };
-
-    let mut hdr = BitWriter::with_capacity_bytes(64 + dir_bytes + payload_bytes);
-    hdr.write_aligned_bytes(&MAGIC);
-    h0.dtype.write_header(&mut hdr)?;
-    hdr.write_bits(h0.ndim as u64, 4);
-    hdr.write_bit(false);
-    match h0.nodata {
-        NodataValue::None => hdr.write_bits(0, 2),
-        NodataValue::Bits(b) => {
-            hdr.write_bits(1, 2);
-            hdr.write_bits(b & h0.dtype.width_mask(), h0.dtype.bit_width());
-        }
-        NodataValue::FloatNaN => hdr.write_bits(2, 2),
-    }
-    hdr.write_bits((h0.coef_shift - 1) as u64, 4);
-    hdr.write_bits(h0.k_min.min(63) as u64, 6);
-    let sm_id = h0.shadow_mode.to_id();
-    if sm_id < 3 {
-        hdr.write_bits(sm_id, 2);
-    } else {
-        hdr.write_bits(3, 2);
-        hdr.write_bits(sm_id - 3, 3);
-    }
-    let has_v2_ext = h0.startup_mode != StartupMode::RawC1
-        || h0.allow_warmup_margin_k
-        || h0.allow_adaptive_short_gap
-        || h0.allow_palette
-        || h0.allow_int_gcd_scale;
-    if has_v2_ext {
-        hdr.write_bits(3, 2);
-        hdr.write_bits(h0.kalman_ma.order() as u64, 2);
-        hdr.write_bits(h0.startup_mode.to_id(), 4);
-        hdr.write_bit(h0.allow_warmup_margin_k);
-        hdr.write_bit(h0.allow_adaptive_short_gap);
-        hdr.write_bit(h0.allow_palette);
-        hdr.write_bit(h0.allow_int_gcd_scale);
-    } else {
-        hdr.write_bits(h0.kalman_ma.order() as u64, 2);
-    }
-    hdr.write_bit(h0.allow_per_slice_k);
-    hdr.write_bit(h0.allow_sparse_zero);
-    hdr.write_bit(h0.allow_dominant_bg);
-    hdr.write_bit(h0.allow_rice);
-    hdr.write_bit(h0.lossy_enabled);
-    if let Some(ck) = h0.chunk_key {
-        hdr.write_bit(true);
-        for word in ck {
-            hdr.write_bits(word as u64, 32);
-        }
-    } else {
-        hdr.write_bit(false);
-    }
-    if h0.lossy_enabled {
-        h0.valid_range.write(&mut hdr, h0.dtype);
-    }
-    for &d in &full_shape {
-        hdr.write_bits(d as u64, 32);
-    }
-    for &s in &h0.sc_shape {
-        hdr.write_bits(s as u64, 32);
-    }
-    for &p in &h0.plan.perm {
-        hdr.write_bits(p as u64, 4);
-    }
-    hdr.write_bits(h0.plan.groups.len() as u64, 4);
-    for &g in &h0.plan.groups {
-        hdr.write_bits(g as u64, 4);
-    }
-    let knot_pkt_opt = if let Some(ref lspec) = h0.lossy_spec {
+    if let Some(ref lspec) = h0.lossy_spec {
         match lspec {
             ChunkLossySpec::ExactSlicesInt { axis: 0, .. }
             | ChunkLossySpec::ExactSlicesFloat { axis: 0, .. } => {
@@ -8419,31 +9124,86 @@ pub fn mux_subchunk_frames(frames: &[&[u8]]) -> Result<Vec<u8>, LpcodecError> {
                     "cannot mux non-broadcast axis-0 SmoothKnot single-frame headers",
                 ));
             }
-            _ => lspec.write(&mut hdr, h0.dtype)?,
+            _ => {}
         }
-    } else {
-        None
-    };
-    ChunkCategoricalDict::write_opt(h0.cat_dict.as_ref(), &mut hdr, h0.dtype);
-    hdr.write_bit(dir_is_u32);
+    }
 
-    let mut out = hdr.finish();
-    if let Some(ref kp) = knot_pkt_opt {
-        out.extend_from_slice(kp);
-    }
-    if dir_is_u32 {
-        for s in &tile_slices {
-            out.extend_from_slice(&(s.len() as u32).to_le_bytes());
+    let mut tile_slices: Vec<&[u8]> = Vec::with_capacity(frames.len());
+    let mut payload_bytes = 0usize;
+
+    for &f in frames {
+        let hf = parse_chunk_header(f, usize::MAX)?;
+        if hf.chunk_is_raw
+            || hf.dtype != h0.dtype
+            || hf.shape != h0.shape
+            || hf.sc_shape != h0.sc_shape
+            || hf.nodata != h0.nodata
+            || hf.lab_ovr != h0.lab_ovr
+            || hf.extensions != h0.extensions
+            || hf.lossy_enabled != h0.lossy_enabled
+            || hf.allow_lossy_bg != h0.allow_lossy_bg
+            || hf.chunk_int_mult != h0.chunk_int_mult
+            || hf.lossy_spec != h0.lossy_spec
+            || hf.cat_dict != h0.cat_dict
+            || hf.chunk_key != h0.chunk_key
+            || hf.valid_range != h0.valid_range
+            || hf.plan != h0.plan
+        {
+            return Err(LpcodecError::InvalidHeader(
+                "incompatible frame headers in mux_subchunk_frames",
+            ));
         }
-    } else {
-        for s in &tile_slices {
-            out.extend_from_slice(&(s.len() as u16).to_le_bytes());
-        }
+        let slice = &f[hf.payload_offset..];
+        payload_bytes = payload_bytes
+            .checked_add(slice.len())
+            .ok_or(LpcodecError::InvalidHeader("mux payload overflow"))?;
+        tile_slices.push(slice);
     }
+
+    if frames.len() == 1 {
+        return Ok(frames[0].to_vec());
+    }
+
+    let mut full_shape = h0.shape.clone();
+    full_shape[0] = frames.len();
+    let _ = checked_num_elements(&full_shape)?;
+    let dir_width = choose_dir_width(tile_slices.iter().map(|s| s.len()));
+    let dir_bytes = frames.len() * dir_width.entry_bytes();
+
+    let mut out = write_chunk_header_and_knot(
+        h0.dtype,
+        &full_shape,
+        &h0.sc_shape,
+        &h0.plan,
+        h0.nodata,
+        &h0.extensions,
+        h0.lab_ovr,
+        h0.lossy_spec.as_ref(),
+        h0.chunk_key,
+        h0.allow_lossy_bg,
+        h0.valid_range,
+        h0.chunk_int_mult,
+        h0.cat_dict.as_ref(),
+        frames.len(),
+        dir_width,
+        dir_bytes + payload_bytes,
+    )?;
+    append_tile_directory(
+        &mut out,
+        frames.len(),
+        dir_width,
+        tile_slices.iter().map(|s| s.len()),
+    );
     for s in &tile_slices {
         out.extend_from_slice(s);
     }
     Ok(out)
+}
+
+/// Inspect any ancillary `ChunkExtensionBlock`s (`must_understand == false`) stored in an `LPCodecD` header.
+pub fn inspect_chunk_extensions(encoded: &[u8]) -> Result<Vec<ChunkExtensionBlock>, LpcodecError> {
+    let hdr = parse_chunk_header(encoded, usize::MAX)?;
+    Ok(hdr.extensions)
 }
 
 /// Read the 128-bit `chunk_key` stored in an `LPCodecD` chunk header (`None` for lossless/undithered chunks).

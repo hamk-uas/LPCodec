@@ -3687,6 +3687,88 @@ def build_usda_cdl_crops_3d(ctx: DownloadContext, full: bool) -> List[Dict[str, 
     ]
 
 
+PAM_AUDIOMOTH_BIRD_URL = (
+    "https://zenodo.org/api/records/3964574/files/day263_rec3_earlyMay_e11.wav/content"
+)
+PAM_BAT_ULTRASOUND_URL = (
+    "https://zenodo.org/api/records/6395164/files/Xpraedicta11a.wav/content"
+)
+
+
+def _parse_wav_pcm16_mono(raw: bytes, *, expected_sr: int) -> np.ndarray:
+    if raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
+        raise RuntimeError(f"Expected RIFF/WAVE header, got {raw[:12]!r}")
+    pos = 12
+    sr = ch = bps = fmt_code = None
+    while pos + 8 <= len(raw):
+        cid = raw[pos : pos + 4]
+        csz = struct.unpack_from("<I", raw, pos + 4)[0]
+        if cid == b"fmt ":
+            fmt_code, ch, sr, _br, _ba, bps = struct.unpack_from("<HHIIHH", raw, pos + 8)
+            if fmt_code == 0xFFFE and csz >= 40:
+                sub_fmt = struct.unpack_from("<H", raw, pos + 32)[0]
+                if sub_fmt != 1:
+                    raise RuntimeError(f"Unsupported WAVE_FORMAT_EXTENSIBLE subformat {sub_fmt}")
+            elif fmt_code != 1:
+                raise RuntimeError(f"Unsupported WAV format code {fmt_code}")
+        elif cid == b"data":
+            if sr != expected_sr or ch != 1 or bps != 16:
+                raise RuntimeError(f"Unexpected WAV fmt: sr={sr}, ch={ch}, bps={bps} (expected {expected_sr}/1/16)")
+            return np.frombuffer(raw, dtype="<i2", count=csz // 2, offset=pos + 8).copy()
+        pos += 8 + csz + (csz & 1)
+    raise RuntimeError("WAV file missing data chunk")
+
+
+def build_biodiversity_pam_audio(ctx: DownloadContext, full: bool) -> List[Dict[str, Any]]:
+    raw_bird = ctx.raw_dir / "pam_day263_rec3_earlyMay_e11.wav"
+    raw_bat = ctx.raw_dir / "pam_Xpraedicta11a_375khz.wav"
+    download_to_file(PAM_AUDIOMOTH_BIRD_URL, raw_bird, timeout=max(ctx.timeout, 90.0))
+    download_to_file(PAM_BAT_ULTRASOUND_URL, raw_bat, timeout=max(ctx.timeout, 120.0))
+    try:
+        bird_arr = _parse_wav_pcm16_mono(raw_bird.read_bytes(), expected_sr=48_000)
+        bat_arr = _parse_wav_pcm16_mono(raw_bat.read_bytes(), expected_sr=375_000)
+        return [
+            save_sample_array(
+                ctx,
+                name="pam_audiomoth_bird_1d",
+                arr=bird_arr,
+                axes=["sample"],
+                nodata=None,
+                source_name=(
+                    "Point Abbaye Autonomous AudioMoth 48 kHz Avian Stopover Habitat Monitoring "
+                    "(`day263_rec3_earlyMay_e11.wav`, DOI 10.5281/zenodo.3964574)"
+                ),
+                source_url="https://doi.org/10.5281/zenodo.3964574",
+                license_or_origin="CC BY 4.0 (Roark & Gaul 2020; AudioMoth 48 kHz biodiversity PAM)",
+                description=(
+                    f"1D 60-second 48 kHz 16-bit AudioMoth autonomous forest bird habitat recording "
+                    f"({bird_arr.shape[0]} int16 samples): 2-7 kHz avian vocalizations over MEMS microphone self-noise."
+                ),
+                regime_tags=["1d", "int16", "audio", "bioacoustics", "pam_48khz", "audiomoth"],
+            ),
+            save_sample_array(
+                ctx,
+                name="pam_bat_ultrasound_1d",
+                arr=bat_arr,
+                axes=["sample"],
+                nodata=None,
+                source_name=(
+                    "Ultrasonic 375 kHz Bat Echolocation & Madagascar Xanthopan praedicta Bioacoustics "
+                    "(`Xpraedicta11a.wav`, Dryad DOI 10.5061/dryad.6djh9w133 / Zenodo 6395164)"
+                ),
+                source_url="https://doi.org/10.5061/dryad.6djh9w133",
+                license_or_origin="CC0 1.0 Public Domain (Rubin et al., Proc. R. Soc. B / Dryad)",
+                description=(
+                    f"1D 9.74-second 375 kHz 16-bit ultrasonic bioacoustics waveform "
+                    f"({bat_arr.shape[0]} int16 samples): broadband 20-120 kHz bat echolocation sweeps and moth sonar-jamming clicks."
+                ),
+                regime_tags=["1d", "int16", "audio", "bioacoustics", "ultrasonic_375khz", "echolocation"],
+            ),
+        ]
+    finally:
+        maybe_cleanup_raw(ctx, [raw_bird, raw_bat])
+
+
 def build_exafel_detector_4d(ctx: DownloadContext, full: bool) -> List[Dict[str, Any]]:
     n_ev = 8 if full else 4
     ev_elems = 32 * 185 * 388
@@ -4475,6 +4557,20 @@ DATASET_SPECS: List[DatasetSpec] = [
             {"name": "usda_cdl_crops_3d", "ndim": 3, "dtype": "uint8"},
         ],
         builder=build_usda_cdl_crops_3d,
+    ),
+    DatasetSpec(
+        group="biodiversity_pam",
+        domain="audio",
+        description="1D biodiversity passive acoustic monitoring: 48 kHz AudioMoth avian forest PAM + 375 kHz ultrasonic bat/moth bioacoustics (int16)",
+        source_name="Zenodo 3964574 (Roark & Gaul 2020) & Dryad/Zenodo 6395164 (Rubin et al. 2022)",
+        license_or_origin="CC BY 4.0 / CC0 1.0",
+        approx_download_mb=13.1,
+        recipe_inputs={"bird_48khz_url": PAM_AUDIOMOTH_BIRD_URL, "bat_375khz_url": PAM_BAT_ULTRASOUND_URL},
+        outputs=[
+            {"name": "pam_audiomoth_bird_1d", "ndim": 1, "dtype": "int16"},
+            {"name": "pam_bat_ultrasound_1d", "ndim": 1, "dtype": "int16"},
+        ],
+        builder=build_biodiversity_pam_audio,
     ),
 ]
 

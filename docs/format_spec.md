@@ -1,0 +1,182 @@
+# `LPCodecD` Bitstream Wire Specification (Revision `0`, Pre-Freeze Candidate)
+
+> **Format identifier notice:** During active Phase-1 development on the `lpcodec2` branch, all encoded chunks carry the 8-byte ASCII magic header **`"LPCodecD"`** (`[0x4C, 0x50, 0x43, 0x6F, 0x64, 0x65, 0x63, 0x44]`) and Zarr v3 experimental codec identifier `"lpcodec-dev"`. The production identifier `"LPCodec2"` will be assigned only after Phase-2 deductive formal verification in Verus is complete. At that freeze, `LPCodec1` support will be removed (evaluators needing `LPCodec1` are referred to commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f)).
+
+---
+
+## 1. Purpose, Authority & Compatibility Contract
+
+### 1.1 Decoder-Defined Authority
+Just like modern video and image standards, **`LPCodecD` defines the compressed format entirely through its decoder**:
+- Any sequence of bytes that a conforming decoder accepts (without exceeding the caller's memory limit `max_elements`) represents one exact multi-dimensional array of numbers.
+- **Integer-only decoding:** Decoding uses only exact integer arithmetic (shifts, additions, multiplications, integer divisions on chunk-header constants, and small lookup tables). A conforming decoder never executes hardware floating-point instructions (`float` or `double`), so the decoded bytes are **100% bit-for-bit identical** across x86-64 servers, ARM laptops, WebAssembly browsers, and 32-bit `RV32IMAC` microcontrollers without floating-point units—even if the host application changes CPU floating-point rounding flags.
+- Encoders (from the full multi-threaded Rust workstation engine down to the `4–11 KiB` zero-heap C99/Rust [`LPCodec-Micro`](../crates/lpcodec-micro/src/lib.rs) microcontroller encoder) are free to choose faster or more thorough search heuristics (`Effort::Fast`, `Default`, `Best`) as long as they emit valid `LPCodecD` bitstreams satisfying the requested error bound.
+
+### 1.2 Archival Backward Compatibility & Monotonic Forward Extendability
+Once frozen as `"LPCodec2"`, the format carries a two-part evolution guarantee:
+1. **Permanent reader backward compatibility (`Revision 0` forever):** Every future software release of `lpcodec` will permanently decode every valid Revision-`0` bitstream ever written. No baseline field or meaning is ever retired or reinterpreted.
+2. **Forward extendability within the same format (`1`-bit `has_ext` envelope):** Rather than freezing innovation or inventing `"LPCodec3"` whenever a new optional capability or metadata tag is introduced, every chunk header carries a single **`has_ext` bit** (`0` on all standard Revision-`0` chunks, costing **`1` bit** total):
+   - **Ancillary metadata blocks (`must_understand = 0`):** Length-prefixed blocks carrying optional non-essential metadata—such as per-chunk integrity checksums, instrument/site provenance tags, or min/max spatial summaries for query skipping. Even an older Revision-`0` decoder deterministically skips unknown ancillary blocks by their byte length and decodes the exact mathematical array.
+   - **Critical capability blocks (`must_understand = 1`) & `min_reader_rev`:** When a future monotonic `lpcodec` release introduces an opt-in compression feature (and an encoder explicitly enables it), `min_reader_rev` or `must_understand = 1` causes older readers to fail fast with a structured, self-identifying diagnostic (`UnsupportedRevision { required, supported }` or `UnsupportedExtension { tag }`) instructing users or AI tooling to upgrade `lpcodec`, rather than mis-decoding bytes.
+   - **Zero-generation-loss migration (`reencode_preserving_dither`):** Because subtractive dithering is driven by a chunk-global counter-based random number generator (`Threefry-4x32-12`) whose 128-bit `chunk_key` is stored in the chunk header, re-encoding a chunk across different tile shapes, axis orders, or future revisions adds **zero additional rounding error (`0.000000` drift)**.
+
+---
+
+## 2. Bit Ordering & Self-Delimiting Integer Primitives
+
+### 2.1 Least-Significant-Bit-First (`LSB-first`) Bitstream
+Bits within each byte are packed **least-significant-bit first**: the first bit written into byte `0` occupies `bit 0` (`mask 0x01`), the second occupies `bit 1` (`mask 0x02`), and so on up to `bit 7` (`mask 0x80`). Multi-bit unsigned fields `write_bits(v, n)` place bit `0` of `v` first.
+
+Whenever the specification says **byte-align (zero-padded)**, the writer pads the remaining `0..=7` bits of the current partial byte with `0` bits, and a conforming decoder **must reject** any stream where any of those padding bits is `1`.
+
+### 2.2 Unsigned & Signed Howard–Vitter Subexponential Codes (`Subexp`)
+After neighbor prediction, most numbers we write (prediction errors, small dimensions, step deltas) are clustered near `0` with occasional large values. A **Howard–Vitter subexponential code** (`k`, `W`) encodes integers in `0 .. 2^W` (unsigned) or `-2^{W-1} .. 2^{W-1}-1` (signed) with `0` lookup tables:
+
+1. **Bit depth `d`:**
+   - For unsigned $n \in [0, 2^W - 1]$: $d = 0$ if $n = 0$, else $d = \lfloor \log_2 n \rfloor + 1 \in [1, W]$.
+   - For signed two's-complement $x \in [-2^{W-1}, 2^{W-1} - 1]$: $d = 0$ if $x = 0$, $d = 1$ if $x = -1$, else the smallest width $d \in [2, W]$ able to represent $x$ in signed two's complement (`bit_{d-1}(x) != bit_{d-2}(x)`).
+2. **Codeword structure (`0 <= k < W`):**
+   - **Small values ($d \le k$):** Write a single `0` stop bit followed by the low $k$ bits of the number ($k + 1$ bits total).
+   - **Medium values ($k < d < W$):** Write $u = d - k$ consecutive `1` bits, a `0` stop bit, and the low $d - 1$ bits of the number ($2d - k$ bits total). Note that for signed integers with $d \ge 2$, bit $d - 1$ (the sign bit) is always the logical NOT of bit $d - 2$, so no extra sign bit or zig-zag XOR is needed!
+   - **Full-width values ($d = W$):** Write $W - k$ consecutive `1` bits (omitting the `0` stop bit because width cannot exceed $W$) followed by the low $W - 1$ bits. At $k = W - 1$, every symbol uses exactly $W$ bits (matching raw uncompressed width).
+
+### 2.3 Escape-Bounded Golomb–Rice Code (`Rice(k)+Esc16`)
+On smooth Gaussian or Laplace sensor noise, dividing unsigned zig-zag magnitude $z = (x \ll 1) \oplus (x \gg 63)$ by $2^k$ saves `1.5%–2.9%` over `Subexp`:
+- Let quotient $q = z \gg k$ and remainder $r = z \bmod 2^k$.
+- If $q < 16$: write $q$ `1` bits, a `0` stop bit, and the $k$-bit remainder $r$.
+- If $q \ge 16$ (outlier spike): write sixteen `1` bits followed by the remaining high bits using `unsigned_subexp(q - 16, k = 0, W_q)` and the $k$-bit remainder $r$, preventing unary length blowup on sharp physical edges.
+
+---
+
+## 3. Chunk Container Layout
+
+An `LPCodecD` chunk represents one $m$-dimensional array (`0 <= m <= 15`) of elements with shape $[D_0, D_1, \dots, D_{m-1}]$ stored in standard row-major (C-contiguous, last axis fastest-varying) element order. Complex arrays (`complex64`, `complex128`) are represented as real arrays with a trailing length-`2` `[Re, Im]` axis (`float32` or `float64`).
+
+```text
++-------------------------------------------------------------------------+
+| 8-byte ASCII Magic: "LPCodecD"                                          |
++-------------------------------------------------------------------------+
+| Bit-packed Chunk Header (dtype, ndim, is_raw, has_ext, nodata,          |
+| lossy/dither/valid_range or int_mult hint, compact shape & sc_shape,    |
+| axis plan, optional ChunkLossySpec, optional ChunkCategoricalDict,      |
+| optional dir_width) -> zero-padded to byte boundary                     |
++-------------------------------------------------------------------------+
+| Optional SmoothKnot U8 packet (present iff ChunkLossySpec = SmoothKnot) |
++-------------------------------------------------------------------------+
+| Tile Byte-Length Directory (present iff num_tiles >= 2):                |
+|   num_tiles entries of 1 byte (U8: len-1), 2 bytes (U16 LE), or 4B (U32)|
++-------------------------------------------------------------------------+
+| Byte-aligned Tile 0 | Tile 1 | ... | Tile (num_tiles - 1)               |
++-------------------------------------------------------------------------+
+```
+
+### 3.1 Data Type Header (`dtype`)
+After the 8-byte magic `"LPCodecD"`, `dtype` is encoded as:
+- `0..=10` (`4` bits): standard power-of-two types:
+  `0 = int8`, `1 = uint8`, `2 = int16`, `3 = uint16`, `4 = int32`, `5 = uint32`, `6 = int64`, `7 = uint64`, `8 = float32`, `9 = float64`, `10 = float16` (IEEE 754 binary16), `11 = bfloat16`.
+- `12` (`4` bits) + `6`-bit `w - 1`: signed narrow integer `IntBits(w)` (`w in 1..=63`, e.g., `int4`, `int12`, `int24`; canonicalized to `int8/16/32` if `w in {8, 16, 32}`).
+- `13` (`4` bits) + `6`-bit `w - 1`: unsigned narrow integer `UintBits(w)` (`w in 1..=63`, e.g., `uint1`, `uint4`, `uint12`).
+- `14..=15`: reserved (`UnsupportedDtype`).
+
+### 3.2 `ndim`, Raw Chunk Bypass & Forward-Extendability Envelope
+1. **`ndim` (`4` bits):** Number of array dimensions $m \in \{0, \dots, 15\}$.
+2. **`chunk_is_raw` (`1` bit):**
+   - When `1` (**raw chunk bypass**, guaranteeing worst-case incompressible output stays within a tiny header of raw input size):
+     - Read `extension_envelope` (§3.2.3),
+     - Read $m$ dimensions `shape[0..m]` via `unsigned_subexp(D_d, k = 10, W = 32)`,
+     - Zero-pad to byte boundary, followed by `ceil(num_elems * bit_width / 8)` LSB-packed raw element bytes (with unused high bits in the final byte of sub-byte arrays required to be `0`).
+3. **`extension_envelope` (`has_ext`, `1` bit):**
+   - `0`: No extension blocks (`Revision 0` baseline — **1 bit total**).
+   - `1`: Read `min_reader_rev = unsigned_subexp(k = 2, W = 16)`. If `min_reader_rev > FORMAT_REV` (`0`), abort with `UnsupportedRevision`. Otherwise read `num_blocks = unsigned_subexp(k = 2, W = 6) + 1` (`1..=64`), and for each block:
+     - `hdr_byte` (`8` bits): `must_understand = hdr_byte & 1`, `tag = hdr_byte >> 1` (`0..=127`).
+     - `byte_len = unsigned_subexp(k = 4, W = 32)`.
+     - Zero-pad to byte boundary and read `byte_len` payload bytes. Unknown blocks with `must_understand == 0` are ignored; unknown blocks with `must_understand == 1` abort with `UnsupportedExtension { tag }`.
+
+### 3.3 Missing Data (`nodata`), Lossy/Dither Header, Shapes & Directory
+When `chunk_is_raw == 0`:
+1. **`nodata` (`2` bits):**
+   - `0`: No missing-data sentinel (`nodata = None`).
+   - `1`: Exact bit-pattern sentinel `Bits(raw)` (`bit_width` bits follow).
+   - `2`: All IEEE 754 `NaN` values are missing data (`FloatNaN`, valid on float types; non-canonical `NaN` payloads are still preserved bit-exact in lossless mode).
+2. **`lossy_enabled` (`1` bit):**
+   - If `lossy_enabled == 1`:
+     - `has_chunk_key` (`1` bit): if `1`, read four 32-bit little-endian words `chunk_key[0..4]` (`128` bits for `Threefry-4x32-12` subtractive dithering) followed by `1`-bit `allow_lossy_bg` (`1` only when exact-zero background preservation is enabled alongside dithering; when `has_chunk_key == 0`, `allow_lossy_bg` is implicitly `true`).
+     - `valid_range`: `0` (`1` bit) if unbounded, else `1` + `2`-bit `(has_min, has_max)` mask (`1..=3`) + `min_raw` / `max_raw` (`bit_width` bits each), clamping every reconstructed finite non-categorical sample into `[min, max]` using integer comparisons.
+   - If `lossy_enabled == 0` and `dtype` is an integer type:
+     - `has_chunk_int_mult` (`1` bit): if `1`, read `chunk_int_mult = unsigned_subexp(k = 4, W = 64) + 2`, an optional chunk-wide greatest-common-divisor factor (such as `1,000` or `1,000,000` on nanosecond timestamps) that tiles can reference in `1` bit instead of repeating a 36-bit factor header.
+3. **Compact `shape`, `sc_shape`, and Axis Plan (`plan`):**
+   - `shape[0..m]`: each $D_d$ encoded via `unsigned_subexp(D_d, k = 10, W = 32)` (`11` bits for dimensions `< 1,024`, `17` bits for `< 32,768`).
+   - `single_tile` (`1` bit): if `1`, `sc_shape = shape` (`1` tile covers the entire chunk, spending **0 bits** on `sc_shape`). If `0`, read `sc_shape[0..m]` via `unsigned_subexp(S_d - 1, k = 8, W = 32)`.
+   - `plan`: if $m \le 1$, the axis plan is implicitly identity (`0` bits). If $m \ge 2$, read `1`-bit `is_canonical_plan`: `1` means identity axis order `[0, 1, ..., m-1]` with unflattened groups `[1, ..., 1]`; `0` reads `perm[0..m]` (`4` bits each), `num_groups` (`4` bits), and `groups[0..num_groups]` (`4` bits each, summing to $m$).
+4. **`ChunkLossySpec` (present iff `lossy_enabled == 1`, `3`-bit tag):**
+   - `0` (`IntUniform`): uniform odd integer step `step = 2 * (unsigned_subexp(k = 2, W = 63) + 1) + 1` (`|x̂ - x| <= (step - 1)/2`).
+   - `1` (`FloatAbsUniform`): dyadic float sub-step `scale_sub_bits` (`bit_width` bits) + `4`-bit `b_bits - 1` (`step = 2^{b_bits + 1} * scale_sub`).
+   - `2` (`FloatRel`): `6`-bit `keepbits` + `1`-bit `unsigned_zero` (`|x̂ - x| <= |x| / (2^{keepbits + 1} + 1)`).
+   - `3` (`FloatShotCompand`): continuous $C^0$ read-plus-shot-noise companding (`scale_sub_bits`, `b_bits`, `keepbits`, `q_knee`).
+   - `4` / `5` (`ExactSlicesInt` / `ExactSlicesFloat`): exact per-band/per-channel 1D step table along one axis (such as multi-band instruments or `TESSERA v2` Matryoshka prefixes).
+   - `6` / `7` (`SmoothKnotInt` / `SmoothKnotFloat`): continuous $C^0$ multilinear `1/16`-octave (`Q4`) knot grid whose knot values are stored in a nested lossless `uint8` `LPCodecD` packet (`knot_pkt`, forbidden from setting `lossy_enabled = 1` so nesting depth is at most `1`) immediately after the aligned chunk header.
+5. **`ChunkCategoricalDict` (`1` bit):**
+   - `0`: None.
+   - `1`: `is_semantic_protected` (`1` bit) + `dict_len = unsigned_subexp(k = 4, W = 12) + 1` (`1..=4,096`) + `dict_len` strictly ascending raw values, allowing multi-tile segmentation maps (such as the 671-region Allen Mouse Brain atlas) to store unordered ontology IDs once per chunk and protecting categorical codes from lossy rounding collisions.
+6. **Tile Byte-Length Directory (`num_tiles >= 2`):**
+   - Prefix code selects entry width: `0` (`1` bit) = `U16` (`2` bytes/tile LE), `10` (`2` bits) = `U8` (`1` byte/tile storing `byte_len - 1` for `1..=256` bytes), `11` (`2` bits) = `U32` (`4` bytes/tile LE).
+   - Zero-pad chunk header to a byte boundary, append optional `knot_pkt`, append `num_tiles` directory entries (omitted when `num_tiles <= 1`), and append each byte-aligned tile. Because every tile's byte offset is known upfront from the directory, readers can decode any 2D/3D/4D bounding box via HTTP `Range` requests or across $T$ CPU threads with bit-identical results.
+
+---
+
+## 4. Sub-Chunk (Tile) Modes & Payload Grammar
+
+For tile $t$, its clipped shape is `clipped[d] = min(sc_shape[d], shape[d] - origin[d])` with $n = \prod_d \text{clipped}[d]$ elements, reordered by `plan` into effective shape `eff_shape`.
+
+### 4.1 Conditional Sub-Chunk Mode Prefix (`sc_mode`)
+Because impossible modes (`AllNodata` on a chunk with `nodata = None`) should never consume code space, `sc_mode` uses a prefix tree conditioned on `chunk_has_nodata = (nodata != None)`:
+
+| Mode | Prefix (`nodata = None`) | Prefix (`nodata != None`) | Meaning |
+|---|---|---|---|
+| `Lp` | `0` (`1` bit) | `0` (`1` bit) | Multi-dimensional prediction (lossless cascade or lossy lattice) |
+| `Constant` | `10` (`2` bits) | `10` (`2` bits) | All valid elements in tile share one raw bit pattern |
+| `AllNodata` | *(impossible)* | `110` (`3` bits) | Every element in tile is missing (`nodata`) |
+| `Palette` | `110` (`3` bits) | `1110` (`4` bits) | Categorical lookup table (`2..=256` symbols) + Gray or 3D neighbor-match indices |
+| `Raw` | `111` (`3` bits, `0x07`) | `1111` (`4` bits) | Zero-padded to byte boundary + `ceil(n * bit_width / 8)` raw packed bytes |
+
+Whenever `chunk_has_nodata` is `false`, per-tile `has_nodata` flags inside `Constant`, `Palette`, and `Lp` are **omitted (`0` bits)**.
+
+### 4.2 Lossless `Lp` Sub-Chunk (`decode_subchunk_lp_body`)
+1. Optional `has_nodata` + 2D/N-D run-length/XOR validity mask (`nodata_valid`, iff `chunk_has_nodata`), plus optional semantic categorical overlay mask/indices (iff `cat_dict` has `is_semantic_protected = true`).
+2. `has_bg` (`1` bit): if `1`, reads a dominant or exact-zero background raw value (`bit_width` bits) and foreground mask.
+3. Pre-transform:
+   - **Floating-point types (`FloatTransformMeta`):**
+     - `0` (`1` bit): order-preserving sign-magnitude map with `1`-bit `has_tz` (trailing-zero strip count `tz - 1` if `1`) and `1`-bit `has_emin` (minimum nonzero exponent squeeze if `1`) — **`3` bits total** on standard floats!
+     - `10` (`2` bits): sign-split median-centered magnitude (`SignSplitCenteredMag`) for speckle/bipolar fields.
+     - `110` (`3` bits): integer-emulated decimal scaling (`DecimalScale`, `soft_ieee_mul_i64` + exact ULP residual stream).
+   - **Integer types (`IntMult`):** `has_gcd` (`1` bit): if `1`, reads `base = vals[first_valid]` (`eff_width` bits), `q_width - 2 = unsigned_subexp(k = 3, W = 6)`, and either `1`-bit `use_chunk_mult = 1` (when `chunk_int_mult` is present and matches) or `mult - 2 = unsigned_subexp(k = 4, W = 64)`. When `eff_valid[0]` is `true`, `q[0] == 0` identically so the `0D` corner anchor is omitted (`0` bits).
+4. Optional `1`-bit `ShortGapKalman` flag (present iff the tile contains missing/categorical holes: `0` resets predictor state to `0` at coastlines/swaths; `1` bridges 1–2 pixel detector dropouts).
+5. **Multi-dimensional single-difference cascade (`Pass 0 .. m-1`):**
+   - **Single-difference rule:** First-order wrapping differences ($1 - z^{-1}$) are taken **at most once** along each axis path (`undiff` anchor peel), while already-differentiated interior layers use pure non-differenced `Q4` 2-step linear prediction (`AR(2)`) or trailing-axis cross-channel reference scaling (`ChannelRef`, `slice[c] - ((g * slice[ref_c] + 8) >> 4)` for `0 <= ref_c < c`).
+   - **Schur–Cohn `c2`-first `Q4` `(c1, c2)` coding:** `0` (`1` bit) if `(c1, c2) == (0, 0)`, else `1` + `signed_subexp(c2, k = 3, W = 5)` (`c2 in -15..=15`); if `c2 == 15`, `c1 = 0` (`0` bits), else `w1 = clamp(33 - clz32(15 - c2), 2, 6)` and `signed_subexp(c1 - 1, k = min(w1 - 1, 4), W = w1)`, bijectively covering the discrete stability triangle (`|c1| <= 15 - c2` plus `(16, 0)`).
+   - **Division-free 1-sample row startup (`STEPDOWN_RECIP_31B`):** On the first 1-lag step of each fiber (row index `1` or immediately after a missing-data gap), the 2-step predictor steps down to `a1 = round(c1 * STEPDOWN_RECIP_31B[c2 + 15] / 32)` using a 31-byte lookup table and `0` header bits.
+   - **Layer entropy coding:** `1`-bit `is_sparse` (`11` = `2`-bit all-zero layer; `10` = sparse mask + shifted nonzeros; `0` = dense), followed by `slice_mode` (`Single`, `LastAxis`, or `FirstAxis` per-slice `k[c]` with `1`-bit `dk == 0` delta shortcut), `1`-bit `use_rice` (`Subexp(k)` vs. `Rice(k)+Esc16`), and the coded residuals.
+
+### 4.3 Lossy `Lp` Sub-Chunk & Closed-Loop `Threefry-4x32-12` Dither Conditioning
+Whether an `Lp` tile inside a lossy chunk uses the lossy lattice decoder is **100% determined by the chunk header** (`0` per-tile mode bits: `true` for all `ChunkLossySpec` modes except undithered `FloatRel` bit-rounding, which uses lossless `Lp` on pre-rounded floats):
+1. Optional `has_nodata` (iff `chunk_has_nodata`), optional `has_bg` (iff `allow_lossy_bg` in chunk header — **`0` bits on standard dithered chunks**), and `1`-bit `has_outliers` (mask + raw `pt_words` for `±Inf`, out-of-range spikes, or collisions with `nodata`/categorical codes).
+2. **`Threefry-4x32-12` chunk-global subtractive dither:** For each element with chunk-global flat index $I_{\text{global}}$, counter block `(I_global >> 1)` generates two 64-bit random words via 12 rounds of `Threefry-4x32` keyed by `chunk_key`, yielding independent uniform dither $U_i \in [-\Delta/2, +\Delta/2)$ added before rounding and subtracted on integer-only reconstruction.
+3. **`is_dither_cond` (`1` bit):**
+   - `0`: `6`-bit `q_width - 2` + integer LP cascade (§4.2.5) on quantized indices $q$.
+   - `1`: **Closed-loop `Q8` N-D dither-conditioned predictor (`decode_dither_cond_payload`):**
+     - **DC offset:** `dc_is_perslice` (`1` bit, omitted on `1D`/tiny tiles) + `scalar_dc` (`0` = `1` bit when `dc == 0`, else `1` + `signed_subexp(shifted_dc, k = 4, W = 64)`).
+     - **Per-axis product predictor (`Q8` = $1/256$-step precision, single final rounding):** `1`-bit `has_any_ext` + per-axis `Zero` (`0`), `Q4 AR(2)` (`c2`-first Schur–Cohn including `(32, -16)`), or `EMA(m)` (`m in 1..=3`) evaluated on dither-subtracted reconstructions $\tilde{y}_{<i} = 256 q_{<i} - u_{Q8,<i}$.
+     - **Conditional `r_mode` prefix (before `eff_w`):**
+       - `0` (`1` bit): `Dense` (`1`-bit `use_rice` + `unsigned_subexp(eff_w - 2, k = 2, W = 6)` + `k_dense` + residuals).
+       - `10` (`2` bits): **`PIPE` 3-band dither-distance conditional coder** (`unsigned_subexp(pipe_eff_w - 2, 2, 6)`, `1`-bit `tau == 128` or `1 + 7`-bit `tau`, three `1`-bit-empty-gated band bit lengths with adaptive `k_len`, and three boundary-distance bands `d_bound in [0..8]`, `[9..32]`, `[33..128]` with nearest-boundary sign orientation).
+       - `110` (`PerSliceK` on multi-slice tiles, or `SparseMask` on `1D` tiles), `1110` (`SparseMask`), and `1111`/`111` (`AllZero` — **`0` `eff_w` bits**).
+
+---
+
+## 5. Minimal `LPCodec-Micro` Packet Example (`RV32IMAC` / C99)
+
+A microcontroller sensor node without floating-point hardware or heap memory ([`crates/lpcodec-micro`](../crates/lpcodec-micro/src/lib.rs) and [`lpcodec_micro.h`](../crates/lpcodec-micro/include/lpcodec_micro.h), `4,068`–`11,344` bytes of `RV32IMAC` machine code) emits valid `LPCodecD` sub-chunks directly:
+- **Constant packet (`all samples == v`):** `2`-bit `10` (`ScMode::Constant`) + `W`-bit `v`, zero-padded (`2`–`5` bytes total).
+- **Incompressible packet:** `1` byte `0x07` (`ScMode::Raw` `111` zero-padded) + `N * elem_bytes` raw bytes (strict `1 + raw_bytes` worst-case bound).
+- **Predicted `Lp` packet (`step == 1`):** `0` (`ScMode::Lp`) + `00` (`has_bg = 0, has_int_gcd = 0`) + Pass-0 `use_delta = 1` + `(c1, c2)` + corner `x[0]` + `is_sparse = 0` + `use_rice = 0` + `k` + `Subexp(k)` residuals.
+- **Cloud gateway ingest (`mux_subchunks_to_chunk`):** Concatenates $K$ radio packets behind one `12`–`15`-byte `b"LPCodecD"` chunk header and a 1-byte-per-packet `U8` directory (`len <= 256` B) with **zero decompression or re-encoding**.

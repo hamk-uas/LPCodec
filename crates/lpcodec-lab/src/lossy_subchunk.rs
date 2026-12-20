@@ -53,6 +53,7 @@ fn write_lossy_masks_and_pt(
     has_nodata: bool,
     nan_payloads: &[u64],
     sem_cat_bits: Option<&BitWriter>,
+    allow_lossy_bg: bool,
     bg_raw: Option<u64>,
     fg_non_bg: &[bool],
     outlier_mask: &[bool],
@@ -62,14 +63,16 @@ fn write_lossy_masks_and_pt(
     nodata: NodataValue,
     mask_coding: MaskCoding,
 ) {
-    writer.write_bit(has_nodata);
-    if has_nodata {
-        encode_mask(writer, nodata_valid, eff_shape, mask_coding);
-        if dtype.is_float() && matches!(nodata, NodataValue::FloatNaN) {
-            let all_canon = nan_payloads.is_empty();
-            writer.write_bit(all_canon);
-            if !all_canon {
-                write_nan_payloads(writer, nan_payloads, dtype.bit_width());
+    if !matches!(nodata, NodataValue::None) {
+        writer.write_bit(has_nodata);
+        if has_nodata {
+            encode_mask(writer, nodata_valid, eff_shape, mask_coding);
+            if dtype.is_float() && matches!(nodata, NodataValue::FloatNaN) {
+                let all_canon = nan_payloads.is_empty();
+                writer.write_bit(all_canon);
+                if !all_canon {
+                    write_nan_payloads(writer, nan_payloads, dtype.bit_width());
+                }
             }
         }
     }
@@ -78,12 +81,16 @@ fn write_lossy_masks_and_pt(
         writer.append_bitwriter(sw);
     }
 
-    if let Some(bg) = bg_raw {
-        writer.write_bit(true);
-        writer.write_bits(bg & dtype.width_mask(), dtype.bit_width());
-        encode_mask(writer, fg_non_bg, eff_shape, mask_coding);
+    if allow_lossy_bg {
+        if let Some(bg) = bg_raw {
+            writer.write_bit(true);
+            writer.write_bits(bg & dtype.width_mask(), dtype.bit_width());
+            encode_mask(writer, fg_non_bg, eff_shape, mask_coding);
+        } else {
+            writer.write_bit(false);
+        }
     } else {
-        writer.write_bit(false);
+        debug_assert!(bg_raw.is_none());
     }
 
     let has_outliers = !pt_words.is_empty();
@@ -105,6 +112,7 @@ fn read_lossy_masks_and_pt(
     eff_shape: &[usize],
     dtype: Dtype,
     nodata: NodataValue,
+    allow_lossy_bg: bool,
     sem_cat_dict: Option<&ChunkCategoricalDict>,
 ) -> Result<
     (
@@ -119,9 +127,19 @@ fn read_lossy_masks_and_pt(
     ),
     LpcodecError,
 > {
-    let has_nodata = reader.read_bit()?;
+    let has_nodata = if matches!(nodata, NodataValue::None) {
+        false
+    } else {
+        let b = reader.read_bit()?;
+        crate::header_audit::with_audit_mut(|a| {
+            a.sc_mode_and_flags_bits += 1;
+            a.nodata_chunk_tile_has_nodata[b as usize] += 1;
+        });
+        b
+    };
     let mut all_canon = true;
     let mut nan_payloads = Vec::new();
+    let bm0 = reader.bits_read();
     let nodata_valid = if has_nodata {
         let m = decode_mask(reader, n, eff_shape)?;
         if dtype.is_float() && matches!(nodata, NodataValue::FloatNaN) {
@@ -141,11 +159,24 @@ fn read_lossy_masks_and_pt(
     } else {
         vec![None; n]
     };
+    crate::header_audit::with_audit_mut(|a| {
+        a.sc_mask_and_dict_bits += (reader.bits_read() - bm0) as u64;
+    });
     let cont_valid: Vec<bool> = (0..n)
         .map(|i| nodata_valid[i] && cat_overlay[i].is_none())
         .collect();
 
-    let has_bg = reader.read_bit()?;
+    let has_bg = if allow_lossy_bg {
+        let b = reader.read_bit()?;
+        crate::header_audit::with_audit_mut(|a| {
+            a.sc_mode_and_flags_bits += 1;
+            a.lossy_bg_active_hist[b as usize] += 1;
+        });
+        b
+    } else {
+        false
+    };
+    let bbg0 = reader.bits_read();
     let (bg_raw, fg_non_bg) = if has_bg {
         let bg = reader.read_bits(dtype.bit_width())? & dtype.width_mask();
         let fg = decode_mask(reader, n, eff_shape)?;
@@ -160,8 +191,16 @@ fn read_lossy_masks_and_pt(
     } else {
         (None, cont_valid)
     };
+    crate::header_audit::with_audit_mut(|a| {
+        a.sc_mask_and_dict_bits += (reader.bits_read() - bbg0) as u64;
+    });
 
     let has_outliers = reader.read_bit()?;
+    crate::header_audit::with_audit_mut(|a| {
+        a.sc_mode_and_flags_bits += 1;
+        a.lossy_outliers_hist[has_outliers as usize] += 1;
+    });
+    let bout0 = reader.bits_read();
     let (outlier_mask, pt_words) = if has_outliers {
         let om = decode_mask(reader, n, eff_shape)?;
         let n_pt = om.iter().filter(|&&v| v).count();
@@ -174,6 +213,9 @@ fn read_lossy_masks_and_pt(
     } else {
         (vec![false; n], Vec::new())
     };
+    crate::header_audit::with_audit_mut(|a| {
+        a.sc_mask_and_dict_bits += (reader.bits_read() - bout0) as u64;
+    });
 
     Ok((
         nodata_valid,
@@ -434,6 +476,10 @@ fn decode_q_adaptive_elem(
     decode_cascade_q_fn: &dyn Fn(&mut BitReader<'_>, &[bool], u32) -> Result<Vec<i64>, LpcodecError>,
 ) -> Result<Vec<i64>, LpcodecError> {
     let is_dither_cond = reader.read_bit()?;
+    crate::header_audit::with_audit_mut(|a| {
+        a.sc_mode_and_flags_bits += 1;
+        a.lossy_pred_kind_hist[is_dither_cond as usize] += 1;
+    });
     if is_dither_cond {
         if let Some(es) = elem_scale {
             decode_dither_cond_payload_elem_scale(reader, u_q8_perm, fg_valid, eff_shape, es)
@@ -442,6 +488,7 @@ fn decode_q_adaptive_elem(
         }
     } else {
         let q_width = (reader.read_bits(6)? as u32) + 2;
+        crate::header_audit::with_audit_mut(|a| a.sc_entropy_hdr_bits += 6);
         if q_width > 64 {
             return Err(LpcodecError::InvalidHeader("invalid lossy cascade q_width"));
         }
@@ -686,6 +733,7 @@ pub fn try_encode_lossy_subchunk(
     }
     let has_nodata = num_valid < n;
     let use_dither = r64_perm.is_some();
+    let allow_lossy_bg = !use_dither || preserve_zero_in_lossy;
 
     let mut sem_cat_w: Option<BitWriter> = None;
     let cat_overlay: Vec<Option<u64>> =
@@ -861,6 +909,7 @@ pub fn try_encode_lossy_subchunk(
                     has_nodata,
                     nan_payloads,
                     sem_cat_w.as_ref(),
+                    allow_lossy_bg,
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1038,6 +1087,7 @@ pub fn try_encode_lossy_subchunk(
                     has_nodata,
                     nan_payloads,
                     sem_cat_w.as_ref(),
+                    allow_lossy_bg,
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1179,6 +1229,7 @@ pub fn try_encode_lossy_subchunk(
                     has_nodata,
                     nan_payloads,
                     sem_cat_w.as_ref(),
+                    allow_lossy_bg,
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1321,6 +1372,7 @@ pub fn try_encode_lossy_subchunk(
                     has_nodata,
                     nan_payloads,
                     sem_cat_w.as_ref(),
+                    allow_lossy_bg,
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1472,6 +1524,7 @@ pub fn try_encode_lossy_subchunk(
                     has_nodata,
                     nan_payloads,
                     sem_cat_w.as_ref(),
+                    allow_lossy_bg,
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1624,6 +1677,7 @@ pub fn try_encode_lossy_subchunk(
                     has_nodata,
                     nan_payloads,
                     sem_cat_w.as_ref(),
+                    allow_lossy_bg,
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1812,6 +1866,7 @@ pub fn try_encode_lossy_subchunk(
                     has_nodata,
                     nan_payloads,
                     sem_cat_w.as_ref(),
+                    allow_lossy_bg,
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1994,6 +2049,7 @@ pub fn try_encode_lossy_subchunk(
                     has_nodata,
                     nan_payloads,
                     sem_cat_w.as_ref(),
+                    allow_lossy_bg,
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -2069,6 +2125,7 @@ pub fn decode_lossy_subchunk_ext(
     nodata: NodataValue,
     spec: &ChunkLossySpec,
     valid_range: ResolvedValidRange,
+    allow_lossy_bg: bool,
     sem_cat_dict: Option<&ChunkCategoricalDict>,
     r64_perm: Option<&[u64]>,
     want_wide_int: bool,
@@ -2076,7 +2133,15 @@ pub fn decode_lossy_subchunk_ext(
 ) -> Result<(Vec<u64>, Option<Vec<Option<i128>>>), LpcodecError> {
     let use_dither = r64_perm.is_some();
     let (nodata_valid, all_canon, nan_payloads, cat_overlay, bg_raw, fg_non_bg, outlier_mask, pt_words) =
-        read_lossy_masks_and_pt(reader, n, eff_shape, dtype, nodata, sem_cat_dict)?;
+        read_lossy_masks_and_pt(
+            reader,
+            n,
+            eff_shape,
+            dtype,
+            nodata,
+            allow_lossy_bg,
+            sem_cat_dict,
+        )?;
     let fg_valid: Vec<bool> = (0..n).map(|i| fg_non_bg[i] && !outlier_mask[i]).collect();
 
     match spec {
@@ -2603,6 +2668,7 @@ pub fn decode_lossy_subchunk(
     nodata: NodataValue,
     spec: &ChunkLossySpec,
     valid_range: ResolvedValidRange,
+    allow_lossy_bg: bool,
     sem_cat_dict: Option<&ChunkCategoricalDict>,
     r64_perm: Option<&[u64]>,
     decode_cascade_q_fn: &dyn Fn(&mut BitReader<'_>, &[bool], u32) -> Result<Vec<i64>, LpcodecError>,
@@ -2618,6 +2684,7 @@ pub fn decode_lossy_subchunk(
         nodata,
         spec,
         valid_range,
+        allow_lossy_bg,
         sem_cat_dict,
         r64_perm,
         false,

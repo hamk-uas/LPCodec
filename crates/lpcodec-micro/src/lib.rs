@@ -1,35 +1,43 @@
-//! `LPCodec-Micro`: A zero-FPU, zero-heap, `#![no_std]` wire-compatible `LPCodec1` encoder
-//! targeting constrained 32-bit microcontrollers such as the **Espressif ESP32-C6** (`RV32IMAC`).
+//! `LPCodec-Micro`: A zero-FPU, zero-heap, `#![no_std]` wire-compatible `LPCodecD` encoder
+//! targeting constrained 32-bit microcontrollers such as the **Espressif ESP32-C6** (`RV32IMAC`)
+//! and autonomous passive acoustic / telemetry field nodes (e.g., AudioMoth-class recorders).
 //!
 //! # Architectural Highlights
-//! - **100% `LPCodec1` wire-compatible**: Every packet emitted by [`encode_subchunk`] or
-//!   [`encode_chunk`] is a standard `LPCodec1` sub-chunk / chunk decoded directly by the
-//!   Verus-verified `lpcodec` decoder (`decode_array` / `decode_one_subchunk`).
+//! - **100% `LPCodecD` Revision-0 wire-compatible**: Every packet emitted by [`encode_subchunk`],
+//!   [`encode_chunk`], or [`mux_subchunks_to_chunk`] is a standard `b"LPCodecD"` stream decoded
+//!   directly by `lpcodec_lab::decode_array` (`parse_chunk_directory`, `decode_subchunks_box`, and
+//!   zero-generation-loss `reencode_preserving_dither`).
 //! - **Zero hardware FPU & zero 64-bit software division**: All bit-packing, wrapping arithmetic,
-//!   integer `int_step` quantization, Yule–Walker Q4 `AR(2)` / cross-channel gain fitting, and
-//!   $O(W)$ subexponential $k$ optimization reduce to native 32-bit integer operations (`mul`,
-//!   `div`, `divu`, shifts, and `leading_zeros`), pulling in zero soft-float or `__divdi3` helpers
-//!   on `riscv32imac-unknown-none-elf`.
+//!   integer `IntUniform` quantization, Yule–Walker Q4 `AR(2)` + 31-byte `STEPDOWN_RECIP_31B`
+//!   1-lag startup, cross-channel gain fitting, and $O(W)$ subexponential $k$ optimization reduce
+//!   to native 32-bit integer operations (`mul`, `div`, `divu`, shifts, and `leading_zeros`),
+//!   pulling in zero soft-float or `__divdi3` helpers on `riscv32imac-unknown-none-elf`.
 //! - **Zero heap (`#![no_std]`, `#![forbid(unsafe_code)]`)**: Operates in `< 256 bytes` of stack
 //!   above the caller's working `i32` sample slice, suitable even for the ESP32-C6's 16 KB LP SRAM
 //!   deep-sleep coprocessor.
 //! - **Strict MTU safety**: [`encode_subchunk`] never writes more than `1 + N * elem_bytes` bytes,
-//!   falling back deterministically to `SC_MODE_RAW` (`0x02`) whenever prediction does not help.
-//! - **Zero-transcode Cloud Zarr v3 ingest**: [`mux_subchunks_to_chunk`] concatenates $K$
-//!   compressed sensor packets into a multi-subchunk `LPCodec1` Zarr v3 chunk (with `u16`/`u32`
-//!   byte-length directory for random access) without decompressing or re-encoding a single bit.
+//!   falling back deterministically to `ScMode::Raw` (`0x07`) whenever prediction does not help.
+//! - **Zero-transcode Cloud Zarr v3 ingest (`u8`/`u16`/`u32` directory)**: [`mux_subchunks_to_chunk`]
+//!   concatenates $K$ compressed sensor packets into a multi-subchunk `LPCodecD` Zarr v3 chunk
+//!   (using 1-byte `u8` directory entries whenever all packets fit in `<= 256` bytes) without
+//!   decompressing or re-encoding a single bit.
 
 #![no_std]
 #![forbid(unsafe_code)]
 
-/// Frozen `LPCodec1` 8-byte magic header.
-pub const MAGIC: &[u8; 8] = b"LPCodec1";
+/// Living `LPCodecD` 8-byte magic header.
+pub const MAGIC: &[u8; 8] = b"LPCodecD";
 
-const SC_MODE_CONSTANT: u32 = 1;
-const SC_MODE_RAW: u8 = 0x02;
-const SC_MODE_LP: u32 = 3;
+const SC_MODE_RAW_DENSE: u8 = 0x07; // `111` LSB-first on dense (`nodata = None`) chunks
 const COEF_DIVISOR: i32 = 16;
 const MAX_CHANNELS_GAIN: usize = 16;
+const MAX_WIRE_CHANNEL_SLICES: usize = 32;
+
+/// 31-byte 1D reciprocal lookup table `round(512 / (16 - c2))` (`c2 in -15..=15`) matching `StartupMode::StepDownLut31B`.
+const STEPDOWN_RECIP_31B: [u8; 31] = [
+    17, 17, 18, 18, 19, 20, 20, 21, 22, 23, 24, 26, 27, 28, 30, 32, 34, 37, 39, 43, 47, 51, 57, 64,
+    73, 85, 102, 128, 171, 255, 0,
+];
 
 /// Integer data types supported by `LPCodec-Micro` (wire IDs match `LPCodec1` `dtype_id` `0..=5`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -377,7 +385,8 @@ fn round_div_u32(n: u32, step: u32) -> u32 {
     q + u32::from(gt)
 }
 
-/// Sanitize `int_step` into a valid odd step `>= 1` matching `LPCodec1`'s Mersenne-avoidance rule.
+/// Sanitize `int_step` into `1` (lossless) or an odd integer `>= 3` (`|x_hat - x| <= step / 2`)
+/// for `LPCodecD`'s `ChunkLossySpec::IntUniform`.
 #[inline]
 pub fn sanitize_int_step_32(dtype: MicroDtype, raw_step: u32) -> u32 {
     if raw_step <= 1 {
@@ -385,34 +394,7 @@ pub fn sanitize_int_step_32(dtype: MicroDtype, raw_step: u32) -> u32 {
     }
     let max_step = dtype.width_mask();
     let capped = if raw_step > max_step { max_step } else { raw_step };
-    // Force odd `2 * k + 1` so `0 -> 0` exact and max error is `k = step / 2`.
-    let step0 = ((capped >> 1) << 1) | 1;
-    if step0 <= 1 || !dtype.is_unsigned() {
-        return step0;
-    }
-    let max_u = dtype.width_mask();
-    let q0 = div_plus_half_u32(max_u, step0);
-    if (q0.wrapping_add(1) & q0) != 0 {
-        return step0;
-    }
-    let mp1 = q0.wrapping_add(1);
-    if mp1 == 0 || mp1 > max_u {
-        return 1;
-    }
-    let denom = 2 * mp1 - 1;
-    let k0 = step0 >> 1;
-    let k1_raw = (max_u - mp1) / denom;
-    let k1 = if k1_raw > k0 { k0 } else { k1_raw };
-    let step1 = (k1 << 1) | 1;
-    if step1 <= 1 {
-        return 1;
-    }
-    let q1 = div_plus_half_u32(max_u, step1);
-    if (q1.wrapping_add(1) & q1) != 0 {
-        step1
-    } else {
-        1
-    }
+    ((capped >> 1) << 1) | 1
 }
 
 /// Deterministic effective bit width `eff_width in 1..=W` matching `LPCodec1`'s `int_quant_eff_width`.
@@ -503,6 +485,40 @@ pub fn sanitize_ar2_q4(c1: i32, c2: i32) -> (i32, i32) {
     let max_c1 = COEF_DIVISOR - c2_c - 1;
     let c1_c = c1.clamp(-max_c1, max_c1);
     (c1_c, c2_c)
+}
+
+#[inline]
+fn stepdown_lut31_q4(c1: i32, c2: i32) -> i32 {
+    if c1 == COEF_DIVISOR && c2 == 0 {
+        return COEF_DIVISOR;
+    }
+    if c1 == 0 {
+        return 0;
+    }
+    let c1_c = c1.clamp(-30, 30);
+    let c2_c = c2.clamp(-15, 15);
+    let r = STEPDOWN_RECIP_31B[(c2_c + 15) as usize] as i32;
+    let q = if c1_c >= 0 {
+        (c1_c * r + 16) >> 5
+    } else {
+        -(((-c1_c) * r + 16) >> 5)
+    };
+    q.clamp(-15, 15)
+}
+
+#[inline]
+fn write_q4_ar2_32(w: &mut SliceBitWriter<'_>, c1: i32, c2: i32) {
+    if c1 == 0 && c2 == 0 {
+        w.write_bit(false);
+    } else {
+        w.write_bit(true);
+        write_signed_subexp_32(w, c2, 5, 3);
+        if c2 != 15 {
+            let w1 = (33 - ((15 - c2) as u32).leading_zeros()).clamp(2, 6);
+            let k1 = (w1 - 1).min(4);
+            write_signed_subexp_32(w, c1 - 1, w1, k1);
+        }
+    }
 }
 
 #[inline]
@@ -650,6 +666,7 @@ fn select_ar2_coefs(
             ci += 1;
             continue;
         }
+        let a1 = stepdown_lut31_q4(c1, c2);
         let mut score: u32 = if c1 == 0 && c2 == 0 { 0 } else { 5 };
         let mut c = 0;
         while c < cols {
@@ -658,8 +675,10 @@ fn select_ar2_coefs(
             let mut rr = 0;
             while rr < rows {
                 let d = deltas[rr * cols + c];
-                let pred = if c1 == 0 && c2 == 0 {
+                let pred = if c1 == 0 && c2 == 0 || rr == 0 {
                     0
+                } else if rr == 1 {
+                    predict_gain_32(dm1, a1, width)
                 } else {
                     predict_ar2_32(dm1, dm2, c1, c2, width)
                 };
@@ -710,7 +729,7 @@ pub fn encode_subchunk(
 
     let step = sanitize_int_step_32(dtype, cfg.int_step);
 
-    // 1. Check constant sub-chunk (after optional `int_step` quantization).
+    // 1. Check constant sub-chunk (lossless `step == 1`).
     if step == 1 {
         let first_raw = read_raw_u32(raw_le, 0, dtype);
         let mut all_eq = true;
@@ -724,8 +743,8 @@ pub fn encode_subchunk(
         }
         if all_eq {
             let mut w = SliceBitWriter::new(&mut out[..raw_cap]);
-            w.write_bits(SC_MODE_CONSTANT, 2);
-            w.write_bit(false); // has_nodata = 0
+            w.write_bit(true); // ScMode::Constant = `10` (2 bits on dense chunks, 0 `has_nodata` bits)
+            w.write_bit(false);
             w.write_bits(first_raw, dtype.bit_width());
             if let Some(len) = w.align_zero().filter(|&l| l < raw_cap) {
                 return Ok(len);
@@ -733,23 +752,55 @@ pub fn encode_subchunk(
         }
     }
 
-    // Degenerate single-step `[1]` or `[1, 1]`: emit SC_MODE_RAW if `steps == 1 && channels == 1`.
+    // Degenerate single-step `[1]` or `[1, 1]`: emit `ScMode::Raw` (`0x07`) if `steps == 1 && channels == 1`.
     if steps == 1 && channels == 1 {
-        out[0] = SC_MODE_RAW;
-        out[1..raw_cap].copy_from_slice(raw_le);
+        if step == 1 {
+            out[0] = SC_MODE_RAW_DENSE;
+            out[1..raw_cap].copy_from_slice(raw_le);
+            return Ok(raw_cap);
+        }
+        let q0 = raw_to_mapped_i32(read_raw_u32(raw_le, 0, dtype), dtype, step);
+        let val_raw: u32 = if dtype.is_unsigned() {
+            let max_u = dtype.width_mask();
+            let max_qu = div_plus_half_u32(max_u, step);
+            let mid = max_qu >> 1;
+            let qu = (q0 + mid as i32).clamp(0, max_qu as i32) as u32;
+            let prod = (qu as u64) * (step as u64);
+            if prod > max_u as u64 { max_u } else { prod as u32 }
+        } else {
+            let w_bits = dtype.bit_width();
+            let half: i64 = 1i64 << (w_bits - 1);
+            let prod = ((q0 as i64) * (step as i64)).clamp(-half, half - 1);
+            (prod as u32) & dtype.width_mask()
+        };
+        out[0] = SC_MODE_RAW_DENSE;
+        let vb = val_raw.to_le_bytes();
+        out[1..raw_cap].copy_from_slice(&vb[..dtype.byte_width()]);
         return Ok(raw_cap);
     }
 
-    // 2. Map input elements into signed `eff_width`-bit integers inside `scratch[0..n]`.
-    let eff_width = int_quant_eff_width_32(dtype, step);
+    // 2. Map input elements into signed integers inside `scratch[0..n]`.
+    let mut max_q_depth: u32 = 0;
     let mut i = 0;
     while i < n {
         let ru = read_raw_u32(raw_le, i, dtype);
-        scratch[i] = raw_to_mapped_i32(ru, dtype, step);
+        let mv = raw_to_mapped_i32(ru, dtype, step);
+        scratch[i] = mv;
+        if step > 1 {
+            let d = signed_bit_depth_32(mv);
+            if d > max_q_depth {
+                max_q_depth = d;
+            }
+        }
         i += 1;
     }
+    let eff_width = if step <= 1 {
+        dtype.bit_width()
+    } else {
+        (max_q_depth + 1).clamp(2, 32)
+    };
 
-    // If quantized values are all identical and `step == 1` didn't fire (e.g., `step > 1` collapsed noise to constant):
+    // If quantized values are all identical on `step > 1`, emit `ScMode::Constant` (`10` + `W`-bit reconstructed raw):
     if step > 1 {
         let q0 = scratch[0];
         let mut all_q_eq = true;
@@ -776,7 +827,7 @@ pub fn encode_subchunk(
                 (prod as u32) & dtype.width_mask()
             };
             let mut w = SliceBitWriter::new(&mut out[..raw_cap]);
-            w.write_bits(SC_MODE_CONSTANT, 2);
+            w.write_bit(true);
             w.write_bit(false);
             w.write_bits(val_raw, dtype.bit_width());
             if let Some(len) = w.align_zero().filter(|&l| l < raw_cap) {
@@ -808,17 +859,22 @@ pub fn encode_subchunk(
     let d_rows = t_len - 1;
     let (c1, c2) = select_ar2_coefs(&scratch[c_len..n], d_rows, c_len, eff_width, cfg.predictor);
 
-    // Apply `(c1, c2)` in-place across `scratch[c_len..n]` (backward along `r` or carrying `dm1, dm2` forward!).
+    // Apply `(c1, c2)` with `StepDownLut31B` 1-lag startup (`rr == 1` uses `a1`, `rr >= 2` uses `(c1, c2)`).
     if c1 != 0 || c2 != 0 {
+        let a1 = stepdown_lut31_q4(c1, c2);
         let mut c = 0;
         while c < c_len {
-            let mut dm1: i32 = 0;
+            let mut dm1 = scratch[c_len + c];
             let mut dm2: i32 = 0;
-            let mut rr = 0;
+            let mut rr = 1;
             while rr < d_rows {
                 let idx = (rr + 1) * c_len + c;
                 let orig_d = scratch[idx];
-                let pred = predict_ar2_32(dm1, dm2, c1, c2, eff_width);
+                let pred = if rr == 1 {
+                    predict_gain_32(dm1, a1, eff_width)
+                } else {
+                    predict_ar2_32(dm1, dm2, c1, c2, eff_width)
+                };
                 scratch[idx] = wrap_sub_32(orig_d, pred, eff_width);
                 dm2 = dm1;
                 dm1 = orig_d;
@@ -901,40 +957,35 @@ pub fn encode_subchunk(
         }
     }
 
-    // 5. Emit `SC_MODE_LP` bitstream into `out[..raw_cap]`; if it reaches `raw_cap`, fall back to `SC_MODE_RAW`.
+    // 5. Emit `ScMode::Lp` (`0` = 1 bit) into `out[..raw_cap]`; if it reaches `raw_cap`, fall back to `ScMode::Raw`.
     let lp_len_opt = {
         let mut w = SliceBitWriter::new(&mut out[..raw_cap]);
-        w.write_bits(SC_MODE_LP, 2);
-        w.write_bit(false); // has_nodata = 0
-        w.write_bit(false); // has_bg = 0
+        w.write_bit(false); // ScMode::Lp = `0` (1 bit; `has_nodata` omitted on dense chunks)
 
         if step == 1 {
-            w.write_bit(false); // has_int_step = 0
+            w.write_bit(false); // has_bg = 0
+            w.write_bit(false); // has_int_gcd = 0
         } else {
-            w.write_bit(true); // has_int_step = 1
-            let kw = dtype.bit_width();
-            let kp = if kw - 1 < 2 { kw - 1 } else { 2 };
-            write_unsigned_subexp_32(&mut w, step - 2, kw, kp);
+            w.write_bit(false); // has_bg = 0 (`allow_lossy_bg` is true on undithered lossy chunks)
+            w.write_bit(false); // has_outliers = 0
+            w.write_bit(false); // is_dither_cond = 0 (integer LP cascade)
+            w.write_bits(eff_width - 2, 6);
         }
 
         // Pass 0 header (`L_0 = t_len >= 2`, `diff_layers` empty, `cur_undiff` present):
         w.write_bit(true); // use_delta = 1
-        if c1 == 0 && c2 == 0 {
-            w.write_bit(false); // has_undiff_coefs = 0
-        } else {
-            w.write_bit(true); // has_undiff_coefs = 1
-            write_signed_subexp_32(&mut w, c1, 6, 3);
-            write_signed_subexp_32(&mut w, c2, 5, 3);
-        }
+        write_q4_ar2_32(&mut w, c1, c2);
 
         // Pass 1 header (iff `c_len >= 2`, `p + 1 == m`):
-        // Bit order per `decode_one_pass_header_spec`: `is_channel?`, `use_delta`, `body`, `has_undiff_coefs`.
         if c_len >= 2 {
-            if c_len <= MAX_CHANNELS_GAIN {
+            if c_len <= MAX_WIRE_CHANNEL_SLICES {
                 w.write_bit(any_gain); // is_channel
             }
             w.write_bit(true); // cur_undiff: use_delta = 1
-            if c_len <= MAX_CHANNELS_GAIN && any_gain {
+            if c_len <= MAX_WIRE_CHANNEL_SLICES && any_gain {
+                if c_len >= 3 {
+                    w.write_bit(false); // has_non_adj = 0 (`rc = c - 1`)
+                }
                 let mut c = 1;
                 while c < c_len {
                     let g = d0_gains[c];
@@ -978,9 +1029,33 @@ pub fn encode_subchunk(
         return Ok(lp_len);
     }
 
-    // Strict byte-exact `SC_MODE_RAW` fallback (`1 + raw_bytes` bytes).
-    out[0] = SC_MODE_RAW;
-    out[1..raw_cap].copy_from_slice(raw_le);
+    // Strict byte-exact `ScMode::Raw` (`0x07`) fallback (`1 + raw_bytes` bytes; clamp/reconstruct if `step > 1`).
+    out[0] = SC_MODE_RAW_DENSE;
+    if step == 1 {
+        out[1..raw_cap].copy_from_slice(raw_le);
+    } else {
+        let bw = dtype.byte_width();
+        let mut idx = 0;
+        while idx < n {
+            let q = raw_to_mapped_i32(read_raw_u32(raw_le, idx, dtype), dtype, step);
+            let val_raw: u32 = if dtype.is_unsigned() {
+                let max_u = dtype.width_mask();
+                let max_qu = div_plus_half_u32(max_u, step);
+                let mid = max_qu >> 1;
+                let qu = (q + mid as i32).clamp(0, max_qu as i32) as u32;
+                let prod = (qu as u64) * (step as u64);
+                if prod > max_u as u64 { max_u } else { prod as u32 }
+            } else {
+                let w_bits = dtype.bit_width();
+                let half: i64 = 1i64 << (w_bits - 1);
+                let prod = ((q as i64) * (step as i64)).clamp(-half, half - 1);
+                (prod as u32) & dtype.width_mask()
+            };
+            let vb = val_raw.to_le_bytes();
+            out[1 + idx * bw..1 + (idx + 1) * bw].copy_from_slice(&vb[..bw]);
+            idx += 1;
+        }
+    }
     Ok(raw_cap)
 }
 
@@ -1010,13 +1085,11 @@ fn write_residual_layer(
     }
 
     w.write_bit(false); // is_sparse = 0
-    w.write_bit(false); // use_rice = 0 (Howard & Vitter Subexp)
 
     let k_hdr_bits = ceil_log2_width(eff_width);
     let (k_single, single_body_bits) = best_signed_subexp_k_32(&hist, total as u32, eff_width);
     let single_total_bits = k_hdr_bits + single_body_bits;
 
-    // `lshape` in `LPCodec1` is `[shape_axis0]` (1D) or `[shape_axis0, cols]` (2D).
     let is_2d = cols >= 2;
     let can_last = if is_2d {
         (2..=256).contains(&cols)
@@ -1025,7 +1098,6 @@ fn write_residual_layer(
     };
     let can_first = is_2d && (2..=256).contains(&shape_axis0);
 
-    // Optionally evaluate `LastAxis` per-channel `k[c]` when `is_2d && cols <= 16`.
     let mut use_last_axis = false;
     let mut k_slices = [0u8; MAX_CHANNELS_GAIN];
     if allow_per_channel_k && is_2d && cols <= MAX_CHANNELS_GAIN && eff_width >= 2 {
@@ -1047,7 +1119,12 @@ fn write_residual_layer(
                 slice_bits += k_hdr_bits;
             } else {
                 let dk = (kc as i32) - (k_slices[c - 1] as i32);
-                slice_bits += signed_subexp_len_32(signed_bit_depth_32(dk), dk_w, 1);
+                if dk == 0 {
+                    slice_bits += 1;
+                } else {
+                    let sv = if dk > 0 { dk - 1 } else { dk };
+                    slice_bits += 1 + signed_subexp_len_32(signed_bit_depth_32(sv), dk_w, 1);
+                }
             }
             c += 1;
         }
@@ -1056,7 +1133,7 @@ fn write_residual_layer(
         }
     }
 
-    // Emit `slice_mode` bits matching `LPCodec1` spec §4.5:
+    // Emit `slice_mode` BEFORE `use_rice` (`LPCodecD` Revision-0 grammar):
     if can_last && can_first {
         let code = if use_last_axis { 1u32 } else { 0u32 };
         w.write_bits(code, 2);
@@ -1065,6 +1142,7 @@ fn write_residual_layer(
     } else if can_first {
         w.write_bit(false);
     }
+    w.write_bit(false); // use_rice = 0 (Howard & Vitter Subexp)
 
     if use_last_axis {
         let dk_w = (k_hdr_bits + 1).max(2);
@@ -1077,7 +1155,13 @@ fn write_residual_layer(
                 }
             } else {
                 let dk = (kc as i32) - (k_slices[c - 1] as i32);
-                write_signed_subexp_32(w, dk, dk_w, 1);
+                if dk == 0 {
+                    w.write_bit(false);
+                } else {
+                    w.write_bit(true);
+                    let sv = if dk > 0 { dk - 1 } else { dk };
+                    write_signed_subexp_32(w, sv, dk_w, 1);
+                }
             }
             let mut r = 0;
             while r < valid_rows {
@@ -1098,19 +1182,22 @@ fn write_residual_layer(
     }
 }
 
-/// Write a complete `LPCodec1` chunk header + optional sub-chunk length directory into `out`.
+/// Write a complete `LPCodecD` Revision-0 chunk header + optional `u8`/`u16`/`u32` sub-chunk directory into `out`.
 /// Returns the byte offset where sub-chunk payloads begin (`data_offset`).
 pub fn write_chunk_header(
     dtype: MicroDtype,
     shape: &[u32],
     sc_shape: &[u32],
     sc_lens: &[u32],
+    int_step: u32,
     out: &mut [u8],
 ) -> Result<usize, MicroError> {
     let ndim = shape.len();
     if ndim == 0 || ndim > 2 || sc_shape.len() != ndim {
         return Err(MicroError::InvalidShape);
     }
+    let step = sanitize_int_step_32(dtype, int_step);
+    let lossy_enabled = step >= 3;
     let mut num_sc: usize = 1;
     let mut d = 0;
     while d < ndim {
@@ -1125,13 +1212,18 @@ pub fn write_chunk_header(
     if sc_lens.len() != num_sc {
         return Err(MicroError::InvalidShape);
     }
+    let mut all_u8_dir = true;
     let mut use_u32_dir = false;
     let mut si = 0;
     while si < num_sc {
-        if sc_lens[si] == 0 {
+        let l = sc_lens[si];
+        if l == 0 {
             return Err(MicroError::EmptyPacket);
         }
-        if sc_lens[si] > u16::MAX as u32 {
+        if l > 256 {
+            all_u8_dir = false;
+        }
+        if l > u16::MAX as u32 {
             use_u32_dir = true;
         }
         si += 1;
@@ -1142,35 +1234,53 @@ pub fn write_chunk_header(
     }
     out[0..8].copy_from_slice(MAGIC);
 
+    let single_tile = sc_shape == shape;
     let hdr_pos = {
         let mut w = SliceBitWriter::new(&mut out[8..]);
         w.write_bits(dtype.to_id() as u32, 4);
         w.write_bits(ndim as u32, 4);
+        w.write_bit(false); // chunk_is_raw = 0
+        w.write_bit(false); // has_ext = 0
         w.write_bits(0, 2); // nodata_kind = 0 (None)
-        let mut i = 0;
-        while i < ndim {
-            w.write_bits(shape[i], 32);
-            i += 1;
+        w.write_bit(lossy_enabled);
+        if lossy_enabled {
+            w.write_bit(false); // has_chunk_key = 0
+            w.write_bit(false); // valid_range = None
+        } else {
+            w.write_bit(false); // has_chunk_int_mult = 0
         }
         let mut i = 0;
         while i < ndim {
-            w.write_bits(sc_shape[i], 32);
+            write_unsigned_subexp_32(&mut w, shape[i], 32, 10);
             i += 1;
         }
-        // Identity permutation `perm = [0]` or `[0, 1]` and unflattened `groups = [1, ...]`:
-        let mut i = 0;
-        while i < ndim {
-            w.write_bits(i as u32, 4);
-            i += 1;
+        w.write_bit(single_tile);
+        if !single_tile {
+            let mut i = 0;
+            while i < ndim {
+                write_unsigned_subexp_32(&mut w, sc_shape[i] - 1, 32, 8);
+                i += 1;
+            }
         }
-        w.write_bits(ndim as u32, 4); // num_groups = ndim
-        let mut i = 0;
-        while i < ndim {
-            w.write_bits(1, 4); // groups[i] = 1
-            i += 1;
+        if ndim >= 2 {
+            w.write_bit(true); // is_canonical_plan = 1 (`perm = [0, 1], groups = [1, 1]`)
         }
+        if lossy_enabled {
+            w.write_bits(0, 3); // SPEC_TAG_INT_UNIFORM = 0
+            let k_half = (step - 1) >> 1;
+            write_unsigned_subexp_32(&mut w, k_half - 1, 63, 2);
+        }
+        w.write_bit(false); // cat_dict = None
         if num_sc > 1 {
-            w.write_bit(use_u32_dir);
+            if use_u32_dir {
+                w.write_bit(true);
+                w.write_bit(true);
+            } else if all_u8_dir {
+                w.write_bit(true);
+                w.write_bit(false);
+            } else {
+                w.write_bit(false);
+            }
         }
         8 + w.align_zero().ok_or(MicroError::OutputBufferTooSmall)?
     };
@@ -1179,7 +1289,13 @@ pub fn write_chunk_header(
         return Ok(hdr_pos);
     }
 
-    let entry_bytes = if use_u32_dir { 4 } else { 2 };
+    let entry_bytes = if use_u32_dir {
+        4
+    } else if all_u8_dir {
+        1
+    } else {
+        2
+    };
     let dir_bytes = num_sc
         .checked_mul(entry_bytes)
         .ok_or(MicroError::InvalidShape)?;
@@ -1194,6 +1310,8 @@ pub fn write_chunk_header(
         let off = hdr_pos + k * entry_bytes;
         if use_u32_dir {
             out[off..off + 4].copy_from_slice(&sc_lens[k].to_le_bytes());
+        } else if all_u8_dir {
+            out[off] = (sc_lens[k] - 1) as u8;
         } else {
             out[off..off + 2].copy_from_slice(&(sc_lens[k] as u16).to_le_bytes());
         }
@@ -1202,7 +1320,7 @@ pub fn write_chunk_header(
     Ok(data_off)
 }
 
-/// Encode a standalone single-subchunk `LPCodec1` chunk (`1D` `[steps]` when `channels == 1` or
+/// Encode a standalone single-subchunk `LPCodecD` chunk (`1D` `[steps]` when `channels == 1` or
 /// `2D` `[steps, channels]` when `channels >= 2`).
 pub fn encode_chunk(
     raw_le: &[u8],
@@ -1216,20 +1334,30 @@ pub fn encode_chunk(
     let shape_buf = [steps as u32, channels as u32];
     let ndim = if channels == 1 { 1 } else { 2 };
     let dummy_len = [1u32];
-    let data_off = write_chunk_header(dtype, &shape_buf[..ndim], &shape_buf[..ndim], &dummy_len, out)?;
+    let data_off = write_chunk_header(
+        dtype,
+        &shape_buf[..ndim],
+        &shape_buf[..ndim],
+        &dummy_len,
+        cfg.int_step,
+        out,
+    )?;
     let sc_written = encode_subchunk(raw_le, dtype, steps, channels, cfg, scratch, &mut out[data_off..])?;
     Ok(data_off + sc_written)
 }
 
 /// Zero-transcode Zarr v3 chunk muxer: concatenate `packets` (each produced by [`encode_subchunk`]
-/// on a batch of `pkt_steps` time steps across `channels`, with the last packet optionally shorter)
-/// into a single random-access multi-subchunk `LPCodec1` chunk **without decompressing or re-encoding**.
+/// with `int_step` on a batch of `pkt_steps` time steps across `channels`, with the last packet
+/// optionally shorter) into a single random-access multi-subchunk `LPCodecD` chunk **without
+/// decompressing or re-encoding**.
+#[allow(clippy::too_many_arguments)]
 pub fn mux_subchunks_to_chunk(
     packets: &[&[u8]],
     dtype: MicroDtype,
     total_steps: u32,
     pkt_steps: u32,
     channels: u32,
+    int_step: u32,
     sc_lens_scratch: &mut [u32],
     out: &mut [u8],
 ) -> Result<usize, MicroError> {
@@ -1259,6 +1387,7 @@ pub fn mux_subchunks_to_chunk(
         &shape_buf[..ndim],
         &sc_shape_buf[..ndim],
         &sc_lens_scratch[..packets.len()],
+        int_step,
         out,
     )?;
     let total_len = data_off

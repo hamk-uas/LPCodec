@@ -616,7 +616,7 @@ version = "0.5.0"
 name = "lpcodec-micro"
 version = "0.5.0"
 dependencies = [
- "lpcodec",
+ "lpcodec-lab",
 ]
 
 [[package]]

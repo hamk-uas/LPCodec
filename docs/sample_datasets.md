@@ -1,6 +1,6 @@
-# `LPCodecD` Development Corpus: Unified 75-Dataset Visual Gallery & Global Volume Guide
+# `LPCodecD` Development Corpus: Unified 77-Dataset Visual Gallery & Global Volume Guide
 
-This document is the unified visual reference and technical guide for all **75 arrays (`48` groups, `623.5 MB` / `594.6 MiB` uncompressed across 10 domains: `71` scalar integer/floating-point arrays and `4` complex-valued arrays, paired with `30` companion `sigma/` standard-error arrays)** in the `lpcodec2` development corpus. Every dataset below is fetched reproducibly by [scripts/download_samples.py](../scripts/download_samples.py), calibrated by [scripts/noise_estimation.py](../scripts/noise_estimation.py), weighted by worldwide scientific archive volume via [scripts/volume_weights.py](../scripts/volume_weights.py), verified against SHA-256 checksums in [scripts/sample_checksums.json](../scripts/sample_checksums.json), and rendered with a uniform three-panel diagnostic figure by [scripts/visualize_samples.py](../scripts/visualize_samples.py) and [scripts/render_corpus_gallery.py](../scripts/render_corpus_gallery.py).
+This document is the unified visual reference and technical guide for all **77 arrays (`48` groups, `636.6 MB` / `607.1 MiB` uncompressed across 10 domains: `73` scalar integer/floating-point arrays and `4` complex-valued arrays, paired with `30` companion `sigma/` standard-error arrays)** in the `lpcodec2` development corpus. Every dataset below is fetched reproducibly by [scripts/download_samples.py](../scripts/download_samples.py), calibrated by [scripts/noise_estimation.py](../scripts/noise_estimation.py), weighted by worldwide scientific archive volume via [scripts/volume_weights.py](../scripts/volume_weights.py), verified against SHA-256 checksums in [scripts/sample_checksums.json](../scripts/sample_checksums.json), and rendered with a uniform three-panel diagnostic figure by [scripts/visualize_samples.py](../scripts/visualize_samples.py) and [scripts/render_corpus_gallery.py](../scripts/render_corpus_gallery.py).
 
 Each dataset entry is written in plain language for a multidisciplinary readership — explaining what physical instrument or numerical model produced the array, what its three diagnostic panels show, how its uncertainty tolerance is calibrated, and how `LPCodecD` (Phase-1A) compares against `LPCodec1` across lossless and bounded-error modes.
 
@@ -10,12 +10,12 @@ Each dataset entry is written in plain language for a multidisciplinary readersh
 - **Right panel (top)**: Histogram of valid values (clipped to the `0.5–99.5`th percentiles for readability, or plotted on a $\log_{10}$ axis when positive values span many orders of magnitude), noting missing-data fraction (`nodata`), exact-zero fraction (`exact 0`), and shared trailing zero significand bits (`min_tz`, indicating prior binary rounding).
 - **Right panel (bottom) & `Lag-1 ρ` column**: Neighbor-to-neighbor Pearson correlation $\rho \in [-1, +1]$ along each array axis. Values near `1.00` indicate smooth continuity along that axis; values near `0.00` indicate uncorrelated noise, independent targets, or unordered channels; for complex arrays, $|\rho_{\mathbb{C}}|$ measures correlation allowing a constant phase rotation per step.
 
-## Downloading, Verifying & Re-Rendering the 75-Array Gallery
+## Downloading, Verifying & Re-Rendering the 77-Array Gallery
 
-> **Post-Freeze Held-Out Isolation (`lpcodec_heldout_v2`):** All 75 arrays in this gallery are open for `LPCodecD` prototyping, profiling, and ablation studies. Final evaluation after format freeze will use a **new, strictly unseen `lpcodec_heldout_v2` benchmark**; never inspect or tune against `lpcodec_heldout_v2` candidates during development.
+> **Post-Freeze Held-Out Isolation (`lpcodec_heldout_v2`):** All 77 arrays in this gallery are open for `LPCodecD` prototyping, profiling, and ablation studies. Final evaluation after format freeze will use a **new, strictly unseen `lpcodec_heldout_v2` benchmark**; never inspect or tune against `lpcodec_heldout_v2` candidates during development.
 
 ```sh
-# List all 48 dataset groups, download incrementally into ./tmp/sample_data/, and verify 75 + 30 SHA-256 checksums
+# List all 48 dataset groups, download incrementally into ./tmp/sample_data/, and verify 77 + 30 SHA-256 checksums
 python3 scripts/download_samples.py --list
 python3 scripts/download_samples.py
 python3 scripts/download_samples.py --verify
@@ -27,7 +27,7 @@ python3 scripts/render_corpus_gallery.py
 
 ---
 
-## Corpus Overview (`75` Arrays Across 10 Domains)
+## Corpus Overview (`77` Arrays Across 10 Domains)
 
 ![Corpus overview of sparsity and directional correlation](images/samples/corpus_overview.png)
 
@@ -106,8 +106,10 @@ python3 scripts/render_corpus_gallery.py
 | **Tabular** | 1D | [`pco_airq_p03_1d`](#pco_airq_p03_1d) | `823743` | `int16` | 1.65 MB | 0.0% | 0.0% | `row=1.00` |
 | **Tabular** | 1D | [`pco_airq_pm25_1d`](#pco_airq_pm25_1d) | `823743` | `int16` | 1.65 MB | 0.0% | 12.0% | `row=0.99` |
 | **Tabular** | 1D | [`pco_airq_timestamp_1d`](#pco_airq_timestamp_1d) | `823743` | `int64` | 6.59 MB | 0.0% | 0.0% | `row=1.00` |
-| **Audio** | 1D | [`xiph_ed_audio_mono_1d`](#xiph_ed_audio_mono_1d) | `2880000` | `int16` | 5.76 MB | 0.0% | 0.3% | `sample=0.98` |
-| **Audio** | 2D | [`xiph_ed_audio_stereo_2d`](#xiph_ed_audio_stereo_2d) | `2880000 × 2` | `int16` | 11.52 MB | 0.0% | 0.3% | `sample=0.98, channel=0.46` |
+| **Bioacoustics/Audio** | 1D | [`pam_audiomoth_bird_1d`](#pam_audiomoth_bird_1d) | `2880000` | `int16` | 5.76 MB | 0.0% | 0.2% | `sample=0.88` |
+| **Bioacoustics/Audio** | 1D | [`pam_bat_ultrasound_1d`](#pam_bat_ultrasound_1d) | `3653632` | `int16` | 7.31 MB | 0.0% | 0.3% | `sample=0.68` |
+| **Bioacoustics/Audio** | 1D | [`xiph_ed_audio_mono_1d`](#xiph_ed_audio_mono_1d) | `2880000` | `int16` | 5.76 MB | 0.0% | 0.3% | `sample=0.98` |
+| **Bioacoustics/Audio** | 2D | [`xiph_ed_audio_stereo_2d`](#xiph_ed_audio_stereo_2d) | `2880000 × 2` | `int16` | 11.52 MB | 0.0% | 0.3% | `sample=0.98, channel=0.46` |
 
 ---
 
@@ -117,8 +119,8 @@ Satellite, airborne, and in-situ measurements of Earth's oceans, atmosphere, ice
 
 #### `jason3_altitude_1d`
 - **Array**: `1D (35167)` `[along_track]`, `int32` (141 KB), `nodata=2147483647` (0.0% missing).
-- **Uncertainty & Stratum**: Estimated noise (`σ = 0.3315`, stored array units; `VQ-Xovr`: `±2.224`) · Stratum: *Geophysics: Seismology, Fiber-Optic DAS, Altimetry/Cloud Radar & Ocean Acoustics (`2.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`13.07×`** (`13.07×`) · `±0.25σ` **`13.07×`** (`13.07×`) · `±0.50σ` **`13.07×`** (`13.07×`) · `±1.00σ` **`13.07×`** (`13.07×`) · `VQ-Xovr` **`12.28×`** (`12.02×`, `2.60 bits/val`).
+- **Uncertainty & Stratum**: Estimated noise (`σ = 0.3315`, stored array units; `VQ-Xovr`: `±2.224`) · Stratum: *Geophysics: Seismology, Fiber-Optic DAS & Altimetry/Cloud Radar (`2.0%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`13.08×`** (`13.07×`) · `±0.25σ` **`13.08×`** (`13.07×`) · `±0.50σ` **`13.08×`** (`13.07×`) · `±1.00σ` **`13.08×`** (`13.07×`) · `VQ-Xovr` **`12.34×`** (`12.06×`, `2.59 bits/val`).
 - **Source**: NOAA NCEI Jason-3 GDR-F SGDR (Cycle 300, Pass 159) (NOAA / CNES / NASA / EUMETSAT Public Domain).
 
 ![jason3_altitude_1d](images/samples/jason3_altitude_1d.png)
@@ -127,8 +129,8 @@ Spacecraft orbital altitude recorded 20 times per second along half an orbit of 
 
 #### `jason3_range_ocean_1d`
 - **Array**: `1D (35167)` `[along_track]`, `int32` (141 KB), `nodata=2147483647` (24.4% missing).
-- **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 825`, 0.1 mm scaled int32 range units (`scale_factor = 1e-4 m`); `VQ-Xovr`: `±1.407e+04` median) · Stratum: *Geophysics: Seismology, Fiber-Optic DAS, Altimetry/Cloud Radar & Ocean Acoustics (`2.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.48×`** (`2.48×`) · `±0.25σ` **`4.85×`** (`4.68×`) · `±0.50σ` **`5.35×`** (`5.25×`) · `±1.00σ` **`6.11×`** (`5.99×`) · `VQ-Xovr` **`11.80×`** (`11.69×`, `2.71 bits/val`).
+- **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 825`, 0.1 mm scaled int32 range units (`scale_factor = 1e-4 m`); `VQ-Xovr`: `±1.407e+04` median) · Stratum: *Geophysics: Seismology, Fiber-Optic DAS & Altimetry/Cloud Radar (`2.0%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.48×`** (`2.48×`) · `±0.25σ` **`4.33×`** (`4.68×`) · `±0.50σ` **`4.82×`** (`5.25×`) · `±1.00σ` **`5.61×`** (`5.99×`) · `VQ-Xovr` **`10.64×`** (`11.70×`, `3.01 bits/val`).
 - **Source**: NOAA NCEI Jason-3 GDR-F SGDR (Cycle 300, Pass 159) (NOAA / CNES / NASA / EUMETSAT Public Domain).
 
 ![jason3_range_ocean_1d](images/samples/jason3_range_ocean_1d.png)
@@ -137,8 +139,8 @@ Radar travel-time distance between the Jason-3 satellite and the ocean surface a
 
 #### `argo_socean_psal_2d`
 - **Array**: `2D (304 × 396)` `[profile, pressure_level]`, `float32` (482 KB), `nodata=NaN` (28.0% missing).
-- **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 0.01`, PSU (PSS-78); `VQ-Xovr`: `±0.02` median) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`28.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`4.07×`** (`4.05×`) · `±0.25σ` **`21.49×`** (`21.16×`) · `±0.50σ` **`26.34×`** (`24.47×`) · `±1.00σ` **`33.60×`** (`28.02×`) · `VQ-Xovr` **`40.88×`** (`29.34×`, `0.78 bits/val`).
+- **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 0.01`, PSU (PSS-78); `VQ-Xovr`: `±0.02` median) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`27.5%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`4.07×`** (`4.05×`) · `±0.25σ` **`21.99×`** (`21.13×`) · `±0.50σ` **`27.23×`** (`24.46×`) · `±1.00σ` **`33.51×`** (`27.87×`) · `VQ-Xovr` **`42.53×`** (`29.16×`, `0.75 bits/val`).
 - **Source**: Argo GDAC / CSIRO Delayed-Mode Southern Ocean Float WMO 5905023 (`5905023_prof.nc`) (CC BY 4.0 (International Argo Program / CSIRO)).
 
 ![argo_socean_psal_2d](images/samples/argo_socean_psal_2d.png)
@@ -147,8 +149,8 @@ Vertical ocean salinity profiles (`practical salinity units`, `PSU`) collected a
 
 #### `argo_socean_temp_2d`
 - **Array**: `2D (304 × 396)` `[profile, pressure_level]`, `float32` (482 KB), `nodata=NaN` (28.0% missing).
-- **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 0.002`, degC (ITS-90); `VQ-Xovr`: `±0.008893` median) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`28.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.86×`** (`2.85×`) · `±0.25σ` **`7.97×`** (`7.91×`) · `±0.50σ` **`9.44×`** (`9.38×`) · `±1.00σ` **`11.31×`** (`11.25×`) · `VQ-Xovr` **`17.29×`** (`17.35×`, `1.85 bits/val`).
+- **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 0.002`, degC (ITS-90); `VQ-Xovr`: `±0.008893` median) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`27.5%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.86×`** (`2.85×`) · `±0.25σ` **`8.06×`** (`7.91×`) · `±0.50σ` **`9.57×`** (`9.39×`) · `±1.00σ` **`11.52×`** (`11.26×`) · `VQ-Xovr` **`17.65×`** (`17.35×`, `1.81 bits/val`).
 - **Source**: Argo GDAC / CSIRO Delayed-Mode Southern Ocean Float WMO 5905023 (`5905023_prof.nc`) (CC BY 4.0 (International Argo Program / CSIRO)).
 
 ![argo_socean_temp_2d](images/samples/argo_socean_temp_2d.png)
@@ -157,8 +159,8 @@ Co-located Southern Ocean vertical temperature profiles (`°C`) from the same au
 
 #### `cloudnet_lidar_beta_2d`
 - **Array**: `2D (2880 × 370)` `[time, height]`, `float32` (4.26 MB), `nodata=NaN` (74.7% missing).
-- **Uncertainty & Stratum**: Native archive multiplicative relative error (`σ_rel = 12.20%`; `VQ-Xovr`: `±24.4%`) · Stratum: *Geophysics: Seismology, Fiber-Optic DAS, Altimetry/Cloud Radar & Ocean Acoustics (`2.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`5.48×`** (`5.48×`) · `±0.25σ` **`29.49×`** (`29.45×`) · `±0.50σ` **`36.07×`** (`36.00×`) · `±1.00σ` **`44.92×`** (`44.79×`) · `VQ-Xovr` **`59.08×`** (`61.97×`, `0.54 bits/val`).
+- **Uncertainty & Stratum**: Native archive multiplicative relative error (`σ_rel = 12.20%`; `VQ-Xovr`: `±24.4%`) · Stratum: *Geophysics: Seismology, Fiber-Optic DAS & Altimetry/Cloud Radar (`2.0%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`5.49×`** (`5.48×`) · `±0.25σ` **`29.54×`** (`29.45×`) · `±0.50σ` **`36.15×`** (`36.00×`) · `±1.00σ` **`45.01×`** (`44.79×`) · `VQ-Xovr` **`58.98×`** (`61.97×`, `0.54 bits/val`).
 - **Source**: FMI / ACTRIS Cloudnet Hyytiala Categorize (2024-07-05) (ACTRIS / FMI CC BY 4.0).
 
 ![cloudnet_lidar_beta_2d](images/samples/cloudnet_lidar_beta_2d.png)
@@ -167,8 +169,8 @@ Twenty-four hours of vertical laser (`lidar`) cloud and aerosol backscatter prof
 
 #### `cloudnet_radar_z_2d`
 - **Array**: `2D (2880 × 370)` `[time, height]`, `float32` (4.26 MB), `nodata=NaN` (77.6% missing).
-- **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 0.1491`, dBZ; `VQ-Xovr`: `±0.8068` median) · Stratum: *Geophysics: Seismology, Fiber-Optic DAS, Altimetry/Cloud Radar & Ocean Acoustics (`2.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`6.41×`** (`6.41×`) · `±0.25σ` **`17.62×`** (`16.10×`) · `±0.50σ` **`20.05×`** (`18.14×`) · `±1.00σ` **`23.14×`** (`20.72×`) · `VQ-Xovr` **`34.97×`** (`30.60×`, `0.92 bits/val`).
+- **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 0.1491`, dBZ; `VQ-Xovr`: `±0.8068` median) · Stratum: *Geophysics: Seismology, Fiber-Optic DAS & Altimetry/Cloud Radar (`2.0%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`6.42×`** (`6.41×`) · `±0.25σ` **`18.42×`** (`16.10×`) · `±0.50σ` **`21.03×`** (`18.14×`) · `±1.00σ` **`24.37×`** (`20.72×`) · `VQ-Xovr` **`37.17×`** (`30.55×`, `0.86 bits/val`).
 - **Source**: FMI / ACTRIS Cloudnet Hyytiala Categorize (2024-07-05) (ACTRIS / FMI CC BY 4.0).
 
 ![cloudnet_radar_z_2d](images/samples/cloudnet_radar_z_2d.png)
@@ -178,7 +180,7 @@ Co-located 24-hour millimeter-wave cloud radar reflectivity curtain (`dBZ`) over
 #### `esa_worldcover_2d`
 - **Array**: `2D (4096 × 4096)` `[y, x]`, `uint8` (16.78 MB), no `nodata`.
 - **Uncertainty & Stratum**: Exact discrete / nominal categories (`σ = 0`, strictly lossless across all tiers) · Stratum: *Multispectral Optical & Geostationary Earth Imagers (`15.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`30.32×`** (`18.00×`) · `±0.25σ` **`30.32×`** (`18.00×`) · `±0.50σ` **`30.32×`** (`18.00×`) · `±1.00σ` **`30.32×`** (`18.00×`) · `VQ-Xovr` **`30.32×`** (`18.00×`, `0.26 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`30.70×`** (`18.00×`) · `±0.25σ` **`30.70×`** (`18.00×`) · `±0.50σ` **`30.70×`** (`18.00×`) · `±1.00σ` **`30.70×`** (`18.00×`) · `VQ-Xovr` **`30.70×`** (`18.00×`, `0.26 bits/val`).
 - **Source**: ESA WorldCover 10 m 2021 v200 Land Cover Classification (`N60E024`, Southern Finland) (CC BY 4.0 (ESA WorldCover 2021 / Modified Copernicus Sentinel data)).
 
 ![esa_worldcover_2d](images/samples/esa_worldcover_2d.png)
@@ -187,8 +189,8 @@ Ten-meter-resolution land-cover classification map of a `41 × 41 km` region of 
 
 #### `jason3_waveforms_2d`
 - **Array**: `2D (4096 × 104)` `[shot, range_gate]`, `int32` (1.70 MB), `nodata=2147483647` (0.0% missing) (9.3% exact `0`).
-- **Uncertainty & Stratum**: Estimated noise (`σ = 634.3`, scaled waveform power counts; `VQ-Xovr`: `±9042`) · Stratum: *Geophysics: Seismology, Fiber-Optic DAS, Altimetry/Cloud Radar & Ocean Acoustics (`2.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.16×`** (`2.16×`) · `±0.25σ` **`4.83×`** (`4.81×`) · `±0.50σ` **`5.58×`** (`5.56×`) · `±1.00σ` **`6.60×`** (`6.54×`) · `VQ-Xovr` **`16.31×`** (`14.37×`, `1.96 bits/val`).
+- **Uncertainty & Stratum**: Estimated noise (`σ = 634.3`, scaled waveform power counts; `VQ-Xovr`: `±9042`) · Stratum: *Geophysics: Seismology, Fiber-Optic DAS & Altimetry/Cloud Radar (`2.0%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.25×`** (`2.16×`) · `±0.25σ` **`4.74×`** (`4.81×`) · `±0.50σ` **`5.50×`** (`5.56×`) · `±1.00σ` **`6.53×`** (`6.55×`) · `VQ-Xovr` **`16.19×`** (`14.38×`, `1.98 bits/val`).
 - **Source**: NOAA NCEI Jason-3 GDR-F SGDR (Cycle 300, Pass 159) (NOAA / CNES / NASA / EUMETSAT Public Domain).
 
 ![jason3_waveforms_2d](images/samples/jason3_waveforms_2d.png)
@@ -198,7 +200,7 @@ Individual 20 Hz radar return echo waveforms (`4,096` pulses × `104` time-delay
 #### `tropomi_co_2d`
 - **Array**: `2D (372 × 215)` `[scanline, ground_pixel]`, `float32` (320 KB), `nodata=NaN` (36.2% missing).
 - **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 0.0009794`, mol/m^2; `VQ-Xovr`: `±0.002025` median) · Stratum: *Hyperspectral Imaging & Atmospheric Infrared/UV Sounders (`3.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.26×`** (`2.27×`) · `±0.25σ` **`9.31×`** (`8.68×`) · `±0.50σ` **`11.34×`** (`10.44×`) · `±1.00σ` **`14.28×`** (`12.92×`) · `VQ-Xovr` **`18.97×`** (`16.48×`, `1.69 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.26×`** (`2.27×`) · `±0.25σ` **`9.44×`** (`8.68×`) · `±0.50σ` **`11.50×`** (`10.44×`) · `±1.00σ` **`14.51×`** (`12.92×`) · `VQ-Xovr` **`19.41×`** (`16.56×`, `1.65 bits/val`).
 - **Source**: ESA Sentinel-5P TROPOMI NRTI L2__CO (AWS Open Data meeo-s5p, 2024-07-01 12:00Z) (Copernicus Sentinel-5P Open Data (via MEEO AWS Open Data)).
 
 ![tropomi_co_2d](images/samples/tropomi_co_2d.png)
@@ -208,7 +210,7 @@ Total atmospheric carbon-monoxide column density captured along an orbital swath
 #### `tropomi_co_qa_2d`
 - **Array**: `2D (372 × 215)` `[scanline, ground_pixel]`, `float32` (320 KB), `nodata=NaN` (50.9% missing).
 - **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 0.0009805`, mol/m^2; `VQ-Xovr`: `±0.002009` median) · Stratum: *Hyperspectral Imaging & Atmospheric Infrared/UV Sounders (`3.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.87×`** (`2.88×`) · `±0.25σ` **`10.96×`** (`10.39×`) · `±0.50σ` **`13.06×`** (`12.30×`) · `±1.00σ` **`15.89×`** (`14.87×`) · `VQ-Xovr` **`19.88×`** (`18.44×`, `1.61 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.87×`** (`2.88×`) · `±0.25σ` **`11.10×`** (`10.39×`) · `±0.50σ` **`13.27×`** (`12.31×`) · `±1.00σ` **`16.21×`** (`14.90×`) · `VQ-Xovr` **`20.53×`** (`18.43×`, `1.56 bits/val`).
 - **Source**: ESA Sentinel-5P TROPOMI NRTI L2__CO qa>=0.5 (AWS Open Data meeo-s5p, 2024-07-01 12:00Z) (Copernicus Sentinel-5P Open Data (via MEEO AWS Open Data)).
 
 ![tropomi_co_qa_2d](images/samples/tropomi_co_qa_2d.png)
@@ -217,8 +219,8 @@ The same Sentinel-5P carbon-monoxide orbital swath after applying the mission's 
 
 #### `umbra_sar_slc_2d`
 - **Array**: `2D (512 × 1024)` `[azimuth, range]`, `complex64` (4.19 MB), `nodata=NaN` (0.0% missing).
-- **Uncertainty & Stratum**: Estimated noise (`σ = 0.006718`, per Re/Im component; `VQ-Xovr`: `±0.02919`) · Stratum: *Spaceborne & Airborne SAR (SLC, RTC & Ice Velocity) (`16.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.19×`** (`1.19×`) · `±0.25σ` **`6.87×`** (`6.79×`) · `±0.50σ` **`8.65×`** (`8.51×`) · `±1.00σ` **`11.45×`** (`11.15×`) · `VQ-Xovr` **`26.32×`** (`22.69×`, `1.22 bits/val`).
+- **Uncertainty & Stratum**: Estimated noise (`σ = 0.006718`, per Re/Im component; `VQ-Xovr`: `±0.02919`) · Stratum: *Spaceborne & Airborne SAR (SLC, RTC & Ice Velocity) (`15.5%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.19×`** (`1.19×`) · `±0.25σ` **`6.85×`** (`6.79×`) · `±0.50σ` **`8.61×`** (`8.51×`) · `±1.00σ` **`11.35×`** (`11.14×`) · `VQ-Xovr` **`26.38×`** (`22.70×`, `1.21 bits/val`).
 - **Source**: Umbra Open Data X-band Spotlight SAR SICD (Melbourne, Australia, VV, AWS Open Data) (CC BY 4.0 (Umbra Space Open Data)).
 
 ![umbra_sar_slc_2d](images/samples/umbra_sar_slc_2d.png)
@@ -228,7 +230,7 @@ High-resolution X-band Spotlight Synthetic Aperture Radar (`SAR`) Single-Look Co
 #### `aviris_cuprite_3d`
 - **Array**: `3D (128 × 128 × 224)` `[y, x, wavelength]`, `int16` (7.34 MB), `nodata=0` (8.0% missing).
 - **Uncertainty & Stratum**: Estimated per-band `sigma/` map (median `σ = 11.86`, sensor DN per spectral band (broadcast along spatial axes); `VQ-Xovr`: `±51.15` median) · Stratum: *Hyperspectral Imaging & Atmospheric Infrared/UV Sounders (`3.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.38×`** (`2.41×`) · `±0.25σ` **`3.77×`** (`3.40×`) · `±0.50σ` **`4.71×`** (`4.09×`) · `±1.00σ` **`6.18×`** (`5.08×`) · `VQ-Xovr` **`10.96×`** (`7.87×`, `1.46 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.38×`** (`2.41×`) · `±0.25σ` **`3.71×`** (`3.40×`) · `±0.50σ` **`4.68×`** (`4.09×`) · `±1.00σ` **`6.08×`** (`5.09×`) · `VQ-Xovr` **`11.03×`** (`7.87×`, `1.45 bits/val`).
 - **Source**: NASA AVIRIS Cuprite 224-Band Hyperspectral Cube (via HuggingFace danaroth/cuprite) (NASA JPL AVIRIS Public Data (HuggingFace mirror)).
 
 ![aviris_cuprite_3d](images/samples/aviris_cuprite_3d.png)
@@ -237,8 +239,8 @@ Airborne visible-to-shortwave-infrared imaging spectrometer cube (`128 × 128` g
 
 #### `era5_mslp_3d`
 - **Array**: `3D (32 × 512 × 256)` `[time, lon, lat]`, `float32` (16.78 MB), no `nodata`.
-- **Uncertainty & Stratum**: Estimated noise (`σ = 0.5412`, stored array units; `VQ-Xovr`: `±10.96`) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`28.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.74×`** (`2.72×`) · `±0.25σ` **`4.81×`** (`4.70×`) · `±0.50σ` **`5.37×`** (`5.44×`) · `±1.00σ` **`6.54×`** (`6.38×`) · `VQ-Xovr` **`14.58×`** (`13.57×`, `2.19 bits/val`).
+- **Uncertainty & Stratum**: Estimated noise (`σ = 0.5412`, stored array units; `VQ-Xovr`: `±10.96`) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`27.5%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.74×`** (`2.72×`) · `±0.25σ` **`4.82×`** (`4.70×`) · `±0.50σ` **`5.39×`** (`5.44×`) · `±1.00σ` **`6.58×`** (`6.38×`) · `VQ-Xovr` **`14.49×`** (`13.56×`, `2.21 bits/val`).
 - **Source**: Copernicus C3S / Google ARCO-ERA5 `mean_sea_level_pressure` (Blosc2 Zarr benchmark) (Copernicus C3S License (ECMWF ERA5 / Google Public Data)).
 
 ![era5_mslp_3d](images/samples/era5_mslp_3d.png)
@@ -247,8 +249,8 @@ Eight days of 6-hourly global mean sea-level atmospheric pressure (`Pa`, shown i
 
 #### `era5_precip_6hr_3d`
 - **Array**: `3D (32 × 512 × 256)` `[time, lon, lat]`, `float32` (16.78 MB), `nodata=NaN` (6.2% missing) (8.1% exact `0`).
-- **Uncertainty & Stratum**: Estimated noise (`σ = 2.396e-06`, stored precipitation units on active rain cells; `VQ-Xovr`: `±3.192e-05`) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`28.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.49×`** (`1.32×`) · `±0.25σ` **`4.78×`** (`4.71×`) · `±0.50σ` **`5.42×`** (`5.30×`) · `±1.00σ` **`6.23×`** (`6.04×`) · `VQ-Xovr` **`12.10×`** (`11.36×`, `2.65 bits/val`).
+- **Uncertainty & Stratum**: Estimated noise (`σ = 2.396e-06`, stored precipitation units on active rain cells; `VQ-Xovr`: `±3.192e-05`) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`27.5%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.49×`** (`1.32×`) · `±0.25σ` **`4.70×`** (`4.71×`) · `±0.50σ` **`5.34×`** (`5.30×`) · `±1.00σ` **`6.16×`** (`6.04×`) · `VQ-Xovr` **`11.94×`** (`11.35×`, `2.68 bits/val`).
 - **Source**: Copernicus C3S / Google ARCO-ERA5 `total_precipitation_6hr` (Blosc2 Zarr benchmark) (Copernicus C3S License (ECMWF ERA5 / Google Public Data)).
 
 ![era5_precip_6hr_3d](images/samples/era5_precip_6hr_3d.png)
@@ -257,8 +259,8 @@ Global 6-hour accumulated precipitation (`m`) from the same `ERA5` reanalysis gr
 
 #### `era5_sst_3d`
 - **Array**: `3D (32 × 512 × 256)` `[time, lon, lat]`, `float32` (16.78 MB), `nodata=NaN` (30.6% missing).
-- **Uncertainty & Stratum**: Estimated noise (`σ = 0.02202`, stored array units; `VQ-Xovr`: `±0.04405`) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`28.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`18.42×`** (`2.78×`) · `±0.25σ` **`25.05×`** (`21.92×`) · `±0.50σ` **`25.16×`** (`24.81×`) · `±1.00σ` **`30.39×`** (`27.36×`) · `VQ-Xovr` **`36.10×`** (`27.70×`, `0.89 bits/val`).
+- **Uncertainty & Stratum**: Estimated noise (`σ = 0.02202`, stored array units; `VQ-Xovr`: `±0.04405`) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`27.5%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`18.43×`** (`2.78×`) · `±0.25σ` **`23.29×`** (`21.92×`) · `±0.50σ` **`24.69×`** (`24.83×`) · `±1.00σ` **`27.62×`** (`27.38×`) · `VQ-Xovr` **`33.81×`** (`27.74×`, `0.95 bits/val`).
 - **Source**: Copernicus C3S / Google ARCO-ERA5 `sea_surface_temperature` (Blosc2 Zarr benchmark) (Copernicus C3S License (ECMWF ERA5 / Google Public Data)).
 
 ![era5_sst_3d](images/samples/era5_sst_3d.png)
@@ -267,8 +269,8 @@ Global 6-hourly sea-surface temperature (`K`, shown in `°C`) from `ERA5`. Conti
 
 #### `era5_u10_wind_3d`
 - **Array**: `3D (32 × 512 × 256)` `[time, lon, lat]`, `float32` (16.78 MB), no `nodata`.
-- **Uncertainty & Stratum**: Estimated noise (`σ = 0.03225`, stored array units; `VQ-Xovr`: `±0.442`) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`28.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.38×`** (`1.37×`) · `±0.25σ` **`5.32×`** (`5.24×`) · `±0.50σ` **`6.26×`** (`6.13×`) · `±1.00σ` **`7.51×`** (`7.31×`) · `VQ-Xovr` **`18.32×`** (`16.06×`, `1.75 bits/val`).
+- **Uncertainty & Stratum**: Estimated noise (`σ = 0.03225`, stored array units; `VQ-Xovr`: `±0.442`) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`27.5%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.38×`** (`1.37×`) · `±0.25σ` **`5.32×`** (`5.24×`) · `±0.50σ` **`6.26×`** (`6.13×`) · `±1.00σ` **`7.50×`** (`7.31×`) · `VQ-Xovr` **`17.95×`** (`16.05×`, `1.78 bits/val`).
 - **Source**: Copernicus C3S / Google ARCO-ERA5 `10m_u_component_of_wind` (Blosc2 Zarr benchmark) (Copernicus C3S License (ECMWF ERA5 / Google Public Data)).
 
 ![era5_u10_wind_3d](images/samples/era5_u10_wind_3d.png)
@@ -278,7 +280,7 @@ Global 6-hourly eastward wind speed at 10 meters height (`m/s`) from `ERA5`. Tra
 #### `goes18_abi_limb_3d`
 - **Array**: `3D (36 × 256 × 256)` `[time, y, x]`, `uint16` (4.72 MB), `nodata=65535` (19.2% missing).
 - **Uncertainty & Stratum**: Estimated noise (`σ = 376.8`, stored array units; `VQ-Xovr`: `±753.6`) · Stratum: *Multispectral Optical & Geostationary Earth Imagers (`15.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.62×`** (`1.62×`) · `±0.25σ` **`4.13×`** (`3.51×`) · `±0.50σ` **`5.02×`** (`3.46×`) · `±1.00σ` **`6.22×`** (`3.05×`) · `VQ-Xovr` **`7.71×`** (`3.02×`, `2.08 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.62×`** (`1.62×`) · `±0.25σ` **`4.13×`** (`3.51×`) · `±0.50σ` **`5.02×`** (`3.46×`) · `±1.00σ` **`6.20×`** (`3.05×`) · `VQ-Xovr` **`7.66×`** (`3.02×`, `2.09 bits/val`).
 - **Source**: NOAA GOES-18 AWS Open Data ABI-L2-ACHAF Cloud-Top Height (36 x 10-min, 2024-06-28 12:00-17:50Z) (NOAA Public Domain (AWS Open Data)).
 
 ![goes18_abi_limb_3d](images/samples/goes18_abi_limb_3d.png)
@@ -288,7 +290,7 @@ Six hours (`36` ten-minute frames) of geostationary infrared cloud-top imagery f
 #### `goes18_abi_rrqpe_3d`
 - **Array**: `3D (36 × 256 × 256)` `[time, y, x]`, `uint16` (4.72 MB), `nodata=65535` (0.0% missing) (69.3% exact `0`).
 - **Uncertainty & Stratum**: Estimated noise (`σ = 168.7`, stored precipitation units on active rain cells; `VQ-Xovr`: `±656.1`) · Stratum: *Multispectral Optical & Geostationary Earth Imagers (`15.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`3.74×`** (`3.66×`) · `±0.25σ` **`7.93×`** (`3.76×`) · `±0.50σ` **`9.25×`** (`4.03×`) · `±1.00σ` **`10.95×`** (`4.32×`) · `VQ-Xovr` **`16.01×`** (`1.58×`, `1.00 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`4.26×`** (`3.66×`) · `±0.25σ` **`7.01×`** (`3.76×`) · `±0.50σ` **`8.40×`** (`4.03×`) · `±1.00σ` **`10.19×`** (`4.32×`) · `VQ-Xovr` **`11.11×`** (`1.58×`, `1.44 bits/val`).
 - **Source**: NOAA GOES-18 AWS Open Data ABI-L2-RRQPEF (36 x 10-min, 2024-06-28 15:00-20:50Z) (NOAA Public Domain (AWS Open Data)).
 
 ![goes18_abi_rrqpe_3d](images/samples/goes18_abi_rrqpe_3d.png)
@@ -298,7 +300,7 @@ Six hours (`36` ten-minute frames) of geostationary satellite rainfall rate esti
 #### `hsi_indian_pines_3d`
 - **Array**: `3D (200 × 145 × 145)` `[band, y, x]`, `uint16` (8.41 MB), no `nodata`.
 - **Uncertainty & Stratum**: Estimated per-band `sigma/` map (median `σ = 10.38`, sensor DN per spectral band (broadcast along spatial axes); `VQ-Xovr`: `±55.6` median) · Stratum: *Hyperspectral Imaging & Atmospheric Infrared/UV Sounders (`3.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.31×`** (`2.26×`) · `±0.25σ` **`3.30×`** (`2.75×`) · `±0.50σ` **`4.17×`** (`3.49×`) · `±1.00σ` **`5.32×`** (`4.27×`) · `VQ-Xovr` **`9.82×`** (`7.20×`, `1.63 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.31×`** (`2.26×`) · `±0.25σ` **`3.30×`** (`2.75×`) · `±0.50σ` **`4.17×`** (`3.48×`) · `±1.00σ` **`5.30×`** (`4.27×`) · `VQ-Xovr` **`9.89×`** (`7.21×`, `1.62 bits/val`).
 - **Source**: AVIRIS Indian Pines (Purdue / mhaut HSI-datasets, BSQ uint16, 14-bit range) (Public Research Benchmark (NASA JPL AVIRIS / Purdue)).
 
 ![hsi_indian_pines_3d](images/samples/hsi_indian_pines_3d.png)
@@ -308,7 +310,7 @@ Airborne `AVIRIS` hyperspectral reflectance cube (`200` wavelength bands × `145
 #### `hsi_paviau_3d`
 - **Array**: `3D (103 × 610 × 340)` `[band, y, x]`, `uint16` (42.72 MB), no `nodata`.
 - **Uncertainty & Stratum**: Estimated per-band `sigma/` map (median `σ = 13.34`, sensor DN per spectral band (broadcast along spatial axes); `VQ-Xovr`: `±35.58` median) · Stratum: *Hyperspectral Imaging & Atmospheric Infrared/UV Sounders (`3.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.40×`** (`2.40×`) · `±0.25σ` **`3.64×`** (`3.60×`) · `±0.50σ` **`4.57×`** (`4.30×`) · `±1.00σ` **`6.02×`** (`5.33×`) · `VQ-Xovr` **`8.54×`** (`7.31×`, `1.87 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.40×`** (`2.40×`) · `±0.25σ` **`3.66×`** (`3.60×`) · `±0.50σ` **`4.61×`** (`4.30×`) · `±1.00σ` **`6.11×`** (`5.33×`) · `VQ-Xovr` **`8.87×`** (`7.31×`, `1.80 bits/val`).
 - **Source**: ROSIS-03 Pavia University (Prof. P. Gamba / mhaut HSI-datasets, BSQ uint16, 13-bit range) (Academic Research Benchmark (University of Pavia)).
 
 ![hsi_paviau_3d](images/samples/hsi_paviau_3d.png)
@@ -318,7 +320,7 @@ Airborne `ROSIS-03` reflective-optics hyperspectral cube (`103` visible/near-inf
 #### `hsi_salinas_3d`
 - **Array**: `3D (204 × 512 × 217)` `[band, y, x]`, `int16` (45.33 MB), no `nodata`.
 - **Uncertainty & Stratum**: Estimated per-band `sigma/` map (median `σ = 3.707`, sensor DN per spectral band (broadcast along spatial axes); `VQ-Xovr`: `±20.02` median) · Stratum: *Hyperspectral Imaging & Atmospheric Infrared/UV Sounders (`3.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.87×`** (`2.87×`) · `±0.25σ` **`3.51×`** (`3.33×`) · `±0.50σ` **`4.77×`** (`4.36×`) · `±1.00σ` **`6.02×`** (`5.30×`) · `VQ-Xovr` **`11.09×`** (`8.33×`, `1.44 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.88×`** (`2.87×`) · `±0.25σ` **`3.52×`** (`3.33×`) · `±0.50σ` **`4.70×`** (`4.36×`) · `±1.00σ` **`5.90×`** (`5.30×`) · `VQ-Xovr` **`11.10×`** (`8.34×`, `1.44 bits/val`).
 - **Source**: AVIRIS Salinas Valley (mhaut HSI-datasets, BSQ int16, 14-bit range) (Public Research Benchmark (NASA JPL AVIRIS)).
 
 ![hsi_salinas_3d](images/samples/hsi_salinas_3d.png)
@@ -327,8 +329,8 @@ Airborne `AVIRIS` 204-band hyperspectral cube (`204 × 512 × 217` `int16`) over
 
 #### `itslive_glacier_vel_3d`
 - **Array**: `3D (512 × 30 × 30)` `[observation, y, x]`, `int16` (0.92 MB), `nodata=-32767` (6.2% missing).
-- **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 71`, m/yr integer ice-surface speed; `VQ-Xovr`: `±142` median) · Stratum: *Spaceborne & Airborne SAR (SLC, RTC & Ice Velocity) (`16.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.23×`** (`2.23×`) · `±0.25σ` **`5.10×`** (`2.62×`) · `±0.50σ` **`6.46×`** (`3.00×`) · `±1.00σ` **`8.19×`** (`3.50×`) · `VQ-Xovr` **`10.10×`** (`4.04×`, `1.58 bits/val`).
+- **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 71`, m/yr integer ice-surface speed; `VQ-Xovr`: `±142` median) · Stratum: *Spaceborne & Airborne SAR (SLC, RTC & Ice Velocity) (`15.5%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.23×`** (`2.23×`) · `±0.25σ` **`4.97×`** (`2.62×`) · `±0.50σ` **`6.28×`** (`2.99×`) · `±1.00σ` **`7.96×`** (`3.49×`) · `VQ-Xovr` **`9.85×`** (`4.04×`, `1.62 bits/val`).
 - **Source**: NASA MEaSUREs ITS_LIVE v2 Jakobshavn Isbrae Ice Velocity Cube (`X-250000_Y-2250000.zarr`, AWS Open Data) (Public Domain (NASA JPL MEaSUREs ITS_LIVE)).
 
 ![itslive_glacier_vel_3d](images/samples/itslive_glacier_vel_3d.png)
@@ -337,8 +339,8 @@ Multi-mission satellite ice-surface speed time series (`512` repeat-image pairs 
 
 #### `noaa_oisst_3d`
 - **Array**: `3D (16 × 360 × 720)` `[day, lat, lon]`, `int16` (8.29 MB), `nodata=-999` (33.4% missing).
-- **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 13`, 0.01 degC scaled int16 units (`scale_factor = 0.01`); `VQ-Xovr`: `±26` median) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`28.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`6.18×`** (`6.14×`) · `±0.25σ` **`10.66×`** (`7.58×`) · `±0.50σ` **`13.36×`** (`8.67×`) · `±1.00σ` **`16.49×`** (`9.79×`) · `VQ-Xovr` **`20.49×`** (`10.39×`, `0.78 bits/val`).
+- **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 13`, 0.01 degC scaled int16 units (`scale_factor = 0.01`); `VQ-Xovr`: `±26` median) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`27.5%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`5.93×`** (`6.14×`) · `±0.25σ` **`10.15×`** (`7.58×`) · `±0.50σ` **`12.71×`** (`8.67×`) · `±1.00σ` **`15.71×`** (`9.79×`) · `VQ-Xovr` **`19.07×`** (`10.39×`, `0.84 bits/val`).
 - **Source**: NOAA NCEI Daily Optimum Interpolation Sea Surface Temperature v2.1 (2024-07-01..16, AWS Open Data) (Public Domain (NOAA NCEI)).
 
 ![noaa_oisst_3d](images/samples/noaa_oisst_3d.png)
@@ -347,8 +349,8 @@ Sixteen consecutive daily global `0.25°` sea-surface temperature grids (`0.01 �
 
 #### `noaa_ssh_sla_3d`
 - **Array**: `3D (61 × 65 × 129)` `[time, lat, lon]`, `float64` (4.09 MB), `nodata=NaN` (9.8% missing).
-- **Uncertainty & Stratum**: Estimated noise (`σ = 0.003064`, stored array units; `VQ-Xovr`: `±0.0238`) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`28.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`7.82×`** (`7.81×`) · `±0.25σ` **`13.78×`** (`10.71×`) · `±0.50σ` **`16.94×`** (`12.49×`) · `±1.00σ` **`21.59×`** (`14.70×`) · `VQ-Xovr` **`48.60×`** (`21.79×`, `1.32 bits/val`).
+- **Uncertainty & Stratum**: Estimated noise (`σ = 0.003064`, stored array units; `VQ-Xovr`: `±0.0238`) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`27.5%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`7.47×`** (`7.81×`) · `±0.25σ` **`13.80×`** (`10.71×`) · `±0.50σ` **`16.94×`** (`12.50×`) · `±1.00σ` **`21.56×`** (`14.70×`) · `VQ-Xovr` **`47.99×`** (`21.76×`, `1.33 bits/val`).
 - **Source**: NOAA CoastWatch ERDDAP Multi-Satellite Altimetry SLA (nesdisSSH1day, 64 days May-Jul 2024) (NOAA CoastWatch / NESDIS Public Domain).
 
 ![noaa_ssh_sla_3d](images/samples/noaa_ssh_sla_3d.png)
@@ -358,7 +360,7 @@ Sixty-one daily satellite-altimetry sea-level anomaly grids (`float64`, in meter
 #### `tropomi_co_ak_3d`
 - **Array**: `3D (128 × 215 × 50)` `[scanline, ground_pixel, layer]`, `float32` (5.50 MB), `nodata=NaN` (27.9% missing).
 - **Uncertainty & Stratum**: Estimated noise (`σ = 6.832e-05`, stored array units; `VQ-Xovr`: `±0.003527`) · Stratum: *Hyperspectral Imaging & Atmospheric Infrared/UV Sounders (`3.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.79×`** (`2.80×`) · `±0.25σ` **`6.24×`** (`6.28×`) · `±0.50σ` **`7.17×`** (`7.20×`) · `±1.00σ` **`8.35×`** (`8.31×`) · `VQ-Xovr` **`20.08×`** (`16.75×`, `1.59 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.79×`** (`2.80×`) · `±0.25σ` **`6.24×`** (`6.28×`) · `±0.50σ` **`7.15×`** (`7.20×`) · `±1.00σ` **`8.28×`** (`8.32×`) · `VQ-Xovr` **`18.02×`** (`16.80×`, `1.78 bits/val`).
 - **Source**: ESA Sentinel-5P TROPOMI NRTI L2__CO Averaging Kernel (AWS Open Data meeo-s5p, 2024-07-01 12:00Z) (Copernicus Sentinel-5P Open Data (via MEEO AWS Open Data)).
 
 ![tropomi_co_ak_3d](images/samples/tropomi_co_ak_3d.png)
@@ -367,8 +369,8 @@ Fifty-layer vertical atmospheric sensitivity profiles (*averaging kernels*) acco
 
 #### `cmip6_ocean_thetao_4d`
 - **Array**: `4D (36 × 40 × 32 × 48)` `[time, depth, lat, lon]`, `float32` (8.85 MB), `nodata=NaN` (33.3% missing).
-- **Uncertainty & Stratum**: Estimated noise (`σ = 0.0007913`, stored array units; `VQ-Xovr`: `±0.01559`) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`28.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`3.10×`** (`3.15×`) · `±0.25σ` **`7.75×`** (`7.79×`) · `±0.50σ` **`8.86×`** (`8.79×`) · `±1.00σ` **`10.18×`** (`9.99×`) · `VQ-Xovr` **`20.03×`** (`17.98×`, `1.60 bits/val`).
+- **Uncertainty & Stratum**: Estimated noise (`σ = 0.0007913`, stored array units; `VQ-Xovr`: `±0.01559`) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`27.5%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`3.15×`** (`3.15×`) · `±0.25σ` **`7.86×`** (`7.79×`) · `±0.50σ` **`8.96×`** (`8.79×`) · `±1.00σ` **`10.28×`** (`9.98×`) · `VQ-Xovr` **`20.16×`** (`17.97×`, `1.59 bits/val`).
 - **Source**: CMIP6 NASA-GISS GISS-E2-1-G Ocean Potential Temperature (36 months, AWS Open Data cmip6-pds) (CMIP6 CC BY 4.0 (AWS Open Data)).
 
 ![cmip6_ocean_thetao_4d](images/samples/cmip6_ocean_thetao_4d.png)
@@ -377,8 +379,8 @@ Three years (`36` monthly steps × `40` depth levels × `32 × 48` horizontal ce
 
 #### `cmip6_ocean_thetao_bitround_4d`
 - **Array**: `4D (36 × 40 × 32 × 48)` `[time, depth, lat, lon]`, `float32` (8.85 MB), `nodata=NaN` (33.3% missing) (`min_tz=12`).
-- **Uncertainty & Stratum**: Exact discrete at sensor-noise tiers (`σ = 0`); `VQ-Xovr`: `±0.01737` (exact discrete / pre-quantized values) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`28.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`11.45×`** (`11.34×`) · `±0.25σ` **`11.45×`** (`11.34×`) · `±0.50σ` **`11.45×`** (`11.34×`) · `±1.00σ` **`11.45×`** (`11.34×`) · `VQ-Xovr` **`20.88×`** (`18.19×`, `1.53 bits/val`).
+- **Uncertainty & Stratum**: Exact discrete at sensor-noise tiers (`σ = 0`); `VQ-Xovr`: `±0.01737` (exact discrete / pre-quantized values) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`27.5%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`11.40×`** (`11.34×`) · `±0.25σ` **`11.40×`** (`11.34×`) · `±0.50σ` **`11.40×`** (`11.34×`) · `±1.00σ` **`11.40×`** (`11.34×`) · `VQ-Xovr` **`20.66×`** (`18.21×`, `1.55 bits/val`).
 - **Source**: CMIP6 NASA-GISS GISS-E2-1-G Ocean Temperature BitRound(keepbits=11) (36 months) (CMIP6 CC BY 4.0 (derived via IEEE-754 half-to-even BitRound)).
 
 ![cmip6_ocean_thetao_bitround_4d](images/samples/cmip6_ocean_thetao_bitround_4d.png)
@@ -388,7 +390,7 @@ The same 4D `CMIP6` ocean temperature volume after rounding floating-point signi
 #### `cris_fs_lwir_4d`
 - **Array**: `4D (16 × 30 × 9 × 717)` `[scan, for, fov, channel]`, `float32` (12.39 MB), no `nodata`.
 - **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 0.07188`, mW/(m^2 sr cm^-1); `VQ-Xovr`: `±0.9484` median) · Stratum: *Hyperspectral Imaging & Atmospheric Infrared/UV Sounders (`3.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.75×`** (`1.74×`) · `±0.25σ` **`6.79×`** (`6.37×`) · `±0.50σ` **`8.52×`** (`7.88×`) · `±1.00σ` **`11.00×`** (`9.99×`) · `VQ-Xovr` **`25.84×`** (`18.35×`, `1.24 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.77×`** (`1.74×`) · `±0.25σ` **`6.47×`** (`6.37×`) · `±0.50σ` **`8.02×`** (`7.88×`) · `±1.00σ` **`10.29×`** (`9.99×`) · `VQ-Xovr` **`24.67×`** (`18.36×`, `1.30 bits/val`).
 - **Source**: NOAA-20 JPSS CrIS-FS-SDR (AWS Open Data, 4 consecutive granules / 16 scans, 2024-07-01) (NOAA JPSS Public Domain (AWS Open Data)).
 
 ![cris_fs_lwir_4d](images/samples/cris_fs_lwir_4d.png)
@@ -398,7 +400,7 @@ Four-dimensional longwave infrared atmospheric sounder radiance cube (`16` scanl
 #### `cris_fs_swir_4d`
 - **Array**: `4D (16 × 30 × 9 × 637)` `[scan, for, fov, channel]`, `float32` (11.01 MB), no `nodata`.
 - **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 0.008411`, mW/(m^2 sr cm^-1); `VQ-Xovr`: `±0.02042` median) · Stratum: *Hyperspectral Imaging & Atmospheric Infrared/UV Sounders (`3.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.37×`** (`1.37×`) · `±0.25σ` **`8.62×`** (`7.79×`) · `±0.50σ` **`11.37×`** (`10.04×`) · `±1.00σ` **`15.95×`** (`13.43×`) · `VQ-Xovr` **`23.73×`** (`18.65×`, `1.35 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.36×`** (`1.37×`) · `±0.25σ` **`8.20×`** (`7.79×`) · `±0.50σ` **`10.67×`** (`10.04×`) · `±1.00σ` **`15.22×`** (`13.42×`) · `VQ-Xovr` **`23.30×`** (`18.69×`, `1.37 bits/val`).
 - **Source**: NOAA-20 JPSS CrIS-FS-SDR (AWS Open Data, 4 consecutive granules / 16 scans, 2024-07-01) (NOAA JPSS Public Domain (AWS Open Data)).
 
 ![cris_fs_swir_4d](images/samples/cris_fs_swir_4d.png)
@@ -408,7 +410,7 @@ Shortwave infrared companion cube (`637` spectral channels) from the same `NOAA-
 #### `goes18_abi_radm_4d`
 - **Array**: `4D (48 × 4 × 128 × 128)` `[time, band, y, x]`, `int16` (6.29 MB), `nodata=4095` (0.0% missing).
 - **Uncertainty & Stratum**: Estimated per-band `sigma/` map (median `σ = 10.34`, stored array units per channel/band; `VQ-Xovr`: `±20.68` median) · Stratum: *Multispectral Optical & Geostationary Earth Imagers (`15.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`3.46×`** (`3.53×`) · `±0.25σ` **`5.10×`** (`3.53×`) · `±0.50σ` **`6.24×`** (`3.53×`) · `±1.00σ` **`7.25×`** (`3.53×`) · `VQ-Xovr` **`9.74×`** (`4.84×`, `1.64 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`3.47×`** (`3.53×`) · `±0.25σ` **`5.08×`** (`3.53×`) · `±0.50σ` **`6.25×`** (`3.53×`) · `±1.00σ` **`7.27×`** (`3.53×`) · `VQ-Xovr` **`9.77×`** (`4.83×`, `1.64 bits/val`).
 - **Source**: NOAA GOES-18 AWS Open Data ABI-L1b-RadM1 (48 min x 4 IR bands, 2024-06-28 18:00-18:47Z) (NOAA Public Domain (AWS Open Data)).
 
 ![goes18_abi_radm_4d](images/samples/goes18_abi_radm_4d.png)
@@ -417,8 +419,8 @@ Forty-eight 1-minute rapid-scan geostationary frames across four infrared channe
 
 #### `wb2_ifs_ens_5d`
 - **Array**: `5D (4 × 8 × 32 × 64 × 32)` `[init_time, member, lead_time, lon, lat]`, `float32` (8.39 MB), `nodata=NaN` (0.0% missing).
-- **Uncertainty & Stratum**: Estimated noise (`σ = 0.193`, m/s (10m eastward wind analysis spread); `VQ-Xovr`: `±1.495`) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`28.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.28×`** (`1.29×`) · `±0.25σ` **`6.56×`** (`6.51×`) · `±0.50σ` **`8.12×`** (`7.99×`) · `±1.00σ` **`10.39×`** (`9.99×`) · `VQ-Xovr` **`22.84×`** (`18.37×`, `1.40 bits/val`).
+- **Uncertainty & Stratum**: Estimated noise (`σ = 0.193`, m/s (10m eastward wind analysis spread); `VQ-Xovr`: `±1.495`) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`27.5%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.29×`** (`1.29×`) · `±0.25σ` **`6.55×`** (`6.51×`) · `±0.50σ` **`8.10×`** (`7.99×`) · `±1.00σ` **`10.33×`** (`9.99×`) · `VQ-Xovr` **`22.81×`** (`18.36×`, `1.40 bits/val`).
 - **Source**: Google Cloud WeatherBench2 ECMWF IFS Ensemble (10m_u_component_of_wind, 32 x 6h leads) (ECMWF / WeatherBench2 CC BY 4.0 (Google Cloud Public Data)).
 
 ![wb2_ifs_ens_5d](images/samples/wb2_ifs_ens_5d.png)
@@ -435,7 +437,7 @@ Repeated optical and synthetic-aperture radar image stacks acquired over the sam
 #### `hls_s30_fmask_3d`
 - **Array**: `3D (32 × 128 × 128)` `[time, y, x]`, `uint8` (0.52 MB), `nodata=255` (38.6% missing).
 - **Uncertainty & Stratum**: Exact discrete / nominal categories (`σ = 0`, strictly lossless across all tiers) · Stratum: *Multispectral Optical & Geostationary Earth Imagers (`15.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`22.70×`** (`11.27×`) · `±0.25σ` **`22.70×`** (`11.27×`) · `±0.50σ` **`22.70×`** (`11.27×`) · `±1.00σ` **`22.70×`** (`11.27×`) · `VQ-Xovr` **`22.70×`** (`11.27×`, `0.35 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`26.15×`** (`11.27×`) · `±0.25σ` **`26.15×`** (`11.27×`) · `±0.50σ` **`26.15×`** (`11.27×`) · `±1.00σ` **`26.15×`** (`11.27×`) · `VQ-Xovr` **`26.15×`** (`11.27×`, `0.31 bits/val`).
 - **Source**: NASA HLS S30 v2.0 Fmask via Microsoft Planetary Computer (MGRS T35VLG, 32 dates) (NASA / USGS / ESA Public Data (via Planetary Computer)).
 
 ![hls_s30_fmask_3d](images/samples/hls_s30_fmask_3d.png)
@@ -445,7 +447,7 @@ Thirty-two-date cloud, cloud-shadow, snow, and water quality bitmask stack (`uin
 #### `usda_cdl_crops_3d`
 - **Array**: `3D (4 × 1024 × 1024)` `[year, y, x]`, `uint8` (4.19 MB), `nodata=0` (0.0% missing).
 - **Uncertainty & Stratum**: Exact discrete / nominal categories (`σ = 0`, strictly lossless across all tiers) · Stratum: *Multispectral Optical & Geostationary Earth Imagers (`15.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Pending benchmark run.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`8.90×`** (`3.57×`) · `±0.25σ` **`8.90×`** (`3.57×`) · `±0.50σ` **`8.90×`** (`3.57×`) · `±1.00σ` **`8.90×`** (`3.57×`) · `VQ-Xovr` **`8.90×`** (`3.57×`, `0.90 bits/val`).
 - **Source**: USDA NASS Cropland Data Layer 30 m Multi-Year Crop Classification (`2018-2021`, California) (Public Domain (US Department of Agriculture NASS)).
 
 ![usda_cdl_crops_3d](images/samples/usda_cdl_crops_3d.png)
@@ -455,7 +457,7 @@ Four-year (`2018–2021`) 30-meter agricultural crop and land-cover classificati
 #### `hls_s30_ard_4d`
 - **Array**: `4D (32 × 6 × 128 × 128)` `[time, band, y, x]`, `int16` (6.29 MB), `nodata=-9999` (37.2% missing).
 - **Uncertainty & Stratum**: Estimated per-band `sigma/` map (median `σ = 26.93`, stored array units per channel/band; `VQ-Xovr`: `±169` median) · Stratum: *Multispectral Optical & Geostationary Earth Imagers (`15.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.87×`** (`3.02×`) · `±0.25σ` **`5.29×`** (`4.25×`) · `±0.50σ` **`6.59×`** (`5.07×`) · `±1.00σ` **`8.34×`** (`5.96×`) · `VQ-Xovr` **`16.21×`** (`9.35×`, `0.99 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.89×`** (`3.02×`) · `±0.25σ` **`5.30×`** (`4.25×`) · `±0.50σ` **`6.60×`** (`5.07×`) · `±1.00σ` **`8.35×`** (`5.96×`) · `VQ-Xovr` **`16.27×`** (`9.36×`, `0.98 bits/val`).
 - **Source**: NASA HLS S30 v2.0 via Microsoft Planetary Computer (MGRS T35VLG, 32 dates Apr-Jul 2024) (NASA / USGS / ESA Public Data (via Planetary Computer)).
 
 ![hls_s30_ard_4d](images/samples/hls_s30_ard_4d.png)
@@ -465,7 +467,7 @@ Six-band optical surface-reflectance time series (`32` dates × `6` bands × `12
 #### `hls_s30_sits_4d`
 - **Array**: `4D (64 × 4 × 128 × 128)` `[time, band, y, x]`, `int16` (8.39 MB), `nodata=-9999` (0.0% missing).
 - **Uncertainty & Stratum**: Estimated per-band `sigma/` map (median `σ = 31.45`, stored array units per channel/band; `VQ-Xovr`: `±186.8` median) · Stratum: *Multispectral Optical & Geostationary Earth Imagers (`15.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.93×`** (`1.90×`) · `±0.25σ` **`3.53×`** (`3.18×`) · `±0.50σ` **`4.36×`** (`3.90×`) · `±1.00σ` **`5.39×`** (`4.74×`) · `VQ-Xovr` **`10.04×`** (`8.19×`, `1.59 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.93×`** (`1.90×`) · `±0.25σ` **`3.53×`** (`3.18×`) · `±0.50σ` **`4.36×`** (`3.90×`) · `±1.00σ` **`5.40×`** (`4.74×`) · `VQ-Xovr` **`10.06×`** (`8.19×`, `1.59 bits/val`).
 - **Source**: NASA HLS S30 v2.0 Seasonal SITS via Planetary Computer (MGRS T29SQB, 64 dates Aug 2023-Aug 2024) (NASA / USGS / ESA Public Data (via Planetary Computer)).
 
 ![hls_s30_sits_4d](images/samples/hls_s30_sits_4d.png)
@@ -475,7 +477,7 @@ Full-year (`64`-date × `4`-band × `128 × 128`) optical surface-reflectance st
 #### `hls_s30_sits_clear_4d`
 - **Array**: `4D (64 × 4 × 128 × 128)` `[time, band, y, x]`, `int16` (8.39 MB), `nodata=-9999` (43.6% missing).
 - **Uncertainty & Stratum**: Estimated per-band `sigma/` map (median `σ = 40.48`, stored array units per channel/band; `VQ-Xovr`: `±117.9` median) · Stratum: *Multispectral Optical & Geostationary Earth Imagers (`15.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`3.65×`** (`3.67×`) · `±0.25σ` **`7.54×`** (`6.63×`) · `±0.50σ` **`9.23×`** (`8.14×`) · `±1.00σ` **`11.39×`** (`9.77×`) · `VQ-Xovr` **`16.18×`** (`13.00×`, `0.99 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`3.65×`** (`3.67×`) · `±0.25σ` **`7.56×`** (`6.63×`) · `±0.50σ` **`9.25×`** (`8.15×`) · `±1.00σ` **`11.39×`** (`9.77×`) · `VQ-Xovr` **`16.18×`** (`13.01×`, `0.99 bits/val`).
 - **Source**: NASA HLS S30 v2.0 Cloud-Masked Seasonal SITS via Planetary Computer (MGRS T29SQB, 64 dates) (NASA / USGS / ESA Public Data (via Planetary Computer)).
 
 ![hls_s30_sits_clear_4d](images/samples/hls_s30_sits_clear_4d.png)
@@ -484,7 +486,7 @@ The identical `64`-date `HLS S30` stack after replacing cloud- and shadow-contam
 
 #### `sentinel1_rtc_4d`
 - **Array**: `4D (32 × 2 × 128 × 128)` `[time, pol, y, x]`, `float32` (4.19 MB), `nodata=NaN` (0.0% missing).
-- **Uncertainty & Stratum**: Estimated multiplicative relative error (`σ_rel = 6.85%`; `VQ-Xovr`: `±45.0%`) · Stratum: *Spaceborne & Airborne SAR (SLC, RTC & Ice Velocity) (`16.0%` global share)*.
+- **Uncertainty & Stratum**: Estimated multiplicative relative error (`σ_rel = 6.85%`; `VQ-Xovr`: `±45.0%`) · Stratum: *Spaceborne & Airborne SAR (SLC, RTC & Ice Velocity) (`15.5%` global share)*.
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.35×`** (`1.35×`) · `±0.25σ` **`5.62×`** (`5.62×`) · `±0.50σ` **`6.80×`** (`6.79×`) · `±1.00σ` **`8.53×`** (`8.52×`) · `VQ-Xovr` **`19.66×`** (`19.66×`, `1.63 bits/val`).
 - **Source**: Copernicus Sentinel-1 RTC (Orbit 80, 32 x 12-day passes Aug 2023-Sep 2024, Planetary Computer) (Copernicus Sentinel-1 Open Data (via Planetary Computer)).
 
@@ -495,7 +497,7 @@ Thirty-two-date dual-polarization (`VV`, `VH`) C-band radar backscatter stack (`
 #### `sentinel2_l2a_4d`
 - **Array**: `4D (32 × 4 × 128 × 128)` `[time, band, y, x]`, `uint16` (4.19 MB), `nodata=0` (0.0% missing).
 - **Uncertainty & Stratum**: Estimated per-band `sigma/` map (median `σ = 12.24`, stored array units per channel/band; `VQ-Xovr`: `±106.7` median) · Stratum: *Multispectral Optical & Geostationary Earth Imagers (`15.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.07×`** (`1.98×`) · `±0.25σ` **`3.03×`** (`2.76×`) · `±0.50σ` **`3.72×`** (`3.39×`) · `±1.00σ` **`4.68×`** (`4.20×`) · `VQ-Xovr` **`10.60×`** (`7.34×`, `1.51 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.07×`** (`1.98×`) · `±0.25σ` **`3.00×`** (`2.76×`) · `±0.50σ` **`3.68×`** (`3.39×`) · `±1.00σ` **`4.65×`** (`4.21×`) · `VQ-Xovr` **`10.36×`** (`7.35×`, `1.54 bits/val`).
 - **Source**: Element84 Sentinel-2 L2A COGs (AWS Open Data, Tile 34VFM, 32 dates May-Jul 2024) (Copernicus Sentinel Data (Open Access)).
 
 ![sentinel2_l2a_4d](images/samples/sentinel2_l2a_4d.png)
@@ -512,7 +514,7 @@ Dense 128-number pixel representations distilled from annual satellite time seri
 #### `tessera_scales_3d`
 - **Array**: `3D (9 × 64 × 128)` `[year, y, x]`, `float32` (295 KB), `nodata=0.0` (0.0% missing).
 - **Uncertainty & Stratum**: Estimated multiplicative relative error (`σ_rel = 4.50%`; `VQ-Xovr`: `±13.1%`) · Stratum: *Planetary Geospatial Foundation-Model Embeddings (`0.5%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.44×`** (`1.44×`) · `±0.25σ` **`6.17×`** (`6.17×`) · `±0.50σ` **`7.61×`** (`7.61×`) · `±1.00σ` **`9.84×`** (`9.84×`) · `VQ-Xovr` **`19.54×`** (`19.10×`, `1.64 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.44×`** (`1.44×`) · `±0.25σ` **`6.17×`** (`6.17×`) · `±0.50σ` **`7.62×`** (`7.61×`) · `±1.00σ` **`9.84×`** (`9.84×`) · `VQ-Xovr` **`19.08×`** (`19.10×`, `1.68 bits/val`).
 - **Source**: Cambridge TESSERA v1 Per-Pixel Dequantization Scales (grid_0.15_52.25, 2017-2025) (TESSERA Open Data (University of Cambridge / Source Cooperative)).
 
 ![tessera_scales_3d](images/samples/tessera_scales_3d.png)
@@ -522,7 +524,7 @@ Nine-year (`2017–2025`) companion array of positive `float32` per-pixel scale 
 #### `tessera_embeddings_4d`
 - **Array**: `4D (9 × 64 × 128 × 128)` `[year, y, x, channel]`, `int8` (9.44 MB), no `nodata` (0.9% exact `0`).
 - **Uncertainty & Stratum**: Exact discrete at sensor-noise tiers (`σ = 0`); `VQ-Xovr`: `±17.79` (exact discrete / pre-quantized values) · Stratum: *Planetary Geospatial Foundation-Model Embeddings (`0.5%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.38×`** (`1.38×`) · `±0.25σ` **`1.38×`** (`1.38×`) · `±0.50σ` **`1.38×`** (`1.38×`) · `±1.00σ` **`1.38×`** (`1.38×`) · `VQ-Xovr` **`5.73×`** (`4.44×`, `1.40 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.38×`** (`1.38×`) · `±0.25σ` **`1.38×`** (`1.38×`) · `±0.50σ` **`1.38×`** (`1.38×`) · `±1.00σ` **`1.38×`** (`1.38×`) · `VQ-Xovr` **`5.75×`** (`4.44×`, `1.39 bits/val`).
 - **Source**: Cambridge TESSERA v1 Annual Embeddings (grid_0.15_52.25, 2017-2025, source.coop) (TESSERA Open Data (University of Cambridge / Source Cooperative)).
 
 ![tessera_embeddings_4d](images/samples/tessera_embeddings_4d.png)
@@ -532,7 +534,7 @@ Nine-year (`2017–2025`) 128-channel `int8` feature cube (`9 × 64 × 128 × 12
 #### `tessera_v2_matryoshka_4d`
 - **Array**: `4D (4 × 128 × 64 × 64)` `[year, band, y, x]`, `float32` (8.39 MB), `nodata=NaN` (0.0% missing) (2.5% exact `0`).
 - **Uncertainty & Stratum**: Matryoshka prefix-weighted `sigma/` map across `K ∈ {4,16,32,64,128}` (`σ_b ∈ [0.02659, 0.1161]`, LayerNorm(128) float32 Matryoshka embedding units; `VQ-Xovr`: `2.0× σ_b`) · Stratum: *Planetary Geospatial Foundation-Model Embeddings (`0.5%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.34×`** (`1.34×`) · `±0.25σ` **`9.72×`** (`9.15×`) · `±0.50σ` **`12.92×`** (`11.69×`) · `±1.00σ` **`17.58×`** (`14.58×`) · `VQ-Xovr` **`24.13×`** (`17.35×`, `1.33 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.34×`** (`1.34×`) · `±0.25σ` **`9.74×`** (`9.15×`) · `±0.50σ` **`12.94×`** (`11.69×`) · `±1.00σ` **`17.57×`** (`14.58×`) · `VQ-Xovr` **`24.22×`** (`17.35×`, `1.32 bits/val`).
 - **Source**: TESSERA v2 Large (`TESSERA-V-2.0-2B-L`) Matryoshka Embeddings (grid_0.15_52.25, 2021-2024, Source Cooperative) (CC0-1.0 Public Domain (University of Cambridge / geotessera)).
 
 ![tessera_v2_matryoshka_4d](images/samples/tessera_v2_matryoshka_4d.png)
@@ -542,7 +544,7 @@ Four-year (`2021–2024`) `float32` **Matryoshka** ('nested-doll') Earth foundat
 #### `tessera_v2_matryoshka_int8_4d`
 - **Array**: `4D (4 × 128 × 64 × 64)` `[year, band, y, x]`, `int8` (2.10 MB), no `nodata` (2.5% exact `0`).
 - **Uncertainty & Stratum**: Matryoshka prefix-weighted `sigma/` map across `K ∈ {4,16,32,64,128}` (`σ_b ∈ [0.8415, 3.674]`, quantized int8 Matryoshka codes (median scale = 0.03159); `VQ-Xovr`: `2.0× σ_b`) · Stratum: *Planetary Geospatial Foundation-Model Embeddings (`0.5%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.29×`** (`2.29×`) · `±0.25σ` **`2.29×`** (`2.29×`) · `±0.50σ` **`3.17×`** (`2.89×`) · `±1.00σ` **`4.46×`** (`3.65×`) · `VQ-Xovr` **`6.19×`** (`4.31×`, `1.29 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.29×`** (`2.29×`) · `±0.25σ` **`2.29×`** (`2.29×`) · `±0.50σ` **`3.17×`** (`2.89×`) · `±1.00σ` **`4.45×`** (`3.66×`) · `VQ-Xovr` **`6.17×`** (`4.31×`, `1.30 bits/val`).
 - **Source**: TESSERA v2 Large (`TESSERA-V-2.0-2B-L`) Quantized int8 Matryoshka Codes (grid_0.15_52.25, 2021-2024, Source Cooperative) (CC0-1.0 Public Domain (University of Cambridge / geotessera)).
 
 ![tessera_v2_matryoshka_int8_4d](images/samples/tessera_v2_matryoshka_int8_4d.png)
@@ -559,7 +561,7 @@ Three- and four-dimensional biological and structural-biology volumes spanning f
 #### `allen_brain_ccfv3_3d`
 - **Array**: `3D (128 × 160 × 264)` `[ml, dv, ap]`, `uint32` (21.63 MB), no `nodata` (55.3% exact `0`).
 - **Uncertainty & Stratum**: Exact discrete / nominal categories (`σ = 0`, strictly lossless across all tiers) · Stratum: *Bioimaging, Volume EM, Cryo-EM & X-ray Light-Source Detectors (`5.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Pending benchmark run.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`71.31×`** (`12.26×`) · `±0.25σ` **`71.31×`** (`12.26×`) · `±0.50σ` **`71.31×`** (`12.26×`) · `±1.00σ` **`71.31×`** (`12.26×`) · `VQ-Xovr` **`71.31×`** (`12.26×`, `0.45 bits/val`).
 - **Source**: Allen Mouse Brain Common Coordinate Framework v3 50 µm 3D Reference Atlas (`annotation_50.nrrd`) (CC BY 4.0 (Allen Institute for Brain Science, Wang et al., Cell 2020)).
 
 ![allen_brain_ccfv3_3d](images/samples/allen_brain_ccfv3_3d.png)
@@ -569,7 +571,7 @@ Three-dimensional 50-micrometer neuroanatomical reference parcellation (`128 × 
 #### `emdb_cryoem_map_3d`
 - **Array**: `3D (128 × 128 × 128)` `[z, y, x]`, `float32` (8.39 MB), no `nodata`.
 - **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 0.005175`, cryo-EM electrostatic potential density units; `VQ-Xovr`: `±0.01035` median) · Stratum: *Bioimaging, Volume EM, Cryo-EM & X-ray Light-Source Detectors (`5.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.21×`** (`1.22×`) · `±0.25σ` **`9.08×`** (`8.91×`) · `±0.50σ` **`11.89×`** (`11.35×`) · `±1.00σ` **`16.18×`** (`14.81×`) · `VQ-Xovr` **`22.17×`** (`18.93×`, `1.44 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.21×`** (`1.22×`) · `±0.25σ` **`9.06×`** (`8.91×`) · `±0.50σ` **`11.86×`** (`11.35×`) · `±1.00σ` **`16.16×`** (`14.82×`) · `VQ-Xovr` **`22.15×`** (`18.92×`, `1.44 bits/val`).
 - **Source**: EMDB EMD-17000 Cryo-EM Gold-Standard Half-Map Reconstruction (`files.wwpdb.org`, CC0) (CC0 1.0 Public Domain (EMDB / wwPDB)).
 
 ![emdb_cryoem_map_3d](images/samples/emdb_cryoem_map_3d.png)
@@ -579,7 +581,7 @@ Three-dimensional cryo-electron microscopy macromolecular density volume (`128 �
 #### `janelia_fibsem_3d`
 - **Array**: `3D (128 × 128 × 128)` `[z, y, x]`, `uint8` (2.10 MB), no `nodata`.
 - **Uncertainty & Stratum**: Estimated noise (`σ = 2.471`, stored array units; `VQ-Xovr`: `±8.896`) · Stratum: *Bioimaging, Volume EM, Cryo-EM & X-ray Light-Source Detectors (`5.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.70×`** (`1.70×`) · `±0.25σ` **`1.70×`** (`1.70×`) · `±0.50σ` **`2.55×`** (`2.44×`) · `±1.00σ` **`3.16×`** (`2.93×`) · `VQ-Xovr` **`5.45×`** (`4.43×`, `1.47 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.70×`** (`1.70×`) · `±0.25σ` **`1.70×`** (`1.70×`) · `±0.50σ` **`2.55×`** (`2.44×`) · `±1.00σ` **`3.15×`** (`2.93×`) · `VQ-Xovr` **`5.46×`** (`4.43×`, `1.46 bits/val`).
 - **Source**: HHMI Janelia OpenOrganelle jrc_hela-2 FIB-SEM s2 (AWS Open Data OME-Zarr) (CC BY 4.0 (HHMI Janelia OpenOrganelle)).
 
 ![janelia_fibsem_3d](images/samples/janelia_fibsem_3d.png)
@@ -589,7 +591,7 @@ Isotropic 3D focused-ion-beam scanning electron microscopy (`FIB-SEM`) volume (`
 #### `janelia_organelle_seg_3d`
 - **Array**: `3D (128 × 256 × 256)` `[z, y, x]`, `uint8` (8.39 MB), no `nodata`.
 - **Uncertainty & Stratum**: Exact discrete / nominal categories (`σ = 0`, strictly lossless across all tiers) · Stratum: *Bioimaging, Volume EM, Cryo-EM & X-ray Light-Source Detectors (`5.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Pending benchmark run.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`69.23×`** (`53.01×`) · `±0.25σ` **`69.23×`** (`53.01×`) · `±0.50σ` **`69.23×`** (`53.01×`) · `±1.00σ` **`69.23×`** (`53.01×`) · `VQ-Xovr` **`69.23×`** (`53.01×`, `0.12 bits/val`).
 - **Source**: HHMI Janelia OpenOrganelle `jrc_hela-2` 4 nm FIB-SEM Organelle Ground-Truth (`crop113/all/s0`) (CC BY 4.0 (HHMI Janelia CellMap / OpenOrganelle, Heinrich et al., Nature 2021)).
 
 ![janelia_organelle_seg_3d](images/samples/janelia_organelle_seg_3d.png)
@@ -599,7 +601,7 @@ Three-dimensional 4-nanometer subcellular organelle segmentation volume (`128 ×
 #### `cells3d_confocal_4d`
 - **Array**: `4D (60 × 2 × 128 × 128)` `[z, channel, y, x]`, `uint16` (3.93 MB), no `nodata`.
 - **Uncertainty & Stratum**: Estimated per-band `sigma/` map (median `σ = 404.2`, stored array units per channel/band; `VQ-Xovr`: `±808.3` median) · Stratum: *Bioimaging, Volume EM, Cryo-EM & X-ray Light-Source Detectors (`5.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.41×`** (`1.42×`) · `±0.25σ` **`3.82×`** (`3.75×`) · `±0.50σ` **`4.93×`** (`4.78×`) · `±1.00σ` **`6.66×`** (`6.34×`) · `VQ-Xovr` **`9.06×`** (`8.22×`, `1.77 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.42×`** (`1.42×`) · `±0.25σ` **`3.81×`** (`3.75×`) · `±0.50σ` **`4.91×`** (`4.78×`) · `±1.00σ` **`6.62×`** (`6.34×`) · `VQ-Xovr` **`8.99×`** (`8.22×`, `1.78 bits/val`).
 - **Source**: Allen Institute for Cell Science cells3d (via scikit-image data repository) (CC0 / Allen Institute for Cell Science).
 
 ![cells3d_confocal_4d](images/samples/cells3d_confocal_4d.png)
@@ -609,7 +611,7 @@ Four-dimensional two-channel spinning-disk confocal fluorescence microscopy stac
 #### `exafel_diffraction_4d`
 - **Array**: `4D (4 × 32 × 185 × 388)` `[event, panel, y, x]`, `uint16` (18.38 MB), no `nodata`.
 - **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 3.19`, detector ADU counts; `VQ-Xovr`: `±53.37` median) · Stratum: *Bioimaging, Volume EM, Cryo-EM & X-ray Light-Source Detectors (`5.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.15×`** (`2.19×`) · `±0.25σ` **`2.15×`** (`2.19×`) · `±0.50σ` **`2.30×`** (`2.19×`) · `±1.00σ` **`2.87×`** (`2.45×`) · `VQ-Xovr` **`7.96×`** (`5.94×`, `2.01 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.15×`** (`2.19×`) · `±0.25σ` **`2.22×`** (`2.19×`) · `±0.50σ` **`2.57×`** (`2.19×`) · `±1.00σ` **`2.85×`** (`2.45×`) · `VQ-Xovr` **`8.06×`** (`5.94×`, `1.99 bits/val`).
 - **Source**: SLAC LCLS CXI 32-Panel CSPAD X-Ray Free-Electron Laser Diffraction (`cxif5315`, SDRBench) (SDRBench Open Scientific Benchmark (SLAC LCLS / ANL)).
 
 ![exafel_diffraction_4d](images/samples/exafel_diffraction_4d.png)
@@ -626,7 +628,7 @@ Clinical and research radiology datasets spanning 2D digital X-rays, 3D abdomina
 #### `silesia_xray_2d`
 - **Array**: `2D (2230 × 1900)` `[y, x]`, `uint16` (8.47 MB), no `nodata`.
 - **Uncertainty & Stratum**: Estimated noise (`σ = 8.525`, stored array units; `VQ-Xovr`: `±37.81`) · Stratum: *Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space) (`11.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.33×`** (`2.33×`) · `±0.25σ` **`3.56×`** (`3.49×`) · `±0.50σ` **`4.35×`** (`4.22×`) · `±1.00σ` **`5.60×`** (`5.36×`) · `VQ-Xovr` **`11.46×`** (`9.39×`, `1.40 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.34×`** (`2.33×`) · `±0.25σ` **`3.55×`** (`3.49×`) · `±0.50σ` **`4.33×`** (`4.22×`) · `±1.00σ` **`5.55×`** (`5.36×`) · `VQ-Xovr` **`11.40×`** (`9.40×`, `1.40 bits/val`).
 - **Source**: Silesia Compression Corpus `x-ray` 16-bit Medical X-Ray (S. Deorowicz) (Public Compression Benchmark Corpus (Silesia Corpus)).
 
 ![silesia_xray_2d](images/samples/silesia_xray_2d.png)
@@ -636,7 +638,7 @@ High-resolution 16-bit digital medical X-ray radiograph (`2,230 × 1,900` `uint1
 #### `medical_ct_abdo_3d`
 - **Array**: `3D (256 × 178 × 255)` `[z, y, x]`, `int16` (23.24 MB), `nodata=-1024` (46.9% missing).
 - **Uncertainty & Stratum**: Estimated noise (`σ = 4.704`, Hounsfield units (HU); `VQ-Xovr`: `±11.12`) · Stratum: *Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space) (`11.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`5.52×`** (`5.55×`) · `±0.25σ` **`7.09×`** (`3.94×`) · `±0.50σ` **`8.04×`** (`4.20×`) · `±1.00σ` **`9.35×`** (`4.53×`) · `VQ-Xovr` **`11.96×`** (`5.05×`, `1.34 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`5.52×`** (`5.55×`) · `±0.25σ` **`6.89×`** (`3.94×`) · `±0.50σ` **`7.79×`** (`4.20×`) · `±1.00σ` **`9.02×`** (`4.53×`) · `VQ-Xovr` **`11.47×`** (`5.05×`, `1.39 bits/val`).
 - **Source**: Clinical Abdominal X-Ray Computed Tomography (`CT_Abdo.nii.gz`, NiiVue / TCIA Open Data) (BSD-2-Clause / Open Clinical Demo (niivue-demo-images)).
 
 ![medical_ct_abdo_3d](images/samples/medical_ct_abdo_3d.png)
@@ -646,7 +648,7 @@ Three-dimensional clinical abdominal X-ray computed tomography (`CT`) volume (`2
 #### `mri_kspace_complex_3d`
 - **Array**: `3D (8 × 320 × 256)` `[coil, kx, ky_line]`, `complex128` (10.49 MB), `nodata=NaN` (0.0% missing).
 - **Uncertainty & Stratum**: Estimated noise (`σ = 4.345e-06`, per Re/Im k-space component; `VQ-Xovr`: `±1.33e-05`) · Stratum: *Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space) (`11.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.15×`** (`1.15×`) · `±0.25σ` **`15.97×`** (`15.86×`) · `±0.50σ` **`20.76×`** (`20.58×`) · `±1.00σ` **`28.12×`** (`27.59×`) · `VQ-Xovr` **`53.38×`** (`43.90×`, `1.20 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.15×`** (`1.15×`) · `±0.25σ` **`15.37×`** (`15.86×`) · `±0.50σ` **`19.85×`** (`20.59×`) · `±1.00σ` **`27.28×`** (`27.60×`) · `VQ-Xovr` **`53.18×`** (`43.95×`, `1.20 bits/val`).
 - **Source**: Zenodo 19086853 Multi-Coil Free-Breathing Breast MRI k-space (Isaieva et al., MRM 2023) (CC BY 4.0 (Zenodo)).
 
 ![mri_kspace_complex_3d](images/samples/mri_kspace_complex_3d.png)
@@ -656,7 +658,7 @@ Raw multi-coil magnetic resonance scanner measurements (`8` receiver coils × `3
 #### `openneuro_mri_t1w_3d`
 - **Array**: `3D (128 × 160 × 160)` `[z, y, x]`, `int16` (6.55 MB), `nodata=0` (12.2% missing).
 - **Uncertainty & Stratum**: Estimated noise (`σ = 9.343`, scanner magnitude intensity units; `VQ-Xovr`: `±22.24`) · Stratum: *Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space) (`11.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.93×`** (`2.97×`) · `±0.25σ` **`4.72×`** (`4.63×`) · `±0.50σ` **`5.86×`** (`5.63×`) · `±1.00σ` **`7.78×`** (`7.27×`) · `VQ-Xovr` **`11.22×`** (`9.84×`, `1.43 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.94×`** (`2.97×`) · `±0.25σ` **`4.59×`** (`4.63×`) · `±0.50σ` **`5.55×`** (`5.63×`) · `±1.00σ` **`6.95×`** (`7.27×`) · `VQ-Xovr` **`9.57×`** (`9.83×`, `1.67 bits/val`).
 - **Source**: OpenNeuro ds000001 sub-01 T1w Structural Brain MRI (AWS Open Data) (CC0 / PDDL (OpenNeuro)).
 
 ![openneuro_mri_t1w_3d](images/samples/openneuro_mri_t1w_3d.png)
@@ -666,7 +668,7 @@ Three-dimensional structural T1-weighted brain `MRI` scan (`128 × 160 × 160` `
 #### `openneuro_mri_t2star_complex_3d`
 - **Array**: `3D (28 × 256 × 256)` `[z, y, x]`, `complex64` (14.68 MB), `nodata=NaN` (0.0% missing) (6.0% exact `0`).
 - **Uncertainty & Stratum**: Estimated noise (`σ = 11.18`, per Re/Im component; `VQ-Xovr`: `±98.7`) · Stratum: *Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space) (`11.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.31×`** (`1.31×`) · `±0.25σ` **`5.82×`** (`4.40×`) · `±0.50σ` **`7.01×`** (`5.01×`) · `±1.00σ` **`8.70×`** (`5.71×`) · `VQ-Xovr` **`19.28×`** (`8.45×`, `1.66 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.31×`** (`1.31×`) · `±0.25σ` **`5.82×`** (`4.40×`) · `±0.50σ` **`7.00×`** (`5.01×`) · `±1.00σ` **`8.69×`** (`5.71×`) · `VQ-Xovr` **`19.28×`** (`8.45×`, `1.66 bits/val`).
 - **Source**: OpenNeuro ds003990 sub-01 7T T2*w Complex Brain MRI (part-mag + part-phase, AWS Open Data) (CC0 (OpenNeuro)).
 
 ![openneuro_mri_t2star_complex_3d](images/samples/openneuro_mri_t2star_complex_3d.png)
@@ -676,7 +678,7 @@ High-field 7-Tesla 3D complex-valued brain `MRI` volume (`28 × 256 × 256` `com
 #### `silesia_mr_3d`
 - **Array**: `3D (19 × 512 × 512)` `[z, y, x]`, `uint16` (9.96 MB), no `nodata` (28.1% exact `0`).
 - **Uncertainty & Stratum**: Estimated noise (`σ = 6.795`, scanner magnitude intensity units; `VQ-Xovr`: `±13.59`) · Stratum: *Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space) (`11.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`5.28×`** (`5.28×`) · `±0.25σ` **`7.47×`** (`5.11×`) · `±0.50σ` **`9.71×`** (`4.57×`) · `±1.00σ` **`11.88×`** (`3.50×`) · `VQ-Xovr` **`14.83×`** (`2.49×`, `1.08 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`5.28×`** (`5.28×`) · `±0.25σ` **`7.40×`** (`5.11×`) · `±0.50σ` **`9.68×`** (`4.57×`) · `±1.00σ` **`11.85×`** (`3.50×`) · `VQ-Xovr` **`14.85×`** (`2.49×`, `1.08 bits/val`).
 - **Source**: Silesia Compression Corpus `mr` DICOM 16-bit Cranial MRI (S. Deorowicz) (Public Compression Benchmark Corpus (Silesia Corpus)).
 
 ![silesia_mr_3d](images/samples/silesia_mr_3d.png)
@@ -686,7 +688,7 @@ Nineteen-slice 3D clinical head magnetic resonance volume (`19 × 512 × 512` `u
 #### `totalseg_ct_organs_3d`
 - **Array**: `3D (112 × 101 × 122)` `[z, y, x]`, `uint8` (1.38 MB), no `nodata` (74.9% exact `0`).
 - **Uncertainty & Stratum**: Exact discrete / nominal categories (`σ = 0`, strictly lossless across all tiers) · Stratum: *Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space) (`11.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Pending benchmark run.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`28.64×`** (`14.56×`) · `±0.25σ` **`28.64×`** (`14.56×`) · `±0.50σ` **`28.64×`** (`14.56×`) · `±1.00σ` **`28.64×`** (`14.56×`) · `VQ-Xovr` **`28.64×`** (`14.56×`, `0.28 bits/val`).
 - **Source**: TotalSegmentator 3D Multi-Organ Clinical CT Segmentation (Wasserthal et al., Radiology: AI 2023) (Apache-2.0 / CC BY 4.0 (University Hospital Basel TotalSegmentator)).
 
 ![totalseg_ct_organs_3d](images/samples/totalseg_ct_organs_3d.png)
@@ -696,7 +698,7 @@ Three-dimensional clinical CT multi-organ anatomical segmentation (`112 × 101 �
 #### `openneuro_fmri_bold_4d`
 - **Array**: `4D (121 × 32 × 48 × 40)` `[time, z, y, x]`, `int16` (14.87 MB), `nodata=0` (2.5% missing).
 - **Uncertainty & Stratum**: Estimated noise (`σ = 10.29`, NIfTI int16 intensity units; `VQ-Xovr`: `±20.58`) · Stratum: *Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space) (`11.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.89×`** (`2.89×`) · `±0.25σ` **`4.73×`** (`4.69×`) · `±0.50σ` **`6.44×`** (`6.34×`) · `±1.00σ` **`8.43×`** (`8.19×`) · `VQ-Xovr` **`10.44×`** (`9.69×`, `1.53 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.89×`** (`2.89×`) · `±0.25σ` **`4.73×`** (`4.69×`) · `±0.50σ` **`6.44×`** (`6.35×`) · `±1.00σ` **`8.41×`** (`8.20×`) · `VQ-Xovr` **`9.97×`** (`9.69×`, `1.61 bits/val`).
 - **Source**: OpenNeuro ds000105 sub-1 Functional BOLD Brain MRI (AWS Open Data) (CC0 / PDDL (OpenNeuro)).
 
 ![openneuro_fmri_bold_4d](images/samples/openneuro_fmri_bold_4d.png)
@@ -712,8 +714,8 @@ Observational astronomy arrays across gravitational-wave interferometry, exoplan
 
 #### `ligo_gw150914_strain_1d`
 - **Array**: `1D (524288)` `[time]`, `float64` (4.19 MB), no `nodata`.
-- **Uncertainty & Stratum**: Estimated noise (`σ = 1.5e-22`, dimensionless strain h; `VQ-Xovr`: `±2.923e-20`) · Stratum: *Geophysics: Seismology, Fiber-Optic DAS, Altimetry/Cloud Radar & Ocean Acoustics (`2.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.22×`** (`1.22×`) · `±0.25σ` **`6.41×`** (`6.40×`) · `±0.50σ` **`7.13×`** (`7.11×`) · `±1.00σ` **`8.02×`** (`8.00×`) · `VQ-Xovr` **`54.03×`** (`40.72×`, `1.18 bits/val`).
+- **Uncertainty & Stratum**: Estimated noise (`σ = 1.5e-22`, dimensionless strain h; `VQ-Xovr`: `±2.923e-20`) · Stratum: *Geophysics: Seismology, Fiber-Optic DAS & Altimetry/Cloud Radar (`2.0%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.22×`** (`1.22×`) · `±0.25σ` **`6.42×`** (`6.40×`) · `±0.50σ` **`7.13×`** (`7.11×`) · `±1.00σ` **`8.03×`** (`8.00×`) · `VQ-Xovr` **`54.26×`** (`40.70×`, `1.18 bits/val`).
 - **Source**: LIGO/Virgo GWOSC GW150914 Hanford H1 16 kHz Strain (GWTC-1 v3) (CC BY 4.0 (Gravitational Wave Open Science Center)).
 
 ![ligo_gw150914_strain_1d](images/samples/ligo_gw150914_strain_1d.png)
@@ -723,7 +725,7 @@ Thirty-two seconds of `16,384 Hz` laser-interferometer dimensionless gravitation
 #### `tess_wasp18b_lc_1d`
 - **Array**: `1D (20076)` `[cadence]`, `float32` (80 KB), `nodata=NaN` (9.0% missing).
 - **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 12.63`, e-/s; `VQ-Xovr`: `±25.68` median) · Stratum: *Optical/IR/Solar Space & Ground Survey Cubes, Sky Maps & Spectra (`3.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.18×`** (`2.18×`) · `±0.25σ` **`10.14×`** (`9.65×`) · `±0.50σ` **`13.72×`** (`12.59×`) · `±1.00σ` **`19.35×`** (`17.20×`) · `VQ-Xovr` **`30.22×`** (`22.54×`, `1.06 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.18×`** (`2.18×`) · `±0.25σ` **`10.13×`** (`9.67×`) · `±0.50σ` **`13.75×`** (`12.57×`) · `±1.00σ` **`19.48×`** (`17.24×`) · `VQ-Xovr` **`28.41×`** (`22.62×`, `1.13 bits/val`).
 - **Source**: NASA MAST TESS Sector 1 TIC 25155310 (WASP-18b) 2-min Light Curve (`stpubdata` AWS Open Data) (Public Domain (NASA / MIT / STScI MAST)).
 
 ![tess_wasp18b_lc_1d](images/samples/tess_wasp18b_lc_1d.png)
@@ -733,7 +735,7 @@ Twenty-eight-day, 2-minute-cadence space-photometry brightness series (`20,076` 
 #### `wmap_cmb_healpix_1d`
 - **Array**: `1D (1048576)` `[healpix_nested]`, `float32` (4.19 MB), `nodata=NaN` (0.0% missing).
 - **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 0.06066`, mK thermodynamic temperature; `VQ-Xovr`: `±0.1326` median) · Stratum: *Optical/IR/Solar Space & Ground Survey Cubes, Sky Maps & Spectra (`3.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.21×`** (`1.21×`) · `±0.25σ` **`8.66×`** (`8.49×`) · `±0.50σ` **`11.58×`** (`11.22×`) · `±1.00σ` **`16.47×`** (`15.70×`) · `VQ-Xovr` **`27.02×`** (`20.47×`, `1.18 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.21×`** (`1.21×`) · `±0.25σ` **`8.65×`** (`8.49×`) · `±0.50σ` **`11.54×`** (`11.23×`) · `±1.00σ` **`15.98×`** (`15.68×`) · `VQ-Xovr` **`26.14×`** (`20.51×`, `1.22 bits/val`).
 - **Source**: NASA LAMBDA WMAP DR5 9-Year W-Band (94 GHz) Sky Map (HEALPix r9 Nside=512 NESTED) (Public Domain (NASA GSFC LAMBDA)).
 
 ![wmap_cmb_healpix_1d](images/samples/wmap_cmb_healpix_1d.png)
@@ -743,7 +745,7 @@ Full-sky `94 GHz` cosmic microwave background temperature-anisotropy map (`1,048
 #### `chime_frb_waterfall_2d`
 - **Array**: `2D (8192 × 96)` `[frequency, time]`, `float64` (6.29 MB), `nodata=NaN` (55.4% missing).
 - **Uncertainty & Stratum**: Estimated noise (`σ = 7.699`, stored array units; `VQ-Xovr`: `±21.8`) · Stratum: *Radio Interferometry Visibilities & Dynamic Spectra (`9.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.62×`** (`2.61×`) · `±0.25σ` **`38.12×`** (`3.66×`) · `±0.50σ` **`50.69×`** (`3.75×`) · `±1.00σ` **`72.24×`** (`3.83×`) · `VQ-Xovr` **`147.73×`** (`3.91×`, `0.43 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.62×`** (`2.61×`) · `±0.25σ` **`38.24×`** (`3.66×`) · `±0.50σ` **`50.79×`** (`3.75×`) · `±1.00σ` **`72.72×`** (`3.83×`) · `VQ-Xovr` **`148.64×`** (`3.91×`, `0.43 bits/val`).
 - **Source**: CHIME/FRB Catalog 1 FRB20180911A Calibrated Dynamic Spectrum (CANFAR DOI 10.11570/21.0007) (CHIME/FRB Public Data Release (CANFAR Data Citation DOI 10.11570/21.0007)).
 
 ![chime_frb_waterfall_2d](images/samples/chime_frb_waterfall_2d.png)
@@ -753,7 +755,7 @@ Dispersion-corrected radio dynamic spectrum (`8,192` frequency channels across `
 #### `desi_galaxy_spectra_2d`
 - **Array**: `2D (750 × 2751)` `[target, wavelength]`, `float32` (8.25 MB), `nodata=NaN` (19.7% missing).
 - **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 0.5202`, 10^-17 erg / (s cm^2 Angstrom); `VQ-Xovr`: `±1.276` median) · Stratum: *Optical/IR/Solar Space & Ground Survey Cubes, Sky Maps & Spectra (`3.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.49×`** (`1.48×`) · `±0.25σ` **`10.46×`** (`8.44×`) · `±0.50σ` **`13.58×`** (`10.54×`) · `±1.00σ` **`19.00×`** (`13.84×`) · `VQ-Xovr` **`31.03×`** (`20.53×`, `1.03 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.48×`** (`1.48×`) · `±0.25σ` **`9.68×`** (`8.44×`) · `±0.50σ` **`12.30×`** (`10.55×`) · `±1.00σ` **`16.78×`** (`13.84×`) · `VQ-Xovr` **`27.56×`** (`20.55×`, `1.16 bits/val`).
 - **Source**: DESI Early Data Release SV3 Dark Tile 25909 Blue Coadd Spectra (`coadd-sv3-dark-25909.fits`) (CC BY 4.0 (DESI Collaboration / NOIRLab / NERSC)).
 
 ![desi_galaxy_spectra_2d](images/samples/desi_galaxy_spectra_2d.png)
@@ -763,7 +765,7 @@ Seven hundred fifty optical fiber spectra (`750` galaxies/quasars × `2,751` blu
 #### `jwst_smacs0723_nircam_3d`
 - **Array**: `3D (3 × 512 × 512)` `[filter, y, x]`, `float32` (3.15 MB), `nodata=NaN` (0.0% missing).
 - **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 0.002277`, MJy/sr; `VQ-Xovr`: `±0.004555` median) · Stratum: *Optical/IR/Solar Space & Ground Survey Cubes, Sky Maps & Spectra (`3.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.61×`** (`1.61×`) · `±0.25σ` **`8.18×`** (`8.14×`) · `±0.50σ` **`10.34×`** (`10.28×`) · `±1.00σ` **`13.85×`** (`12.98×`) · `VQ-Xovr` **`17.76×`** (`16.17×`, `1.80 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.61×`** (`1.61×`) · `±0.25σ` **`8.08×`** (`8.13×`) · `±0.50σ` **`10.25×`** (`10.29×`) · `±1.00σ` **`13.02×`** (`12.99×`) · `VQ-Xovr` **`16.29×`** (`16.16×`, `1.96 bits/val`).
 - **Source**: STScI MAST JWST ERO jw02736 SMACS J0723.3-7327 NIRCam L3 (F277W/F356W/F444W, AWS Open Data) (Public Domain (NASA / ESA / CSA / STScI MAST)).
 
 ![jwst_smacs0723_nircam_3d](images/samples/jwst_smacs0723_nircam_3d.png)
@@ -773,7 +775,7 @@ Three-filter near-infrared image cube (`F277W, F356W, F444W`, `3 × 512 × 512` 
 #### `jwst_stephans_quintet_ifu_3d`
 - **Array**: `3D (1050 × 43 × 47)` `[wavelength, y, x]`, `float32` (8.49 MB), `nodata=NaN` (44.8% missing).
 - **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 12.19`, MJy/sr; `VQ-Xovr`: `±24.38` median) · Stratum: *Optical/IR/Solar Space & Ground Survey Cubes, Sky Maps & Spectra (`3.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.20×`** (`2.19×`) · `±0.25σ` **`15.15×`** (`14.80×`) · `±0.50σ` **`19.50×`** (`18.81×`) · `±1.00σ` **`26.38×`** (`24.10×`) · `VQ-Xovr` **`35.17×`** (`30.05×`, `0.91 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.20×`** (`2.19×`) · `±0.25σ` **`14.72×`** (`14.80×`) · `±0.50σ` **`18.95×`** (`18.81×`) · `±1.00σ` **`25.36×`** (`24.11×`) · `VQ-Xovr` **`33.20×`** (`30.04×`, `0.96 bits/val`).
 - **Source**: STScI MAST JWST ERO jw02732 Stephan's Quintet MIRI MRS CH1-short IFU Cube (AWS Open Data) (Public Domain (NASA / ESA / CSA / STScI MAST)).
 
 ![jwst_stephans_quintet_ifu_3d](images/samples/jwst_stephans_quintet_ifu_3d.png)
@@ -783,7 +785,7 @@ Mid-infrared 3D integral-field spectroscopy cube (`1,050` wavelength channels ×
 #### `alma_antennae_vis_4d`
 - **Array**: `4D (70 × 86 × 96 × 2)` `[time, baseline, frequency, polarization]`, `complex64` (9.25 MB), `nodata=NaN` (34.9% missing).
 - **Uncertainty & Stratum**: Estimated noise (`σ = 0.2631`, Jy per Re/Im visibility component; `VQ-Xovr`: `±0.6935`) · Stratum: *Radio Interferometry Visibilities & Dynamic Spectra (`9.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.84×`** (`1.83×`) · `±0.25σ` **`12.63×`** (`12.56×`) · `±0.50σ` **`16.51×`** (`16.33×`) · `±1.00σ` **`22.98×`** (`22.34×`) · `VQ-Xovr` **`39.62×`** (`32.73×`, `0.81 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.84×`** (`1.83×`) · `±0.25σ` **`12.76×`** (`12.56×`) · `±0.50σ` **`16.67×`** (`16.34×`) · `±1.00σ` **`22.88×`** (`22.33×`) · `VQ-Xovr` **`39.74×`** (`32.75×`, `0.81 bits/val`).
 - **Source**: NRAO XRADIO MeasurementSet v4 ALMA Band 7 Antennae Galaxies CO(3-2) Visibilities (ps.zarr) (ALMA / NRAO Public Test Archive (XRADIO MSv4)).
 
 ![alma_antennae_vis_4d](images/samples/alma_antennae_vis_4d.png)
@@ -793,7 +795,7 @@ Four-dimensional millimeter-wave radio-interferometer visibility tensor (`70` ti
 #### `sdo_hmi_bvec_4d`
 - **Array**: `4D (15 × 3 × 256 × 256)` `[time, component, y, x]`, `float32` (11.80 MB), `nodata=0.0` (14.3% missing).
 - **Uncertainty & Stratum**: Estimated per-band `sigma/` map (median `σ = 55.03`, stored array units per channel/band; `VQ-Xovr`: `±110.1` median) · Stratum: *Optical/IR/Solar Space & Ground Survey Cubes, Sky Maps & Spectra (`3.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.40×`** (`1.39×`) · `±0.25σ` **`10.08×`** (`6.22×`) · `±0.50σ` **`13.42×`** (`7.40×`) · `±1.00σ` **`19.60×`** (`9.02×`) · `VQ-Xovr` **`30.29×`** (`11.27×`, `1.06 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.40×`** (`1.39×`) · `±0.25σ` **`10.09×`** (`6.22×`) · `±0.50σ` **`13.42×`** (`7.40×`) · `±1.00σ` **`19.53×`** (`9.02×`) · `VQ-Xovr` **`30.39×`** (`11.27×`, `1.05 bits/val`).
 - **Source**: NASA HelioCloud SDOML v2 SDO/HMI Photospheric Vector Magnetogram (2014 Solar Max, AWS Open Data) (CC BY 4.0 / NASA SDO & FDL SDOML v2).
 
 ![sdo_hmi_bvec_4d](images/samples/sdo_hmi_bvec_4d.png)
@@ -809,8 +811,8 @@ Continuous solid-Earth and deep-ocean wavefield recordings: a 256 kHz cabled-obs
 
 #### `mbari_hydrophone_1d`
 - **Array**: `1D (2097152)` `[sample]`, `int32` (8.39 MB), no `nodata`.
-- **Uncertainty & Stratum**: Estimated noise (`σ = 60.5`, stored array units; `VQ-Xovr`: `±195.7`) · Stratum: *Geophysics: Seismology, Fiber-Optic DAS, Altimetry/Cloud Radar & Ocean Acoustics (`2.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`3.51×`** (`3.51×`) · `±0.25σ` **`7.64×`** (`7.61×`) · `±0.50σ` **`9.72×`** (`9.67×`) · `±1.00σ` **`13.03×`** (`12.73×`) · `VQ-Xovr` **`23.41×`** (`19.35×`, `1.37 bits/val`).
+- **Uncertainty & Stratum**: Estimated noise (`σ = 60.5`, stored array units; `VQ-Xovr`: `±195.7`) · Stratum: *Biodiversity Passive Acoustic Monitoring, Ecoacoustics & Digital Audio (`1.0%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`3.51×`** (`3.51×`) · `±0.25σ` **`7.65×`** (`7.61×`) · `±0.50σ` **`9.72×`** (`9.66×`) · `±1.00σ` **`13.04×`** (`12.73×`) · `VQ-Xovr` **`23.68×`** (`19.35×`, `1.35 bits/val`).
 - **Source**: MBARI MARS Deep-Ocean Cabled Observatory 256 kHz Passive Acoustic Hydrophone (AWS Open Data) (CC BY 4.0 (Monterey Bay Aquarium Research Institute)).
 
 ![mbari_hydrophone_1d](images/samples/mbari_hydrophone_1d.png)
@@ -819,8 +821,8 @@ Eight-second (`2,097,152`-sample) continuous `256 kHz` deep-sea passive acoustic
 
 #### `porotomo_das_2d`
 - **Array**: `2D (4096 × 384)` `[time, channel]`, `float32` (6.29 MB), no `nodata`.
-- **Uncertainty & Stratum**: Estimated noise (`σ = 0.0003782`, stored array units; `VQ-Xovr`: `±0.002675`) · Stratum: *Geophysics: Seismology, Fiber-Optic DAS, Altimetry/Cloud Radar & Ocean Acoustics (`2.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.31×`** (`1.31×`) · `±0.25σ` **`6.65×`** (`6.58×`) · `±0.50σ` **`8.24×`** (`8.08×`) · `±1.00σ` **`10.40×`** (`9.93×`) · `VQ-Xovr` **`19.70×`** (`17.55×`, `1.62 bits/val`).
+- **Uncertainty & Stratum**: Estimated noise (`σ = 0.0003782`, stored array units; `VQ-Xovr`: `±0.002675`) · Stratum: *Geophysics: Seismology, Fiber-Optic DAS & Altimetry/Cloud Radar (`2.0%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.31×`** (`1.31×`) · `±0.25σ` **`6.63×`** (`6.58×`) · `±0.50σ` **`8.18×`** (`8.08×`) · `±1.00σ` **`10.28×`** (`9.93×`) · `VQ-Xovr` **`19.71×`** (`17.55×`, `1.62 bits/val`).
 - **Source**: DOE OEDI PoroTomo Natural Laboratory Borehole Fiber-Optic DAS (`iDAS025`, Brady Hot Springs NV) (CC BY 4.0 / US DOE Open Energy Data Initiative (AWS Open Data)).
 
 ![porotomo_das_2d](images/samples/porotomo_das_2d.png)
@@ -837,7 +839,7 @@ Three-dimensional partial-differential-equation simulation cubes from the Depart
 #### `miranda_density_3d`
 - **Array**: `3D (12 × 384 × 384)` `[z, y, x]`, `float64` (14.16 MB), no `nodata`.
 - **Uncertainty & Stratum**: Estimated noise (`σ = 6.779e-05`, dimensionless fluid density; `VQ-Xovr`: `±0.007222`) · Stratum: *HPC Direct Numerical Simulations (Turbulence, Cosmology Hydro & CFD) (`7.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.46×`** (`1.46×`) · `±0.25σ` **`12.29×`** (`11.62×`) · `±0.50σ` **`13.26×`** (`12.41×`) · `±1.00σ` **`14.44×`** (`13.37×`) · `VQ-Xovr` **`27.93×`** (`25.81×`, `2.29 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.46×`** (`1.46×`) · `±0.25σ` **`12.20×`** (`11.61×`) · `±0.50σ` **`13.26×`** (`12.42×`) · `±1.00σ` **`14.36×`** (`13.37×`) · `VQ-Xovr` **`26.19×`** (`25.80×`, `2.44 bits/val`).
 - **Source**: DOE SDRBench LLNL Miranda Rayleigh-Taylor Instability DNS (`density`, float64) (SDRBench Open Scientific Benchmark (LLNL / ANL)).
 
 ![miranda_density_3d](images/samples/miranda_density_3d.png)
@@ -847,7 +849,7 @@ Three-dimensional double-precision (`float64`) fluid density slab (`12 × 384 ×
 #### `nyx_baryon_density_3d`
 - **Array**: `3D (8 × 512 × 512)` `[z, y, x]`, `float32` (8.39 MB), no `nodata`.
 - **Uncertainty & Stratum**: Estimated multiplicative relative error (`σ_rel = 0.24%`; `VQ-Xovr`: `±11.8%`) · Stratum: *HPC Direct Numerical Simulations (Turbulence, Cosmology Hydro & CFD) (`7.0%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.57×`** (`1.57×`) · `±0.25σ` **`4.36×`** (`4.37×`) · `±0.50σ` **`5.04×`** (`5.06×`) · `±1.00σ` **`5.95×`** (`5.98×`) · `VQ-Xovr` **`21.42×`** (`21.39×`, `1.49 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.57×`** (`1.57×`) · `±0.25σ` **`4.33×`** (`4.37×`) · `±0.50σ` **`5.00×`** (`5.06×`) · `±1.00σ` **`5.91×`** (`5.98×`) · `VQ-Xovr` **`21.50×`** (`21.39×`, `1.49 bits/val`).
 - **Source**: DOE SDRBench LBNL NYX Cosmological Hydrodynamics (`baryon_density`, 512^3 AMR) (SDRBench Open Scientific Benchmark (LBNL / ANL)).
 
 ![nyx_baryon_density_3d](images/samples/nyx_baryon_density_3d.png)
@@ -864,7 +866,7 @@ Long one-dimensional sensor-log columns (`823,743` rows each) recording event an
 #### `pco_airq_kafkats_1d`
 - **Array**: `1D (823743)` `[row]`, `int64` (6.59 MB), no `nodata`.
 - **Uncertainty & Stratum**: Exact discrete / nominal categories (`σ = 0`, strictly lossless across all tiers) · Stratum: *Environmental Station & Sensor Telemetry Columns (`0.5%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`7.49×`** (`2.25×`) · `±0.25σ` **`7.49×`** (`2.25×`) · `±0.50σ` **`7.49×`** (`2.25×`) · `±1.00σ` **`7.49×`** (`2.25×`) · `VQ-Xovr` **`7.49×`** (`2.25×`, `8.55 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`7.49×`** (`2.25×`) · `±0.25σ` **`7.49×`** (`2.25×`) · `±0.50σ` **`7.49×`** (`2.25×`) · `±1.00σ` **`7.49×`** (`2.25×`) · `VQ-Xovr` **`7.49×`** (`2.25×`, `8.54 bits/val`).
 - **Source**: Devin R. Smith / PCodec Air Quality Parquet `KafkaTimestamp` (Public Benchmark Dataset (pcodec/pcodec, arXiv:2502.06112)).
 
 ![pco_airq_kafkats_1d](images/samples/pco_airq_kafkats_1d.png)
@@ -874,7 +876,7 @@ Message-broker ingestion timestamps (`823,743` `int64` nanosecond values) from a
 #### `pco_airq_p03_1d`
 - **Array**: `1D (823743)` `[row]`, `int16` (1.65 MB), no `nodata`.
 - **Uncertainty & Stratum**: Estimated noise (`σ = 11.93`, stored array units; `VQ-Xovr`: `±33.36`) · Stratum: *Environmental Station & Sensor Telemetry Columns (`0.5%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`3.02×`** (`2.33×`) · `±0.25σ` **`3.50×`** (`3.48×`) · `±0.50σ` **`4.59×`** (`4.55×`) · `±1.00σ` **`6.26×`** (`6.12×`) · `VQ-Xovr` **`10.46×`** (`9.18×`, `1.53 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`3.02×`** (`2.33×`) · `±0.25σ` **`3.50×`** (`3.48×`) · `±0.50σ` **`4.59×`** (`4.55×`) · `±1.00σ` **`6.26×`** (`6.12×`) · `VQ-Xovr` **`10.59×`** (`9.17×`, `1.51 bits/val`).
 - **Source**: Devin R. Smith / PCodec Air Quality Parquet `p_0_3` (Public Benchmark Dataset (pcodec/pcodec, arXiv:2502.06112)).
 
 ![pco_airq_p03_1d](images/samples/pco_airq_p03_1d.png)
@@ -884,7 +886,7 @@ Raw `0.3 µm` optical particle counter column (`823,743` `int16` rows) from the 
 #### `pco_airq_pm25_1d`
 - **Array**: `1D (823743)` `[row]`, `int16` (1.65 MB), no `nodata` (12.0% exact `0`).
 - **Uncertainty & Stratum**: Estimated noise (`σ = 0.3315`, stored array units; `VQ-Xovr`: `±1.309`) · Stratum: *Environmental Station & Sensor Telemetry Columns (`0.5%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`11.46×`** (`11.25×`) · `±0.25σ` **`11.46×`** (`11.25×`) · `±0.50σ` **`11.46×`** (`11.25×`) · `±1.00σ` **`11.46×`** (`11.25×`) · `VQ-Xovr` **`23.18×`** (`12.07×`, `0.69 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`11.47×`** (`11.25×`) · `±0.25σ` **`11.48×`** (`11.25×`) · `±0.50σ` **`11.48×`** (`11.25×`) · `±1.00σ` **`11.48×`** (`11.25×`) · `VQ-Xovr` **`23.15×`** (`12.06×`, `0.69 bits/val`).
 - **Source**: Devin R. Smith / PCodec Air Quality Parquet `pm_2_5` (Public Benchmark Dataset (pcodec/pcodec, arXiv:2502.06112)).
 
 ![pco_airq_pm25_1d](images/samples/pco_airq_pm25_1d.png)
@@ -904,14 +906,34 @@ Device-side event clock column (`823,743` `int64` nanosecond values) paired with
 
 ---
 
-## 10. Reference Digital Audio (1D–2D — 2 Arrays)
+## 10. Biodiversity Bioacoustics & Digital Audio (1D–2D — 4 Arrays)
 
-Mono (`1D`) and two-channel stereo (`2D`) 48 kHz 16-bit digital soundtrack waveforms included as general waveform-compression reference benchmarks (assigned `0%` weight in scientific global-volume aggregates).
+Passive acoustic biodiversity monitoring and reference audio waveforms: a 60-second `48 kHz` autonomous `AudioMoth` forest bird-migration survey clip, a `375 kHz` ultrasonic bat-echolocation and hawkmoth bioacoustics recording, and mono (`1D`) plus stereo (`2D`) `48 kHz` 16-bit audio waveforms.
+
+#### `pam_audiomoth_bird_1d`
+- **Array**: `1D (2880000)` `[sample]`, `int16` (5.76 MB), no `nodata`.
+- **Uncertainty & Stratum**: Estimated noise (`σ = 122.7`, stored array units; `VQ-Xovr`: `±273.5`) · Stratum: *Biodiversity Passive Acoustic Monitoring, Ecoacoustics & Digital Audio (`1.0%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.77×`** (`1.77×`) · `±0.25σ` **`4.96×`** (`4.92×`) · `±0.50σ` **`6.88×`** (`6.63×`) · `±1.00σ` **`10.09×`** (`9.01×`) · `VQ-Xovr` **`18.50×`** (`11.83×`, `0.86 bits/val`).
+- **Source**: Point Abbaye Autonomous AudioMoth 48 kHz Avian Stopover Habitat Monitoring (`day263_rec3_earlyMay_e11.wav`, DOI 10.5281/zenodo.3964574) (CC BY 4.0 (Roark & Gaul 2020; AudioMoth 48 kHz biodiversity PAM)).
+
+![pam_audiomoth_bird_1d](images/samples/pam_audiomoth_bird_1d.png)
+
+Sixty-second (`2,880,000`-sample) `48 kHz` 16-bit autonomous field recording (`int16`) from an Open Acoustic Devices `AudioMoth` passive acoustic monitoring unit deployed in migratory bird stopover forest habitat in Michigan (`Roark & Gaul 2020`, matching the global `48 kHz` audible soundscape schedule of the `LIFEPLAN` biodiversity survey). Narrowband `2–7 kHz` songbird vocalizations ride atop high-frequency analog `MEMS` microphone self-noise.
+
+#### `pam_bat_ultrasound_1d`
+- **Array**: `1D (3653632)` `[sample]`, `int16` (7.31 MB), no `nodata`.
+- **Uncertainty & Stratum**: Estimated noise (`σ = 57.02`, stored array units; `VQ-Xovr`: `±171.2`) · Stratum: *Biodiversity Passive Acoustic Monitoring, Ecoacoustics & Digital Audio (`1.0%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.71×`** (`1.71×`) · `±0.25σ` **`3.55×`** (`3.50×`) · `±0.50σ` **`4.46×`** (`4.36×`) · `±1.00σ` **`5.91×`** (`5.65×`) · `VQ-Xovr` **`10.12×`** (`8.79×`, `1.58 bits/val`).
+- **Source**: Ultrasonic 375 kHz Bat Echolocation & Madagascar Xanthopan praedicta Bioacoustics (`Xpraedicta11a.wav`, Dryad DOI 10.5061/dryad.6djh9w133 / Zenodo 6395164) (CC0 1.0 Public Domain (Rubin et al., Proc. R. Soc. B / Dryad)).
+
+![pam_bat_ultrasound_1d](images/samples/pam_bat_ultrasound_1d.png)
+
+Ultrasonic `375 kHz` 16-bit bioacoustics recording (`3,653,632` `int16` samples, `9.74 s`, `Rubin et al. 2022`) capturing `20–120 kHz` bat echolocation sweeps and sonar-jamming ultrasonic clicks of Darwin's hawkmoth (*Xanthopan praedicta*, Madagascar), representing the `~384 kHz` ultrasonic biodiversity recording regime where autonomous field sensors generate up to `1 GB/day` per recorder.
 
 #### `xiph_ed_audio_mono_1d`
 - **Array**: `1D (2880000)` `[sample]`, `int16` (5.76 MB), no `nodata`.
-- **Uncertainty & Stratum**: Estimated noise (`σ = 10.21`, stored array units; `VQ-Xovr`: `±222.4`) · Stratum: *Non-scientific reference (`0%` scientific share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.74×`** (`1.74×`) · `±0.25σ` **`2.32×`** (`2.30×`) · `±0.50σ` **`2.76×`** (`2.73×`) · `±1.00σ` **`3.26×`** (`3.20×`) · `VQ-Xovr` **`8.83×`** (`7.88×`, `1.81 bits/val`).
+- **Uncertainty & Stratum**: Estimated noise (`σ = 10.21`, stored array units; `VQ-Xovr`: `±222.4`) · Stratum: *Biodiversity Passive Acoustic Monitoring, Ecoacoustics & Digital Audio (`1.0%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.74×`** (`1.74×`) · `±0.25σ` **`2.32×`** (`2.30×`) · `±0.50σ` **`2.76×`** (`2.73×`) · `±1.00σ` **`3.25×`** (`3.20×`) · `VQ-Xovr` **`8.83×`** (`7.89×`, `1.81 bits/val`).
 - **Source**: Xiph.org Elephants Dream 48 kHz 16-bit Left-Channel Mono PCM (`t = 120s..180s`) (CC BY 2.5 (Blender Foundation / Xiph.org Test Media)).
 
 ![xiph_ed_audio_mono_1d](images/samples/xiph_ed_audio_mono_1d.png)
@@ -920,8 +942,8 @@ Sixty-second (`2,880,000`-sample) `48 kHz` 16-bit signed integer mono audio exce
 
 #### `xiph_ed_audio_stereo_2d`
 - **Array**: `2D (2880000 × 2)` `[sample, channel]`, `int16` (11.52 MB), no `nodata`.
-- **Uncertainty & Stratum**: Estimated noise (`σ = 10.41`, 16-bit PCM amplitude units; `VQ-Xovr`: `±222.4`) · Stratum: *Non-scientific reference (`0%` scientific share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.82×`** (`1.82×`) · `±0.25σ` **`2.46×`** (`2.44×`) · `±0.50σ` **`2.95×`** (`2.91×`) · `±1.00σ` **`3.51×`** (`3.43×`) · `VQ-Xovr` **`9.30×`** (`8.11×`, `1.72 bits/val`).
+- **Uncertainty & Stratum**: Estimated noise (`σ = 10.41`, 16-bit PCM amplitude units; `VQ-Xovr`: `±222.4`) · Stratum: *Biodiversity Passive Acoustic Monitoring, Ecoacoustics & Digital Audio (`1.0%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.82×`** (`1.82×`) · `±0.25σ` **`2.46×`** (`2.44×`) · `±0.50σ` **`2.95×`** (`2.91×`) · `±1.00σ` **`3.51×`** (`3.43×`) · `VQ-Xovr` **`9.31×`** (`8.11×`, `1.72 bits/val`).
 - **Source**: Xiph.org Elephants Dream 48 kHz 16-bit Stereo PCM (`t = 120s..180s`) (CC BY 2.5 (Blender Foundation / Xiph.org Test Media)).
 
 ![xiph_ed_audio_stereo_2d](images/samples/xiph_ed_audio_stereo_2d.png)
@@ -944,8 +966,8 @@ Because local sample crops vary in file size for convenience (from `80 KB` light
 
 | # | Scientific Modality Stratum | Share $W_s$ | Published Global Archive & Ingest Evidence |
 | :---: | :--- | :---: | :--- |
-| **1** | **Weather NWP, Climate Reanalysis & Ocean Grids** | **`28.0%`** | >500 PB primary (ECMWF MARS >450 PB primary / 700 PB w/ backup, +175 PB/yr; CMIP6 ~21 PB; NOAA NODD GFS/GEFS/HRRR >7 PiB; ERA5 ~5 PB) |
-| **2** | **Spaceborne & Airborne SAR (SLC, RTC & Ice Velocity)** | **`16.0%`** | ~90-120+ PB (NASA EOSDIS 127.7 PB FY24 -> 400 PB by 2030 led by ASF SAR + NISAR +29.2 PB/yr; CDSE Sentinel-1 32.8 PB) |
+| **1** | **Weather NWP, Climate Reanalysis & Ocean Grids** | **`27.5%`** | >500 PB primary (ECMWF MARS >450 PB primary / 700 PB w/ backup, +175 PB/yr; CMIP6 ~21 PB; NOAA NODD GFS/GEFS/HRRR >7 PiB; ERA5 ~5 PB) |
+| **2** | **Spaceborne & Airborne SAR (SLC, RTC & Ice Velocity)** | **`15.5%`** | ~90-120+ PB (NASA EOSDIS 127.7 PB FY24 -> 400 PB by 2030 led by ASF SAR + NISAR +29.2 PB/yr; CDSE Sentinel-1 32.8 PB) |
 | **3** | **Multispectral Optical & Geostationary Earth Imagers** | **`15.0%`** | ~80-100 PB (CDSE Sentinel-2 42.9 PB +13.5 PB/yr, Sentinel-3 4.6 PB; USGS Landsat >13.8 PB +1.1 PB/yr; NOAA GOES >4.7 PiB) |
 | **4** | **Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space)** | **`11.0%`** | Multi-PB research biobanks / hundreds of PB clinical research PACS (UK Biobank >30 PB across 100k imaging subjects; NIH IDC/TCIA 100 TB; NAKO; OpenNeuro; fastMRI) |
 | **5** | **Radio Interferometry Visibilities & Dynamic Spectra** | **`9.0%`** | ~110+ PB today, >700 PB/yr projected w/ SKA (LOFAR LTA ~60 PB; MWA 43 PB; ASKAP ~5 PB/yr science-ready; NRAO ALMA/VLA 2.5 PB) |
@@ -953,9 +975,10 @@ Because local sample crops vary in file size for convenience (from `80 KB` light
 | **7** | **Bioimaging, Volume EM, Cryo-EM & X-ray Light-Source Detectors** | **`5.0%`** | ~25-35+ PB open research (EMPIAR 11.3 PB +2.1 PB/yr; Brain Image Library 6+ PB; MICrONS 2 PB; H01 1.4 PB; IDR 416 TB; SLAC LCLS XFEL & synchrotron micro-CT) |
 | **8** | **Hyperspectral Imaging & Atmospheric Infrared/UV Sounders** | **`3.0%`** | ~5-15 PB (Sentinel-5P TROPOMI 1.76 PB; NOAA JPSS CrIS & EUMETSAT IASI; NASA EMIT / PACE / AVIRIS; EnMAP) |
 | **9** | **Optical/IR/Solar Space & Ground Survey Cubes, Sky Maps & Spectra** | **`3.0%`** | ~20-80 PB (Vera Rubin LSST 60 PB 10-yr raw; NASA SDO/HMI ~10+ PB; STScI MAST >4 PB; DESI DR1 270 TB; SDSS ~850 TB; Simons Obs ~2 PB) |
-| **10** | **Geophysics: Seismology, Fiber-Optic DAS, Altimetry/Cloud Radar & Ocean Acoustics** | **`2.0%`** | ~5-15+ PB (EarthScope/IRIS ~1-2 PB; Fiber-Optic DAS ~1.7 TB/day/cable, PubDAS 90 TB; NOAA NEXRAD 1.1 PB compressed / ~10 PB raw; MBARI/NOAA ocean acoustics >0.5 PB; GWOSC) |
-| **11** | **Planetary Geospatial Foundation-Model Embeddings** | **`0.5%`** | ~0.5-2 PB emerging (Google AlphaEarth >1.4T 10m vectors ~90 TB/yr logical; TESSERA v1/v2 2017-2025 global 10m Zarr/NPY) |
-| **12** | **Environmental Station & Sensor Telemetry Columns** | **`0.5%`** | ~0.5-1 PB scientific station/flux/air-quality telemetry tables (AmeriFlux, ICOS, NEON, WMO, OpenAQ) |
+| **10** | **Geophysics: Seismology, Fiber-Optic DAS & Altimetry/Cloud Radar** | **`2.0%`** | ~5-15+ PB (EarthScope/IRIS ~1-2 PB; Fiber-Optic DAS ~1.7 TB/day/cable, PubDAS 90 TB; NOAA NEXRAD 1.1 PB compressed / ~10 PB raw; GWOSC) |
+| **11** | **Biodiversity Passive Acoustic Monitoring, Ecoacoustics & Digital Audio** | **`1.0%`** | ~4-10+ PB (Australian Acoustic Observatory A2O ~2 PB continuous 400-sensor archive; LIFEPLAN 225-site global 48 kHz + 384 kHz AudioMoth survey; NOAA/MBARI marine passive acoustics >0.7 PB; Arbimon >160M recordings; Macaulay Library) |
+| **12** | **Planetary Geospatial Foundation-Model Embeddings** | **`0.5%`** | ~0.5-2 PB emerging (Google AlphaEarth >1.4T 10m vectors ~90 TB/yr logical; TESSERA v1/v2 2017-2025 global 10m Zarr/NPY) |
+| **13** | **Environmental Station & Sensor Telemetry Columns** | **`0.5%`** | ~0.5-1 PB scientific station/flux/air-quality telemetry tables (AmeriFlux, ICOS, NEON, WMO, OpenAQ) |
 
 ---
 
@@ -970,4 +993,4 @@ No dataset binaries are committed to git; [scripts/download_samples.py](../scrip
 - **Microscopy, Subcellular/Brain Segmentation, Cryo-EM & Light-Source Detectors (`janelia_fibsem_3d`, `janelia_organelle_seg_3d`, `allen_brain_ccfv3_3d`, `cells3d_confocal_4d`, `emdb_cryoem_map_3d`, `exafel_diffraction_4d`):** HHMI Janelia OpenOrganelle / CellMap `jrc_hela-2` (**CC BY 4.0**), Allen Institute for Brain Science Mouse `CCFv3` (Wang et al., *Cell* 2020, **CC BY 4.0**), Allen Institute for Cell Science (**CC0**), EMDB / wwPDB `EMD-17000` (**CC0 1.0**), and SLAC `LCLS` CXI `cxif5315` via `SDRBench`.
 - **Medical Imaging & Organ Segmentation (`medical_ct_abdo_3d`, `totalseg_ct_organs_3d`, `openneuro_*`, `mri_kspace_complex_3d`, `silesia_*`):** NiiVue clinical CT open demo (**BSD-2-Clause**), University Hospital Basel `TotalSegmentator` (Wasserthal et al., *Radiology: AI* 2023, **Apache-2.0 / CC BY 4.0**), OpenNeuro (**CC0 1.0**), Zenodo `19086853` breast MRI k-space (Isaieva et al., 2023, **CC BY 4.0**), and Silesia Corpus (`mr`, `x-ray`, S. Deorowicz).
 - **Geophysics, Ocean Acoustics & HPC Simulations (`porotomo_das_2d`, `mbari_hydrophone_1d`, `nyx_baryon_density_3d`, `miranda_density_3d`):** US DOE OEDI PoroTomo Natural Laboratory (**CC BY 4.0**), Monterey Bay Aquarium Research Institute `MBARI` Pacific Sound (**CC BY 4.0**), and LBNL `NYX` / LLNL `Miranda` via Argonne `SDRBench` (Zhao et al., 2020).
-- **SAR, Astrophysics, Tabular & Audio (`umbra_sar_slc_2d`, `ligo_gw150914_strain_1d`, `chime_frb_waterfall_2d`, `desi_galaxy_spectra_2d`, `sdo_hmi_bvec_4d`, `alma_antennae_vis_4d`, `pco_airq_*_1d`, `xiph_ed_audio_*`):** © Umbra Lab Inc. (**CC BY 4.0**); GWOSC LIGO/Virgo (**CC BY 4.0**); CHIME/FRB Catalog 1; DESI EDR (**CC BY 4.0**); NASA `SDOML v2` (**CC BY 4.0**); ALMA/NRAO `XRADIO`; PCodec air-quality benchmark (D. R. Smith / M. Loncaric); and *Elephants Dream* © Blender Foundation / Xiph.org (**CC BY 2.5**).
+- **SAR, Astrophysics, Tabular, Biodiversity Bioacoustics & Audio (`umbra_sar_slc_2d`, `ligo_gw150914_strain_1d`, `chime_frb_waterfall_2d`, `desi_galaxy_spectra_2d`, `sdo_hmi_bvec_4d`, `alma_antennae_vis_4d`, `pco_airq_*_1d`, `pam_audiomoth_bird_1d`, `pam_bat_ultrasound_1d`, `xiph_ed_audio_*`):** © Umbra Lab Inc. (**CC BY 4.0**); GWOSC LIGO/Virgo (**CC BY 4.0**); CHIME/FRB Catalog 1; DESI EDR (**CC BY 4.0**); NASA `SDOML v2` (**CC BY 4.0**); ALMA/NRAO `XRADIO`; PCodec air-quality benchmark (D. R. Smith / M. Loncaric); Point Abbaye AudioMoth PAM courtesy E. Roark & W. Gaul (**CC BY 4.0**, Zenodo `3964574`); ultrasonic bat/hawkmoth bioacoustics courtesy J. Rubin et al. (**CC0 1.0**, Dryad `10.5061/dryad.6djh9w133`, motivated by the `LIFEPLAN` global biodiversity survey, Ovaskainen et al. 2025 / Hardwick et al. 2024); and *Elephants Dream* © Blender Foundation / Xiph.org (**CC BY 2.5**).
