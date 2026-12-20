@@ -92,6 +92,7 @@ cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode efforts-d
 cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode pipe-bound
 cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode track-a --json-out docs/experiments/track_a_closure.json --markdown-out docs/experiments/track_a_closure.md
 cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode categorical --json-out docs/experiments/categorical_values_study.json --markdown-out docs/experiments/categorical_values_study.md
+cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode track-bd-ablation --json-out docs/experiments/track_b_d_and_ablation.json --markdown-out docs/experiments/track_b_d_and_ablation.md
 cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode regimes --json-out docs/experiments/lpcodecd_regimes.json --markdown-out docs/experiments/lpcodecd_regimes.md
 
 # Build and check the standalone paper PDF

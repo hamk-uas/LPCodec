@@ -7,6 +7,7 @@ mod lp2_startup;
 mod npy;
 mod regimes;
 mod track_a;
+mod track_bd_ablation;
 
 use baselines::{bench_pco, bench_zstd_bit_shuffle, bench_zstd_byte_shuffle, bench_zstd_raw};
 use lpcodec_lab::{
@@ -1233,22 +1234,8 @@ fn run_prod(datasets: &[LoadedDataset], num_threads: usize) {
             1.0 / gv_cf_1.max(1e-12),
             gv_pct,
         );
-        println!(
-            "{:32} {:7} {:>8} | {:>5.2}x {:>6.2}x {:>5.2}x | {:>7.2}x {:>7.2}x",
-            "GLOBAL-VOL (geomean)",
-            "",
-            "",
-            gv_ln_zstd.exp(),
-            gv_ln_bshf.exp(),
-            if gv_pco_w > 0.0 {
-                (gv_ln_pco / gv_pco_w).exp()
-            } else {
-                0.0
-            },
-            gv_ln_d.exp(),
-            gv_ln_1.exp(),
-        );
     }
+    let _ = (gv_ln_zstd, gv_ln_bshf, gv_ln_pco, gv_pco_w, gv_ln_d, gv_ln_1);
     println!(
         "LPCodecD vs LPCodec1 lossless: {sum_lpcodecd} B vs {sum_lpcodec1} B ({tot_pct:+.2}%), record {wins_d}W / {ties_d}T / {losses_d}L | LPCodec1 speed: {:.1} enc / {:.1} dec MB/s",
         (sum_raw as f64 / 1e6) / enc1_s.max(1e-9),
@@ -4301,23 +4288,7 @@ fn run_tolerance_benchmark(datasets: &[LoadedDataset], json_out: Option<&Path>) 
         tot_bpe_vq,
         tot_d025_pct,
     );
-    println!(
-        "{:31} {:7} {:13} | {:>5.2}x {:>5.2}x | {:>5.2}x {:>5.2}x {:>5.2}x {:>5.2}x | {:>5.2}x {:>5.2}x {:>5.2}x {:>5.2}x | {:>5.2}",
-        "EQUAL-ARRAY (geomean)",
-        "",
-        "",
-        (d_geo[0] / n).exp(),
-        (v1_geo[0] / n).exp(),
-        (d_geo[1] / n).exp(),
-        (d_geo[2] / n).exp(),
-        (d_geo[3] / n).exp(),
-        (d_geo[4] / n).exp(),
-        (v1_geo[1] / n).exp(),
-        (v1_geo[2] / n).exp(),
-        (v1_geo[3] / n).exp(),
-        (v1_geo[4] / n).exp(),
-        cont_bpe_vq,
-    );
+    let _ = (&d_geo, &v1_geo, n, cont_bpe_vq, &gv_d_ln, &gv_v1_ln);
     if has_gvol {
         let gv_d025_pct =
             ((gv_d_cf[1] - gv_v1_cf[1]) / gv_v1_cf[1].max(1e-12)) * 100.0;
@@ -4337,22 +4308,6 @@ fn run_tolerance_benchmark(datasets: &[LoadedDataset], json_out: Option<&Path>) 
             1.0 / gv_v1_cf[3].max(1e-12),
             1.0 / gv_v1_cf[4].max(1e-12),
             gv_d025_pct,
-        );
-        println!(
-            "{:31} {:7} {:13} | {:>5.2}x {:>5.2}x | {:>5.2}x {:>5.2}x {:>5.2}x {:>5.2}x | {:>5.2}x {:>5.2}x {:>5.2}x {:>5.2}x |",
-            "GLOBAL-VOL (geomean)",
-            "",
-            "",
-            gv_d_ln[0].exp(),
-            gv_v1_ln[0].exp(),
-            gv_d_ln[1].exp(),
-            gv_d_ln[2].exp(),
-            gv_d_ln[3].exp(),
-            gv_d_ln[4].exp(),
-            gv_v1_ln[1].exp(),
-            gv_v1_ln[2].exp(),
-            gv_v1_ln[3].exp(),
-            gv_v1_ln[4].exp(),
         );
     }
     if nat_cnt > 0 {
@@ -5251,6 +5206,27 @@ fn main() {
             json_out.as_deref(),
             markdown_out.as_deref(),
         ),
+        "track-bd-ablation" => {
+            let mut all_ds = datasets;
+            let mut complex_ds =
+                load_datasets(&data_dir, &only, &domains, &ndims, true).unwrap_or_default();
+            for cds in &mut complex_ds {
+                cds.arr.shape.push(2);
+            }
+            all_ds.extend(complex_ds);
+            all_ds.sort_by(|a, b| {
+                a.meta
+                    .ndim
+                    .cmp(&b.meta.ndim)
+                    .then_with(|| a.meta.name.cmp(&b.meta.name))
+            });
+            track_bd_ablation::run_track_bd_ablation_study(
+                &all_ds,
+                host_specs_summary(),
+                json_out.as_deref(),
+                markdown_out.as_deref(),
+            );
+        }
         "baselines" => run_baselines(&datasets),
         "order" => run_order_ablation(&datasets),
         "flatten" => run_flatten_ablation(&datasets),
