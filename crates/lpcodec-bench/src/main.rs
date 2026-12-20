@@ -1,4 +1,5 @@
 mod baselines;
+mod categorical;
 mod dither;
 mod dither_rng_boundary;
 mod gap_passes;
@@ -5239,6 +5240,12 @@ fn main() {
             markdown_out.as_deref(),
         ),
         "track-a" => track_a::run_track_a_study(
+            &datasets,
+            host_specs_summary(),
+            json_out.as_deref(),
+            markdown_out.as_deref(),
+        ),
+        "categorical" => categorical::run_categorical_study(
             &datasets,
             host_specs_summary(),
             json_out.as_deref(),

@@ -178,8 +178,10 @@ DATASET_TO_STRATUM: Dict[str, str] = {
     "goes18_abi_rrqpe_3d": "optical_geostationary_eo",
     "goes18_abi_radm_4d": "optical_geostationary_eo",
     "esa_worldcover_2d": "optical_geostationary_eo",
+    "usda_cdl_crops_3d": "optical_geostationary_eo",
     # S4: Medical Volumetric Radiology (11.0%)
     "medical_ct_abdo_3d": "medical_radiology_tomography",
+    "totalseg_ct_organs_3d": "medical_radiology_tomography",
     "openneuro_mri_t1w_3d": "medical_radiology_tomography",
     "openneuro_fmri_bold_4d": "medical_radiology_tomography",
     "silesia_mr_3d": "medical_radiology_tomography",
@@ -195,6 +197,8 @@ DATASET_TO_STRATUM: Dict[str, str] = {
     # S7: Bioimaging, Volume EM, Cryo-EM & X-ray Light-Source Detectors (5.0%)
     "emdb_cryoem_map_3d": "bioimaging_em_xfel",
     "janelia_fibsem_3d": "bioimaging_em_xfel",
+    "janelia_organelle_seg_3d": "bioimaging_em_xfel",
+    "allen_brain_ccfv3_3d": "bioimaging_em_xfel",
     "cells3d_confocal_4d": "bioimaging_em_xfel",
     "exafel_diffraction_4d": "bioimaging_em_xfel",
     # S8: Hyperspectral Imaging & Atmospheric Sounders (3.0%)

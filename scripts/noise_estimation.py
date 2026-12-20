@@ -42,6 +42,10 @@ PHI_INV_75: float = 0.6744897501960817
 EXACT_DISCRETE_DATASETS = {
     "esa_worldcover_2d": "Unordered nominal land-cover class IDs; requires exact lossless coding.",
     "hls_s30_fmask_3d": "Discrete QA/cloud bitmask flags; requires exact lossless coding.",
+    "usda_cdl_crops_3d": "Unordered agricultural crop & land-cover class IDs (`75` classes); requires exact lossless coding.",
+    "totalseg_ct_organs_3d": "3D clinical CT multi-organ anatomical segmentation IDs (`62` structures); requires exact lossless coding.",
+    "janelia_organelle_seg_3d": "3D subcellular organelle EM segmentation labels (`13` classes); requires exact lossless coding.",
+    "allen_brain_ccfv3_3d": "3D neuroanatomical ontology structure IDs (`671` `uint32` regions); requires exact lossless coding.",
     "pco_airq_timestamp_1d": "Exact sensor event timestamps (`int64` ns); kept lossless.",
     "pco_airq_kafkats_1d": "Exact broker ingestion timestamps (`int64` ns); kept lossless.",
     "cmip6_ocean_thetao_bitround_4d": "Already bit-groomed to 11 mantissa bits (`min_tz = 12`).",
@@ -660,7 +664,16 @@ def attach_vq_crossover_threshold(
     discrete categorical class maps and exact server timestamps remain strictly lossless (`0.0`).
     """
     out = dict(se)
-    if name in ("esa_worldcover_2d", "hls_s30_fmask_3d", "pco_airq_timestamp_1d", "pco_airq_kafkats_1d"):
+    if name in (
+        "esa_worldcover_2d",
+        "hls_s30_fmask_3d",
+        "usda_cdl_crops_3d",
+        "totalseg_ct_organs_3d",
+        "janelia_organelle_seg_3d",
+        "allen_brain_ccfv3_3d",
+        "pco_airq_timestamp_1d",
+        "pco_airq_kafkats_1d",
+    ):
         out["innovation_sigma"] = 0.0
         out["vq_crossover_max_error"] = 0.0
         out["vq_crossover_sigma_mult"] = 0.0

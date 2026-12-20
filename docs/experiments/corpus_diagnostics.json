@@ -1225,8 +1225,8 @@
       "stratum_id": "optical_geostationary_eo",
       "stratum_label": "Multispectral Optical & Geostationary Earth Imagers",
       "stratum_global_share": 0.15,
-      "weight_all": 0.01666667,
-      "weight_scalar": 0.01666667
+      "weight_all": 0.015,
+      "weight_scalar": 0.015
     },
     "source_url": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N60E024_Map.tif",
     "license_or_origin": "CC BY 4.0 (ESA WorldCover 2021 / Modified Copernicus Sentinel data)"
@@ -1420,8 +1420,8 @@
       "stratum_id": "medical_radiology_tomography",
       "stratum_label": "Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space)",
       "stratum_global_share": 0.11,
-      "weight_all": 0.01571429,
-      "weight_scalar": 0.022
+      "weight_all": 0.01375,
+      "weight_scalar": 0.01833333
     },
     "source_url": "https://sun.aei.polsl.pl/~sdeor/corpus/silesia.zip",
     "license_or_origin": "Public Compression Benchmark Corpus (Silesia Corpus)"
@@ -1725,6 +1725,75 @@
     "license_or_origin": "CC BY 2.5 (Blender Foundation / Xiph.org Test Media)"
   },
   {
+    "name": "allen_brain_ccfv3_3d",
+    "group": "allen_brain_ccfv3",
+    "domain": "microscopy",
+    "ndim": 3,
+    "shape": [
+      128,
+      160,
+      264
+    ],
+    "axes": [
+      "ml",
+      "dv",
+      "ap"
+    ],
+    "dtype": "uint32",
+    "is_complex": false,
+    "nodata": null,
+    "nodata_pct": 0.0,
+    "zero_pct": 55.32,
+    "nbytes": 21626880,
+    "unique_approx": 665,
+    "p0": 0.0,
+    "p1": 0.0,
+    "p5": 0.0,
+    "p50": 0.0,
+    "p95": 1058.0,
+    "p99": 484682470.0,
+    "p100": 614454277.0,
+    "rhos": [
+      0.8078,
+      0.8093,
+      0.8369
+    ],
+    "rhos_im": null,
+    "rhos_abs": null,
+    "rhos_complex_abs": null,
+    "rhos_complex_deg": null,
+    "min_tz": null,
+    "description": "3D whole-brain 50 \u00b5m neuroanatomical parcellation (128x160x264, uint32): 671 arbitrary non-consecutive ontology structure IDs in [0, 614454277] (background 0 plus cortical layers, nuclei, and fiber tracts).",
+    "source_name": "Allen Mouse Brain Common Coordinate Framework v3 50 \u00b5m 3D Reference Atlas (`annotation_50.nrrd`)",
+    "regime_tags": [
+      "3d",
+      "uint32",
+      "microscopy",
+      "segmentation",
+      "categorical",
+      "high_cardinality_ontology"
+    ],
+    "standard_error": {
+      "kind": "exact_discrete",
+      "error_model": "exact",
+      "method": "3D neuroanatomical ontology structure IDs (`671` `uint32` regions); requires exact lossless coding.",
+      "sigma_scalar": 0.0,
+      "units_note": "exact discrete / pre-quantized values",
+      "innovation_sigma": 0.0,
+      "vq_crossover_max_error": 0.0,
+      "vq_crossover_sigma_mult": 0.0
+    },
+    "global_volume": {
+      "stratum_id": "bioimaging_em_xfel",
+      "stratum_label": "Bioimaging, Volume EM, Cryo-EM & X-ray Light-Source Detectors",
+      "stratum_global_share": 0.05,
+      "weight_all": 0.00833333,
+      "weight_scalar": 0.00833333
+    },
+    "source_url": "https://download.alleninstitute.org/informatics-archive/current-release/mouse_ccf/annotation/ccf_2017/annotation_50.nrrd",
+    "license_or_origin": "CC BY 4.0 (Allen Institute for Brain Science, Wang et al., Cell 2020)"
+  },
+  {
     "name": "aviris_cuprite_3d",
     "group": "aviris_cuprite",
     "domain": "eo",
@@ -1879,8 +1948,8 @@
       "stratum_id": "bioimaging_em_xfel",
       "stratum_label": "Bioimaging, Volume EM, Cryo-EM & X-ray Light-Source Detectors",
       "stratum_global_share": 0.05,
-      "weight_all": 0.0125,
-      "weight_scalar": 0.0125
+      "weight_all": 0.00833333,
+      "weight_scalar": 0.00833333
     },
     "source_url": "https://files.wwpdb.org/pub/emdb/structures/EMD-17000/other/emd_17000_half_map_1.map.gz",
     "license_or_origin": "CC0 1.0 Public Domain (EMDB / wwPDB)"
@@ -2225,8 +2294,8 @@
       "stratum_id": "optical_geostationary_eo",
       "stratum_label": "Multispectral Optical & Geostationary Earth Imagers",
       "stratum_global_share": 0.15,
-      "weight_all": 0.01666667,
-      "weight_scalar": 0.01666667
+      "weight_all": 0.015,
+      "weight_scalar": 0.015
     },
     "source_url": "https://noaa-goes18.s3.amazonaws.com/ABI-L2-ACHAF/2024/180/12/OR_ABI-L2-ACHAF-M6_G18_s20241801200214_e20241801209522_c20241801211562.nc",
     "license_or_origin": "NOAA Public Domain (AWS Open Data)"
@@ -2293,8 +2362,8 @@
       "stratum_id": "optical_geostationary_eo",
       "stratum_label": "Multispectral Optical & Geostationary Earth Imagers",
       "stratum_global_share": 0.15,
-      "weight_all": 0.01666667,
-      "weight_scalar": 0.01666667
+      "weight_all": 0.015,
+      "weight_scalar": 0.015
     },
     "source_url": "https://noaa-goes18.s3.amazonaws.com/ABI-L2-RRQPEF/2024/180/15/OR_ABI-L2-RRQPEF-M6_G18_s20241801500215_e20241801509523_c20241801510002.nc",
     "license_or_origin": "NOAA Public Domain (AWS Open Data)"
@@ -2361,8 +2430,8 @@
       "stratum_id": "optical_geostationary_eo",
       "stratum_label": "Multispectral Optical & Geostationary Earth Imagers",
       "stratum_global_share": 0.15,
-      "weight_all": 0.01666667,
-      "weight_scalar": 0.01666667
+      "weight_all": 0.015,
+      "weight_scalar": 0.015
     },
     "source_url": "https://planetarycomputer.microsoft.com/dataset/hls2-s30",
     "license_or_origin": "NASA / USGS / ESA Public Data (via Planetary Computer)"
@@ -2753,11 +2822,80 @@
       "stratum_id": "bioimaging_em_xfel",
       "stratum_label": "Bioimaging, Volume EM, Cryo-EM & X-ray Light-Source Detectors",
       "stratum_global_share": 0.05,
-      "weight_all": 0.0125,
-      "weight_scalar": 0.0125
+      "weight_all": 0.00833333,
+      "weight_scalar": 0.00833333
     },
     "source_url": "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/s2/12/3/23",
     "license_or_origin": "CC BY 4.0 (HHMI Janelia OpenOrganelle)"
+  },
+  {
+    "name": "janelia_organelle_seg_3d",
+    "group": "janelia_organelle_seg",
+    "domain": "microscopy",
+    "ndim": 3,
+    "shape": [
+      128,
+      256,
+      256
+    ],
+    "axes": [
+      "z",
+      "y",
+      "x"
+    ],
+    "dtype": "uint8",
+    "is_complex": false,
+    "nodata": null,
+    "nodata_pct": 0.0,
+    "zero_pct": 0.0,
+    "nbytes": 8388608,
+    "unique_approx": 13,
+    "p0": 3.0,
+    "p1": 3.0,
+    "p5": 3.0,
+    "p50": 35.0,
+    "p95": 35.0,
+    "p99": 35.0,
+    "p100": 36.0,
+    "rhos": [
+      0.9736,
+      0.9847,
+      0.9884
+    ],
+    "rhos_im": null,
+    "rhos_abs": null,
+    "rhos_complex_abs": null,
+    "rhos_complex_deg": null,
+    "min_tz": null,
+    "description": "3D 4 nm isotropic subcellular organelle segmentation (128x256x256, uint8): 13 unordered CellMap organelle classes (ER membrane/lumen, Golgi, vesicles, endosomes, lysosomes, microtubules, cytosol, mitochondria).",
+    "source_name": "HHMI Janelia OpenOrganelle `jrc_hela-2` 4 nm FIB-SEM Organelle Ground-Truth (`crop113/all/s0`)",
+    "regime_tags": [
+      "3d",
+      "uint8",
+      "microscopy",
+      "segmentation",
+      "categorical",
+      "organelle_membranes"
+    ],
+    "standard_error": {
+      "kind": "exact_discrete",
+      "error_model": "exact",
+      "method": "3D subcellular organelle EM segmentation labels (`13` classes); requires exact lossless coding.",
+      "sigma_scalar": 0.0,
+      "units_note": "exact discrete / pre-quantized values",
+      "innovation_sigma": 0.0,
+      "vq_crossover_max_error": 0.0,
+      "vq_crossover_sigma_mult": 0.0
+    },
+    "global_volume": {
+      "stratum_id": "bioimaging_em_xfel",
+      "stratum_label": "Bioimaging, Volume EM, Cryo-EM & X-ray Light-Source Detectors",
+      "stratum_global_share": 0.05,
+      "weight_all": 0.00833333,
+      "weight_scalar": 0.00833333
+    },
+    "source_url": "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop113/all/s0/.zarray",
+    "license_or_origin": "CC BY 4.0 (HHMI Janelia CellMap / OpenOrganelle, Heinrich et al., Nature 2021)"
   },
   {
     "name": "jwst_smacs0723_nircam_3d",
@@ -2983,8 +3121,8 @@
       "stratum_id": "medical_radiology_tomography",
       "stratum_label": "Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space)",
       "stratum_global_share": 0.11,
-      "weight_all": 0.01571429,
-      "weight_scalar": 0.022
+      "weight_all": 0.01375,
+      "weight_scalar": 0.01833333
     },
     "source_url": "https://raw.githubusercontent.com/niivue/niivue-demo-images/main/CT_Abdo.nii.gz",
     "license_or_origin": "BSD-2-Clause / Open Clinical Demo (niivue-demo-images)"
@@ -3136,7 +3274,7 @@
       "stratum_id": "medical_radiology_tomography",
       "stratum_label": "Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space)",
       "stratum_global_share": 0.11,
-      "weight_all": 0.01571429,
+      "weight_all": 0.01375,
       "weight_scalar": 0.0
     },
     "source_url": "https://zenodo.org/api/records/19086853/files/demo_breast_data.h5/content",
@@ -3422,8 +3560,8 @@
       "stratum_id": "medical_radiology_tomography",
       "stratum_label": "Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space)",
       "stratum_global_share": 0.11,
-      "weight_all": 0.01571429,
-      "weight_scalar": 0.022
+      "weight_all": 0.01375,
+      "weight_scalar": 0.01833333
     },
     "source_url": "https://s3.amazonaws.com/openneuro.org/ds000001/sub-01/anat/sub-01_T1w.nii.gz",
     "license_or_origin": "CC0 / PDDL (OpenNeuro)"
@@ -3507,7 +3645,7 @@
       "stratum_id": "medical_radiology_tomography",
       "stratum_label": "Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space)",
       "stratum_global_share": 0.11,
-      "weight_all": 0.01571429,
+      "weight_all": 0.01375,
       "weight_scalar": 0.0
     },
     "source_url": "https://s3.amazonaws.com/openneuro.org/ds003990/sub-01/ses-01/anat/sub-01_ses-01_part-mag_T2starw.nii.gz",
@@ -3577,8 +3715,8 @@
       "stratum_id": "medical_radiology_tomography",
       "stratum_label": "Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space)",
       "stratum_global_share": 0.11,
-      "weight_all": 0.01571429,
-      "weight_scalar": 0.022
+      "weight_all": 0.01375,
+      "weight_scalar": 0.01833333
     },
     "source_url": "https://sun.aei.polsl.pl/~sdeor/corpus/silesia.zip",
     "license_or_origin": "Public Compression Benchmark Corpus (Silesia Corpus)"
@@ -3652,6 +3790,75 @@
     "license_or_origin": "TESSERA Open Data (University of Cambridge / Source Cooperative)"
   },
   {
+    "name": "totalseg_ct_organs_3d",
+    "group": "totalseg_ct_organs",
+    "domain": "medical",
+    "ndim": 3,
+    "shape": [
+      112,
+      101,
+      122
+    ],
+    "axes": [
+      "z",
+      "y",
+      "x"
+    ],
+    "dtype": "uint8",
+    "is_complex": false,
+    "nodata": null,
+    "nodata_pct": 0.0,
+    "zero_pct": 74.93,
+    "nbytes": 1380064,
+    "unique_approx": 62,
+    "p0": 0.0,
+    "p1": 0.0,
+    "p5": 0.0,
+    "p50": 0.0,
+    "p95": 83.0,
+    "p99": 89.0,
+    "p100": 117.0,
+    "rhos": [
+      0.9274,
+      0.8588,
+      0.8707
+    ],
+    "rhos_im": null,
+    "rhos_abs": null,
+    "rhos_complex_abs": null,
+    "rhos_complex_deg": null,
+    "min_tz": null,
+    "description": "3D clinical CT anatomical multi-organ segmentation (112x101x122, uint8): 62 unordered structure IDs in [0, 117] spanning organs, individual vertebrae, ribs, vessels, and muscles.",
+    "source_name": "TotalSegmentator 3D Multi-Organ Clinical CT Segmentation (Wasserthal et al., Radiology: AI 2023)",
+    "regime_tags": [
+      "3d",
+      "uint8",
+      "medical",
+      "segmentation",
+      "categorical",
+      "nominal_classes"
+    ],
+    "standard_error": {
+      "kind": "exact_discrete",
+      "error_model": "exact",
+      "method": "3D clinical CT multi-organ anatomical segmentation IDs (`62` structures); requires exact lossless coding.",
+      "sigma_scalar": 0.0,
+      "units_note": "exact discrete / pre-quantized values",
+      "innovation_sigma": 0.0,
+      "vq_crossover_max_error": 0.0,
+      "vq_crossover_sigma_mult": 0.0
+    },
+    "global_volume": {
+      "stratum_id": "medical_radiology_tomography",
+      "stratum_label": "Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space)",
+      "stratum_global_share": 0.11,
+      "weight_all": 0.01375,
+      "weight_scalar": 0.01833333
+    },
+    "source_url": "https://raw.githubusercontent.com/wasserth/TotalSegmentator/master/tests/reference_files/example_seg_fast_force_split.nii.gz",
+    "license_or_origin": "Apache-2.0 / CC BY 4.0 (University Hospital Basel TotalSegmentator)"
+  },
+  {
     "name": "tropomi_co_ak_3d",
     "group": "tropomi_co",
     "domain": "eo",
@@ -3718,6 +3925,75 @@
     },
     "source_url": "https://meeo-s5p.s3.eu-central-1.amazonaws.com/NRTI/L2__CO____/2024/07/01/S5P_NRTI_L2__CO_____20240701T120024_20240701T120524_34803_03_020600_20240701T124429.nc",
     "license_or_origin": "Copernicus Sentinel-5P Open Data (via MEEO AWS Open Data)"
+  },
+  {
+    "name": "usda_cdl_crops_3d",
+    "group": "usda_cdl_crops",
+    "domain": "sits",
+    "ndim": 3,
+    "shape": [
+      4,
+      1024,
+      1024
+    ],
+    "axes": [
+      "year",
+      "y",
+      "x"
+    ],
+    "dtype": "uint8",
+    "is_complex": false,
+    "nodata": 0,
+    "nodata_pct": 0.0,
+    "zero_pct": 0.0,
+    "nbytes": 4194304,
+    "unique_approx": 56,
+    "p0": 1.0,
+    "p1": 66.0,
+    "p5": 121.0,
+    "p50": 143.0,
+    "p95": 176.0,
+    "p99": 176.0,
+    "p100": 246.0,
+    "rhos": [
+      0.8839,
+      0.7752,
+      0.7673
+    ],
+    "rhos_im": null,
+    "rhos_abs": null,
+    "rhos_complex_abs": null,
+    "rhos_complex_deg": null,
+    "min_tz": null,
+    "description": "3D multi-year 30 m agricultural crop & land-cover classification stack (4x1024x1024, uint8): 75 unordered crop, orchard, forest, wetland, and developed class codes across 2018-2021.",
+    "source_name": "USDA NASS Cropland Data Layer 30 m Multi-Year Crop Classification (`2018-2021`, California)",
+    "regime_tags": [
+      "3d",
+      "uint8",
+      "sits",
+      "categorical",
+      "land_cover",
+      "crop_rotation"
+    ],
+    "standard_error": {
+      "kind": "exact_discrete",
+      "error_model": "exact",
+      "method": "Unordered agricultural crop & land-cover class IDs (`75` classes); requires exact lossless coding.",
+      "sigma_scalar": 0.0,
+      "units_note": "exact discrete / pre-quantized values",
+      "innovation_sigma": 0.0,
+      "vq_crossover_max_error": 0.0,
+      "vq_crossover_sigma_mult": 0.0
+    },
+    "global_volume": {
+      "stratum_id": "optical_geostationary_eo",
+      "stratum_label": "Multispectral Optical & Geostationary Earth Imagers",
+      "stratum_global_share": 0.15,
+      "weight_all": 0.015,
+      "weight_scalar": 0.015
+    },
+    "source_url": "https://planetarycomputer.microsoft.com/dataset/usda-cdl",
+    "license_or_origin": "Public Domain (US Department of Agriculture NASS)"
   },
   {
     "name": "alma_antennae_vis_4d",
@@ -3890,8 +4166,8 @@
       "stratum_id": "bioimaging_em_xfel",
       "stratum_label": "Bioimaging, Volume EM, Cryo-EM & X-ray Light-Source Detectors",
       "stratum_global_share": 0.05,
-      "weight_all": 0.0125,
-      "weight_scalar": 0.0125
+      "weight_all": 0.00833333,
+      "weight_scalar": 0.00833333
     },
     "source_url": "https://gitlab.com/scikit-image/data/-/raw/master/cells3d.tif",
     "license_or_origin": "CC0 / Allen Institute for Cell Science"
@@ -4289,8 +4565,8 @@
       "stratum_id": "bioimaging_em_xfel",
       "stratum_label": "Bioimaging, Volume EM, Cryo-EM & X-ray Light-Source Detectors",
       "stratum_global_share": 0.05,
-      "weight_all": 0.0125,
-      "weight_scalar": 0.0125
+      "weight_all": 0.00833333,
+      "weight_scalar": 0.00833333
     },
     "source_url": "https://huggingface.co/datasets/sdrbench/exafel/resolve/main/10x32x185x388/smd-cxif5315-r169-raw.u16",
     "license_or_origin": "SDRBench Open Scientific Benchmark (SLAC LCLS / ANL)"
@@ -4374,8 +4650,8 @@
       "stratum_id": "optical_geostationary_eo",
       "stratum_label": "Multispectral Optical & Geostationary Earth Imagers",
       "stratum_global_share": 0.15,
-      "weight_all": 0.01666667,
-      "weight_scalar": 0.01666667
+      "weight_all": 0.015,
+      "weight_scalar": 0.015
     },
     "source_url": "https://noaa-goes18.s3.amazonaws.com/ABI-L1b-RadM/2024/180/18/OR_ABI-L1b-RadM1-M6C13_G18_s20241801800559_e20241801801029_c20241801801064.nc",
     "license_or_origin": "NOAA Public Domain (AWS Open Data)"
@@ -4459,8 +4735,8 @@
       "stratum_id": "optical_geostationary_eo",
       "stratum_label": "Multispectral Optical & Geostationary Earth Imagers",
       "stratum_global_share": 0.15,
-      "weight_all": 0.01666667,
-      "weight_scalar": 0.01666667
+      "weight_all": 0.015,
+      "weight_scalar": 0.015
     },
     "source_url": "https://planetarycomputer.microsoft.com/dataset/hls2-s30",
     "license_or_origin": "NASA / USGS / ESA Public Data (via Planetary Computer)"
@@ -4544,8 +4820,8 @@
       "stratum_id": "optical_geostationary_eo",
       "stratum_label": "Multispectral Optical & Geostationary Earth Imagers",
       "stratum_global_share": 0.15,
-      "weight_all": 0.01666667,
-      "weight_scalar": 0.01666667
+      "weight_all": 0.015,
+      "weight_scalar": 0.015
     },
     "source_url": "https://planetarycomputer.microsoft.com/dataset/hls2-s30",
     "license_or_origin": "NASA / USGS / ESA Public Data (via Planetary Computer)"
@@ -4629,8 +4905,8 @@
       "stratum_id": "optical_geostationary_eo",
       "stratum_label": "Multispectral Optical & Geostationary Earth Imagers",
       "stratum_global_share": 0.15,
-      "weight_all": 0.01666667,
-      "weight_scalar": 0.01666667
+      "weight_all": 0.015,
+      "weight_scalar": 0.015
     },
     "source_url": "https://planetarycomputer.microsoft.com/dataset/hls2-s30",
     "license_or_origin": "NASA / USGS / ESA Public Data (via Planetary Computer)"
@@ -4700,8 +4976,8 @@
       "stratum_id": "medical_radiology_tomography",
       "stratum_label": "Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space)",
       "stratum_global_share": 0.11,
-      "weight_all": 0.01571429,
-      "weight_scalar": 0.022
+      "weight_all": 0.01375,
+      "weight_scalar": 0.01833333
     },
     "source_url": "https://s3.amazonaws.com/openneuro.org/ds000105/sub-1/func/sub-1_task-objectviewing_run-01_bold.nii.gz",
     "license_or_origin": "CC0 / PDDL (OpenNeuro)"
@@ -4941,8 +5217,8 @@
       "stratum_id": "optical_geostationary_eo",
       "stratum_label": "Multispectral Optical & Geostationary Earth Imagers",
       "stratum_global_share": 0.15,
-      "weight_all": 0.01666667,
-      "weight_scalar": 0.01666667
+      "weight_all": 0.015,
+      "weight_scalar": 0.015
     },
     "source_url": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/34/V/FM/2024/5/S2A_34VFM_20240501_0_L2A/B02.tif",
     "license_or_origin": "Copernicus Sentinel Data (Open Access)"

@@ -2,6 +2,17 @@
   "schema_version": 2,
   "description": "Expected SHA-256 checksums for default-mode sample arrays and companion standard-error (`sigma/`) arrays produced by scripts/download_samples.py. `data_sha256` hashes raw little-endian C-contiguous array bytes (source- and container-agnostic); `npy_sha256` hashes the saved .npy file.",
   "arrays": {
+    "allen_brain_ccfv3_3d": {
+      "group": "allen_brain_ccfv3",
+      "shape": [
+        128,
+        160,
+        264
+      ],
+      "dtype": "uint32",
+      "data_sha256": "dfc60bc670a5b1026499d9167274a0cdd82f771910a2b787efa747222abc51c4",
+      "npy_sha256": "dd617191f48ec31f5743ade83f2454900ab11053188cb209c7a812ec7f2f91d3"
+    },
     "alma_antennae_vis_4d": {
       "group": "alma_msv4",
       "shape": [
@@ -358,6 +369,17 @@
       "data_sha256": "61555905f96097f20c14537099071e1fc20f6116f0edd7fbacf53535987eb415",
       "npy_sha256": "3dc2d7c647886cba190dd3f83135db3a07c2779fe9919c41f2ddb91a2430f039"
     },
+    "janelia_organelle_seg_3d": {
+      "group": "janelia_organelle_seg",
+      "shape": [
+        128,
+        256,
+        256
+      ],
+      "dtype": "uint8",
+      "data_sha256": "5e98ff47baae78a1e4cfaf9980f3957b095a901fb65f1d4915339f6016c47dd2",
+      "npy_sha256": "0bb974a8f6df1086de824e4b89e3ae859ffd6366c5fa938e81b18068cfbc2df2"
+    },
     "jason3_altitude_1d": {
       "group": "jason3",
       "shape": [
@@ -685,6 +707,17 @@
       "data_sha256": "aa98a23ee9f296baab3dd31a244ad00410e2bbeb6f8def36a281bd92303e04d2",
       "npy_sha256": "0fd32a17f7675321351f462a5cdcb250ebbd283442d730aa0f75a0b1d83464aa"
     },
+    "totalseg_ct_organs_3d": {
+      "group": "totalseg_ct_organs",
+      "shape": [
+        112,
+        101,
+        122
+      ],
+      "dtype": "uint8",
+      "data_sha256": "9f1cf0b315b1bee2645220deba484c355ac660ee71a7f259468b83d2fc2e07c9",
+      "npy_sha256": "467428208e86f72a4b807c153e281080cb611df3d52b26b60bc0ce180da84a05"
+    },
     "tropomi_co_2d": {
       "group": "tropomi_co",
       "shape": [
@@ -725,6 +758,17 @@
       "dtype": "complex64",
       "data_sha256": "0cfb98d0edecd24d82b85839369ee4dc6807fe87184452cd73179cee30a9a49b",
       "npy_sha256": "c5e699df69c0ae69ddb9e07ea42e4acf8242a4373063a6499511608f5efb938d"
+    },
+    "usda_cdl_crops_3d": {
+      "group": "usda_cdl_crops",
+      "shape": [
+        4,
+        1024,
+        1024
+      ],
+      "dtype": "uint8",
+      "data_sha256": "f33451737e3ea4df6325ca7a2df183f06af9b1a9411bce674e77be53ce846147",
+      "npy_sha256": "8881a088b59c3c542d27f4f10fc9afb09d66c43eb0fadf8f98442b228b4588ba"
     },
     "wb2_ifs_ens_5d": {
       "group": "wb2_ifs_ens",

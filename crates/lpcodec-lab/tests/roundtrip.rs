@@ -2619,6 +2619,208 @@ fn track_a_closure_smooth_knot_compand_wide_rail_and_hetero_retile() {
     }
 }
 
+#[test]
+fn unified_categorical_values_segmentation_lossy_collisions_partial_and_retile() {
+    use lpcodec_lab::{
+        DitherMode, Tolerance, ValidRange, decode_array_with_threads,
+        encode_subchunk_frame_at_index, gather_box_partial_decode, parse_chunk_directory_prefix,
+        plan_box_partial_decode, reencode_preserving_dither,
+    };
+    // 1. High-cardinality 3D `U32` ontology segmentation (`120` arbitrary 32-bit region IDs > old `K=32` limit):
+    let shape_seg = [16usize, 32, 32];
+    let n_seg = shape_seg[0] * shape_seg[1] * shape_seg[2];
+    let mut seg_bytes = vec![0u8; n_seg * 4];
+    for z in 0..shape_seg[0] {
+        for y in 0..shape_seg[1] {
+            for x in 0..shape_seg[2] {
+                // 3D 2x4x4 blocks -> 16 * 8 * 8? Use `(z / 2) * 15 + (y / 4) * 3 + (x / 8)` in `0..120`,
+                // mapped to arbitrary non-consecutive 32-bit Allen-style ontology IDs!
+                let cls = ((z / 2) * 15 + (y / 4) * 2 + (x / 8)) % 110;
+                let ont_id: u32 = if cls == 0 {
+                    0
+                } else {
+                    (cls as u32).wrapping_mul(5_432_107) ^ 0x1234_5600
+                };
+                let idx = (z * shape_seg[1] + y) * shape_seg[2] + x;
+                seg_bytes[4 * idx..4 * idx + 4].copy_from_slice(&ont_id.to_le_bytes());
+            }
+        }
+    }
+    let mut cfg_seg1 = EncodeConfig::lpcodecd_default();
+    cfg_seg1.subchunk_shape = Some(vec![8, 16, 16]);
+    cfg_seg1.num_threads = 1;
+    let (enc_seg1, st_seg1) = encode_array(&seg_bytes, Dtype::U32, &shape_seg, &cfg_seg1).unwrap();
+    let mut cfg_seg4 = cfg_seg1.clone();
+    cfg_seg4.num_threads = 4;
+    let (enc_seg4, _) = encode_array(&seg_bytes, Dtype::U32, &shape_seg, &cfg_seg4).unwrap();
+    assert_eq!(enc_seg1, enc_seg4, "1T == 4T byte identity on 110-class U32 segmentation");
+    assert!(
+        st_seg1.mode_palette > 0,
+        "110-class U32 segmentation must use Categorical Palette mode"
+    );
+    assert!(
+        lpcodec_lab::inspect_chunk_categorical_dict(&enc_seg1)
+            .unwrap()
+            .is_some_and(|d| !d.is_semantic_protected && d.len() >= 60),
+        "auto-discovered ChunkCategoricalDict expected on U32 segmentation"
+    );
+    let dec_seg = decode_array_with_threads(&enc_seg1, n_seg, 4).unwrap();
+    assert_eq!(dec_seg.data, seg_bytes);
+
+    // Partial box read across `Palette` sub-chunks:
+    let dir_seg = parse_chunk_directory_prefix(&enc_seg1, Some(enc_seg1.len()), n_seg).unwrap();
+    let bp_seg = plan_box_partial_decode(&dir_seg, &[3, 5, 7], &[13, 25, 29], n_seg).unwrap();
+    let sl_seg: Vec<&[u8]> = bp_seg
+        .byte_ranges
+        .iter()
+        .map(|&(o, l)| &enc_seg1[o..o + l])
+        .collect();
+    let box_seg = gather_box_partial_decode(&dir_seg, &bp_seg, &sl_seg).unwrap();
+    for z in 3..13 {
+        for y in 5..25 {
+            for x in 7..29 {
+                let gi = (z * 32 + y) * 32 + x;
+                let bi = ((z - 3) * 20 + (y - 5)) * 22 + (x - 7);
+                assert_eq!(
+                    &box_seg.data[4 * bi..4 * bi + 4],
+                    &seg_bytes[4 * gi..4 * gi + 4]
+                );
+            }
+        }
+    }
+
+    // 2. Mixed continuous + multiple `categorical_values` (`I16` with `nodata = -9999` and
+    // `categorical_values = [0, -180, 32761, 32762, 32765]`, including continuous values `1` and `-179`
+    // right next to `0` and `-180` to stress bidirectional lossy collision avoidance!):
+    let shape_m = [8usize, 32, 32];
+    let n_m = shape_m[0] * shape_m[1] * shape_m[2];
+    let cats_i16: [i64; 5] = [0, -180, 32761, 32762, 32765];
+    let mut mix_i16 = Vec::with_capacity(n_m);
+    for z in 0..shape_m[0] {
+        for y in 0..shape_m[1] {
+            for x in 0..shape_m[2] {
+                let v: i16 = if y < 4 && x < 4 {
+                    -9999 // primary nodata
+                } else if y < 10 && x < 12 {
+                    0 // exact dry / zero category
+                } else if y >= 26 {
+                    -180 // sea-ice cap category
+                } else if (z + y) % 11 == 0 && x >= 24 {
+                    32761 // water QA category
+                } else if (z + x) % 13 == 0 && y >= 18 {
+                    32765 // cloud QA category
+                } else if x == 12 {
+                    1 // continuous value 1 count away from categorical `0`!
+                } else if y == 25 {
+                    -179 // continuous value 1 count away from categorical `-180`!
+                } else {
+                    (200 + (z as i16) * 7 + (y as i16) * 5 + (x as i16) * 3).clamp(-500, 5000)
+                };
+                mix_i16.push(v);
+            }
+        }
+    }
+    let mut mix_bytes = Vec::with_capacity(n_m * 2);
+    for &v in &mix_i16 {
+        mix_bytes.extend_from_slice(&v.to_le_bytes());
+    }
+
+    // 2a. Lossless with `categorical_values`:
+    let mut cfg_ml = EncodeConfig::lpcodecd_default().with_categorical_ints(Dtype::I16, &cats_i16);
+    cfg_ml.nodata = NodataValue::Bits((-9999i16 as u16) as u64);
+    cfg_ml.subchunk_shape = Some(vec![4, 16, 16]);
+    let (enc_ml, _) = encode_array(&mix_bytes, Dtype::I16, &shape_m, &cfg_ml).unwrap();
+    let dec_ml = decode_array(&enc_ml, n_m).unwrap();
+    assert_eq!(dec_ml.data, mix_bytes);
+
+    // 2b. Dithered lossy (`max_error = 7.0`, `step = 15`) + 10-gen decode-blind re-tiling:
+    let mut cfg_lossy = cfg_ml.clone();
+    cfg_lossy.tolerance = Tolerance::Absolute { max_error: 7.0 };
+    cfg_lossy.dither_mode = DitherMode::Seeded([0xCA70_1111, 2, 3, 4]);
+    let (enc_g1, _) = encode_array(&mix_bytes, Dtype::I16, &shape_m, &cfg_lossy).unwrap();
+    let dec_g1 = decode_array(&enc_g1, n_m).unwrap();
+
+    let is_cat_or_nd = |v: i16| -> bool {
+        v == -9999 || cats_i16.contains(&(v as i64))
+    };
+    for (i, &vin) in mix_i16.iter().enumerate() {
+        let vout = i16::from_le_bytes([dec_g1.data[2 * i], dec_g1.data[2 * i + 1]]);
+        if is_cat_or_nd(vin) {
+            assert_eq!(vout, vin, "categorical/nodata corrupted at index {i}");
+        } else {
+            assert!(
+                !is_cat_or_nd(vout),
+                "continuous pixel {vin} at index {i} falsely collided with categorical/nodata {vout}!"
+            );
+            assert!(
+                (vout as i32 - vin as i32).abs() <= 7,
+                "continuous pixel error exceeded 7 at {i}: in={vin}, out={vout}"
+            );
+        }
+    }
+
+    // 10-generation decode-blind `reencode_preserving_dither` WITHOUT passing `categorical_values`:
+    let mut cur_pkt = enc_g1.clone();
+    let tile_shapes: &[&[usize]] = &[&[2, 16, 32], &[8, 8, 16], &[4, 32, 8], &[1, 32, 32]];
+    let perms: &[&[usize]] = &[&[2, 1, 0], &[1, 0, 2], &[0, 2, 1], &[0, 1, 2]];
+    for g in 2..=10usize {
+        let mut rcfg = EncodeConfig::lpcodecd_fast();
+        rcfg.subchunk_shape = Some(tile_shapes[(g - 2) % tile_shapes.len()].to_vec());
+        rcfg.order_strategy =
+            OrderStrategy::Fixed(DimPlan::from_perm(perms[(g - 2) % perms.len()].to_vec()).unwrap());
+        cur_pkt = reencode_preserving_dither(&cur_pkt, &rcfg, n_m).unwrap().0;
+    }
+    let dec_g10 = decode_array(&cur_pkt, n_m).unwrap();
+    assert_eq!(
+        dec_g10.data, dec_g1.data,
+        "10-gen decode-blind re-tiling drifted on mixed categorical+continuous chunk!"
+    );
+
+    // 3. Float32 with `ValidRange::StrictlyPositive` on continuous data PLUS out-of-range categorical
+    // sentinels `[+0.0f32, -999.0f32]` + zero-transcode `mux_subchunk_frames`!
+    let f_cats = [0.0f32.to_bits() as u64, (-999.0f32).to_bits() as u64];
+    let mut f_frames = Vec::new();
+    let mut f_orig_all = Vec::new();
+    for fi in 0..3usize {
+        let mut f_bytes = Vec::with_capacity(16 * 16 * 4);
+        for p in 0..256usize {
+            let fv: f32 = if p < 40 {
+                0.0 // exact dry sentinel (outside StrictlyPositive!)
+            } else if p >= 240 {
+                -999.0 // out-of-band sensor flag (outside StrictlyPositive!)
+            } else {
+                0.005 + (fi as f32) * 0.02 + (p as f32) * 0.01
+            };
+            f_bytes.extend_from_slice(&fv.to_le_bytes());
+        }
+        f_orig_all.extend_from_slice(&f_bytes);
+        let mut fcfg = EncodeConfig::lpcodecd_default().with_categorical_raw_bits(&f_cats);
+        fcfg.nodata = NodataValue::FloatNaN;
+        fcfg.tolerance = Tolerance::Absolute { max_error: 0.02 };
+        fcfg.valid_range = ValidRange::StrictlyPositive;
+        fcfg.dither_mode = DitherMode::Seeded([0xF10A_7CA7, 10, 20, 30]);
+        let pkt = encode_subchunk_frame_at_index(&f_bytes, Dtype::F32, &[16, 16], fi, &fcfg).unwrap();
+        f_frames.push(pkt);
+    }
+    let f_refs: Vec<&[u8]> = f_frames.iter().map(Vec::as_slice).collect();
+    let muxed = lpcodec_lab::mux_subchunk_frames(&f_refs).unwrap();
+    let dec_mux = decode_array(&muxed, 3 * 256).unwrap();
+    for i in 0..(3 * 256) {
+        let u_in = u32::from_le_bytes(f_orig_all[4 * i..4 * i + 4].try_into().unwrap());
+        let u_out = u32::from_le_bytes(dec_mux.data[4 * i..4 * i + 4].try_into().unwrap());
+        if f_cats.contains(&(u_in as u64)) {
+            assert_eq!(u_out, u_in, "float categorical sentinel altered at {i}");
+        } else {
+            assert!(!f_cats.contains(&(u_out as u64)));
+            let v_in = f32::from_bits(u_in);
+            let v_out = f32::from_bits(u_out);
+            assert!(v_out > 0.0, "StrictlyPositive violated on continuous float: {v_out}");
+            assert!((v_out - v_in).abs() <= 0.02 + 1e-6);
+        }
+    }
+}
+
+
 
 
 
