@@ -1,6 +1,6 @@
-# `LPCodecD` Development Corpus: Unified 71-Dataset Visual Gallery & Global Volume Guide
+# `LPCodecD` Development Corpus: Unified 75-Dataset Visual Gallery & Global Volume Guide
 
-This document is the unified visual reference and technical guide for all **71 arrays (`44` groups, `587.9 MB` / `560.7 MiB` uncompressed across 10 domains: `67` scalar integer/floating-point arrays and `4` complex-valued arrays, paired with `30` companion `sigma/` standard-error arrays)** in the `lpcodec2` development corpus. Every dataset below is fetched reproducibly by [scripts/download_samples.py](../scripts/download_samples.py), calibrated by [scripts/noise_estimation.py](../scripts/noise_estimation.py), weighted by worldwide scientific archive volume via [scripts/volume_weights.py](../scripts/volume_weights.py), verified against SHA-256 checksums in [scripts/sample_checksums.json](../scripts/sample_checksums.json), and rendered with a uniform three-panel diagnostic figure by [scripts/visualize_samples.py](../scripts/visualize_samples.py) and [scripts/render_corpus_gallery.py](../scripts/render_corpus_gallery.py).
+This document is the unified visual reference and technical guide for all **75 arrays (`48` groups, `623.5 MB` / `594.6 MiB` uncompressed across 10 domains: `71` scalar integer/floating-point arrays and `4` complex-valued arrays, paired with `30` companion `sigma/` standard-error arrays)** in the `lpcodec2` development corpus. Every dataset below is fetched reproducibly by [scripts/download_samples.py](../scripts/download_samples.py), calibrated by [scripts/noise_estimation.py](../scripts/noise_estimation.py), weighted by worldwide scientific archive volume via [scripts/volume_weights.py](../scripts/volume_weights.py), verified against SHA-256 checksums in [scripts/sample_checksums.json](../scripts/sample_checksums.json), and rendered with a uniform three-panel diagnostic figure by [scripts/visualize_samples.py](../scripts/visualize_samples.py) and [scripts/render_corpus_gallery.py](../scripts/render_corpus_gallery.py).
 
 Each dataset entry is written in plain language for a multidisciplinary readership — explaining what physical instrument or numerical model produced the array, what its three diagnostic panels show, how its uncertainty tolerance is calibrated, and how `LPCodecD` (Phase-1A) compares against `LPCodec1` across lossless and bounded-error modes.
 
@@ -10,12 +10,12 @@ Each dataset entry is written in plain language for a multidisciplinary readersh
 - **Right panel (top)**: Histogram of valid values (clipped to the `0.5–99.5`th percentiles for readability, or plotted on a $\log_{10}$ axis when positive values span many orders of magnitude), noting missing-data fraction (`nodata`), exact-zero fraction (`exact 0`), and shared trailing zero significand bits (`min_tz`, indicating prior binary rounding).
 - **Right panel (bottom) & `Lag-1 ρ` column**: Neighbor-to-neighbor Pearson correlation $\rho \in [-1, +1]$ along each array axis. Values near `1.00` indicate smooth continuity along that axis; values near `0.00` indicate uncorrelated noise, independent targets, or unordered channels; for complex arrays, $|\rho_{\mathbb{C}}|$ measures correlation allowing a constant phase rotation per step.
 
-## Downloading, Verifying & Re-Rendering the 71-Array Gallery
+## Downloading, Verifying & Re-Rendering the 75-Array Gallery
 
-> **Post-Freeze Held-Out Isolation (`lpcodec_heldout_v2`):** All 71 arrays in this gallery are open for `LPCodecD` prototyping, profiling, and ablation studies. Final evaluation after format freeze will use a **new, strictly unseen `lpcodec_heldout_v2` benchmark**; never inspect or tune against `lpcodec_heldout_v2` candidates during development.
+> **Post-Freeze Held-Out Isolation (`lpcodec_heldout_v2`):** All 75 arrays in this gallery are open for `LPCodecD` prototyping, profiling, and ablation studies. Final evaluation after format freeze will use a **new, strictly unseen `lpcodec_heldout_v2` benchmark**; never inspect or tune against `lpcodec_heldout_v2` candidates during development.
 
 ```sh
-# List all 44 dataset groups, download incrementally into ./tmp/sample_data/, and verify 71 + 30 SHA-256 checksums
+# List all 48 dataset groups, download incrementally into ./tmp/sample_data/, and verify 75 + 30 SHA-256 checksums
 python3 scripts/download_samples.py --list
 python3 scripts/download_samples.py
 python3 scripts/download_samples.py --verify
@@ -27,7 +27,7 @@ python3 scripts/render_corpus_gallery.py
 
 ---
 
-## Corpus Overview (`71` Arrays Across 10 Domains)
+## Corpus Overview (`75` Arrays Across 10 Domains)
 
 ![Corpus overview of sparsity and directional correlation](images/samples/corpus_overview.png)
 
@@ -65,6 +65,7 @@ python3 scripts/render_corpus_gallery.py
 | **EO** | 4D | [`goes18_abi_radm_4d`](#goes18_abi_radm_4d) | `48 × 4 × 128 × 128` | `int16` | 6.29 MB | 0.0% | 0.0% | `time=1.00, band=0.77, y=0.99, x=0.99` |
 | **EO** | 5D | [`wb2_ifs_ens_5d`](#wb2_ifs_ens_5d) | `4 × 8 × 32 × 64 × 32` | `float32` | 8.39 MB | 0.0% | 0.0% | `init_time=0.81, member=0.88, lead_time=0.95, lon=0.92, lat=0.64` |
 | **SITS** | 3D | [`hls_s30_fmask_3d`](#hls_s30_fmask_3d) | `32 × 128 × 128` | `uint8` | 0.52 MB | 38.6% | 0.0% | `time=-0.09, y=0.96, x=0.97` |
+| **SITS** | 3D | [`usda_cdl_crops_3d`](#usda_cdl_crops_3d) | `4 × 1024 × 1024` | `uint8` | 4.19 MB | 0.0% | 0.0% | `year=0.88, y=0.78, x=0.77` |
 | **SITS** | 4D | [`hls_s30_ard_4d`](#hls_s30_ard_4d) | `32 × 6 × 128 × 128` | `int16` | 6.29 MB | 37.2% | 0.0% | `time=0.21, band=0.85, y=0.99, x=0.99` |
 | **SITS** | 4D | [`hls_s30_sits_4d`](#hls_s30_sits_4d) | `64 × 4 × 128 × 128` | `int16` | 8.39 MB | 0.0% | 0.0% | `time=0.24, band=0.93, y=0.99, x=0.99` |
 | **SITS** | 4D | [`hls_s30_sits_clear_4d`](#hls_s30_sits_clear_4d) | `64 × 4 × 128 × 128` | `int16` | 8.39 MB | 43.6% | 0.0% | `time=0.99, band=0.65, y=0.98, x=0.98` |
@@ -74,8 +75,10 @@ python3 scripts/render_corpus_gallery.py
 | **Embeddings** | 4D | [`tessera_embeddings_4d`](#tessera_embeddings_4d) | `9 × 64 × 128 × 128` | `int8` | 9.44 MB | 0.0% | 0.9% | `year=0.69, y=0.94, x=0.95, channel=0.03` |
 | **Embeddings** | 4D | [`tessera_v2_matryoshka_4d`](#tessera_v2_matryoshka_4d) | `4 × 128 × 64 × 64` | `float32` | 8.39 MB | 0.0% | 2.5% | `year=0.88, band=-0.01, y=0.99, x=0.99` |
 | **Embeddings** | 4D | [`tessera_v2_matryoshka_int8_4d`](#tessera_v2_matryoshka_int8_4d) | `4 × 128 × 64 × 64` | `int8` | 2.10 MB | 0.0% | 2.5% | `year=0.87, band=0.00, y=0.99, x=0.99` |
+| **Microscopy** | 3D | [`allen_brain_ccfv3_3d`](#allen_brain_ccfv3_3d) | `128 × 160 × 264` | `uint32` | 21.63 MB | 0.0% | 55.3% | `ml=0.81, dv=0.81, ap=0.84` |
 | **Microscopy** | 3D | [`emdb_cryoem_map_3d`](#emdb_cryoem_map_3d) | `128 × 128 × 128` | `float32` | 8.39 MB | 0.0% | 0.0% | `z=0.88, y=0.88, x=0.87` |
 | **Microscopy** | 3D | [`janelia_fibsem_3d`](#janelia_fibsem_3d) | `128 × 128 × 128` | `uint8` | 2.10 MB | 0.0% | 0.0% | `z=0.73, y=0.77, x=0.73` |
+| **Microscopy** | 3D | [`janelia_organelle_seg_3d`](#janelia_organelle_seg_3d) | `128 × 256 × 256` | `uint8` | 8.39 MB | 0.0% | 0.0% | `z=0.97, y=0.98, x=0.99` |
 | **Microscopy** | 4D | [`cells3d_confocal_4d`](#cells3d_confocal_4d) | `60 × 2 × 128 × 128` | `uint16` | 3.93 MB | 0.0% | 0.0% | `z=0.95, channel=-0.21, y=0.94, x=0.94` |
 | **Microscopy** | 4D | [`exafel_diffraction_4d`](#exafel_diffraction_4d) | `4 × 32 × 185 × 388` | `uint16` | 18.38 MB | 0.0% | 0.0% | `event=0.89, panel=0.21, y=0.30, x=0.29` |
 | **Medical** | 2D | [`silesia_xray_2d`](#silesia_xray_2d) | `2230 × 1900` | `uint16` | 8.47 MB | 0.0% | 0.0% | `y=1.00, x=1.00` |
@@ -84,6 +87,7 @@ python3 scripts/render_corpus_gallery.py
 | **Medical** | 3D | [`openneuro_mri_t1w_3d`](#openneuro_mri_t1w_3d) | `128 × 160 × 160` | `int16` | 6.55 MB | 12.2% | 0.0% | `z=0.94, y=0.94, x=0.96` |
 | **Medical** | 3D | [`openneuro_mri_t2star_complex_3d`](#openneuro_mri_t2star_complex_3d) | `28 × 256 × 256` | `complex64` | 14.68 MB | 0.0% | 6.0% | `z: \|ρ_C\|=0.82 (+4°)`; `y: \|ρ_C\|=0.98 (-1°)`; `x: \|ρ_C\|=0.98` |
 | **Medical** | 3D | [`silesia_mr_3d`](#silesia_mr_3d) | `19 × 512 × 512` | `uint16` | 9.96 MB | 0.0% | 28.1% | `z=0.82, y=0.99, x=0.99` |
+| **Medical** | 3D | [`totalseg_ct_organs_3d`](#totalseg_ct_organs_3d) | `112 × 101 × 122` | `uint8` | 1.38 MB | 0.0% | 74.9% | `z=0.93, y=0.86, x=0.87` |
 | **Medical** | 4D | [`openneuro_fmri_bold_4d`](#openneuro_fmri_bold_4d) | `121 × 32 × 48 × 40` | `int16` | 14.87 MB | 2.5% | 0.0% | `time=1.00, z=0.96, y=0.97, x=0.96` |
 | **Astrophysics** | 1D | [`ligo_gw150914_strain_1d`](#ligo_gw150914_strain_1d) | `524288` | `float64` | 4.19 MB | 0.0% | 0.0% | `time=1.00` |
 | **Astrophysics** | 1D | [`tess_wasp18b_lc_1d`](#tess_wasp18b_lc_1d) | `20076` | `float32` | 80 KB | 9.0% | 0.0% | `cadence=0.50` |
@@ -438,6 +442,16 @@ Repeated optical and synthetic-aperture radar image stacks acquired over the sam
 
 Thirty-two-date cloud, cloud-shadow, snow, and water quality bitmask stack (`uint8`) from Harmonized Landsat Sentinel-2 (`HLS S30`), with `38.6%` diagonal orbital-swath `nodata = 255` borders. Pixels take a small set of discrete bit-flag integers that form coherent spatial patches (`0.96–0.97`) but switch unpredictably between passes (`-0.09`).
 
+#### `usda_cdl_crops_3d`
+- **Array**: `3D (4 × 1024 × 1024)` `[year, y, x]`, `uint8` (4.19 MB), `nodata=0` (0.0% missing).
+- **Uncertainty & Stratum**: Exact discrete / nominal categories (`σ = 0`, strictly lossless across all tiers) · Stratum: *Multispectral Optical & Geostationary Earth Imagers (`15.0%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Pending benchmark run.
+- **Source**: USDA NASS Cropland Data Layer 30 m Multi-Year Crop Classification (`2018-2021`, California) (Public Domain (US Department of Agriculture NASS)).
+
+![usda_cdl_crops_3d](images/samples/usda_cdl_crops_3d.png)
+
+Four-year (`2018–2021`) 30-meter agricultural crop and land-cover classification stack (`4 × 1,024 × 1,024` `uint8`) over California from the `USDA NASS Cropland Data Layer` (Public Domain). Pixels take `75` unordered nominal crop, orchard, forest, wetland, and urban category codes (`1..254`) with a heavy Zipf/Pareto tail and `90.0%` year-to-year parcel persistence alongside annual crop rotation.
+
 #### `hls_s30_ard_4d`
 - **Array**: `4D (32 × 6 × 128 × 128)` `[time, band, y, x]`, `int16` (6.29 MB), `nodata=-9999` (37.2% missing).
 - **Uncertainty & Stratum**: Estimated per-band `sigma/` map (median `σ = 26.93`, stored array units per channel/band; `VQ-Xovr`: `±169` median) · Stratum: *Multispectral Optical & Geostationary Earth Imagers (`15.0%` global share)*.
@@ -542,6 +556,16 @@ Published `ADR-031 v2` `int8` quantized representation (`4 × 128 × 64 × 64`, 
 
 Three- and four-dimensional biological and structural-biology volumes spanning focused-ion-beam electron microscopy, cryo-electron microscopy density maps, two-channel fluorescence microscopy, and 32-panel X-ray free-electron laser crystallography detectors.
 
+#### `allen_brain_ccfv3_3d`
+- **Array**: `3D (128 × 160 × 264)` `[ml, dv, ap]`, `uint32` (21.63 MB), no `nodata` (55.3% exact `0`).
+- **Uncertainty & Stratum**: Exact discrete / nominal categories (`σ = 0`, strictly lossless across all tiers) · Stratum: *Bioimaging, Volume EM, Cryo-EM & X-ray Light-Source Detectors (`5.0%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Pending benchmark run.
+- **Source**: Allen Mouse Brain Common Coordinate Framework v3 50 µm 3D Reference Atlas (`annotation_50.nrrd`) (CC BY 4.0 (Allen Institute for Brain Science, Wang et al., Cell 2020)).
+
+![allen_brain_ccfv3_3d](images/samples/allen_brain_ccfv3_3d.png)
+
+Three-dimensional 50-micrometer neuroanatomical reference parcellation (`128 × 160 × 264` `uint32`) from the `Allen Mouse Brain Common Coordinate Framework v3` (`CCFv3`, CC BY 4.0). Voxels carry `671` arbitrary, non-consecutive 32-bit ontology structure IDs spanning `[0, 614,454,277]` across cortical layers, subcortical nuclei, and white-matter tracts — completely breaking numeric linear prediction (`±6×10⁸` differences at region borders) while remaining locally sparse (`~5–65` structures per 3D sub-chunk).
+
 #### `emdb_cryoem_map_3d`
 - **Array**: `3D (128 × 128 × 128)` `[z, y, x]`, `float32` (8.39 MB), no `nodata`.
 - **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 0.005175`, cryo-EM electrostatic potential density units; `VQ-Xovr`: `±0.01035` median) · Stratum: *Bioimaging, Volume EM, Cryo-EM & X-ray Light-Source Detectors (`5.0%` global share)*.
@@ -561,6 +585,16 @@ Three-dimensional cryo-electron microscopy macromolecular density volume (`128 �
 ![janelia_fibsem_3d](images/samples/janelia_fibsem_3d.png)
 
 Isotropic 3D focused-ion-beam scanning electron microscopy (`FIB-SEM`) volume (`128 × 128 × 128` `uint8` at nanometer voxel pitch) of intracellular organelles (`HHMI Janelia OpenOrganelle jrc_hela-2`). Fine lipid membranes and electron shot noise produce isotropic moderate correlation (`0.73–0.77`) across all three spatial axes.
+
+#### `janelia_organelle_seg_3d`
+- **Array**: `3D (128 × 256 × 256)` `[z, y, x]`, `uint8` (8.39 MB), no `nodata`.
+- **Uncertainty & Stratum**: Exact discrete / nominal categories (`σ = 0`, strictly lossless across all tiers) · Stratum: *Bioimaging, Volume EM, Cryo-EM & X-ray Light-Source Detectors (`5.0%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Pending benchmark run.
+- **Source**: HHMI Janelia OpenOrganelle `jrc_hela-2` 4 nm FIB-SEM Organelle Ground-Truth (`crop113/all/s0`) (CC BY 4.0 (HHMI Janelia CellMap / OpenOrganelle, Heinrich et al., Nature 2021)).
+
+![janelia_organelle_seg_3d](images/samples/janelia_organelle_seg_3d.png)
+
+Three-dimensional 4-nanometer subcellular organelle segmentation volume (`128 × 256 × 256` `uint8`) from `HHMI Janelia OpenOrganelle` (`jrc_hela-2` ground-truth `crop113`). Each voxel carries one of `13` unordered CellMap organelle codes (endoplasmic reticulum lumen and membrane, Golgi apparatus, vesicles, endosomes, lysosomes, microtubules, cytosol, and mitochondria), forming thin, tortuous 3D membrane sheets.
 
 #### `cells3d_confocal_4d`
 - **Array**: `4D (60 × 2 × 128 × 128)` `[z, channel, y, x]`, `uint16` (3.93 MB), no `nodata`.
@@ -648,6 +682,16 @@ High-field 7-Tesla 3D complex-valued brain `MRI` volume (`28 × 256 × 256` `com
 ![silesia_mr_3d](images/samples/silesia_mr_3d.png)
 
 Nineteen-slice 3D clinical head magnetic resonance volume (`19 × 512 × 512` `uint16`) from the Silesia corpus. Unmasked exterior air around the skull occupies `28.1%` exact `0` voxels plus low-level Rayleigh coil noise, making this a sensitive detector for open-loop dither chatter on zero-clamped backgrounds (`LPCodecD` `7.45×` vs. `LPCodec1` `5.11×` at `±0.25σ`).
+
+#### `totalseg_ct_organs_3d`
+- **Array**: `3D (112 × 101 × 122)` `[z, y, x]`, `uint8` (1.38 MB), no `nodata` (74.9% exact `0`).
+- **Uncertainty & Stratum**: Exact discrete / nominal categories (`σ = 0`, strictly lossless across all tiers) · Stratum: *Medical Volumetric Radiology (3D CT, 3D/4D MRI, X-ray & k-Space) (`11.0%` global share)*.
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Pending benchmark run.
+- **Source**: TotalSegmentator 3D Multi-Organ Clinical CT Segmentation (Wasserthal et al., Radiology: AI 2023) (Apache-2.0 / CC BY 4.0 (University Hospital Basel TotalSegmentator)).
+
+![totalseg_ct_organs_3d](images/samples/totalseg_ct_organs_3d.png)
+
+Three-dimensional clinical CT multi-organ anatomical segmentation (`112 × 101 × 122` `uint8`) from `TotalSegmentator` (University Hospital Basel, CC BY 4.0). Each voxel stores one of `62` unordered anatomical structure IDs in `[0, 117]` covering visceral organs, individual vertebrae, left/right ribs, major blood vessels, and trunk muscles.
 
 #### `openneuro_fmri_bold_4d`
 - **Array**: `4D (121 × 32 × 48 × 40)` `[time, z, y, x]`, `int16` (14.87 MB), `nodata=0` (2.5% missing).
@@ -890,7 +934,7 @@ Two-channel stereo (`2,880,000 × 2` `[sample, channel]`, `int16`) version of th
 
 1. **Native & estimated measurement standard error (`±0.25σ`, `±0.50σ`, `±1.00σ`):** Every physical sensor has a one-standard-deviation random uncertainty $\sigma_i > 0$. Under subtractively dithered rounding with maximum error $|\hat{x}_i - x_i| \le c\,\sigma_i$ (step $\Delta_i = 2c\,\sigma_i$), compression error is independent and uniform on $[-c\,\sigma_i, +c\,\sigma_i)$ with variance $(c\,\sigma_i)^2 / 3$, raising total root-mean-square uncertainty from $\sigma_i$ to $\sigma_i\sqrt{1 + c^2/3}$ (`+1.04%` at `c = 0.25`, `+4.08%` at `c = 0.50`, `+15.47%` at `c = 1.00`). Eighteen datasets provide official archive or detector dark-run standard-error maps (`sigma/<name>_sigma.npy`), while forty-five noisy datasets lacking archive error bars are calibrated via outlier-resistant quiet-patch difference or background estimators in [scripts/noise_estimation.py](../scripts/noise_estimation.py).
 2. **Nested-prefix (*Matryoshka*) channel weighting (`tessera_v2_matryoshka_4d`, `tessera_v2_matryoshka_int8_4d`):** When a 128-channel feature vector is queried across nested leading prefixes $K \in \{4, 16, 32, 64, 128\}$, early channels appear in every shortened query whereas outer channels (`64..127`) appear only in full 128-channel reads. Minimizing total compressed bits subject to equal-weight relative squared prefix error $\frac{1}{5}\sum_K E_K^{-1}\sum_{b < K} \Delta_b^2 / 12$ ($E_K = \mathbb{E}[\|\mathbf{x}_{0:K}\|_2^2]$) yields coordinate importance $\mu_b = \frac{1}{5}\sum_{K > b} E_K^{-1}$ and RMS-normalized weights $m_b = \mu_b^{-1/2} / \sqrt{\frac{1}{128}\sum_j \mu_j^{-1}} = (0.292, 0.443, 0.547, 0.725, 1.273)$ across shells `[0:4], [4:16], [16:32], [32:64], [64:128]` — keeping overall 128-D RMS noise unchanged while tightening `K=4` and `K=16` bounds by `3.4×` and `2.3×`.
-3. **Approximate Vector Quantization cross-over threshold (`VQ-Xovr`):** Dictionary-based *vector quantization* (`VQ`, which replaces groups of 16–128 values with the nearest pattern in a pre-learned codebook) begins to compete in compressed size once neighbor-prediction jumps $\sigma_{\text{innov}}$ drop to roughly one-third of the rounding step ($e_{\text{VQ},i} = \max(2.0\,\sigma_i,\; 1.5\,\sigma_{\text{innov}}\cdot\sigma_i / \sigma_{\text{med}})$), where theoretical dither-conditioned entropy falls to `~0.7–1.1 bits/value` (Zamir & Feder, *IEEE Trans. Inf. Theory* 1992). Unordered categorical maps (`esa_worldcover_2d`, `hls_s30_fmask_3d`) and exact server clocks (`pco_airq_*timestamp*`) remain strictly lossless (`0.0`).
+3. **Approximate Vector Quantization cross-over threshold (`VQ-Xovr`):** Dictionary-based *vector quantization* (`VQ`, which replaces groups of 16–128 values with the nearest pattern in a pre-learned codebook) begins to compete in compressed size once neighbor-prediction jumps $\sigma_{\text{innov}}$ drop to roughly one-third of the rounding step ($e_{\text{VQ},i} = \max(2.0\,\sigma_i,\; 1.5\,\sigma_{\text{innov}}\cdot\sigma_i / \sigma_{\text{med}})$), where theoretical dither-conditioned entropy falls to `~0.7–1.1 bits/value` (Zamir & Feder, *IEEE Trans. Inf. Theory* 1992). Unordered categorical & anatomical/organelle segmentation maps (`esa_worldcover_2d`, `hls_s30_fmask_3d`, `usda_cdl_crops_3d`, `totalseg_ct_organs_3d`, `janelia_organelle_seg_3d`, `allen_brain_ccfv3_3d`) and exact server clocks (`pco_airq_*timestamp*`) remain strictly lossless (`0.0`).
 
 ---
 
@@ -919,11 +963,11 @@ Because local sample crops vary in file size for convenience (from `80 KB` light
 
 No dataset binaries are committed to git; [scripts/download_samples.py](../scripts/download_samples.py) fetches slices directly from public open-data archives into `./tmp/sample_data/` and records `source_name`, `source_url`, and `license_or_origin` per array in `manifest.json`:
 
-- **Copernicus Sentinel, ESA WorldCover, International Argo & ECMWF / ARCO-ERA5 / WeatherBench 2 (`sentinel1_rtc_4d`, `sentinel2_l2a_4d`, `hls_s30_*`, `tropomi_co_*`, `era5_*_3d`, `wb2_ifs_ens_5d`, `esa_worldcover_2d`, `argo_socean_*_2d`):** Modified Copernicus Sentinel and C3S ERA5 data processed by ESA, NASA/USGS HLS, KNMI, and Google ARCO-ERA5; © ESA WorldCover 2021 (**CC BY 4.0**); International Argo Program / CSIRO float `5905023` (**CC BY 4.0**); WeatherBench 2 (Rasp et al., 2024, **CC BY 4.0**).
+- **Copernicus Sentinel, ESA WorldCover, USDA Cropland Data Layer, International Argo & ECMWF / ARCO-ERA5 / WeatherBench 2 (`sentinel1_rtc_4d`, `sentinel2_l2a_4d`, `hls_s30_*`, `usda_cdl_crops_3d`, `tropomi_co_*`, `era5_*_3d`, `wb2_ifs_ens_5d`, `esa_worldcover_2d`, `argo_socean_*_2d`):** Modified Copernicus Sentinel and C3S ERA5 data processed by ESA, NASA/USGS HLS, KNMI, and Google ARCO-ERA5; © ESA WorldCover 2021 (**CC BY 4.0**); USDA NASS Cropland Data Layer (**Public Domain**); International Argo Program / CSIRO float `5905023` (**CC BY 4.0**); WeatherBench 2 (Rasp et al., 2024, **CC BY 4.0**).
 - **NOAA / NASA Earth, Cryosphere & Space Science (`jason3_*`, `goes18_abi_*`, `noaa_ssh_sla_3d`, `noaa_oisst_3d`, `itslive_glacier_vel_3d`, `cris_fs_*`, `aviris_cuprite_3d`, `hsi_*_3d`, `tess_wasp18b_lc_1d`, `wmap_cmb_healpix_1d`, `jwst_*_3d`):** U.S. Government public-domain archives courtesy of NOAA NESDIS/NCEI/CoastWatch, CNES/EUMETSAT, NASA JPL AVIRIS & MEaSUREs `ITS_LIVE v2`, NASA GSFC LAMBDA, and NASA/MIT/ESA/CSA/STScI MAST, plus ROSIS-03 Pavia University courtesy Prof. Paolo Gamba.
 - **ACTRIS / FMI Cloudnet & WCRP CMIP6 (`cloudnet_*_2d`, `cmip6_ocean_*_4d`):** Finnish Meteorological Institute / ACTRIS Cloudnet (Hyytiälä, **CC BY 4.0**) and NASA GISS (`GISS-E2-1-G`, **CC BY 4.0**).
 - **GeoTessera (`tessera_embeddings_4d`, `tessera_scales_3d`, `tessera_v2_matryoshka_*_4d`):** University of Cambridge / Source Cooperative (`ucam-eo/geotessera`, **CC BY 4.0** / **CC0 1.0**).
-- **Microscopy, Cryo-EM & Light-Source Detectors (`janelia_fibsem_3d`, `cells3d_confocal_4d`, `emdb_cryoem_map_3d`, `exafel_diffraction_4d`):** HHMI Janelia OpenOrganelle (**CC BY 4.0**), Allen Institute for Cell Science (**CC0**), EMDB / wwPDB `EMD-17000` (**CC0 1.0**), and SLAC `LCLS` CXI `cxif5315` via `SDRBench`.
-- **Medical Imaging (`medical_ct_abdo_3d`, `openneuro_*`, `mri_kspace_complex_3d`, `silesia_*`):** NiiVue clinical CT open demo (**BSD-2-Clause**), OpenNeuro (**CC0 1.0**), Zenodo `19086853` breast MRI k-space (Isaieva et al., 2023, **CC BY 4.0**), and Silesia Corpus (`mr`, `x-ray`, S. Deorowicz).
+- **Microscopy, Subcellular/Brain Segmentation, Cryo-EM & Light-Source Detectors (`janelia_fibsem_3d`, `janelia_organelle_seg_3d`, `allen_brain_ccfv3_3d`, `cells3d_confocal_4d`, `emdb_cryoem_map_3d`, `exafel_diffraction_4d`):** HHMI Janelia OpenOrganelle / CellMap `jrc_hela-2` (**CC BY 4.0**), Allen Institute for Brain Science Mouse `CCFv3` (Wang et al., *Cell* 2020, **CC BY 4.0**), Allen Institute for Cell Science (**CC0**), EMDB / wwPDB `EMD-17000` (**CC0 1.0**), and SLAC `LCLS` CXI `cxif5315` via `SDRBench`.
+- **Medical Imaging & Organ Segmentation (`medical_ct_abdo_3d`, `totalseg_ct_organs_3d`, `openneuro_*`, `mri_kspace_complex_3d`, `silesia_*`):** NiiVue clinical CT open demo (**BSD-2-Clause**), University Hospital Basel `TotalSegmentator` (Wasserthal et al., *Radiology: AI* 2023, **Apache-2.0 / CC BY 4.0**), OpenNeuro (**CC0 1.0**), Zenodo `19086853` breast MRI k-space (Isaieva et al., 2023, **CC BY 4.0**), and Silesia Corpus (`mr`, `x-ray`, S. Deorowicz).
 - **Geophysics, Ocean Acoustics & HPC Simulations (`porotomo_das_2d`, `mbari_hydrophone_1d`, `nyx_baryon_density_3d`, `miranda_density_3d`):** US DOE OEDI PoroTomo Natural Laboratory (**CC BY 4.0**), Monterey Bay Aquarium Research Institute `MBARI` Pacific Sound (**CC BY 4.0**), and LBNL `NYX` / LLNL `Miranda` via Argonne `SDRBench` (Zhao et al., 2020).
 - **SAR, Astrophysics, Tabular & Audio (`umbra_sar_slc_2d`, `ligo_gw150914_strain_1d`, `chime_frb_waterfall_2d`, `desi_galaxy_spectra_2d`, `sdo_hmi_bvec_4d`, `alma_antennae_vis_4d`, `pco_airq_*_1d`, `xiph_ed_audio_*`):** © Umbra Lab Inc. (**CC BY 4.0**); GWOSC LIGO/Virgo (**CC BY 4.0**); CHIME/FRB Catalog 1; DESI EDR (**CC BY 4.0**); NASA `SDOML v2` (**CC BY 4.0**); ALMA/NRAO `XRADIO`; PCodec air-quality benchmark (D. R. Smith / M. Loncaric); and *Elephants Dream* © Blender Foundation / Xiph.org (**CC BY 2.5**).

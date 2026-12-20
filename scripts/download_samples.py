@@ -3518,6 +3518,175 @@ def build_sdrbench_hydro_dns(ctx: DownloadContext, full: bool) -> List[Dict[str,
     ]
 
 
+TOTALSEG_CT_ORGANS_URL = (
+    "https://raw.githubusercontent.com/wasserth/TotalSegmentator/master/"
+    "tests/reference_files/example_seg_fast_force_split.nii.gz"
+)
+ALLEN_CCFV3_50UM_URL = (
+    "https://download.alleninstitute.org/informatics-archive/"
+    "current-release/mouse_ccf/annotation/ccf_2017/annotation_50.nrrd"
+)
+JANELIA_ORGANELLE_S0_BASE = (
+    "https://janelia-cosem-datasets.s3.amazonaws.com/"
+    "jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop113/all/s0"
+)
+USDA_CDL_PC_ITEM_BASE = "https://planetarycomputer.microsoft.com/api/stac/v1/collections/usda-cdl/items/"
+USDA_CDL_PC_SAS_TOKEN = "https://planetarycomputer.microsoft.com/api/sas/v1/token/usda-cdl"
+USDA_CDL_TILE_SUFFIX = "-2266095_1912575_90000"
+USDA_CDL_YEARS = [2018, 2019, 2020, 2021]
+
+
+def _zstd_decompress_bytes(raw: bytes) -> bytes:
+    try:
+        from compression import zstd as _stdlib_zstd  # Python 3.14+
+
+        return _stdlib_zstd.decompress(raw)
+    except Exception:
+        import subprocess
+
+        return subprocess.run(["zstd", "-d", "-q"], input=raw, capture_output=True, check=True).stdout
+
+
+def build_totalseg_ct_organs_3d(ctx: DownloadContext, full: bool) -> List[Dict[str, Any]]:
+    raw_gz = ctx.raw_dir / "totalseg_example_seg_fast_force_split.nii.gz"
+    download_to_file(TOTALSEG_CT_ORGANS_URL, raw_gz, timeout=max(ctx.timeout, 90.0))
+    try:
+        nii_bytes = gzip.decompress(raw_gz.read_bytes())
+        dims = struct.unpack_from("<8h", nii_bytes, 40)
+        datatype, _ = struct.unpack_from("<hh", nii_bytes, 70)
+        vox_offset = int(struct.unpack_from("<f", nii_bytes, 108)[0])
+        if datatype != 2:
+            raise RuntimeError(f"Expected uint8 NIfTI datatype=2 in TotalSegmentator volume, got {datatype}")
+        nx, ny, nz = int(dims[1]), int(dims[2]), int(dims[3])
+        seg_arr = np.frombuffer(nii_bytes, dtype=np.uint8, count=nx * ny * nz, offset=vox_offset).reshape((nz, ny, nx)).copy()
+        return [
+            save_sample_array(
+                ctx,
+                name="totalseg_ct_organs_3d",
+                arr=seg_arr,
+                axes=["z", "y", "x"],
+                nodata=None,
+                source_name="TotalSegmentator 3D Multi-Organ Clinical CT Segmentation (Wasserthal et al., Radiology: AI 2023)",
+                source_url=TOTALSEG_CT_ORGANS_URL,
+                license_or_origin="Apache-2.0 / CC BY 4.0 (University Hospital Basel TotalSegmentator)",
+                description=(
+                    f"3D clinical CT anatomical multi-organ segmentation ({nz}x{ny}x{nx}, uint8): "
+                    "62 unordered structure IDs in [0, 117] spanning organs, individual vertebrae, ribs, vessels, and muscles."
+                ),
+                regime_tags=["3d", "uint8", "medical", "segmentation", "categorical", "nominal_classes"],
+            )
+        ]
+    finally:
+        maybe_cleanup_raw(ctx, [raw_gz])
+
+
+def build_allen_brain_ccfv3_3d(ctx: DownloadContext, full: bool) -> List[Dict[str, Any]]:
+    raw_nrrd = ctx.raw_dir / "allen_ccfv3_annotation_50.nrrd"
+    download_to_file(ALLEN_CCFV3_50UM_URL, raw_nrrd, timeout=max(ctx.timeout, 90.0))
+    try:
+        blob = raw_nrrd.read_bytes()
+        hdr_end = blob.find(b"\n\n")
+        if hdr_end < 0:
+            raise RuntimeError("Invalid NRRD header in annotation_50.nrrd")
+        # NRRD `sizes: 264 160 228` lists fastest-varying axis first (`ap=264` innermost, `ml=228` outermost):
+        vox = np.frombuffer(gzip.decompress(blob[hdr_end + 2 :]), dtype="<u4").reshape((228, 160, 264))
+        arr = np.ascontiguousarray(vox if full else vox[:128, :, :])
+        return [
+            save_sample_array(
+                ctx,
+                name="allen_brain_ccfv3_3d",
+                arr=arr,
+                axes=["ml", "dv", "ap"],
+                nodata=None,
+                source_name="Allen Mouse Brain Common Coordinate Framework v3 50 µm 3D Reference Atlas (`annotation_50.nrrd`)",
+                source_url=ALLEN_CCFV3_50UM_URL,
+                license_or_origin="CC BY 4.0 (Allen Institute for Brain Science, Wang et al., Cell 2020)",
+                description=(
+                    f"3D whole-brain 50 µm neuroanatomical parcellation ({arr.shape[0]}x{arr.shape[1]}x{arr.shape[2]}, uint32): "
+                    "671 arbitrary non-consecutive ontology structure IDs in [0, 614454277] (background 0 plus cortical layers, nuclei, and fiber tracts)."
+                ),
+                regime_tags=["3d", "uint32", "microscopy", "segmentation", "categorical", "high_cardinality_ontology"],
+            )
+        ]
+    finally:
+        maybe_cleanup_raw(ctx, [raw_nrrd])
+
+
+def build_janelia_organelle_seg_3d(ctx: DownloadContext, full: bool) -> List[Dict[str, Any]]:
+    z_range = range(2, 5) if full else range(2, 4)
+    y_range = range(4, 8)
+    x_range = range(4, 8)
+    coords = [(z, y, x) for z in z_range for y in y_range for x in x_range]
+
+    def fetch_seg_chunk(zyx: Tuple[int, int, int]) -> Tuple[Tuple[int, int, int], np.ndarray]:
+        z, y, x = zyx
+        raw = http_request(f"{JANELIA_ORGANELLE_S0_BASE}/{z}/{y}/{x}", timeout=ctx.timeout)
+        blk = np.frombuffer(_zstd_decompress_bytes(raw), dtype=np.uint8).reshape((64, 64, 64))
+        return zyx, blk
+
+    nz = len(z_range) * 64
+    vol = np.empty((nz, 256, 256), dtype=np.uint8)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for (z, y, x), blk in pool.map(fetch_seg_chunk, coords):
+            oz, oy, ox = (z - z_range.start) * 64, (y - 4) * 64, (x - 4) * 64
+            vol[oz : oz + 64, oy : oy + 64, ox : ox + 64] = blk
+
+    return [
+        save_sample_array(
+            ctx,
+            name="janelia_organelle_seg_3d",
+            arr=vol,
+            axes=["z", "y", "x"],
+            nodata=None,
+            source_name="HHMI Janelia OpenOrganelle `jrc_hela-2` 4 nm FIB-SEM Organelle Ground-Truth (`crop113/all/s0`)",
+            source_url=f"{JANELIA_ORGANELLE_S0_BASE}/.zarray",
+            license_or_origin="CC BY 4.0 (HHMI Janelia CellMap / OpenOrganelle, Heinrich et al., Nature 2021)",
+            description=(
+                f"3D 4 nm isotropic subcellular organelle segmentation ({nz}x256x256, uint8): "
+                "13 unordered CellMap organelle classes (ER membrane/lumen, Golgi, vesicles, endosomes, lysosomes, microtubules, cytosol, mitochondria)."
+            ),
+            regime_tags=["3d", "uint8", "microscopy", "segmentation", "categorical", "organelle_membranes"],
+        )
+    ]
+
+
+def build_usda_cdl_crops_3d(ctx: DownloadContext, full: bool) -> List[Dict[str, Any]]:
+    tok_resp = json.loads(http_request(USDA_CDL_PC_SAS_TOKEN, timeout=ctx.timeout).decode("utf-8"))
+    sas_tok = tok_resp["token"]
+    side = 2048 if full else 1024
+
+    def fetch_year(yr: int) -> Tuple[int, np.ndarray]:
+        item_id = f"cropland_{yr}_{USDA_CDL_TILE_SUFFIX}"
+        item = json.loads(http_request(f"{USDA_CDL_PC_ITEM_BASE}{item_id}", timeout=ctx.timeout).decode("utf-8"))
+        href = f"{item['assets']['cropland']['href']}?{sas_tok}"
+        sl = read_cog_window(href, 512, 512, side, side, timeout=max(ctx.timeout, 90.0))
+        return yr, sl.astype(np.uint8, copy=False)
+
+    layers_map: Dict[int, np.ndarray] = {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for yr, sl in pool.map(fetch_year, USDA_CDL_YEARS):
+            layers_map[yr] = sl
+    cube = np.stack([layers_map[yr] for yr in USDA_CDL_YEARS], axis=0)
+
+    return [
+        save_sample_array(
+            ctx,
+            name="usda_cdl_crops_3d",
+            arr=cube,
+            axes=["year", "y", "x"],
+            nodata=0,
+            source_name="USDA NASS Cropland Data Layer 30 m Multi-Year Crop Classification (`2018-2021`, California)",
+            source_url="https://planetarycomputer.microsoft.com/dataset/usda-cdl",
+            license_or_origin="Public Domain (US Department of Agriculture NASS)",
+            description=(
+                f"3D multi-year 30 m agricultural crop & land-cover classification stack (4x{side}x{side}, uint8): "
+                "75 unordered crop, orchard, forest, wetland, and developed class codes across 2018-2021."
+            ),
+            regime_tags=["3d", "uint8", "sits", "categorical", "land_cover", "crop_rotation"],
+        )
+    ]
+
+
 def build_exafel_detector_4d(ctx: DownloadContext, full: bool) -> List[Dict[str, Any]]:
     n_ev = 8 if full else 4
     ev_elems = 32 * 185 * 388
@@ -4254,6 +4423,58 @@ DATASET_SPECS: List[DatasetSpec] = [
             {"name": "exafel_diffraction_4d", "ndim": 4, "dtype": "uint16"},
         ],
         builder=build_exafel_detector_4d,
+    ),
+    DatasetSpec(
+        group="totalseg_ct_organs",
+        domain="medical",
+        description="3D clinical CT multi-organ anatomical segmentation (uint8, 62 classes in [0, 117])",
+        source_name="TotalSegmentator (University Hospital Basel)",
+        license_or_origin="Apache-2.0 / CC BY 4.0",
+        approx_download_mb=0.2,
+        recipe_inputs={"url": TOTALSEG_CT_ORGANS_URL},
+        outputs=[
+            {"name": "totalseg_ct_organs_3d", "ndim": 3, "dtype": "uint8"},
+        ],
+        builder=build_totalseg_ct_organs_3d,
+    ),
+    DatasetSpec(
+        group="allen_brain_ccfv3",
+        domain="microscopy",
+        description="3D 50 µm whole-brain Mouse Common Coordinate Framework v3 parcellation (uint32, 671 ontology IDs)",
+        source_name="Allen Institute for Brain Science CCFv3",
+        license_or_origin="CC BY 4.0",
+        approx_download_mb=0.9,
+        recipe_inputs={"url": ALLEN_CCFV3_50UM_URL, "ml_crop": 128},
+        outputs=[
+            {"name": "allen_brain_ccfv3_3d", "ndim": 3, "dtype": "uint32"},
+        ],
+        builder=build_allen_brain_ccfv3_3d,
+    ),
+    DatasetSpec(
+        group="janelia_organelle_seg",
+        domain="microscopy",
+        description="3D 4 nm FIB-SEM subcellular organelle ground-truth segmentation (uint8, 13 CellMap classes)",
+        source_name="HHMI Janelia OpenOrganelle jrc_hela-2",
+        license_or_origin="CC BY 4.0",
+        approx_download_mb=0.4,
+        recipe_inputs={"base_url": JANELIA_ORGANELLE_S0_BASE, "z": [2, 4], "y": [4, 8], "x": [4, 8]},
+        outputs=[
+            {"name": "janelia_organelle_seg_3d", "ndim": 3, "dtype": "uint8"},
+        ],
+        builder=build_janelia_organelle_seg_3d,
+    ),
+    DatasetSpec(
+        group="usda_cdl_crops",
+        domain="sits",
+        description="3D 2018-2021 30 m USDA Cropland Data Layer agricultural & land-cover classification stack (uint8, 75 classes)",
+        source_name="USDA NASS Cropland Data Layer (Planetary Computer)",
+        license_or_origin="Public Domain (US Gov)",
+        approx_download_mb=1.8,
+        recipe_inputs={"tile": USDA_CDL_TILE_SUFFIX, "years": USDA_CDL_YEARS, "window": [512, 512, 1024, 1024]},
+        outputs=[
+            {"name": "usda_cdl_crops_3d", "ndim": 3, "dtype": "uint8"},
+        ],
+        builder=build_usda_cdl_crops_3d,
     ),
 ]
 

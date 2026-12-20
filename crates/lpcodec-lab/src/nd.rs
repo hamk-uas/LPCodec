@@ -1,5 +1,10 @@
 use crate::bitstream::{BitReader, BitWriter};
 use crate::cast::{DecodeOutputSpec, RoundingMode, cast_raw_element, cast_wide_int_element};
+use crate::categorical::{
+    ChunkCategoricalDict, compute_equality_subchunk_shape, decode_palette_subchunk,
+    decode_semantic_cat_overlay, encode_semantic_cat_overlay, resolve_chunk_categorical_dict,
+    select_equality_axis_perm, try_encode_palette_subchunk,
+};
 use crate::dither::{DitherMode, derive_subchunk_key, dither_u64_x16, fill_subchunk_global_r64};
 use crate::dtype::{
     Dtype, NodataValue, checked_num_elements, int_raw_to_signed, int_signed_to_raw,
@@ -32,8 +37,7 @@ use crate::predictor::{
     stepdown_ar2_to_ar1,
 };
 use crate::pretransform::{
-    decode_palette_subchunk, detect_int_gcd_scale, find_sub50_float_zero_bg, invert_int_gcd_scale,
-    try_encode_palette_subchunk,
+    detect_int_gcd_scale, find_sub50_float_zero_bg, find_sub50_int_zero_bg, invert_int_gcd_scale,
 };
 use crate::quant::{
     InvalidMapEntryPolicy, ResolvedValidRange, Tolerance, ValidRange, canonicalize_float_zero_raw,
@@ -194,8 +198,12 @@ pub struct EncodeConfig {
     /// Preserve exact `0` / `+0.0` values losslessly via the decoupled background mask in bounded-error modes.
     pub preserve_zero_in_lossy: bool,
     /// Optional non-`nodata` special raw bit pattern (e.g. `-32768i16` saturation flag or `-999.0f32`)
-    /// preserved 100% bit-for-bit in bounded-error lossy modes via `pt_words`.
+    /// preserved 100% bit-for-bit in bounded-error lossy modes (merged into `categorical_values`).
     pub exact_special_bits: Option<u64>,
+    /// Optional list of unordered categorical / sentinel raw element bit patterns (`1..=4096`)
+    /// preserved 100% bit-for-bit in both lossless and lossy modes, excluded from continuous linear
+    /// prediction, and protected against lossy collisions (`out[i] in C <=> in[i] in C`).
+    pub categorical_values: Vec<u64>,
     /// Optional explicit signed `-0.0` policy on floating-point dtypes (`Some(true)` preserves `-0.0` bit-exact
     /// even in dithered `Absolute` mode; `Some(false)` canonicalizes non-`nodata` `-0.0 -> +0.0`).
     pub preserve_signed_zero: Option<bool>,
@@ -243,6 +251,7 @@ impl Default for EncodeConfig {
             dither_cond: true,
             preserve_zero_in_lossy: false,
             exact_special_bits: None,
+            categorical_values: Vec::new(),
             preserve_signed_zero: None,
             valid_range: ValidRange::None,
             effort: Effort::Default,
@@ -315,6 +324,21 @@ impl EncodeConfig {
             num_threads: num_threads.max(1),
             ..Self::lpcodecd_default()
         }
+    }
+
+    /// Builder helper setting signed integer `categorical_values` for integer `dtype`.
+    pub fn with_categorical_ints(mut self, dtype: Dtype, values: &[i64]) -> Self {
+        self.categorical_values = values
+            .iter()
+            .map(|&v| int_signed_to_raw(dtype, v))
+            .collect();
+        self
+    }
+
+    /// Builder helper setting raw bit-pattern `categorical_values`.
+    pub fn with_categorical_raw_bits(mut self, raw_bits: &[u64]) -> Self {
+        self.categorical_values = raw_bits.to_vec();
+        self
     }
 }
 
@@ -2276,6 +2300,7 @@ fn encode_subchunk_lp_body(
     writer: &mut BitWriter,
     vals: Vec<i64>,
     nodata_valid: &[bool],
+    sem_cat_bits: Option<(&BitWriter, bool)>,
     eff_valid: Vec<bool>,
     bg_raw: Option<u64>,
     eff_shape: &[usize],
@@ -2298,6 +2323,15 @@ fn encode_subchunk_lp_body(
         encode_mask(writer, nodata_valid, eff_shape, config.mask_coding);
         bd.mask_bits += writer.bit_len() - bm;
     }
+
+    let mut has_any_cat_overlay = false;
+    if let Some((sw, any_cat)) = sem_cat_bits {
+        let bm = writer.bit_len();
+        writer.append_bitwriter(sw);
+        bd.mask_bits += writer.bit_len() - bm;
+        has_any_cat_overlay = any_cat;
+    }
+    let has_nodata_or_cat = has_nodata || has_any_cat_overlay;
 
     if config.dominant_bg {
         let bbg = writer.bit_len();
@@ -2374,7 +2408,7 @@ fn encode_subchunk_lp_body(
                 eff_valid.clone(),
                 eff_shape,
                 eff_width,
-                has_nodata,
+                has_nodata_or_cat,
                 config,
                 &mut bd_plain,
                 None,
@@ -2395,7 +2429,7 @@ fn encode_subchunk_lp_body(
                 eff_valid.clone(),
                 eff_shape,
                 q_width,
-                has_nodata,
+                has_nodata_or_cat,
                 config,
                 &mut bd_gcd,
                 ent_gcd.as_mut(),
@@ -2426,7 +2460,7 @@ fn encode_subchunk_lp_body(
         eff_valid,
         eff_shape,
         active_eff_width,
-        has_nodata,
+        has_nodata_or_cat,
         config,
         bd,
         entropy_acc,
@@ -3488,6 +3522,7 @@ fn decode_subchunk_lp_body(
     n: usize,
     dtype: Dtype,
     nodata: NodataValue,
+    sem_cat_dict: Option<&ChunkCategoricalDict>,
     shift: u32,
     k_min: u32,
     shadow: ShadowMode,
@@ -3508,19 +3543,29 @@ fn decode_subchunk_lp_body(
         vec![true; n]
     };
 
+    let cat_overlay = if let Some(sd) = sem_cat_dict.filter(|d| d.is_semantic_protected) {
+        decode_semantic_cat_overlay(reader, n, &nodata_valid, eff_shape, sd)?
+    } else {
+        vec![None; n]
+    };
+    let has_any_cat_overlay = cat_overlay.iter().any(Option::is_some);
+    let cont_valid: Vec<bool> = (0..n)
+        .map(|i| nodata_valid[i] && cat_overlay[i].is_none())
+        .collect();
+
     let (bg_raw, valid) = if allow_dominant_bg && reader.read_bit()? {
         let bg = reader.read_bits(dtype.bit_width())?;
         let fg_mask = decode_mask(reader, n, eff_shape)?;
-        for (&fg, &nd_v) in fg_mask.iter().zip(nodata_valid.iter()) {
-            if fg && !nd_v {
+        for (&fg, &cv) in fg_mask.iter().zip(cont_valid.iter()) {
+            if fg && !cv {
                 return Err(LpcodecError::InvalidHeader(
-                    "foreground mask set on nodata element",
+                    "foreground mask set on nodata or categorical element",
                 ));
             }
         }
         (Some(bg), fg_mask)
     } else {
-        (None, nodata_valid.clone())
+        (None, cont_valid)
     };
 
     let (orig_eff_width, float_meta, nan_payloads, ulp_errs, float_signs) = if dtype.is_float() {
@@ -3582,7 +3627,7 @@ fn decode_subchunk_lp_body(
     };
 
     let eff_width = gcd_meta.map_or(orig_eff_width, |(_, _, qw)| qw);
-    let eff_shadow = if allow_adaptive_short_gap && has_nodata {
+    let eff_shadow = if allow_adaptive_short_gap && (has_nodata || has_any_cat_overlay) {
         if reader.read_bit()? {
             ShadowMode::ShortGapKalman
         } else {
@@ -3614,7 +3659,7 @@ fn decode_subchunk_lp_body(
     }
 
     let mut out = if let Some(fmeta) = float_meta {
-        if bg_raw.is_some() {
+        if bg_raw.is_some() || has_any_cat_overlay {
             let fg_vals = float_inverse(
                 &reconstructed_vals,
                 &valid,
@@ -3631,7 +3676,7 @@ fn decode_subchunk_lp_body(
                 NodataValue::FloatNaN => canonical,
                 NodataValue::None => 0,
             };
-            let bg = bg_raw.unwrap();
+            let bg = bg_raw.unwrap_or(default_nd);
             let mut full = Vec::with_capacity(n);
             let mut ni = 0usize;
             for i in 0..n {
@@ -3642,6 +3687,8 @@ fn decode_subchunk_lp_body(
                     } else {
                         full.push(default_nd);
                     }
+                } else if let Some(cr) = cat_overlay[i] {
+                    full.push(cr & dtype.width_mask());
                 } else if !valid[i] {
                     full.push(bg);
                 } else {
@@ -3670,6 +3717,8 @@ fn decode_subchunk_lp_body(
         for i in 0..n {
             if !nodata_valid[i] {
                 out.push(nodata_bits);
+            } else if let Some(cr) = cat_overlay[i] {
+                out.push(cr & dtype.width_mask());
             } else if !valid[i] {
                 out.push(bg_raw.unwrap_or(nodata_bits));
             } else {
@@ -4502,12 +4551,14 @@ fn encode_one_subchunk(
     config: &EncodeConfig,
     chunk_key: Option<[u32; 4]>,
     lossy_spec: Option<&ChunkLossySpec>,
+    cat_dict: Option<&ChunkCategoricalDict>,
     reencode_exact: bool,
     valid_range: ResolvedValidRange,
     err_map: Option<ErrorMapSpec<'_>>,
     mut entropy_acc: Option<&mut EvalAcc>,
 ) -> (Vec<u8>, SubchunkModeStat, bool, BitBreakdown) {
     let lossy_enabled = lossy_spec.is_some();
+    let sem_cat_dict = cat_dict.filter(|d| d.is_semantic_protected);
     let raw_payload_bytes = dtype
         .packed_byte_len(raw_orig.len())
         .unwrap_or_else(|| raw_orig.len().saturating_mul(dtype.byte_width()));
@@ -4520,6 +4571,7 @@ fn encode_one_subchunk(
     let exact_policy = LossyExactPolicy {
         exact_special_bits: config.exact_special_bits,
         preserve_signed_zero: config.preserve_signed_zero,
+        sem_cat_dict,
     };
 
     // Canonicalize `-0.0` -> `+0.0` (when unsigned-zero, `preserve_signed_zero == Some(false)`,
@@ -4656,28 +4708,34 @@ fn encode_one_subchunk(
         }
     }
 
-    // 2. CONSTANT mode (only when lossless/undithered, or when `preserve_zero_in_lossy` holds on an all-zero tile!).
-    if num_valid > 0 && (chunk_key.is_none() || config.preserve_zero_in_lossy) {
+    // 2. CONSTANT mode (allowed when lossless/undithered, when `preserve_zero_in_lossy` holds on an
+    // all-zero tile, or when the constant value is a protected semantic categorical value!).
+    if num_valid > 0 {
         let first_idx = valid.iter().position(|&v| v).unwrap();
+        let first_raw_masked = raw_perm[first_idx] & dtype.width_mask();
         let first_is_zero = if dtype.is_float() {
-            canonicalize_float_zero_raw(dtype, raw_perm[first_idx]) == 0
+            canonicalize_float_zero_raw(dtype, first_raw_masked) == 0
         } else {
-            (raw_perm[first_idx] & dtype.width_mask()) == 0
+            first_raw_masked == 0
         };
-        let allow_const = chunk_key.is_none() || first_is_zero;
+        let first_is_sem_cat = sem_cat_dict.is_some_and(|sd| sd.contains(dtype, first_raw_masked));
+        let allow_const = chunk_key.is_none()
+            || (config.preserve_zero_in_lossy && first_is_zero)
+            || first_is_sem_cat;
         let is_const = allow_const
-            && if let Some((ref c_vals, _, _, _, _, _)) = mapped_cache {
+            && if !first_is_sem_cat
+                && let Some((ref c_vals, _, _, _, _, _)) = mapped_cache
+            {
                 let first_val = c_vals[first_idx];
                 c_vals
                     .iter()
                     .zip(valid.iter())
                     .all(|(&v, &ok)| !ok || v == first_val)
             } else {
-                let first_raw = raw_perm[first_idx] & dtype.width_mask();
                 raw_perm
                     .iter()
                     .zip(valid.iter())
-                    .all(|(&r, &ok)| !ok || (r & dtype.width_mask()) == first_raw)
+                    .all(|(&r, &ok)| !ok || (r & dtype.width_mask()) == first_raw_masked)
             };
         if is_const {
             let const_raw = if let Some((ref c_vals, _, Some(fmeta), _, _, _)) = mapped_cache {
@@ -4726,6 +4784,65 @@ fn encode_one_subchunk(
             }
             bd = BitBreakdown::default();
         }
+    }
+
+    // 2b. If every valid element in this sub-chunk is a protected semantic categorical value (`>= 2` symbols),
+    // encode the sub-chunk directly as a lossless `Palette` tile even when `lossy_enabled` is true!
+    if config.palette_subchunk
+        && let Some(sd) = sem_cat_dict
+        && num_valid >= 16
+        && raw_perm
+            .iter()
+            .zip(valid.iter())
+            .all(|(&r, &ok)| !ok || sd.contains(dtype, r))
+        && let Some((pal_w, pal_sc_b, pal_m_b, pal_f_b, pal_c_b)) = try_encode_palette_subchunk(
+            &raw_perm,
+            &valid,
+            &eff_shape,
+            dtype,
+            config.nodata,
+            has_nodata,
+            &nan_payloads_fast,
+            config.mask_coding,
+            SC_MODE_CONSTANT,
+            cat_dict,
+        )
+        && pal_w.byte_len() <= raw_bytes_cost
+    {
+        bd.sc_mode_bits += pal_sc_b;
+        bd.mask_bits += pal_m_b;
+        bd.float_meta_bits += pal_f_b;
+        bd.corner_bits += pal_c_b;
+        return (pal_w.finish(), SubchunkModeStat::Palette, false, bd);
+    }
+
+    // 2c. On auto-discovered pure categorical chunks (`!is_semantic_protected`) under `Effort::Fast`,
+    // try `Palette` directly and skip wasted `AR(2)` linear-prediction cascades when `Palette` wins!
+    if config.palette_subchunk
+        && config.effort == Effort::Fast
+        && !lossy_enabled
+        && entropy_acc.is_none()
+        && cat_dict.is_some_and(|cd| !cd.is_semantic_protected)
+        && (!dtype.is_float() || config.float_mode.is_bit_exact())
+        && let Some((pal_w, pal_sc_b, pal_m_b, pal_f_b, pal_c_b)) = try_encode_palette_subchunk(
+            &raw_perm,
+            &valid,
+            &eff_shape,
+            dtype,
+            config.nodata,
+            has_nodata,
+            &nan_payloads_fast,
+            config.mask_coding,
+            SC_MODE_CONSTANT,
+            cat_dict,
+        )
+        && pal_w.byte_len() <= raw_bytes_cost
+    {
+        bd.sc_mode_bits += pal_sc_b;
+        bd.mask_bits += pal_m_b;
+        bd.float_meta_bits += pal_f_b;
+        bd.corner_bits += pal_c_b;
+        return (pal_w.finish(), SubchunkModeStat::Palette, false, bd);
     }
 
     // 3. Bounded-error Lossy Sub-Chunk Mode (`lossy_spec.is_some()`).
@@ -4798,16 +4915,57 @@ fn encode_one_subchunk(
         }
     }
 
+    // Optional semantic categorical overlay for lossless LP sub-chunks (`sem_cat_dict.is_some()`):
+    let mut sem_lp_w: Option<(BitWriter, bool)> = None;
+    let cont_valid: Vec<bool> = if let Some(sd) = sem_cat_dict {
+        let mut sw = BitWriter::new();
+        let ov = encode_semantic_cat_overlay(
+            &mut sw,
+            &raw_perm,
+            &valid,
+            &eff_shape,
+            dtype,
+            sd,
+            config.mask_coding,
+        );
+        let any_cat = ov.iter().any(Option::is_some);
+        sem_lp_w = Some((sw, any_cat));
+        (0..n).map(|i| valid[i] && ov[i].is_none()).collect()
+    } else {
+        valid.clone()
+    };
+    let sem_lp_ref = sem_lp_w.as_ref().map(|(sw, ac)| (sw, *ac));
+
     let (vals, eff_width, float_meta, nan_payloads, ulp_errs, float_signs) =
-        if let Some(mc) = mapped_cache.take() {
-            mc
+        if sem_lp_ref.is_none_or(|(_, ac)| !ac) {
+            if let Some(mc) = mapped_cache.take() {
+                mc
+            } else {
+                let (vals, _, ew, fm, np, ue, fs) =
+                    map_subchunk_values(&raw_perm, dtype, config.nodata, config.float_mode);
+                (vals, ew, fm, np, ue, fs)
+            }
+        } else if dtype.is_float() {
+            let (mut fm, fv, _, fu, fs) = float_forward(
+                &raw_perm,
+                &cont_valid,
+                dtype,
+                NodataValue::None,
+                config.float_mode,
+            );
+            fm.all_nans_canonical = nan_payloads_fast.is_empty();
+            let ew = fm.eff_width;
+            (fv, ew, Some(fm), nan_payloads_fast.clone(), fu, fs)
         } else {
-            let (vals, _, ew, fm, np, ue, fs) =
-                map_subchunk_values(&raw_perm, dtype, config.nodata, config.float_mode);
-            (vals, ew, fm, np, ue, fs)
+            let fv: Vec<i64> = raw_perm
+                .iter()
+                .zip(cont_valid.iter())
+                .map(|(&r, &ok)| if ok { int_raw_to_signed(dtype, r) } else { 0 })
+                .collect();
+            (fv, dtype.bit_width(), None, Vec::new(), Vec::new(), Vec::new())
         };
 
-    // 4. Lossless LP mode (plus AdaptiveSignMag, >50% dominant_bg, sub-50% `+0.0f` bg, and Palette).
+    // 4. Lossless LP mode (plus AdaptiveSignMag, >50% dominant_bg, sub-50% zero bg, and Palette).
     let lp_prefix_bits = if lossy_enabled { 3usize } else { 2usize };
     let mut best_lp = BitWriter::with_capacity_bytes(raw_payload_bytes + 32);
     let mut best_bd = BitBreakdown::default();
@@ -4818,7 +4976,8 @@ fn encode_one_subchunk(
         &mut best_lp,
         vals,
         &valid,
-        valid.clone(),
+        sem_lp_ref,
+        cont_valid.clone(),
         None,
         &eff_shape,
         dtype,
@@ -4838,14 +4997,14 @@ fn encode_one_subchunk(
         && match config.float_mode {
             FloatMode::AdaptiveSignMag => true,
             FloatMode::AdaptiveSignMagFast => {
-                screen_sign_mag_gate(&raw_perm, &valid, dtype) == SignMagGate::TryBoth
+                screen_sign_mag_gate(&raw_perm, &cont_valid, dtype) == SignMagGate::TryBoth
             }
             _ => false,
         };
     if try_sign_mag {
         let all_canon = float_meta.map_or(true, |m| m.all_nans_canonical);
         let (sm_meta, sm_vals, sm_signs) =
-            float_forward_sign_mag(&raw_perm, &valid, dtype, all_canon);
+            float_forward_sign_mag(&raw_perm, &cont_valid, dtype, all_canon);
         let mut sm_trial = BitWriter::with_capacity_bytes(best_lp.byte_len() + 32);
         let mut sm_bd = BitBreakdown::default();
         let mut sm_ent = entropy_acc.as_deref().map(EvalAcc::empty_like);
@@ -4853,7 +5012,8 @@ fn encode_one_subchunk(
             &mut sm_trial,
             sm_vals,
             &valid,
-            valid.clone(),
+            sem_lp_ref,
+            cont_valid.clone(),
             None,
             &eff_shape,
             dtype,
@@ -4877,11 +5037,15 @@ fn encode_one_subchunk(
 
     let bg_candidate = if config.dominant_bg && (config.float_mode.is_bit_exact() || !dtype.is_float())
     {
-        find_dominant_background(&raw_perm, &valid)
+        find_dominant_background(&raw_perm, &cont_valid)
             .map(|(bg, _)| bg)
             .or_else(|| {
                 if config.sub50_float_zero_bg {
-                    find_sub50_float_zero_bg(&raw_perm, &valid, dtype)
+                    if dtype.is_float() {
+                        find_sub50_float_zero_bg(&raw_perm, &cont_valid, dtype)
+                    } else {
+                        find_sub50_int_zero_bg(&raw_perm, &cont_valid, dtype)
+                    }
                 } else {
                     None
                 }
@@ -4893,7 +5057,7 @@ fn encode_one_subchunk(
     if let Some(bg_raw) = bg_candidate {
         let fg_valid: Vec<bool> = raw_perm
             .iter()
-            .zip(valid.iter())
+            .zip(cont_valid.iter())
             .map(|(&r, &ok)| ok && (r & dtype.width_mask()) != (bg_raw & dtype.width_mask()))
             .collect();
         let (fg_vals, fg_eff_w, fg_fmeta, fg_ulps, fg_signs) = if dtype.is_float() {
@@ -4917,6 +5081,7 @@ fn encode_one_subchunk(
             &mut bg_trial,
             fg_vals,
             &valid,
+            sem_lp_ref,
             fg_valid.clone(),
             Some(bg_raw),
             &eff_shape,
@@ -4959,6 +5124,7 @@ fn encode_one_subchunk(
                 &mut sm_bg_trial,
                 sm_vals,
                 &valid,
+                sem_lp_ref,
                 fg_valid,
                 Some(bg_raw),
                 &eff_shape,
@@ -4982,8 +5148,9 @@ fn encode_one_subchunk(
         }
     }
 
-    // 5. Low-cardinality (`2..=32` distinct valid raw symbols) `Palette` mode (Gray vs causal neighbor-match).
+    // 5. Categorical `Palette` mode (`2..=256` distinct valid raw symbols: Gray vs 3D neighbor-match + Dual).
     if config.palette_subchunk
+        && !lossy_enabled
         && (!dtype.is_float() || config.float_mode.is_bit_exact())
         && let Some((pal_w, pal_sc_b, pal_m_b, pal_f_b, pal_c_b)) = try_encode_palette_subchunk(
             &raw_perm,
@@ -4995,6 +5162,7 @@ fn encode_one_subchunk(
             &nan_payloads,
             config.mask_coding,
             SC_MODE_CONSTANT,
+            cat_dict,
         )
     {
         let lp_bits_cur = lp_prefix_bits + best_lp.bit_len();
@@ -5322,6 +5490,7 @@ fn select_order_greedy_forward(
                     config,
                     None,
                     None,
+                    None,
                     false,
                     ResolvedValidRange::default(),
                     None,
@@ -5337,6 +5506,7 @@ fn select_order_greedy_forward(
                     &plan2,
                     dtype,
                     config,
+                    None,
                     None,
                     None,
                     false,
@@ -5420,6 +5590,7 @@ fn select_order_exhaustive(
                 &plan,
                 dtype,
                 config,
+                None,
                 None,
                 None,
                 false,
@@ -5752,11 +5923,33 @@ fn encode_array_inner(
         });
     }
 
+    let prelim_lossy_requested = forced_lossy_spec.is_some()
+        || err_map.is_some()
+        || !matches!(
+            config.tolerance,
+            Tolerance::Lossless | Tolerance::LosslessUnsignedZero
+        );
+    let (cat_dict, is_pure_cat_chunk, cat_p_eq) = resolve_chunk_categorical_dict(
+        data,
+        dtype,
+        shape,
+        config.nodata,
+        &config.categorical_values,
+        config.exact_special_bits,
+        config.preserve_signed_zero,
+        prelim_lossy_requested,
+        config.palette_subchunk,
+        config.float_mode.is_bit_exact(),
+        config.num_threads,
+    )?;
+    let sem_cat_dict = cat_dict.as_ref().filter(|d| d.is_semantic_protected);
+
     let resolved_valid_range = config.valid_range.resolve(dtype)?;
     if !resolved_valid_range.is_none() {
         for i in 0..num_elems {
             let r = read_raw_element(data, dtype, i);
             if !config.nodata.is_nodata_raw(dtype, r)
+                && !sem_cat_dict.is_some_and(|sd| sd.contains(dtype, r))
                 && !input_elem_in_valid_range(dtype, r, resolved_valid_range)
             {
                 return Err(LpcodecError::InvalidConfig(
@@ -5776,14 +5969,25 @@ fn encode_array_inner(
         }
         None => match config.subchunk_policy {
             SubchunkPolicy::Symmetric => compute_subchunk_shape(shape, config.subchunk_target_elems),
-            SubchunkPolicy::CorrelationAware => compute_subchunk_shape_corr_aware_inner(
-                data,
-                dtype,
-                shape,
-                config.nodata,
-                config.subchunk_target_elems,
-                config.mag_corr_probe,
-            ),
+            SubchunkPolicy::CorrelationAware => {
+                if is_pure_cat_chunk && !cat_p_eq.is_empty() {
+                    compute_equality_subchunk_shape(
+                        shape,
+                        &cat_p_eq,
+                        config.subchunk_target_elems,
+                        config.max_subchunk_shape.as_deref(),
+                    )
+                } else {
+                    compute_subchunk_shape_corr_aware_inner(
+                        data,
+                        dtype,
+                        shape,
+                        config.nodata,
+                        config.subchunk_target_elems,
+                        config.mag_corr_probe,
+                    )
+                }
+            }
         },
     };
     if let Some(max_sc) = &config.max_subchunk_shape {
@@ -5808,12 +6012,15 @@ fn encode_array_inner(
     let (lossy_spec, reencode_exact): (Option<ChunkLossySpec>, bool) =
         if let Some((sp, rex)) = forced_lossy_spec {
             (Some(sp), rex)
+        } else if is_pure_cat_chunk && sem_cat_dict.is_some() {
+            (None, false)
         } else {
             let sp = resolve_chunk_lossy_spec_with_threads(
                 data,
                 dtype,
                 shape,
                 config.nodata,
+                sem_cat_dict,
                 config.tolerance,
                 err_map.map(|em| (em.le_bytes, em.shape, em.scale)),
                 config.num_threads,
@@ -5830,6 +6037,11 @@ fn encode_array_inner(
             }
             _ => DimPlan::identity(ndim),
         }
+    } else if is_pure_cat_chunk
+        && !cat_p_eq.is_empty()
+        && !matches!(config.order_strategy, OrderStrategy::Fixed(_))
+    {
+        DimPlan::from_perm(select_equality_axis_perm(shape, &cat_p_eq))?
     } else {
         let use_fast_corr = matches!(config.order_strategy, OrderStrategy::GreedyCorr)
             || (matches!(config.order_strategy, OrderStrategy::GreedyForward)
@@ -5944,6 +6156,7 @@ fn encode_array_inner(
                 config,
                 chunk_key,
                 lossy_spec.as_ref(),
+                cat_dict.as_ref(),
                 reencode_exact,
                 resolved_valid_range,
                 err_map,
@@ -5966,6 +6179,7 @@ fn encode_array_inner(
                 let strides_ref = &full_strides;
                 let plan_ref = &chosen_plan;
                 let lspec_ref = lossy_spec.as_ref();
+                let cdict_ref = cat_dict.as_ref();
                 handles.push(s.spawn(move || {
                     let mut part = Vec::with_capacity(t1 - t0);
                     for ti in t0..t1 {
@@ -5989,6 +6203,7 @@ fn encode_array_inner(
                             config,
                             chunk_key,
                             lspec_ref,
+                            cdict_ref,
                             reencode_exact,
                             resolved_valid_range,
                             err_map,
@@ -6089,6 +6304,7 @@ fn encode_array_inner(
     } else {
         None
     };
+    ChunkCategoricalDict::write_opt(cat_dict.as_ref(), &mut hdr, dtype);
     if num_tiles >= 2 {
         hdr.write_bit(dir_is_u32);
     }
@@ -6119,6 +6335,7 @@ fn encode_array_inner(
     if num_elems > 0
         && chunk_key.is_none()
         && (!lossy_enabled || resolved_valid_range.is_none())
+        && sem_cat_dict.is_none()
         && out_bytes.len() > raw_bypass_len
     {
         let raw_pkt = build_chunk_raw_packet(
@@ -6212,6 +6429,7 @@ struct ParsedChunkHeader {
     allow_rice: bool,
     lossy_enabled: bool,
     lossy_spec: Option<ChunkLossySpec>,
+    cat_dict: Option<ChunkCategoricalDict>,
     chunk_key: Option<[u32; 4]>,
     valid_range: ResolvedValidRange,
     shape: Vec<usize>,
@@ -6220,6 +6438,19 @@ struct ParsedChunkHeader {
     plan: DimPlan,
     dir_is_u32: bool,
     payload_offset: usize,
+}
+
+impl ParsedChunkHeader {
+    #[inline]
+    fn sem_cat_dict(&self) -> Option<&ChunkCategoricalDict> {
+        self.cat_dict.as_ref().filter(|d| d.is_semantic_protected)
+    }
+
+    #[inline]
+    fn is_semantic_categorical_raw(&self, raw: u64) -> bool {
+        self.sem_cat_dict()
+            .is_some_and(|sd| sd.contains(self.dtype, raw))
+    }
 }
 
 fn parse_chunk_header(
@@ -6277,6 +6508,7 @@ fn parse_chunk_header_ext(
             allow_rice: false,
             lossy_enabled: false,
             lossy_spec: None,
+            cat_dict: None,
             chunk_key: None,
             valid_range: ResolvedValidRange::default(),
             shape: shape.clone(),
@@ -6396,6 +6628,7 @@ fn parse_chunk_header_ext(
     } else {
         (None, None)
     };
+    let cat_dict = ChunkCategoricalDict::read_opt(&mut reader, dtype, nodata)?;
 
     let dir_is_u32 = if num_tiles >= 2 {
         reader.read_bit()?
@@ -6452,6 +6685,7 @@ fn parse_chunk_header_ext(
         allow_rice,
         lossy_enabled,
         lossy_spec,
+        cat_dict,
         chunk_key,
         valid_range,
         shape,
@@ -6590,7 +6824,14 @@ fn decode_one_subchunk_slice_ext(
                 false
             };
             let v = if is_palette {
-                let perm_raw = decode_palette_subchunk(&mut reader, n, &eff_shape, dtype, nodata)?;
+                let perm_raw = decode_palette_subchunk(
+                    &mut reader,
+                    n,
+                    &eff_shape,
+                    dtype,
+                    nodata,
+                    hdr.cat_dict.as_ref(),
+                )?;
                 unpermute_slice_owned(perm_raw, clipped, &hdr.plan.perm)
             } else {
                 let has_nodata = reader.read_bit()?;
@@ -6642,7 +6883,10 @@ fn decode_one_subchunk_slice_ext(
             let mut orig = Vec::with_capacity(n);
             for i in 0..n {
                 let mut r = read_raw_element(slice, dtype, i);
-                if !hdr.valid_range.is_none() && !nodata.is_nodata_raw(dtype, r) {
+                if !hdr.valid_range.is_none()
+                    && !nodata.is_nodata_raw(dtype, r)
+                    && !hdr.is_semantic_categorical_raw(r)
+                {
                     r = clamp_raw_to_valid_range(dtype, r, hdr.valid_range);
                 }
                 orig.push(r);
@@ -6703,6 +6947,7 @@ fn decode_one_subchunk_slice_ext(
                     nodata,
                     lspec,
                     hdr.valid_range,
+                    hdr.sem_cat_dict(),
                     r64_perm.as_deref(),
                     want_wide_int,
                     &decode_cascade_fn,
@@ -6718,6 +6963,7 @@ fn decode_one_subchunk_slice_ext(
                     n,
                     dtype,
                     nodata,
+                    hdr.sem_cat_dict(),
                     hdr.coef_shift,
                     hdr.k_min,
                     hdr.shadow_mode,
@@ -6744,7 +6990,7 @@ fn decode_one_subchunk_slice_ext(
     let mut out_orig = out_orig;
     if !hdr.valid_range.is_none() {
         for r in &mut out_orig {
-            if !nodata.is_nodata_raw(dtype, *r) {
+            if !nodata.is_nodata_raw(dtype, *r) && !hdr.is_semantic_categorical_raw(*r) {
                 *r = clamp_raw_to_valid_range(dtype, *r, hdr.valid_range);
             }
         }
@@ -7813,11 +8059,36 @@ pub fn encode_subchunk_frame_at_index(
             actual: frame_data.len(),
         });
     }
+    let frame_cat_dict: Option<ChunkCategoricalDict> = {
+        let mask = dtype.width_mask();
+        let mut decl = Vec::new();
+        for &v in &config.categorical_values {
+            let vc = v & mask;
+            if !config.nodata.is_nodata_raw(dtype, vc) && !decl.contains(&vc) {
+                decl.push(vc);
+            }
+        }
+        if let Some(sp) = config.exact_special_bits {
+            let spc = sp & mask;
+            if !config.nodata.is_nodata_raw(dtype, spc) && !decl.contains(&spc) {
+                decl.push(spc);
+            }
+        }
+        if decl.is_empty() {
+            None
+        } else {
+            Some(ChunkCategoricalDict::from_ordered_symbols(decl, dtype, true)?)
+        }
+    };
+
     let resolved_vr = config.valid_range.resolve(dtype)?;
     if !resolved_vr.is_none() {
         for i in 0..frame_elems {
             let r = read_raw_element(frame_data, dtype, i);
-            if !config.nodata.is_nodata_raw(dtype, r) && !input_elem_in_valid_range(dtype, r, resolved_vr) {
+            if !config.nodata.is_nodata_raw(dtype, r)
+                && !frame_cat_dict.as_ref().is_some_and(|sd| sd.contains(dtype, r))
+                && !input_elem_in_valid_range(dtype, r, resolved_vr)
+            {
                 return Err(LpcodecError::InvalidConfig(
                     "valid finite frame element lies outside config.valid_range",
                 ));
@@ -7884,6 +8155,7 @@ pub fn encode_subchunk_frame_at_index(
         config,
         chunk_key,
         lossy_spec.as_ref(),
+        frame_cat_dict.as_ref(),
         false,
         resolved_vr,
         None,
@@ -7963,6 +8235,7 @@ pub fn encode_subchunk_frame_at_index(
     } else {
         None
     };
+    ChunkCategoricalDict::write_opt(frame_cat_dict.as_ref(), &mut hdr, dtype);
     let mut out = hdr.finish();
     if let Some(ref kp) = knot_pkt_opt {
         out.extend_from_slice(kp);
@@ -8010,6 +8283,7 @@ pub fn mux_subchunk_frames(frames: &[&[u8]]) -> Result<Vec<u8>, LpcodecError> {
             || hf.allow_rice != h0.allow_rice
             || hf.lossy_enabled != h0.lossy_enabled
             || hf.lossy_spec != h0.lossy_spec
+            || hf.cat_dict != h0.cat_dict
             || hf.chunk_key != h0.chunk_key
             || hf.valid_range != h0.valid_range
             || hf.plan != h0.plan
@@ -8125,6 +8399,7 @@ pub fn mux_subchunk_frames(frames: &[&[u8]]) -> Result<Vec<u8>, LpcodecError> {
     } else {
         None
     };
+    ChunkCategoricalDict::write_opt(h0.cat_dict.as_ref(), &mut hdr, h0.dtype);
     hdr.write_bit(dir_is_u32);
 
     let mut out = hdr.finish();
@@ -8158,12 +8433,20 @@ pub fn inspect_chunk_valid_range(encoded: &[u8]) -> Result<ValidRange, LpcodecEr
     Ok(hdr.valid_range.to_valid_range())
 }
 
+/// Inspect any chunk-header `ChunkCategoricalDict` stored in an `LPCodecD` packet.
+pub fn inspect_chunk_categorical_dict(
+    encoded: &[u8],
+) -> Result<Option<ChunkCategoricalDict>, LpcodecError> {
+    let hdr = parse_chunk_header(encoded, usize::MAX)?;
+    Ok(hdr.cat_dict)
+}
+
 /// Re-encode an existing `LPCodecD` chunk under `new_config` (including **arbitrary changes in
-/// `subchunk_shape`, `order_strategy`, and `effort`**, and even without re-supplying `tolerance`
-/// or `sigma_map`!), replaying the original chunk's 128-bit `chunk_key`, `valid_range`, and
-/// `ChunkLossySpec` (`IntUniform`, `FloatAbsUniform`, `FloatRel`, `$C^0$ FloatShotCompand`,
-/// `ExactSlices`, or `$C^0$ SmoothKnot`) with self-detecting passthrough projection (`r_hat == r0`)
-/// so chunk-global `Threefry-4x32-12` coordinates yield **zero additional quantization error**.
+/// `subchunk_shape`, `order_strategy`, and `effort`**, and even without re-supplying `tolerance`,
+/// `sigma_map`, or `categorical_values`!), replaying the original chunk's 128-bit `chunk_key`,
+/// `valid_range`, semantic `ChunkCategoricalDict`, and `ChunkLossySpec` with self-detecting
+/// passthrough projection (`r_hat == r0`) so chunk-global `Threefry-4x32-12` coordinates yield
+/// **zero additional quantization error**.
 pub fn reencode_preserving_dither(
     encoded: &[u8],
     new_config: &EncodeConfig,
@@ -8179,6 +8462,12 @@ pub fn reencode_preserving_dither(
     }
     if cfg.valid_range.is_none() && !orig_hdr.valid_range.is_none() {
         cfg.valid_range = orig_hdr.valid_range.to_valid_range();
+    }
+    if cfg.categorical_values.is_empty()
+        && let Some(ref cd) = orig_hdr.cat_dict
+        && cd.is_semantic_protected
+    {
+        cfg.categorical_values = cd.symbols.clone();
     }
     if let Some(orig_spec) = orig_hdr.lossy_spec {
         encode_array_inner(

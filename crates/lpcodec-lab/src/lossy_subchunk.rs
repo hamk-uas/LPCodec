@@ -4,6 +4,9 @@
 //! integer rail reconstruction, and self-detecting bit-exact `reencode_preserving_dither` projection.
 
 use crate::bitstream::{BitReader, BitWriter};
+use crate::categorical::{
+    ChunkCategoricalDict, decode_semantic_cat_overlay, encode_semantic_cat_overlay,
+};
 use crate::dither::{
     DitherElemScale, decode_dither_cond_payload, decode_dither_cond_payload_elem_scale,
     dither_dyadic_odd, dither_int_mulhi64, encode_dither_cond_payload_elem_scale,
@@ -42,14 +45,14 @@ fn d_to_u_q8(d: i64, step: u64) -> i64 {
     }
 }
 
-/// Write common sub-chunk nodata + background + outlier header and return `fg_valid` mask
-/// (`nodata_valid && !is_bg && !outlier`).
+/// Write common sub-chunk nodata + optional semantic-categorical overlay + background + outlier header.
 #[allow(clippy::too_many_arguments)]
 fn write_lossy_masks_and_pt(
     writer: &mut BitWriter,
     nodata_valid: &[bool],
     has_nodata: bool,
     nan_payloads: &[u64],
+    sem_cat_bits: Option<&BitWriter>,
     bg_raw: Option<u64>,
     fg_non_bg: &[bool],
     outlier_mask: &[bool],
@@ -69,6 +72,10 @@ fn write_lossy_masks_and_pt(
                 write_nan_payloads(writer, nan_payloads, dtype.bit_width());
             }
         }
+    }
+
+    if let Some(sw) = sem_cat_bits {
+        writer.append_bitwriter(sw);
     }
 
     if let Some(bg) = bg_raw {
@@ -98,11 +105,13 @@ fn read_lossy_masks_and_pt(
     eff_shape: &[usize],
     dtype: Dtype,
     nodata: NodataValue,
+    sem_cat_dict: Option<&ChunkCategoricalDict>,
 ) -> Result<
     (
         Vec<bool>,
         bool,
         Vec<u64>,
+        Vec<Option<u64>>,
         Option<u64>,
         Vec<bool>,
         Vec<bool>,
@@ -127,13 +136,29 @@ fn read_lossy_masks_and_pt(
         vec![true; n]
     };
 
+    let cat_overlay = if let Some(sd) = sem_cat_dict.filter(|d| d.is_semantic_protected) {
+        decode_semantic_cat_overlay(reader, n, &nodata_valid, eff_shape, sd)?
+    } else {
+        vec![None; n]
+    };
+    let cont_valid: Vec<bool> = (0..n)
+        .map(|i| nodata_valid[i] && cat_overlay[i].is_none())
+        .collect();
+
     let has_bg = reader.read_bit()?;
     let (bg_raw, fg_non_bg) = if has_bg {
         let bg = reader.read_bits(dtype.bit_width())? & dtype.width_mask();
         let fg = decode_mask(reader, n, eff_shape)?;
+        for i in 0..n {
+            if fg[i] && !cont_valid[i] {
+                return Err(LpcodecError::InvalidHeader(
+                    "lossy foreground mask set on nodata or categorical element",
+                ));
+            }
+        }
         (Some(bg), fg)
     } else {
-        (None, nodata_valid.clone())
+        (None, cont_valid)
     };
 
     let has_outliers = reader.read_bit()?;
@@ -154,6 +179,7 @@ fn read_lossy_masks_and_pt(
         nodata_valid,
         all_canon,
         nan_payloads,
+        cat_overlay,
         bg_raw,
         fg_non_bg,
         outlier_mask,
@@ -161,8 +187,8 @@ fn read_lossy_masks_and_pt(
     ))
 }
 
-/// Assemble reconstructed permuted raw words respecting `nodata_valid`, `bg_raw`, `outlier_mask`,
-/// and chunk-level `valid_range`.
+/// Assemble reconstructed permuted raw words respecting `nodata_valid`, `cat_overlay`, `bg_raw`,
+/// `outlier_mask`, and chunk-level `valid_range`.
 #[allow(clippy::too_many_arguments)]
 fn assemble_lossy_output(
     n: usize,
@@ -172,6 +198,7 @@ fn assemble_lossy_output(
     nodata_valid: &[bool],
     all_canon: bool,
     nan_payloads: &[u64],
+    cat_overlay: &[Option<u64>],
     bg_raw: Option<u64>,
     fg_non_bg: &[bool],
     outlier_mask: &[bool],
@@ -195,6 +222,8 @@ fn assemble_lossy_output(
             } else {
                 out.push(default_nd);
             }
+        } else if let Some(cr) = cat_overlay[i] {
+            out.push(cr & dtype.width_mask());
         } else if !fg_non_bg[i] {
             out.push(bg_clamped.unwrap_or(default_nd));
         } else if outlier_mask[i] {
@@ -209,15 +238,12 @@ fn assemble_lossy_output(
     Ok(out)
 }
 
-/// Select optimal float lattice index `cq in [q0, q0 - 1, q0 + 1]`:
-/// - When `valid_range` does not touch `q0`'s reconstruction, selects the first valid candidate
-///   in `[q0, q0 - 1, q0 + 1]` (preserving exact uniform interior white error).
-/// - When `valid_range` clamps a boundary excursion, chooses the valid candidate minimizing
-///   post-clamp error `|val(clamp(recon(cq))) - x|` (preserving `reencode_preserving_dither` idempotence).
+#[allow(clippy::too_many_arguments)]
 #[inline]
 fn choose_float_lattice_q(
     dtype: Dtype,
     nodata: NodataValue,
+    exact_policy: LossyExactPolicy<'_>,
     r0: u64,
     x: f64,
     q0: i64,
@@ -229,7 +255,7 @@ fn choose_float_lattice_q(
         for cq in [q0, q0 - 1, q0 + 1] {
             if cq.abs() <= MAX_FLOAT_ABS_Q - 2 {
                 let rh = recon_unclamped(cq);
-                if !nodata.is_nodata_raw(dtype, rh)
+                if !exact_policy.is_forbidden_recon(dtype, nodata, rh)
                     && float_abs_elem_within_bound(dtype, r0, rh, bound_i)
                 {
                     return Some(cq);
@@ -243,7 +269,7 @@ fn choose_float_lattice_q(
         let rh0_raw = recon_unclamped(q0) & dtype.width_mask();
         let rh0_clamped = clamp_raw_to_valid_range(dtype, rh0_raw, valid_range);
         if rh0_clamped == rh0_raw
-            && !nodata.is_nodata_raw(dtype, rh0_raw)
+            && !exact_policy.is_forbidden_recon(dtype, nodata, rh0_raw)
             && float_abs_elem_within_bound(dtype, r0, rh0_raw, bound_i)
         {
             return Some(q0);
@@ -256,7 +282,7 @@ fn choose_float_lattice_q(
         if cq.abs() <= MAX_FLOAT_ABS_Q - 2 {
             let rh_raw = recon_unclamped(cq);
             let rh = clamp_raw_to_valid_range(dtype, rh_raw, valid_range);
-            if !nodata.is_nodata_raw(dtype, rh)
+            if !exact_policy.is_forbidden_recon(dtype, nodata, rh)
                 && float_abs_elem_within_bound(dtype, r0, rh, bound_i)
             {
                 let err = (raw_float_to_f64(dtype, rh) - x).abs();
@@ -270,10 +296,12 @@ fn choose_float_lattice_q(
     best_q
 }
 
+#[allow(clippy::too_many_arguments)]
 #[inline]
 fn choose_float_lattice_q_reencode_or_bound(
     dtype: Dtype,
     nodata: NodataValue,
+    exact_policy: LossyExactPolicy<'_>,
     r0: u64,
     x: f64,
     q0: i64,
@@ -288,7 +316,7 @@ fn choose_float_lattice_q_reencode_or_bound(
             if cq.abs() <= MAX_FLOAT_ABS_Q - 2 {
                 let rh = clamp_raw_to_valid_range(dtype, recon_unclamped(cq), valid_range)
                     & dtype.width_mask();
-                if !nodata.is_nodata_raw(dtype, rh) && rh == target {
+                if !exact_policy.is_forbidden_recon(dtype, nodata, rh) && rh == target {
                     return Some(cq);
                 }
             }
@@ -300,7 +328,17 @@ fn choose_float_lattice_q_reencode_or_bound(
     if !(b > 0.0) || !b.is_finite() {
         return None;
     }
-    choose_float_lattice_q(dtype, nodata, r0, x, q0, b, valid_range, recon_unclamped)
+    choose_float_lattice_q(
+        dtype,
+        nodata,
+        exact_policy,
+        r0,
+        x,
+        q0,
+        b,
+        valid_range,
+        recon_unclamped,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -500,18 +538,25 @@ fn select_lossy_background(
     None
 }
 
-/// Encoder-side exact bit-preservation policy for non-`nodata` special values and signed `-0.0`
-/// in lossy modes (routed bit-for-bit through `outlier_mask` + `pt_words` with zero wire-format changes).
+/// Encoder-side exact bit-preservation policy for non-`nodata` categorical/sentinel values and
+/// signed `-0.0` in lossy modes.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct LossyExactPolicy {
+pub struct LossyExactPolicy<'a> {
     pub exact_special_bits: Option<u64>,
     pub preserve_signed_zero: Option<bool>,
+    pub sem_cat_dict: Option<&'a ChunkCategoricalDict>,
 }
 
-impl LossyExactPolicy {
+impl<'a> LossyExactPolicy<'a> {
     #[inline]
     pub fn must_passthrough(self, dtype: Dtype, raw: u64) -> bool {
         let r0 = raw & dtype.width_mask();
+        if let Some(sd) = self.sem_cat_dict
+            && sd.is_semantic_protected
+            && sd.contains(dtype, r0)
+        {
+            return true;
+        }
         if let Some(sp) = self.exact_special_bits
             && r0 == (sp & dtype.width_mask())
         {
@@ -524,6 +569,15 @@ impl LossyExactPolicy {
             return true;
         }
         false
+    }
+
+    /// Returns `true` when `rh` collides with `nodata` or any protected semantic categorical value.
+    #[inline]
+    pub fn is_forbidden_recon(self, dtype: Dtype, nodata: NodataValue, rh: u64) -> bool {
+        nodata.is_nodata_raw(dtype, rh)
+            || self
+                .sem_cat_dict
+                .is_some_and(|sd| sd.is_semantic_protected && sd.contains(dtype, rh))
     }
 }
 
@@ -562,6 +616,7 @@ fn per_slice_subchunk_perm<T: Copy + Default>(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 #[inline]
 fn reconstruct_subchunk_perm_from_fg(
     n: usize,
@@ -570,6 +625,7 @@ fn reconstruct_subchunk_perm_from_fg(
     valid_range: ResolvedValidRange,
     nodata_valid: &[bool],
     nan_payloads: &[u64],
+    cat_overlay: &[Option<u64>],
     bg_raw: Option<u64>,
     fg_non_bg: &[bool],
     outlier_mask: &[bool],
@@ -585,6 +641,7 @@ fn reconstruct_subchunk_perm_from_fg(
         nodata_valid,
         all_canon,
         nan_payloads,
+        cat_overlay,
         bg_raw,
         fg_non_bg,
         outlier_mask,
@@ -612,7 +669,7 @@ pub fn try_encode_lossy_subchunk(
     nodata: NodataValue,
     spec: &ChunkLossySpec,
     valid_range: ResolvedValidRange,
-    exact_policy: LossyExactPolicy,
+    exact_policy: LossyExactPolicy<'_>,
     elem_max_err_perm: Option<&[f64]>,
     reencode_exact: bool,
     mask_coding: MaskCoding,
@@ -629,6 +686,30 @@ pub fn try_encode_lossy_subchunk(
     }
     let has_nodata = num_valid < n;
     let use_dither = r64_perm.is_some();
+
+    let mut sem_cat_w: Option<BitWriter> = None;
+    let cat_overlay: Vec<Option<u64>> =
+        if let Some(sd) = exact_policy.sem_cat_dict.filter(|d| d.is_semantic_protected) {
+            let mut sw = BitWriter::new();
+            let ov = encode_semantic_cat_overlay(
+                &mut sw,
+                raw_perm,
+                nodata_valid,
+                eff_shape,
+                dtype,
+                sd,
+                mask_coding,
+            );
+            sem_cat_w = Some(sw);
+            ov
+        } else {
+            vec![None; n]
+        };
+    let cont_valid: Vec<bool> = (0..n)
+        .map(|i| nodata_valid[i] && cat_overlay[i].is_none())
+        .collect();
+    let base_nodata_valid = nodata_valid;
+    let nodata_valid = &cont_valid[..];
 
     match spec {
         ChunkLossySpec::FloatRel {
@@ -691,7 +772,7 @@ pub fn try_encode_lossy_subchunk(
                             float_rel_dither_recon(dtype, nodata, cand_w, drop, r64s[i]),
                             valid_range,
                         ) & dtype.width_mask();
-                        if !nodata.is_nodata_raw(dtype, rh) && rh == r0 {
+                        if !exact_policy.is_forbidden_recon(dtype, nodata, rh) && rh == r0 {
                             found_w = Some(cand_w);
                             break;
                         }
@@ -716,7 +797,7 @@ pub fn try_encode_lossy_subchunk(
                         float_rel_dither_recon(dtype, nodata, cw, drop, r64s[i]),
                         valid_range,
                     );
-                    if nodata.is_nodata_raw(dtype, rh) {
+                    if exact_policy.is_forbidden_recon(dtype, nodata, rh) {
                         must_pt[i] = true;
                         wire_raw[i] = clamp_raw_to_valid_range(dtype, r0, valid_range);
                     } else {
@@ -766,9 +847,10 @@ pub fn try_encode_lossy_subchunk(
                 let mut w = BitWriter::new();
                 write_lossy_masks_and_pt(
                     &mut w,
-                    nodata_valid,
+                    base_nodata_valid,
                     has_nodata,
                     nan_payloads,
+                    sem_cat_w.as_ref(),
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -784,8 +866,9 @@ pub fn try_encode_lossy_subchunk(
                     dtype,
                     nodata,
                     valid_range,
-                    nodata_valid,
+                    base_nodata_valid,
                     nan_payloads,
+                    &cat_overlay,
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -905,6 +988,7 @@ pub fn try_encode_lossy_subchunk(
                     let chosen = choose_float_lattice_q_reencode_or_bound(
                         dtype,
                         nodata,
+                        exact_policy,
                         r0,
                         x,
                         q0,
@@ -940,9 +1024,10 @@ pub fn try_encode_lossy_subchunk(
                 let mut w = BitWriter::new();
                 write_lossy_masks_and_pt(
                     &mut w,
-                    nodata_valid,
+                    base_nodata_valid,
                     has_nodata,
                     nan_payloads,
+                    sem_cat_w.as_ref(),
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -971,8 +1056,9 @@ pub fn try_encode_lossy_subchunk(
                     dtype,
                     nodata,
                     valid_range,
-                    nodata_valid,
+                    base_nodata_valid,
                     nan_payloads,
+                    &cat_overlay,
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1048,7 +1134,7 @@ pub fn try_encode_lossy_subchunk(
                         valid_range,
                     ) & dtype.width_mask();
                     let ok = if reencode_exact {
-                        !nodata.is_nodata_raw(dtype, r_hat) && r_hat == r0
+                        !exact_policy.is_forbidden_recon(dtype, nodata, r_hat) && r_hat == r0
                     } else {
                         let elem_e = elem_max_err_perm.map_or(default_e, |em| em[i]);
                         let err_abs = if dtype.is_unsigned_int() {
@@ -1060,7 +1146,7 @@ pub fn try_encode_lossy_subchunk(
                         };
                         elem_e.is_finite()
                             && elem_e >= 1.0
-                            && !nodata.is_nodata_raw(dtype, r_hat)
+                            && !exact_policy.is_forbidden_recon(dtype, nodata, r_hat)
                             && err_abs <= elem_e
                     };
                     if ok {
@@ -1079,9 +1165,10 @@ pub fn try_encode_lossy_subchunk(
                 let mut w = BitWriter::new();
                 write_lossy_masks_and_pt(
                     &mut w,
-                    nodata_valid,
+                    base_nodata_valid,
                     has_nodata,
                     nan_payloads,
+                    sem_cat_w.as_ref(),
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1110,8 +1197,9 @@ pub fn try_encode_lossy_subchunk(
                     dtype,
                     nodata,
                     valid_range,
-                    nodata_valid,
+                    base_nodata_valid,
                     nan_payloads,
+                    &cat_overlay,
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1189,6 +1277,7 @@ pub fn try_encode_lossy_subchunk(
                     let chosen = choose_float_lattice_q_reencode_or_bound(
                         dtype,
                         nodata,
+                        exact_policy,
                         r0,
                         x,
                         q0,
@@ -1218,9 +1307,10 @@ pub fn try_encode_lossy_subchunk(
                 let mut w = BitWriter::new();
                 write_lossy_masks_and_pt(
                     &mut w,
-                    nodata_valid,
+                    base_nodata_valid,
                     has_nodata,
                     nan_payloads,
+                    sem_cat_w.as_ref(),
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1249,8 +1339,9 @@ pub fn try_encode_lossy_subchunk(
                     dtype,
                     nodata,
                     valid_range,
-                    nodata_valid,
+                    base_nodata_valid,
                     nan_payloads,
+                    &cat_overlay,
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1317,7 +1408,7 @@ pub fn try_encode_lossy_subchunk(
                     if st <= 1 {
                         let r_clamped =
                             clamp_raw_to_valid_range(dtype, r0, valid_range) & dtype.width_mask();
-                        if nodata.is_nodata_raw(dtype, r_clamped)
+                        if exact_policy.is_forbidden_recon(dtype, nodata, r_clamped)
                             || (reencode_exact && r_clamped != r0)
                         {
                             outlier_mask[i] = true;
@@ -1335,7 +1426,7 @@ pub fn try_encode_lossy_subchunk(
                         ) & dtype.width_mask();
                         let default_e = ((st - 1) / 2) as f64;
                         let ok = if reencode_exact {
-                            !nodata.is_nodata_raw(dtype, r_hat) && r_hat == r0
+                            !exact_policy.is_forbidden_recon(dtype, nodata, r_hat) && r_hat == r0
                         } else {
                             let elem_e = elem_max_err_perm.map_or(default_e, |em| em[i]);
                             let err_abs = if dtype.is_unsigned_int() {
@@ -1347,7 +1438,7 @@ pub fn try_encode_lossy_subchunk(
                             };
                             elem_e.is_finite()
                                 && elem_e >= 1.0
-                                && !nodata.is_nodata_raw(dtype, r_hat)
+                                && !exact_policy.is_forbidden_recon(dtype, nodata, r_hat)
                                 && err_abs <= elem_e
                         };
                         if ok {
@@ -1367,9 +1458,10 @@ pub fn try_encode_lossy_subchunk(
                 let mut w = BitWriter::new();
                 write_lossy_masks_and_pt(
                     &mut w,
-                    nodata_valid,
+                    base_nodata_valid,
                     has_nodata,
                     nan_payloads,
+                    sem_cat_w.as_ref(),
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1398,8 +1490,9 @@ pub fn try_encode_lossy_subchunk(
                     dtype,
                     nodata,
                     valid_range,
-                    nodata_valid,
+                    base_nodata_valid,
                     nan_payloads,
+                    &cat_overlay,
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1487,6 +1580,7 @@ pub fn try_encode_lossy_subchunk(
                     let chosen = choose_float_lattice_q_reencode_or_bound(
                         dtype,
                         nodata,
+                        exact_policy,
                         r0,
                         x,
                         q0,
@@ -1516,9 +1610,10 @@ pub fn try_encode_lossy_subchunk(
                 let mut w = BitWriter::new();
                 write_lossy_masks_and_pt(
                     &mut w,
-                    nodata_valid,
+                    base_nodata_valid,
                     has_nodata,
                     nan_payloads,
+                    sem_cat_w.as_ref(),
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1547,8 +1642,9 @@ pub fn try_encode_lossy_subchunk(
                     dtype,
                     nodata,
                     valid_range,
-                    nodata_valid,
+                    base_nodata_valid,
                     nan_payloads,
+                    &cat_overlay,
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1634,7 +1730,7 @@ pub fn try_encode_lossy_subchunk(
                     if st <= 1 {
                         let r_clamped =
                             clamp_raw_to_valid_range(dtype, r0, valid_range) & dtype.width_mask();
-                        if nodata.is_nodata_raw(dtype, r_clamped)
+                        if exact_policy.is_forbidden_recon(dtype, nodata, r_clamped)
                             || (reencode_exact && r_clamped != r0)
                         {
                             outlier_mask[i] = true;
@@ -1652,7 +1748,7 @@ pub fn try_encode_lossy_subchunk(
                         ) & dtype.width_mask();
                         let default_e = ((st - 1) / 2) as f64;
                         let ok = if reencode_exact {
-                            !nodata.is_nodata_raw(dtype, r_hat) && r_hat == r0
+                            !exact_policy.is_forbidden_recon(dtype, nodata, r_hat) && r_hat == r0
                         } else {
                             let elem_e = elem_max_err_perm.map_or(default_e, |em| em[i]);
                             let err_abs = if dtype.is_unsigned_int() {
@@ -1664,7 +1760,7 @@ pub fn try_encode_lossy_subchunk(
                             };
                             elem_e.is_finite()
                                 && elem_e >= 1.0
-                                && !nodata.is_nodata_raw(dtype, r_hat)
+                                && !exact_policy.is_forbidden_recon(dtype, nodata, r_hat)
                                 && err_abs <= elem_e
                         };
                         if ok {
@@ -1702,9 +1798,10 @@ pub fn try_encode_lossy_subchunk(
                 let mut w = BitWriter::new();
                 write_lossy_masks_and_pt(
                     &mut w,
-                    nodata_valid,
+                    base_nodata_valid,
                     has_nodata,
                     nan_payloads,
+                    sem_cat_w.as_ref(),
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1733,8 +1830,9 @@ pub fn try_encode_lossy_subchunk(
                     dtype,
                     nodata,
                     valid_range,
-                    nodata_valid,
+                    base_nodata_valid,
                     nan_payloads,
+                    &cat_overlay,
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1835,6 +1933,7 @@ pub fn try_encode_lossy_subchunk(
                     let chosen = choose_float_lattice_q_reencode_or_bound(
                         dtype,
                         nodata,
+                        exact_policy,
                         r0,
                         x,
                         q0,
@@ -1881,9 +1980,10 @@ pub fn try_encode_lossy_subchunk(
                 let mut w = BitWriter::new();
                 write_lossy_masks_and_pt(
                     &mut w,
-                    nodata_valid,
+                    base_nodata_valid,
                     has_nodata,
                     nan_payloads,
+                    sem_cat_w.as_ref(),
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1912,8 +2012,9 @@ pub fn try_encode_lossy_subchunk(
                     dtype,
                     nodata,
                     valid_range,
-                    nodata_valid,
+                    base_nodata_valid,
                     nan_payloads,
+                    &cat_overlay,
                     bg_opt,
                     &fg_non_bg,
                     &outlier_mask,
@@ -1958,13 +2059,14 @@ pub fn decode_lossy_subchunk_ext(
     nodata: NodataValue,
     spec: &ChunkLossySpec,
     valid_range: ResolvedValidRange,
+    sem_cat_dict: Option<&ChunkCategoricalDict>,
     r64_perm: Option<&[u64]>,
     want_wide_int: bool,
     decode_cascade_q_fn: &dyn Fn(&mut BitReader<'_>, &[bool], u32) -> Result<Vec<i64>, LpcodecError>,
 ) -> Result<(Vec<u64>, Option<Vec<Option<i128>>>), LpcodecError> {
     let use_dither = r64_perm.is_some();
-    let (nodata_valid, all_canon, nan_payloads, bg_raw, fg_non_bg, outlier_mask, pt_words) =
-        read_lossy_masks_and_pt(reader, n, eff_shape, dtype, nodata)?;
+    let (nodata_valid, all_canon, nan_payloads, cat_overlay, bg_raw, fg_non_bg, outlier_mask, pt_words) =
+        read_lossy_masks_and_pt(reader, n, eff_shape, dtype, nodata, sem_cat_dict)?;
     let fg_valid: Vec<bool> = (0..n).map(|i| fg_non_bg[i] && !outlier_mask[i]).collect();
 
     match spec {
@@ -1989,6 +2091,7 @@ pub fn decode_lossy_subchunk_ext(
                 &nodata_valid,
                 all_canon,
                 &nan_payloads,
+                &cat_overlay,
                 bg_raw,
                 &fg_non_bg,
                 &outlier_mask,
@@ -2046,6 +2149,7 @@ pub fn decode_lossy_subchunk_ext(
                 &nodata_valid,
                 all_canon,
                 &nan_payloads,
+                &cat_overlay,
                 bg_raw,
                 &fg_non_bg,
                 &outlier_mask,
@@ -2112,6 +2216,7 @@ pub fn decode_lossy_subchunk_ext(
                 &nodata_valid,
                 all_canon,
                 &nan_payloads,
+                &cat_overlay,
                 bg_raw,
                 &fg_non_bg,
                 &outlier_mask,
@@ -2155,6 +2260,7 @@ pub fn decode_lossy_subchunk_ext(
                 &nodata_valid,
                 all_canon,
                 &nan_payloads,
+                &cat_overlay,
                 bg_raw,
                 &fg_non_bg,
                 &outlier_mask,
@@ -2218,6 +2324,7 @@ pub fn decode_lossy_subchunk_ext(
                 &nodata_valid,
                 all_canon,
                 &nan_payloads,
+                &cat_overlay,
                 bg_raw,
                 &fg_non_bg,
                 &outlier_mask,
@@ -2268,6 +2375,7 @@ pub fn decode_lossy_subchunk_ext(
                 &nodata_valid,
                 all_canon,
                 &nan_payloads,
+                &cat_overlay,
                 bg_raw,
                 &fg_non_bg,
                 &outlier_mask,
@@ -2369,6 +2477,7 @@ pub fn decode_lossy_subchunk_ext(
                 &nodata_valid,
                 all_canon,
                 &nan_payloads,
+                &cat_overlay,
                 bg_raw,
                 &fg_non_bg,
                 &outlier_mask,
@@ -2451,6 +2560,7 @@ pub fn decode_lossy_subchunk_ext(
                 &nodata_valid,
                 all_canon,
                 &nan_payloads,
+                &cat_overlay,
                 bg_raw,
                 &fg_non_bg,
                 &outlier_mask,
@@ -2483,6 +2593,7 @@ pub fn decode_lossy_subchunk(
     nodata: NodataValue,
     spec: &ChunkLossySpec,
     valid_range: ResolvedValidRange,
+    sem_cat_dict: Option<&ChunkCategoricalDict>,
     r64_perm: Option<&[u64]>,
     decode_cascade_q_fn: &dyn Fn(&mut BitReader<'_>, &[bool], u32) -> Result<Vec<i64>, LpcodecError>,
 ) -> Result<Vec<u64>, LpcodecError> {
@@ -2497,6 +2608,7 @@ pub fn decode_lossy_subchunk(
         nodata,
         spec,
         valid_range,
+        sem_cat_dict,
         r64_perm,
         false,
         decode_cascade_q_fn,

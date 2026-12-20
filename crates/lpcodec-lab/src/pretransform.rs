@@ -1,13 +1,9 @@
 //! Pillar-5 pre-transforms for `LPCodecD`:
 //! 1. Shift-only Stein binary `GCD` integer factor scaling (`IntMult`: `x = base + q * mult`).
-//! 2. Sub-50% exact-`+0.0` float background pre-masking for `E_min` exponent range squeeze.
-//! 3. Low-cardinality (`2..=32` symbols) `Palette` sub-chunk codec competing Gray bit-planes
-//!    against causal neighbor-match (`copy-left` / `copy-above`) + run-length coding.
+//! 2. Sub-50% exact-`+0.0` float & discontinuous-`0` integer background pre-masking.
+//! (Categorical / `Palette` coding lives in `crate::categorical`.)
 
-use crate::bitstream::{BitReader, BitWriter};
-use crate::dtype::{Dtype, NodataValue, raw_float_is_finite};
-use crate::error::LpcodecError;
-use crate::mask::{MaskCoding, decode_mask, encode_mask};
+use crate::dtype::{Dtype, int_raw_to_signed, raw_float_is_finite};
 use crate::subexp::sign_extend;
 
 /// Division-free Stein binary greatest common divisor (`0` integer divisions).
@@ -184,376 +180,47 @@ pub fn find_sub50_float_zero_bg(raw: &[u64], valid: &[bool], dtype: Dtype) -> Op
     }
 }
 
-#[inline]
-fn ceil_log2_usize(k: usize) -> u32 {
-    if k <= 1 {
-        0
-    } else {
-        usize::BITS - (k - 1).leading_zeros()
-    }
-}
-
-/// Write a truncated binary symbol `x in 0..alphabet` (`alphabet >= 1`).
-#[inline]
-fn write_truncated_binary(writer: &mut BitWriter, x: usize, alphabet: usize) {
-    if alphabet <= 1 {
-        return;
-    }
-    let b = ceil_log2_usize(alphabet);
-    let hi = 1usize << b;
-    let threshold = hi - alphabet; // symbols `< threshold` take `b - 1` bits
-    if x < threshold {
-        if b > 1 {
-            writer.write_bits(x as u64, b - 1);
-        }
-    } else {
-        let code = x + threshold;
-        if b > 1 {
-            writer.write_bits((code >> 1) as u64, b - 1);
-        }
-        writer.write_bit((code & 1) != 0);
-    }
-}
-
-/// Read a truncated binary symbol in `0..alphabet`.
-#[inline]
-fn read_truncated_binary(reader: &mut BitReader<'_>, alphabet: usize) -> Result<usize, LpcodecError> {
-    if alphabet <= 1 {
-        return Ok(0);
-    }
-    let b = ceil_log2_usize(alphabet);
-    let hi = 1usize << b;
-    let threshold = hi - alphabet;
-    let v = if b > 1 {
-        reader.read_bits(b - 1)? as usize
-    } else {
-        0
-    };
-    if v < threshold {
-        Ok(v)
-    } else {
-        let next_bit = reader.read_bit()? as usize;
-        let idx = ((v << 1) | next_bit) - threshold;
-        if idx >= alphabet {
-            Err(LpcodecError::InvalidHeader("truncated binary index out of range"))
-        } else {
-            Ok(idx)
-        }
-    }
-}
-
-/// Try encoding a low-cardinality (`2 <= K <= 32`) sub-chunk via `Palette` coding, competing
-/// Gray-coded bit-planes against causal neighbor-match (`copy-left` / `copy-above`) + RLC.
-pub fn try_encode_palette_subchunk(
-    raw_perm: &[u64],
-    valid: &[bool],
-    eff_shape: &[usize],
-    dtype: Dtype,
-    nodata: NodataValue,
-    has_nodata: bool,
-    nan_payloads: &[u64],
-    mask_coding: MaskCoding,
-    sc_mode_constant_code: u64,
-) -> Option<(BitWriter, usize, usize, usize, usize)> {
-    let n = raw_perm.len();
-    let num_valid = valid.iter().filter(|&&v| v).count();
-    if num_valid < 32 {
+/// Detect whether pre-masking sub-50% exact `0` (`8% <= zero_frac <= 50%`) on an integer sub-chunk
+/// separates a discontinuous `0` floor (`min_nonzero_abs >= 16`, such as dry `0` pixels below a
+/// `1.0 mm/hr` retrieval threshold in `goes18_abi_rrqpe_3d`).
+pub fn find_sub50_int_zero_bg(raw: &[u64], valid: &[bool], dtype: Dtype) -> Option<u64> {
+    if dtype.is_float() || dtype.bit_width() < 8 {
         return None;
     }
+    let mask = dtype.width_mask();
+    let mut n_valid = 0usize;
+    let mut n_zero = 0usize;
+    let mut min_nz_abs = u64::MAX;
 
-    let mut pal: Vec<(u64, usize)> = Vec::with_capacity(33);
-    for (&r, &ok) in raw_perm.iter().zip(valid.iter()) {
+    for (&r, &ok) in raw.iter().zip(valid.iter()) {
         if !ok {
             continue;
         }
-        let rc = r & dtype.width_mask();
-        if let Some(entry) = pal.iter_mut().find(|e| e.0 == rc) {
-            entry.1 += 1;
-        } else if pal.len() < 32 {
-            pal.push((rc, 1));
+        n_valid += 1;
+        let rc = r & mask;
+        if rc == 0 {
+            n_zero += 1;
         } else {
-            return None;
-        }
-    }
-    if pal.len() < 2 {
-        return None;
-    }
-
-    // Sort descending by frequency so index `0` is the dominant symbol.
-    pal.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let k_sym = pal.len();
-    let mut sym_idx = vec![0usize; n];
-    for i in 0..n {
-        if valid[i] {
-            let rc = raw_perm[i] & dtype.width_mask();
-            sym_idx[i] = pal.iter().position(|e| e.0 == rc).unwrap_or(0);
-        }
-    }
-
-    // Shared palette prefix (`SC_MODE_CONSTANT` + `is_palette=1` + `has_nodata` + nodata + palette table).
-    let mut prefix = BitWriter::new();
-    prefix.write_bits(sc_mode_constant_code, 2);
-    prefix.write_bit(true); // is_palette
-    prefix.write_bit(has_nodata);
-    let sc_mode_bits = 4usize;
-
-    let mut mask_bits = 0usize;
-    if has_nodata {
-        let b0 = prefix.bit_len();
-        encode_mask(&mut prefix, valid, eff_shape, mask_coding);
-        mask_bits += prefix.bit_len() - b0;
-    }
-    let mut float_meta_bits = 0usize;
-    if dtype.is_float() && has_nodata && matches!(nodata, NodataValue::FloatNaN) {
-        let all_canon = nan_payloads.is_empty();
-        prefix.write_bit(all_canon);
-        let b_nan0 = prefix.bit_len();
-        if !all_canon {
-            crate::float_map::write_nan_payloads(&mut prefix, nan_payloads, dtype.bit_width());
-        }
-        float_meta_bits += 1 + (prefix.bit_len() - b_nan0);
-    }
-
-    let bc0 = prefix.bit_len();
-    prefix.write_bits((k_sym - 2) as u64, 5); // 2..=32 -> 0..=30 (5 bits)
-    let w = dtype.bit_width();
-    for &(sym, _) in &pal {
-        prefix.write_bits(sym, w);
-    }
-    let corner_bits = prefix.bit_len() - bc0;
-
-    // Candidate A: Gray-coded bit-planes (`0` sub-mode bit).
-    let bits_idx = ceil_log2_usize(k_sym) as usize;
-    let mut gray_w = prefix.clone();
-    gray_w.write_bit(false); // sub-mode 0 = Gray bit-planes
-    let bg0 = gray_w.bit_len();
-    let mut plane = vec![false; n];
-    for bp in 0..bits_idx {
-        for i in 0..n {
-            let g = if valid[i] {
-                sym_idx[i] ^ (sym_idx[i] >> 1)
+            let av = if dtype.is_unsigned_int() {
+                rc
             } else {
-                0
+                int_raw_to_signed(dtype, rc).unsigned_abs()
             };
-            plane[i] = ((g >> bp) & 1) != 0;
+            if av < 16 {
+                return None;
+            }
+            min_nz_abs = min_nz_abs.min(av);
         }
-        encode_mask(&mut gray_w, &plane, eff_shape, mask_coding);
     }
-    let gray_mask_bits = mask_bits + 1 + (gray_w.bit_len() - bg0);
 
-    // Candidate B: Causal neighbor-match (`copy-left` / `copy-above`) + truncated binary residual (`1` sub-mode bit).
-    let m = eff_shape.len();
-    let inner_len = eff_shape.last().copied().unwrap_or(1);
-    let row_stride = if m >= 2 { inner_len } else { 0 };
-    let plane_stride = if m >= 2 {
-        eff_shape[m - 2] * inner_len
+    if n_valid >= 64
+        && n_zero * 25 >= n_valid * 2
+        && n_zero * 2 <= n_valid
+        && min_nz_abs < u64::MAX
+        && min_nz_abs >= 16
+    {
+        Some(0u64)
     } else {
-        0
-    };
-
-    let mut same_left = vec![false; n];
-    for i in 0..n {
-        if !valid[i] {
-            continue;
-        }
-        let col = if m >= 1 { i % inner_len } else { 0 };
-        if col > 0 && valid[i - 1] && sym_idx[i] == sym_idx[i - 1] {
-            same_left[i] = true;
-        }
+        None
     }
-
-    let mut nm_w = prefix;
-    nm_w.write_bit(true); // sub-mode 1 = causal neighbor-match
-    let bn0 = nm_w.bit_len();
-    encode_mask(&mut nm_w, &same_left, eff_shape, mask_coding);
-
-    for i in 0..n {
-        if !valid[i] || same_left[i] {
-            continue;
-        }
-        let col = if m >= 1 { i % inner_len } else { 0 };
-        let has_left = col > 0 && valid[i - 1];
-        let left_sym = if has_left { Some(sym_idx[i - 1]) } else { None };
-
-        let has_above = m >= 2 && (i % plane_stride) >= row_stride && valid[i - row_stride];
-        let above_sym = if has_above {
-            let a = sym_idx[i - row_stride];
-            if Some(a) != left_sym { Some(a) } else { None }
-        } else {
-            None
-        };
-
-        let cur = sym_idx[i];
-        if let Some(ab) = above_sym {
-            if cur == ab {
-                nm_w.write_bit(true);
-                continue;
-            }
-            nm_w.write_bit(false);
-        }
-
-        // Exclude known distinct excluded neighbors (`left_sym` and `above_sym`) from the fallback index!
-        let mut rank = 0usize;
-        let mut rem_alpha = 0usize;
-        for s in 0..k_sym {
-            if Some(s) == left_sym || Some(s) == above_sym {
-                continue;
-            }
-            if s < cur {
-                rank += 1;
-            }
-            rem_alpha += 1;
-        }
-        write_truncated_binary(&mut nm_w, rank, rem_alpha);
-    }
-    let nm_mask_bits = mask_bits + 1 + (nm_w.bit_len() - bn0);
-
-    if nm_w.bit_len() < gray_w.bit_len() {
-        Some((nm_w, sc_mode_bits, nm_mask_bits, float_meta_bits, corner_bits))
-    } else {
-        Some((gray_w, sc_mode_bits, gray_mask_bits, float_meta_bits, corner_bits))
-    }
-}
-
-/// Decode a `Palette` sub-chunk written by `try_encode_palette_subchunk` (starting right after `is_palette = true`).
-pub fn decode_palette_subchunk(
-    reader: &mut BitReader<'_>,
-    n: usize,
-    eff_shape: &[usize],
-    dtype: Dtype,
-    nodata: NodataValue,
-) -> Result<Vec<u64>, LpcodecError> {
-    let has_nodata = reader.read_bit()?;
-    let valid = if has_nodata {
-        decode_mask(reader, n, eff_shape)?
-    } else {
-        vec![true; n]
-    };
-    let mut nan_payloads = Vec::new();
-    let mut all_canon = true;
-    if dtype.is_float() && has_nodata && matches!(nodata, NodataValue::FloatNaN) {
-        all_canon = reader.read_bit()?;
-        if !all_canon {
-            let n_nan = valid.iter().filter(|&&v| !v).count();
-            nan_payloads = crate::float_map::read_nan_payloads(reader, n_nan, dtype.bit_width())?;
-        }
-    }
-
-    let k_sym = (reader.read_bits(5)? as usize) + 2;
-    if k_sym > 32 {
-        return Err(LpcodecError::InvalidHeader("palette size exceeds 32"));
-    }
-    let w = dtype.bit_width();
-    let mut pal = Vec::with_capacity(k_sym);
-    for _ in 0..k_sym {
-        pal.push(reader.read_bits(w)? & dtype.width_mask());
-    }
-
-    let is_neighbor_match = reader.read_bit()?;
-    let mut sym_idx = vec![0usize; n];
-
-    if !is_neighbor_match {
-        let bits_idx = ceil_log2_usize(k_sym) as usize;
-        let mut gray = vec![0usize; n];
-        for bp in 0..bits_idx {
-            let plane = decode_mask(reader, n, eff_shape)?;
-            for i in 0..n {
-                if plane[i] {
-                    gray[i] |= 1usize << bp;
-                }
-            }
-        }
-        for i in 0..n {
-            if valid[i] {
-                let mut g = gray[i];
-                let mut idx = g;
-                while g > 0 {
-                    g >>= 1;
-                    idx ^= g;
-                }
-                if idx >= k_sym {
-                    return Err(LpcodecError::InvalidHeader("palette Gray index out of range"));
-                }
-                sym_idx[i] = idx;
-            }
-        }
-    } else {
-        let same_left = decode_mask(reader, n, eff_shape)?;
-        let m = eff_shape.len();
-        let inner_len = eff_shape.last().copied().unwrap_or(1);
-        let row_stride = if m >= 2 { inner_len } else { 0 };
-        let plane_stride = if m >= 2 {
-            eff_shape[m - 2] * inner_len
-        } else {
-            0
-        };
-
-        for i in 0..n {
-            if !valid[i] {
-                continue;
-            }
-            let col = if m >= 1 { i % inner_len } else { 0 };
-            let has_left = col > 0 && valid[i - 1];
-            if same_left[i] {
-                if !has_left {
-                    return Err(LpcodecError::InvalidHeader(
-                        "palette same_left set without valid left neighbor",
-                    ));
-                }
-                sym_idx[i] = sym_idx[i - 1];
-                continue;
-            }
-            let left_sym = if has_left { Some(sym_idx[i - 1]) } else { None };
-            let has_above = m >= 2 && (i % plane_stride) >= row_stride && valid[i - row_stride];
-            let above_sym = if has_above {
-                let a = sym_idx[i - row_stride];
-                if Some(a) != left_sym { Some(a) } else { None }
-            } else {
-                None
-            };
-
-            if let Some(ab) = above_sym
-                && reader.read_bit()?
-            {
-                sym_idx[i] = ab;
-                continue;
-            }
-
-            let mut allowed = [0usize; 32];
-            let mut rem_alpha = 0usize;
-            for s in 0..k_sym {
-                if Some(s) == left_sym || Some(s) == above_sym {
-                    continue;
-                }
-                allowed[rem_alpha] = s;
-                rem_alpha += 1;
-            }
-            if rem_alpha == 0 {
-                return Err(LpcodecError::InvalidHeader("empty remaining palette alphabet"));
-            }
-            let rank = read_truncated_binary(reader, rem_alpha)?;
-            sym_idx[i] = allowed[rank];
-        }
-    }
-
-    let default_nd = match nodata {
-        NodataValue::Bits(b) => b & dtype.width_mask(),
-        NodataValue::FloatNaN => crate::float_map::canonical_nan_bits(dtype),
-        NodataValue::None => 0,
-    };
-    let mut out = Vec::with_capacity(n);
-    let mut ni = 0usize;
-    for i in 0..n {
-        if !valid[i] {
-            if dtype.is_float() && matches!(nodata, NodataValue::FloatNaN) && !all_canon {
-                out.push(*nan_payloads.get(ni).ok_or(LpcodecError::TruncatedInput)?);
-                ni += 1;
-            } else {
-                out.push(default_nd);
-            }
-        } else {
-            out.push(pal[sym_idx[i]]);
-        }
-    }
-    Ok(out)
 }

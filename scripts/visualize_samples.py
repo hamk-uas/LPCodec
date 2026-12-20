@@ -1222,6 +1222,74 @@ def plot_3d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
         ax1.legend(frameon=False, loc="best")
         plot_dist_and_rho(ax2, arr, valid, stats)
 
+    elif name == "totalseg_ct_organs_3d":
+        z_mid = arr.shape[0] // 2
+        sl_yx = np.where(arr[z_mid] > 0, (arr[z_mid] * 13) % 20, np.nan)
+        im = ax0.imshow(sl_yx, cmap=make_cmap("tab20"), vmin=0, vmax=19)
+        fig.colorbar(im, ax=ax0, fraction=0.046, pad=0.03, label="hashed organ color")
+        ax0.set_title(f"TotalSegmentator axial CT organs (z={z_mid}, 62 classes)")
+        ax0.set_xlabel("x")
+        ax0.set_ylabel("y")
+
+        cor = np.where(arr[:, arr.shape[1] // 2, :] > 0, (arr[:, arr.shape[1] // 2, :] * 13) % 20, np.nan)
+        ax1.imshow(cor, origin="lower", aspect="auto", cmap=make_cmap("tab20"), vmin=0, vmax=19)
+        ax1.set_title(f"Coronal multi-organ & spine cut z × x (y={arr.shape[1] // 2})")
+        ax1.set_xlabel("x")
+        ax1.set_ylabel("z slice")
+        plot_dist_and_rho(ax2, arr, valid, stats)
+
+    elif name == "allen_brain_ccfv3_3d":
+        # (ml=128, dv=160, ap=264)
+        ap_mid = arr.shape[2] // 2
+        h_cor = (((arr[:, :, ap_mid].astype(np.uint64) * np.uint64(2654435761)) & np.uint64(0xFFFFFFFF)) >> np.uint64(27)).astype(np.float64)
+        sl_cor = np.where(arr[:, :, ap_mid] > 0, h_cor, np.nan)
+        im = ax0.imshow(sl_cor.T, aspect="auto", cmap=make_cmap("tab20"), vmin=0, vmax=19)
+        fig.colorbar(im, ax=ax0, fraction=0.046, pad=0.03, label="hashed structure")
+        ax0.set_title(f"Allen Brain CCFv3 coronal (ap={ap_mid}, 671 uint32 IDs)")
+        ax0.set_xlabel("medial-lateral (50 µm)")
+        ax0.set_ylabel("dorsal-ventral (50 µm)")
+
+        ml_mid = (3 * arr.shape[0]) // 4
+        h_sag = (((arr[ml_mid].astype(np.uint64) * np.uint64(2654435761)) & np.uint64(0xFFFFFFFF)) >> np.uint64(27)).astype(np.float64)
+        sl_sag = np.where(arr[ml_mid] > 0, h_sag, np.nan)
+        ax1.imshow(sl_sag, aspect="auto", cmap=make_cmap("tab20"), vmin=0, vmax=19)
+        ax1.set_title(f"Sagittal brain ontology cut (ml={ml_mid})")
+        ax1.set_xlabel("anterior-posterior (50 µm)")
+        ax1.set_ylabel("dorsal-ventral (50 µm)")
+        plot_dist_and_rho(ax2, arr, valid, stats)
+
+    elif name == "janelia_organelle_seg_3d":
+        z_mid = arr.shape[0] // 2
+        sl_yx = (arr[z_mid] * 7) % 20
+        im = ax0.imshow(sl_yx, cmap=make_cmap("tab20"), vmin=0, vmax=19)
+        fig.colorbar(im, ax=ax0, fraction=0.046, pad=0.03, label="organelle color")
+        ax0.set_title(f"OpenOrganelle HeLa-2 FIB-SEM labels (z={z_mid}, 13 classes)")
+        ax0.set_xlabel("x (4 nm px)")
+        ax0.set_ylabel("y (4 nm px)")
+
+        sl_zx = (arr[:, arr.shape[1] // 2, :] * 7) % 20
+        ax1.imshow(sl_zx, aspect="auto", cmap=make_cmap("tab20"), vmin=0, vmax=19)
+        ax1.set_title(f"Orthogonal ER/vesicle/microtubule cut z × x (y={arr.shape[1] // 2})")
+        ax1.set_xlabel("x (4 nm px)")
+        ax1.set_ylabel("z (4 nm px)")
+        plot_dist_and_rho(ax2, arr, valid, stats)
+
+    elif name == "usda_cdl_crops_3d":
+        sl0 = np.where(arr[0] > 0, (arr[0] * 11) % 20, np.nan)
+        im = ax0.imshow(sl0[::2, ::2], cmap=make_cmap("tab20"), vmin=0, vmax=19)
+        fig.colorbar(im, ax=ax0, fraction=0.046, pad=0.03, label="crop color")
+        ax0.set_title("USDA CDL 2018 California mosaic (75 crop/land classes)")
+        ax0.set_xlabel("x (downsampled 2×)")
+        ax0.set_ylabel("y (downsampled 2×)")
+
+        changed = (arr[-1] != arr[0]).astype(np.float32)
+        im1 = ax1.imshow(changed[256:512, 256:512], cmap="magma", vmin=0.0, vmax=1.0)
+        fig.colorbar(im1, ax=ax1, fraction=0.046, pad=0.03, label="rotated (2021 ≠ 2018)")
+        ax1.set_title("256 × 256 zoom: 4-yr crop-rotation parcel transitions")
+        ax1.set_xlabel("x offset (30 m px)")
+        ax1.set_ylabel("y offset (30 m px)")
+        plot_dist_and_rho(ax2, arr, valid, stats)
+
     else:  # tropomi_co_ak_3d: (scanline, ground_pixel, layer)
         sl = arr[:, :, 10]
         vmin, vmax = robust_vmin_vmax(sl)

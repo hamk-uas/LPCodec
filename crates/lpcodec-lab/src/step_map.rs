@@ -12,6 +12,7 @@
 //! all lossy modes.
 
 use crate::bitstream::{BitReader, BitWriter};
+use crate::categorical::ChunkCategoricalDict;
 use crate::dither::select_float_dither_scale;
 use crate::dtype::{
     Dtype, NodataValue, checked_num_elements, raw_float_is_finite, raw_float_to_f64,
@@ -1047,15 +1048,17 @@ pub fn resolve_chunk_lossy_spec(
     tol: Tolerance,
     err_map: Option<(&[u8], &[usize], f64)>,
 ) -> Result<Option<ChunkLossySpec>, LpcodecError> {
-    resolve_chunk_lossy_spec_with_threads(data, dtype, shape, nodata, tol, err_map, 1)
+    resolve_chunk_lossy_spec_with_threads(data, dtype, shape, nodata, None, tol, err_map, 1)
 }
 
 /// Resolve the chunk-global `ChunkLossySpec` deterministically (`1T == MT` bit-exact across `num_threads`).
+#[allow(clippy::too_many_arguments)]
 pub fn resolve_chunk_lossy_spec_with_threads(
     data: &[u8],
     dtype: Dtype,
     shape: &[usize],
     nodata: NodataValue,
+    sem_cat_dict: Option<&ChunkCategoricalDict>,
     tol: Tolerance,
     err_map: Option<(&[u8], &[usize], f64)>,
     num_threads: usize,
@@ -1071,6 +1074,7 @@ pub fn resolve_chunk_lossy_spec_with_threads(
             dtype,
             shape,
             nodata,
+            sem_cat_dict,
             map_le,
             map_shape,
             map_scale,
@@ -1277,6 +1281,7 @@ fn resolve_error_map_chunk_spec(
     dtype: Dtype,
     shape: &[usize],
     nodata: NodataValue,
+    sem_cat_dict: Option<&ChunkCategoricalDict>,
     map_le: &[u8],
     map_shape: &[usize],
     map_scale: f64,
@@ -1287,10 +1292,14 @@ fn resolve_error_map_chunk_spec(
     let m_rank = map_shape.len();
     let offset = ndim - m_rank;
     let map_strides = compute_strides(map_shape);
+    let sem_active = sem_cat_dict.filter(|d| d.is_semantic_protected);
 
     if ndim == 0 {
         let r = read_raw_element(data, dtype, 0);
-        if !nodata.is_nodata_raw(dtype, r) && (!dtype.is_float() || raw_float_is_finite(dtype, r)) {
+        if !nodata.is_nodata_raw(dtype, r)
+            && !sem_active.is_some_and(|sd| sd.contains(dtype, r))
+            && (!dtype.is_float() || raw_float_is_finite(dtype, r))
+        {
             let v = f64::from_le_bytes(map_le[0..8].try_into().unwrap()) * map_scale;
             if v.is_finite() && v > 0.0 {
                 return resolve_chunk_lossy_spec(
@@ -1382,6 +1391,7 @@ fn resolve_error_map_chunk_spec(
                 let idx = row_start + j;
                 let raw = read_raw_element(data, dtype, idx);
                 if !nodata.is_nodata_raw(dtype, raw)
+                    && !sem_active.is_some_and(|sd| sd.contains(dtype, raw))
                     && (!dtype.is_float() || raw_float_is_finite(dtype, raw))
                 {
                     let xv = if dtype.is_float() {
@@ -1645,6 +1655,7 @@ fn resolve_error_map_chunk_spec(
                 dtype,
                 shape,
                 nodata,
+                sem_active,
                 map_shape,
                 &map_strides,
                 &map_vals,
@@ -1669,6 +1680,7 @@ fn build_and_score_smooth_knot_spec(
     dtype: Dtype,
     shape: &[usize],
     nodata: NodataValue,
+    sem_active: Option<&ChunkCategoricalDict>,
     map_shape: &[usize],
     map_strides: &[usize],
     map_vals: &[f64],
@@ -1826,6 +1838,7 @@ fn build_and_score_smooth_knot_spec(
                 let idx = row_start + j;
                 let raw = read_raw_element(data, dtype, idx);
                 if nodata.is_nodata_raw(dtype, raw)
+                    || sem_active.is_some_and(|sd| sd.contains(dtype, raw))
                     || (dtype.is_float() && !raw_float_is_finite(dtype, raw))
                 {
                     continue;
@@ -1977,6 +1990,7 @@ fn build_and_score_smooth_knot_spec(
                 let idx = row_start + j;
                 let raw = read_raw_element(data, dtype, idx);
                 if nodata.is_nodata_raw(dtype, raw)
+                    || sem_active.is_some_and(|sd| sd.contains(dtype, raw))
                     || (dtype.is_float() && !raw_float_is_finite(dtype, raw))
                 {
                     continue;
