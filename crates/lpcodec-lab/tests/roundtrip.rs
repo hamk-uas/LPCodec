@@ -455,33 +455,22 @@ fn audit_regressions_zero_dim_overflow_tile_dos_and_bitround_max() {
     w.write_bits(Dtype::I16.to_id() as u64, 4);
     w.write_bits(4, 4); // ndim = 4
     w.write_bit(false); // chunk_is_raw = 0
+    w.write_bit(false); // has_ext = 0
     w.write_bits(0, 2); // nodata = None
-    w.write_bits(5, 4); // coef_shift = 6
-    w.write_bits(0, 6); // k_min = 0
-    w.write_bits(0, 2); // shadow_mode
-    w.write_bits(0, 2); // kalman_ma
-    w.write_bit(false);
-    w.write_bit(false);
-    w.write_bit(false);
-    w.write_bit(false); // allow_rice
-    w.write_bit(false); // lossy_enabled
-    w.write_bit(false); // has_dither_key
+    w.write_bit(false); // lossy_enabled = 0
+    w.write_bit(false); // has_chunk_int_mult = 0
     // shape = [0, 0xffff_ffff, 0xffff_ffff, 0xffff_ffff]
-    w.write_bits(0, 32);
-    w.write_bits(0xffff_ffff, 32);
-    w.write_bits(0xffff_ffff, 32);
-    w.write_bits(0xffff_ffff, 32);
-    // sc_shape = [1, 1, 1, 1]
+    lpcodec_lab::subexp::write_unsigned_subexp(&mut w, 0, 10, 32);
+    lpcodec_lab::subexp::write_unsigned_subexp(&mut w, 0xffff_ffff, 10, 32);
+    lpcodec_lab::subexp::write_unsigned_subexp(&mut w, 0xffff_ffff, 10, 32);
+    lpcodec_lab::subexp::write_unsigned_subexp(&mut w, 0xffff_ffff, 10, 32);
+    // single_tile = false, sc_shape = [1, 1, 1, 1] (`s - 1 == 0`)
+    w.write_bit(false);
     for _ in 0..4 {
-        w.write_bits(1, 32);
+        lpcodec_lab::subexp::write_unsigned_subexp(&mut w, 0, 8, 32);
     }
-    for d in 0..4 {
-        w.write_bits(d, 4);
-    }
-    w.write_bits(4, 4);
-    for _ in 0..4 {
-        w.write_bits(1, 4);
-    }
+    w.write_bit(true); // is_canonical_plan = true
+    w.write_bit(false); // cat_dict = None
     let crafted_zero = w.finish();
     let dec = decode_array(&crafted_zero, 1024).expect("zero-elem array should decode safely");
     assert!(dec.data.is_empty());
@@ -492,23 +481,15 @@ fn audit_regressions_zero_dim_overflow_tile_dos_and_bitround_max() {
     w2.write_bits(Dtype::U8.to_id() as u64, 4);
     w2.write_bits(1, 4);
     w2.write_bit(false); // chunk_is_raw = 0
-    w2.write_bits(0, 2);
-    w2.write_bits(3, 4);
-    w2.write_bits(0, 6);
-    w2.write_bits(0, 2);
-    w2.write_bits(0, 2);
-    w2.write_bit(false);
-    w2.write_bit(false);
-    w2.write_bit(false);
-    w2.write_bit(false); // allow_rice
-    w2.write_bit(false); // lossy_enabled
-    w2.write_bit(false); // has_dither_key
-    w2.write_bits(100_000, 32);
-    w2.write_bits(1, 32);
-    w2.write_bits(0, 4);
-    w2.write_bits(1, 4);
-    w2.write_bits(1, 4);
-    w2.write_bit(false); // dir_is_u32
+    w2.write_bit(false); // has_ext = 0
+    w2.write_bits(0, 2); // nodata = None
+    w2.write_bit(false); // lossy_enabled = 0
+    w2.write_bit(false); // has_chunk_int_mult = 0
+    lpcodec_lab::subexp::write_unsigned_subexp(&mut w2, 100_000, 10, 32);
+    w2.write_bit(false); // single_tile = false
+    lpcodec_lab::subexp::write_unsigned_subexp(&mut w2, 0, 8, 32); // sc_shape = [1]
+    w2.write_bit(false); // cat_dict = None
+    w2.write_bit(false); // dir_width = U16
     let crafted_bomb = w2.finish();
     assert!(matches!(
         decode_array(&crafted_bomb, 1_000_000),
@@ -918,7 +899,7 @@ fn phase1a_f16_bf16_exhaustive_and_chunk_raw_expansion_bound() {
     };
     let (enc_raw, st_raw) = encode_array(&noise, Dtype::U32, &shape, &cfg_tiny_tiles).unwrap();
     assert!(st_raw.chunk_raw_bypass);
-    assert_eq!(enc_raw.len(), 10 + 4 * shape.len() + noise.len());
+    assert!(enc_raw.len() <= 10 + 4 * shape.len() + noise.len());
     assert_eq!(decode_array(&enc_raw, n).unwrap().data, noise);
 }
 

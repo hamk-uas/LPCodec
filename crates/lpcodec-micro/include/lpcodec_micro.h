@@ -1,16 +1,16 @@
 /*
- * lpcodec_micro.h — Single-header C99 LPCodec1 encoder for ESP32-C6 (RV32IMAC) & MCUs
+ * lpcodec_micro.h — Single-header C99 LPCodecD encoder for ESP32-C6 (RV32IMAC) & MCUs
  *
  * Copyright 2026 HAMK Häme University of Applied Sciences
  * SPDX-License-Identifier: Apache-2.0
  *
  * Properties:
- *   - 100% wire-compatible with frozen LPCodec1 (decoded by Verus-verified `lpcodec`).
+ *   - 100% wire-compatible with LPCodecD Revision-0 (`b"LPCodecD"`).
  *   - Zero heap (`malloc`/`free`), zero floating-point (`float`/`double`), zero 64-bit divisions.
  *   - Supports I8, U8, I16, U16, I32, U32 (1D `[steps]` and 2D `[steps, channels]`),
  *     lossless (`int_step == 1`) and odd `int_step` bounded-error (`|x_hat - x| <= int_step / 2`),
  *     adaptive integer Q4 AR(2) + exact `d2` `(16, 0)` + per-channel `k[c]`, and
- *     zero-transcode Zarr v3 multi-packet chunk muxing.
+ *     zero-transcode Zarr v3 multi-packet chunk muxing (`u8`/`u16`/`u32` directory).
  */
 
 #ifndef LPCODEC_MICRO_H
@@ -202,41 +202,52 @@ static inline uint32_t lpc_micro_sanitize_step(lpc_micro_dtype_t dt, uint32_t ra
     if (raw_step <= 1u) return 1u;
     uint32_t max_u = lpc_micro_low_mask(lpc_micro_bit_width(dt));
     uint32_t capped = raw_step > max_u ? max_u : raw_step;
-    uint32_t s0 = ((capped >> 1) << 1) | 1u;
-    if (s0 <= 1u || !lpc_micro_is_unsigned(dt)) return s0;
-    uint32_t q0 = lpc_micro_div_plus_half(max_u, s0);
-    if (((q0 + 1u) & q0) != 0u) return s0;
-    uint32_t mp1 = q0 + 1u;
-    if (mp1 == 0u || mp1 > max_u) return 1u;
-    uint32_t k0 = s0 >> 1;
-    uint32_t k1 = (max_u - mp1) / (2u * mp1 - 1u);
-    if (k1 > k0) k1 = k0;
-    uint32_t s1 = (k1 << 1) | 1u;
-    if (s1 <= 1u) return 1u;
-    uint32_t q1 = lpc_micro_div_plus_half(max_u, s1);
-    return (((q1 + 1u) & q1) != 0u) ? s1 : 1u;
+    return ((capped >> 1) << 1) | 1u;
 }
 
-static inline uint32_t lpc_micro_eff_width(lpc_micro_dtype_t dt, uint32_t step) {
-    uint32_t w = lpc_micro_bit_width(dt);
-    if (step <= 1u) return w;
-    uint32_t bits = 1u;
-    if (lpc_micro_is_unsigned(dt)) {
-        uint32_t max_qu = lpc_micro_div_plus_half(lpc_micro_low_mask(w), step);
-        bits = (max_qu == 0u) ? 1u : lpc_micro_ubd32(max_qu);
+static inline int32_t lpc_micro_predict_gain(int32_t prev, int32_t a1, uint32_t w) {
+    int64_t sh = ((int64_t)a1 * (int64_t)prev + 8) >> 4;
+    if (w >= 32u) {
+        if (sh < -2147483648LL) return -2147483647 - 1;
+        if (sh > 2147483647LL)  return 2147483647;
+        return (int32_t)sh;
+    }
+    int64_t half = 1LL << (w - 1u);
+    if (sh < -half)     return (int32_t)(-half);
+    if (sh > half - 1)  return (int32_t)(half - 1);
+    return (int32_t)sh;
+}
+
+static inline int32_t lpc_micro_stepdown_lut31_q4(int32_t c1, int32_t c2) {
+    static const uint8_t recip31[31] = {
+        17u, 17u, 18u, 18u, 19u, 20u, 20u, 21u, 22u, 23u, 24u, 26u, 27u, 28u, 30u, 32u,
+        34u, 37u, 39u, 43u, 47u, 51u, 57u, 64u, 73u, 85u, 102u, 128u, 171u, 255u, 0u
+    };
+    if (c1 == 16 && c2 == 0) return 16;
+    if (c1 == 0) return 0;
+    int32_t c1_c = (c1 < -30) ? -30 : ((c1 > 30) ? 30 : c1);
+    int32_t c2_c = (c2 < -15) ? -15 : ((c2 > 15) ? 15 : c2);
+    int32_t r = (int32_t)recip31[c2_c + 15];
+    int32_t q = (c1_c >= 0) ? ((c1_c * r + 16) >> 5) : -(((-c1_c) * r + 16) >> 5);
+    if (q < -15) q = -15;
+    if (q > 15)  q = 15;
+    return q;
+}
+
+static inline void lpc_micro_put_q4_ar2(lpc_micro_bw_t *bw, int32_t c1, int32_t c2) {
+    if (c1 == 0 && c2 == 0) {
+        lpc_micro_bw_put16(bw, 0u, 1u);
     } else {
-        uint32_t half = 1u << (w - 1u);
-        uint32_t mq = lpc_micro_div_plus_half(half, step);
-        uint32_t pq = lpc_micro_div_plus_half(half - 1u, step);
-        if (mq > 0u) {
-            uint32_t bn = lpc_micro_ubd32(mq - 1u) + 1u;
-            uint32_t bp = (pq == 0u) ? 1u : (lpc_micro_ubd32(pq) + 1u);
-            bits = (bn >= bp) ? bn : bp;
+        lpc_micro_bw_put16(bw, 1u, 1u);
+        lpc_micro_put_ssubexp(bw, c2, 5u, 3u);
+        if (c2 != 15) {
+            uint32_t w1 = 33u - lpc_micro_clz32((uint32_t)(15 - c2));
+            if (w1 < 2u) w1 = 2u;
+            if (w1 > 6u) w1 = 6u;
+            uint32_t k1 = (w1 - 1u < 4u) ? (w1 - 1u) : 4u;
+            lpc_micro_put_ssubexp(bw, c1 - 1, w1, k1);
         }
     }
-    if (bits < 1u) bits = 1u;
-    if (bits > w)  bits = w;
-    return bits;
 }
 
 static inline uint32_t lpc_micro_read_raw(const uint8_t *p, size_t idx, lpc_micro_dtype_t dt) {
@@ -287,6 +298,25 @@ static inline int32_t lpc_micro_predict_ar2(int32_t d1, int32_t d2, int32_t c1, 
     return (int32_t)sh;
 }
 
+static inline uint32_t lpc_micro_recon_raw(int32_t q, lpc_micro_dtype_t dt, uint32_t step) {
+    if (lpc_micro_is_unsigned(dt)) {
+        uint32_t max_u = lpc_micro_low_mask(lpc_micro_bit_width(dt));
+        uint32_t max_qu = lpc_micro_div_plus_half(max_u, step);
+        int64_t qu = (int64_t)q + (int64_t)(max_qu >> 1);
+        if (qu < 0) qu = 0;
+        if (qu > (int64_t)max_qu) qu = (int64_t)max_qu;
+        uint64_t prod = (uint64_t)qu * (uint64_t)step;
+        return (prod > (uint64_t)max_u) ? max_u : (uint32_t)prod;
+    } else {
+        uint32_t w = lpc_micro_bit_width(dt);
+        int64_t half = 1LL << (w - 1u);
+        int64_t prod = (int64_t)q * (int64_t)step;
+        if (prod < -half) prod = -half;
+        if (prod > half - 1) prod = half - 1;
+        return ((uint32_t)(int32_t)prod) & lpc_micro_low_mask(w);
+    }
+}
+
 static inline void lpc_micro_write_layer(
     lpc_micro_bw_t *bw,
     const int32_t *vals,
@@ -304,7 +334,7 @@ static inline void lpc_micro_write_layer(
         lpc_micro_bw_put16(bw, 3u, 2u); /* is_sparse = 1, all_zero = 1 */
         return;
     }
-    lpc_micro_bw_put16(bw, 0u, 2u); /* is_sparse = 0, use_rice = 0 */
+    lpc_micro_bw_put16(bw, 0u, 1u); /* is_sparse = 0 */
     uint32_t k_hdr = (eff_w <= 1u) ? 0u : (32u - lpc_micro_clz32(eff_w - 1u));
     uint32_t single_bits = 0u;
     uint32_t k_single = lpc_micro_best_k(hist, (uint32_t)total, eff_w, &single_bits);
@@ -331,8 +361,13 @@ static inline void lpc_micro_write_layer(
                 sbits += k_hdr;
             } else {
                 int32_t dk = (int32_t)kc - (int32_t)ks[c - 1u];
-                uint32_t d = lpc_micro_sbd32(dk);
-                sbits += (d <= 1u) ? 2u : ((d < dk_w) ? (2u * d - 1u) : (2u * dk_w - 2u));
+                if (dk == 0) {
+                    sbits += 1u;
+                } else {
+                    int32_t sv = (dk > 0) ? (dk - 1) : dk;
+                    uint32_t d = lpc_micro_sbd32(sv);
+                    sbits += 1u + ((d <= 1u) ? 2u : ((d < dk_w) ? (2u * d - 1u) : (2u * dk_w - 2u)));
+                }
             }
         }
         if (sbits < single_bits) use_last = 1;
@@ -345,13 +380,20 @@ static inline void lpc_micro_write_layer(
     } else if (can_first) {
         lpc_micro_bw_put16(bw, 0u, 1u);
     }
+    lpc_micro_bw_put16(bw, 0u, 1u); /* use_rice = 0 */
 
     if (use_last) {
         for (size_t c = 0; c < cols; c++) {
             if (c == 0u) {
                 if (k_hdr > 0u) lpc_micro_bw_put(bw, ks[0], k_hdr);
             } else {
-                lpc_micro_put_ssubexp(bw, (int32_t)ks[c] - (int32_t)ks[c - 1u], dk_w, 1u);
+                int32_t dk = (int32_t)ks[c] - (int32_t)ks[c - 1u];
+                if (dk == 0) {
+                    lpc_micro_bw_put16(bw, 0u, 1u);
+                } else {
+                    lpc_micro_bw_put16(bw, 1u, 1u);
+                    lpc_micro_put_ssubexp(bw, (dk > 0) ? (dk - 1) : dk, dk_w, 1u);
+                }
             }
             for (size_t r = 0; r < valid_rows; r++) {
                 lpc_micro_put_ssubexp(bw, vals[r * cols + c], eff_w, ks[c]);
@@ -393,8 +435,7 @@ static inline int lpc_micro_encode_subchunk(
         }
         if (all_eq) {
             lpc_micro_bw_t bw = { out, raw_cap, 0u, 0u, 0u, 0 };
-            lpc_micro_bw_put16(&bw, 1u, 2u); /* SC_MODE_CONSTANT */
-            lpc_micro_bw_put16(&bw, 0u, 1u); /* has_nodata = 0 */
+            lpc_micro_bw_put16(&bw, 1u, 2u); /* ScMode::Constant = `10` (LSB-first `0b01 = 1u`) */
             lpc_micro_bw_put(&bw, first, lpc_micro_bit_width(dt));
             size_t clen = 0u;
             if (lpc_micro_bw_align(&bw, &clen) == 0 && clen < raw_cap) return (int)clen;
@@ -402,14 +443,42 @@ static inline int lpc_micro_encode_subchunk(
     }
 
     if (steps == 1u && channels == 1u) {
-        out[0] = 0x02u;
-        memcpy(out + 1, raw_le, raw_bytes);
+        out[0] = 0x07u; /* ScMode::Raw = `111` on dense chunks */
+        if (step == 1u) {
+            memcpy(out + 1, raw_le, raw_bytes);
+        } else {
+            int32_t q0 = lpc_micro_map_val(lpc_micro_read_raw(raw_le, 0u, dt), dt, step);
+            uint32_t vr = lpc_micro_recon_raw(q0, dt, step);
+            for (size_t b = 0; b < bw_bytes; b++) out[1u + b] = (uint8_t)((vr >> (8u * b)) & 0xFFu);
+        }
         return (int)raw_cap;
     }
 
-    uint32_t eff_w = lpc_micro_eff_width(dt, step);
+    uint32_t max_qd = 0u;
     for (size_t i = 0; i < n; i++) {
-        scratch[i] = lpc_micro_map_val(lpc_micro_read_raw(raw_le, i, dt), dt, step);
+        int32_t mv = lpc_micro_map_val(lpc_micro_read_raw(raw_le, i, dt), dt, step);
+        scratch[i] = mv;
+        if (step > 1u) {
+            uint32_t d = lpc_micro_sbd32(mv);
+            if (d > max_qd) max_qd = d;
+        }
+    }
+    uint32_t eff_w = (step <= 1u) ? lpc_micro_bit_width(dt) : ((max_qd + 1u < 2u) ? 2u : ((max_qd + 1u > 32u) ? 32u : (max_qd + 1u)));
+
+    if (step > 1u) {
+        int32_t q0 = scratch[0];
+        int all_q_eq = 1;
+        for (size_t i = 1u; i < n; i++) {
+            if (scratch[i] != q0) { all_q_eq = 0; break; }
+        }
+        if (all_q_eq) {
+            uint32_t vr = lpc_micro_recon_raw(q0, dt, step);
+            lpc_micro_bw_t bw = { out, raw_cap, 0u, 0u, 0u, 0 };
+            lpc_micro_bw_put16(&bw, 1u, 2u); /* ScMode::Constant */
+            lpc_micro_bw_put(&bw, vr, lpc_micro_bit_width(dt));
+            size_t clen = 0u;
+            if (lpc_micro_bw_align(&bw, &clen) == 0 && clen < raw_cap) return (int)clen;
+        }
     }
 
     size_t t_len = (steps == 1u) ? channels : steps;
@@ -430,11 +499,14 @@ static inline int lpc_micro_encode_subchunk(
         uint32_t best_sc = 0xFFFFFFFFu;
         for (int ci = 0; ci < 2; ci++) {
             uint32_t sc = (ci == 0) ? 0u : 5u;
+            int32_t ca1 = lpc_micro_stepdown_lut31_q4(cands[ci][0], cands[ci][1]);
             for (size_t c = 0; c < c_len; c++) {
                 int32_t dm1 = 0, dm2 = 0;
                 for (size_t rr = 0; rr < d_rows; rr++) {
                     int32_t d = scratch[(rr + 1u) * c_len + c];
-                    int32_t pr = (ci == 0) ? 0 : lpc_micro_predict_ar2(dm1, dm2, 16, 0, eff_w);
+                    int32_t pr = (ci == 0 || rr == 0u) ? 0
+                               : ((rr == 1u) ? lpc_micro_predict_gain(dm1, ca1, eff_w)
+                                             : lpc_micro_predict_ar2(dm1, dm2, cands[ci][0], cands[ci][1], eff_w));
                     sc += lpc_micro_sbd32(lpc_micro_wrap_sub(d, pr, eff_w));
                     dm2 = dm1; dm1 = d;
                 }
@@ -444,12 +516,14 @@ static inline int lpc_micro_encode_subchunk(
     }
 
     if (c1 != 0 || c2 != 0) {
+        int32_t a1 = lpc_micro_stepdown_lut31_q4(c1, c2);
         for (size_t c = 0; c < c_len; c++) {
-            int32_t dm1 = 0, dm2 = 0;
-            for (size_t rr = 0; rr < d_rows; rr++) {
+            int32_t dm1 = scratch[c_len + c], dm2 = 0;
+            for (size_t rr = 1u; rr < d_rows; rr++) {
                 size_t idx = (rr + 1u) * c_len + c;
                 int32_t orig_d = scratch[idx];
-                int32_t pr = lpc_micro_predict_ar2(dm1, dm2, c1, c2, eff_w);
+                int32_t pr = (rr == 1u) ? lpc_micro_predict_gain(dm1, a1, eff_w)
+                                        : lpc_micro_predict_ar2(dm1, dm2, c1, c2, eff_w);
                 scratch[idx] = lpc_micro_wrap_sub(orig_d, pr, eff_w);
                 dm2 = dm1; dm1 = orig_d;
             }
@@ -463,25 +537,17 @@ static inline int lpc_micro_encode_subchunk(
     }
 
     lpc_micro_bw_t bw = { out, raw_cap, 0u, 0u, 0u, 0 };
-    lpc_micro_bw_put16(&bw, 3u, 2u); /* SC_MODE_LP */
-    lpc_micro_bw_put16(&bw, 0u, 2u); /* has_nodata=0, has_bg=0 */
+    lpc_micro_bw_put16(&bw, 0u, 1u); /* ScMode::Lp = `0` (1 bit) */
     if (step == 1u) {
-        lpc_micro_bw_put16(&bw, 0u, 1u);
+        lpc_micro_bw_put16(&bw, 0u, 2u); /* has_bg=0, has_int_gcd=0 */
     } else {
-        lpc_micro_bw_put16(&bw, 1u, 1u);
-        uint32_t kw = lpc_micro_bit_width(dt);
-        lpc_micro_put_usubexp(&bw, step - 2u, kw, (kw - 1u < 2u) ? (kw - 1u) : 2u);
+        lpc_micro_bw_put16(&bw, 0u, 3u); /* has_bg=0, has_outliers=0, is_dither_cond=0 */
+        lpc_micro_bw_put(&bw, eff_w - 2u, 6u);
     }
     lpc_micro_bw_put16(&bw, 1u, 1u); /* Pass 0 use_delta = 1 */
-    if (c1 == 0 && c2 == 0) {
-        lpc_micro_bw_put16(&bw, 0u, 1u);
-    } else {
-        lpc_micro_bw_put16(&bw, 1u, 1u);
-        lpc_micro_put_ssubexp(&bw, c1, 6u, 3u);
-        lpc_micro_put_ssubexp(&bw, c2, 5u, 3u);
-    }
+    lpc_micro_put_q4_ar2(&bw, c1, c2);
     if (c_len >= 2u) {
-        if (c_len <= 16u) lpc_micro_bw_put16(&bw, 0u, 1u); /* is_channel = 0 */
+        if (c_len <= 32u) lpc_micro_bw_put16(&bw, 0u, 1u); /* is_channel = 0 */
         lpc_micro_bw_put16(&bw, 1u, 1u); /* anchor use_delta = 1 */
         lpc_micro_bw_put16(&bw, 0u, 1u); /* has_body_coefs = 0 */
         lpc_micro_bw_put16(&bw, 0u, 1u); /* anchor has_undiff_coefs = 0 */
@@ -494,14 +560,22 @@ static inline int lpc_micro_encode_subchunk(
     size_t lp_len = 0u;
     if (lpc_micro_bw_align(&bw, &lp_len) == 0 && lp_len < raw_cap) return (int)lp_len;
 
-    out[0] = 0x02u;
-    memcpy(out + 1, raw_le, raw_bytes);
+    out[0] = 0x07u;
+    if (step == 1u) {
+        memcpy(out + 1, raw_le, raw_bytes);
+    } else {
+        for (size_t i = 0; i < n; i++) {
+            int32_t q = lpc_micro_map_val(lpc_micro_read_raw(raw_le, i, dt), dt, step);
+            uint32_t vr = lpc_micro_recon_raw(q, dt, step);
+            for (size_t b = 0; b < bw_bytes; b++) out[1u + i * bw_bytes + b] = (uint8_t)((vr >> (8u * b)) & 0xFFu);
+        }
+    }
     return (int)raw_cap;
 }
 
 /**
- * Encode a standalone single-subchunk LPCodec1 chunk (`b"LPCodec1"` + header + sub-chunk).
- * Decodable by any standard `LPCodec1` decoder (`lpcodec`, Python, C, or WASM).
+ * Encode a standalone single-subchunk LPCodecD chunk (`b"LPCodecD"` + Revision-0 header + sub-chunk).
+ * Decodable by any standard `LPCodecD` decoder (`lpcodec-lab`, Python, C, or Zarr v3).
  */
 static inline int lpc_micro_encode_chunk(
     const uint8_t *raw_le,
@@ -513,22 +587,31 @@ static inline int lpc_micro_encode_chunk(
     uint8_t *out,
     size_t out_cap
 ) {
-    if (!out || out_cap < 32u || steps == 0u || channels == 0u) return -1;
-    memcpy(out, "LPCodec1", 8u);
+    if (!out || !cfg || out_cap < 32u || steps == 0u || channels == 0u) return -1;
+    memcpy(out, "LPCodecD", 8u);
     uint32_t ndim = (channels == 1u) ? 1u : 2u;
+    uint32_t step = lpc_micro_sanitize_step(dt, cfg->int_step);
+    int lossy = (step >= 3u);
     lpc_micro_bw_t bw = { out + 8u, out_cap - 8u, 0u, 0u, 0u, 0 };
     lpc_micro_bw_put16(&bw, (uint32_t)dt, 4u);
     lpc_micro_bw_put16(&bw, ndim, 4u);
+    lpc_micro_bw_put16(&bw, 0u, 2u); /* chunk_is_raw=0, has_ext=0 */
     lpc_micro_bw_put16(&bw, 0u, 2u); /* nodata_kind = None */
-    lpc_micro_bw_put(&bw, steps, 32u);
-    if (ndim == 2u) lpc_micro_bw_put(&bw, channels, 32u);
-    lpc_micro_bw_put(&bw, steps, 32u);
-    if (ndim == 2u) lpc_micro_bw_put(&bw, channels, 32u);
-    lpc_micro_bw_put16(&bw, 0u, 4u);
-    if (ndim == 2u) lpc_micro_bw_put16(&bw, 1u, 4u);
-    lpc_micro_bw_put16(&bw, ndim, 4u);
-    lpc_micro_bw_put16(&bw, 1u, 4u);
-    if (ndim == 2u) lpc_micro_bw_put16(&bw, 1u, 4u);
+    if (lossy) {
+        lpc_micro_bw_put16(&bw, 1u, 1u); /* lossy_enabled = 1 */
+        lpc_micro_bw_put16(&bw, 0u, 2u); /* has_chunk_key = 0, valid_range = None */
+    } else {
+        lpc_micro_bw_put16(&bw, 0u, 2u); /* lossy_enabled = 0, has_chunk_int_mult = 0 */
+    }
+    lpc_micro_put_usubexp(&bw, steps, 32u, 10u);
+    if (ndim == 2u) lpc_micro_put_usubexp(&bw, channels, 32u, 10u);
+    lpc_micro_bw_put16(&bw, 1u, 1u); /* single_tile = 1 (`sc_shape == shape`) */
+    if (ndim == 2u) lpc_micro_bw_put16(&bw, 1u, 1u); /* is_canonical_plan = 1 */
+    if (lossy) {
+        lpc_micro_bw_put16(&bw, 0u, 3u); /* SPEC_TAG_INT_UNIFORM = 0 */
+        lpc_micro_put_usubexp(&bw, ((step - 1u) >> 1) - 1u, 63u, 2u);
+    }
+    lpc_micro_bw_put16(&bw, 0u, 1u); /* cat_dict = None */
     size_t hdr_rem = 0u;
     if (lpc_micro_bw_align(&bw, &hdr_rem) != 0) return -2;
     size_t data_off = 8u + hdr_rem;

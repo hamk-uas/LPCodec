@@ -770,8 +770,8 @@ pub fn decode_nd_index_grid(
     Ok(sym_idx)
 }
 
-/// Try encoding a pure categorical (`2 <= K <= 256`) sub-chunk via `Palette` coding (`SC_MODE_CONSTANT`
-/// + `is_palette = true`), referencing `chunk_dict` when available or embedding a local `W`-bit palette.
+/// Try encoding a pure categorical (`2 <= K <= 256`) sub-chunk via `Palette` coding
+/// (conditional prefix `110` on dense chunks, `1110` on `nodata`-capable chunks).
 #[allow(clippy::too_many_arguments)]
 pub fn try_encode_palette_subchunk(
     raw_perm: &[u64],
@@ -782,7 +782,6 @@ pub fn try_encode_palette_subchunk(
     has_nodata: bool,
     nan_payloads: &[u64],
     mask_coding: MaskCoding,
-    sc_mode_constant_code: u64,
     chunk_dict: Option<&ChunkCategoricalDict>,
 ) -> Option<(BitWriter, usize, usize, usize, usize)> {
     let n = raw_perm.len();
@@ -850,10 +849,17 @@ pub fn try_encode_palette_subchunk(
     }
 
     let mut w_out = BitWriter::new();
-    w_out.write_bits(sc_mode_constant_code, 2);
-    w_out.write_bit(true); // is_palette = 1
-    w_out.write_bit(has_nodata);
-    let sc_mode_bits = 4usize;
+    // Conditional `sc_mode` prefix for `Palette`: `110` (3b) when `nodata == None`, `1110` (4b) when `nodata != None`.
+    w_out.write_bit(true);
+    w_out.write_bit(true);
+    if !matches!(nodata, NodataValue::None) {
+        w_out.write_bit(true);
+        w_out.write_bit(false);
+        w_out.write_bit(has_nodata);
+    } else {
+        w_out.write_bit(false);
+    }
+    let sc_mode_bits = w_out.bit_len();
 
     let mut mask_bits = 0usize;
     if has_nodata {
@@ -924,7 +930,7 @@ pub fn try_encode_palette_subchunk(
     Some((w_out, sc_mode_bits, mask_bits, float_meta_bits, corner_bits))
 }
 
-/// Decode a `Palette` sub-chunk written by `try_encode_palette_subchunk` (right after `is_palette = true`).
+/// Decode a `Palette` sub-chunk written by `try_encode_palette_subchunk` (right after its `sc_mode` prefix).
 pub fn decode_palette_subchunk(
     reader: &mut BitReader<'_>,
     n: usize,
@@ -933,7 +939,16 @@ pub fn decode_palette_subchunk(
     nodata: NodataValue,
     chunk_dict: Option<&ChunkCategoricalDict>,
 ) -> Result<Vec<u64>, LpcodecError> {
-    let has_nodata = reader.read_bit()?;
+    let has_nodata = if matches!(nodata, NodataValue::None) {
+        false
+    } else {
+        let b = reader.read_bit()?;
+        crate::header_audit::with_audit_mut(|a| {
+            a.sc_mode_and_flags_bits += 1;
+            a.nodata_chunk_tile_has_nodata[b as usize] += 1;
+        });
+        b
+    };
     let valid = if has_nodata {
         decode_mask(reader, n, eff_shape)?
     } else {

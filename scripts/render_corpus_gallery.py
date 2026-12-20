@@ -82,8 +82,8 @@ DOMAIN_SECTIONS: List[Tuple[str, str, str]] = [
     ),
     (
         "audio",
-        "10. Reference Digital Audio (1D–2D — 2 Arrays)",
-        "Mono (`1D`) and two-channel stereo (`2D`) 48 kHz 16-bit digital soundtrack waveforms included as general waveform-compression reference benchmarks (assigned `0%` weight in scientific global-volume aggregates).",
+        "10. Biodiversity Bioacoustics & Digital Audio (1D–2D — 4 Arrays)",
+        "Passive acoustic biodiversity monitoring and reference audio waveforms: a 60-second `48 kHz` autonomous `AudioMoth` forest bird-migration survey clip, a `375 kHz` ultrasonic bat-echolocation and hawkmoth bioacoustics recording, and mono (`1D`) plus stereo (`2D`) `48 kHz` 16-bit audio waveforms.",
     ),
 ]
 
@@ -97,7 +97,7 @@ DOMAIN_SHORT = {
     "geophysics": "Geophysics",
     "simulation": "Simulation",
     "tabular": "Tabular",
-    "audio": "Audio",
+    "audio": "Bioacoustics/Audio",
 }
 
 # Plain-language multidisciplinary descriptions for all 71 datasets (zero unexplained jargon).
@@ -418,7 +418,17 @@ DATASET_NARRATIVES: Dict[str, str] = {
         "Device-side event clock column (`823,743` `int64` nanosecond values) paired with `pco_airq_kafkats_1d`. "
         "All timestamps are exact multiples of `1,000 ns` (`1 µs` resolution) advancing at a steady `~2.3 s` sensor cadence punctuated by occasional multi-minute power/telemetry gaps (`LPCodecD` `3.39×` vs. `LPCodec1` `2.22×`)."
     ),
-    # --- 10. Reference Digital Audio (2) ---
+    # --- 10. Biodiversity Bioacoustics & Digital Audio (4) ---
+    "pam_audiomoth_bird_1d": (
+        "Sixty-second (`2,880,000`-sample) `48 kHz` 16-bit autonomous field recording (`int16`) from an Open Acoustic Devices `AudioMoth` passive acoustic "
+        "monitoring unit deployed in migratory bird stopover forest habitat in Michigan (`Roark & Gaul 2020`, matching the global `48 kHz` audible soundscape "
+        "schedule of the `LIFEPLAN` biodiversity survey). Narrowband `2–7 kHz` songbird vocalizations ride atop high-frequency analog `MEMS` microphone self-noise."
+    ),
+    "pam_bat_ultrasound_1d": (
+        "Ultrasonic `375 kHz` 16-bit bioacoustics recording (`3,653,632` `int16` samples, `9.74 s`, `Rubin et al. 2022`) capturing `20–120 kHz` bat echolocation "
+        "sweeps and sonar-jamming ultrasonic clicks of Darwin's hawkmoth (*Xanthopan praedicta*, Madagascar), representing the `~384 kHz` ultrasonic biodiversity "
+        "recording regime where autonomous field sensors generate up to `1 GB/day` per recorder."
+    ),
     "xiph_ed_audio_mono_1d": (
         "Sixty-second (`2,880,000`-sample) `48 kHz` 16-bit signed integer mono audio excerpt (`t = 120..180 s`) from the *Elephants Dream* open-movie soundtrack (`Xiph.org`). "
         "Combines quiet dialogue/ambient passages, tonal harmonic oscillations (`lag-1 correlation 0.98`), and percussive broadband transients."
@@ -655,7 +665,7 @@ def render_markdown(
             "- **Microscopy, Subcellular/Brain Segmentation, Cryo-EM & Light-Source Detectors (`janelia_fibsem_3d`, `janelia_organelle_seg_3d`, `allen_brain_ccfv3_3d`, `cells3d_confocal_4d`, `emdb_cryoem_map_3d`, `exafel_diffraction_4d`):** HHMI Janelia OpenOrganelle / CellMap `jrc_hela-2` (**CC BY 4.0**), Allen Institute for Brain Science Mouse `CCFv3` (Wang et al., *Cell* 2020, **CC BY 4.0**), Allen Institute for Cell Science (**CC0**), EMDB / wwPDB `EMD-17000` (**CC0 1.0**), and SLAC `LCLS` CXI `cxif5315` via `SDRBench`.",
             "- **Medical Imaging & Organ Segmentation (`medical_ct_abdo_3d`, `totalseg_ct_organs_3d`, `openneuro_*`, `mri_kspace_complex_3d`, `silesia_*`):** NiiVue clinical CT open demo (**BSD-2-Clause**), University Hospital Basel `TotalSegmentator` (Wasserthal et al., *Radiology: AI* 2023, **Apache-2.0 / CC BY 4.0**), OpenNeuro (**CC0 1.0**), Zenodo `19086853` breast MRI k-space (Isaieva et al., 2023, **CC BY 4.0**), and Silesia Corpus (`mr`, `x-ray`, S. Deorowicz).",
             "- **Geophysics, Ocean Acoustics & HPC Simulations (`porotomo_das_2d`, `mbari_hydrophone_1d`, `nyx_baryon_density_3d`, `miranda_density_3d`):** US DOE OEDI PoroTomo Natural Laboratory (**CC BY 4.0**), Monterey Bay Aquarium Research Institute `MBARI` Pacific Sound (**CC BY 4.0**), and LBNL `NYX` / LLNL `Miranda` via Argonne `SDRBench` (Zhao et al., 2020).",
-            "- **SAR, Astrophysics, Tabular & Audio (`umbra_sar_slc_2d`, `ligo_gw150914_strain_1d`, `chime_frb_waterfall_2d`, `desi_galaxy_spectra_2d`, `sdo_hmi_bvec_4d`, `alma_antennae_vis_4d`, `pco_airq_*_1d`, `xiph_ed_audio_*`):** © Umbra Lab Inc. (**CC BY 4.0**); GWOSC LIGO/Virgo (**CC BY 4.0**); CHIME/FRB Catalog 1; DESI EDR (**CC BY 4.0**); NASA `SDOML v2` (**CC BY 4.0**); ALMA/NRAO `XRADIO`; PCodec air-quality benchmark (D. R. Smith / M. Loncaric); and *Elephants Dream* © Blender Foundation / Xiph.org (**CC BY 2.5**).",
+            "- **SAR, Astrophysics, Tabular, Biodiversity Bioacoustics & Audio (`umbra_sar_slc_2d`, `ligo_gw150914_strain_1d`, `chime_frb_waterfall_2d`, `desi_galaxy_spectra_2d`, `sdo_hmi_bvec_4d`, `alma_antennae_vis_4d`, `pco_airq_*_1d`, `pam_audiomoth_bird_1d`, `pam_bat_ultrasound_1d`, `xiph_ed_audio_*`):** © Umbra Lab Inc. (**CC BY 4.0**); GWOSC LIGO/Virgo (**CC BY 4.0**); CHIME/FRB Catalog 1; DESI EDR (**CC BY 4.0**); NASA `SDOML v2` (**CC BY 4.0**); ALMA/NRAO `XRADIO`; PCodec air-quality benchmark (D. R. Smith / M. Loncaric); Point Abbaye AudioMoth PAM courtesy E. Roark & W. Gaul (**CC BY 4.0**, Zenodo `3964574`); ultrasonic bat/hawkmoth bioacoustics courtesy J. Rubin et al. (**CC0 1.0**, Dryad `10.5061/dryad.6djh9w133`, motivated by the `LIFEPLAN` global biodiversity survey, Ovaskainen et al. 2025 / Hardwick et al. 2024); and *Elephants Dream* © Blender Foundation / Xiph.org (**CC BY 2.5**).",
             "",
         ]
     )

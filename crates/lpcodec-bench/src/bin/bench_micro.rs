@@ -10,7 +10,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
 
-use lpcodec::{Dtype, EncodeConfig, Tolerance, decode_array, encode_array};
+use lpcodec_lab::{Dtype, EncodeConfig, Tolerance, decode_array, encode_array};
 use lpcodec_micro::{
     MicroConfig, MicroDtype, MicroPredictor, encode_subchunk, mux_subchunks_to_chunk,
     signed_bit_depth_32,
@@ -194,7 +194,7 @@ pub extern "C" fn _start(
     let n2 = encode_chunk(raw_s, d, steps, ch, unsafe { &*cfg }, sc_s, out_s).unwrap_or(0);
     let pkts = [raw_s];
     let mut lsc = [0u32; 1];
-    let n3 = mux_subchunks_to_chunk(&pkts, d, steps as u32, steps as u32, ch as u32, &mut lsc, out_s).unwrap_or(0);
+    let n3 = mux_subchunks_to_chunk(&pkts, d, steps as u32, steps as u32, ch as u32, 1, &mut lsc, out_s).unwrap_or(0);
     (n1 + n2 + n3) as isize
 }
 "#,
@@ -299,7 +299,13 @@ fn main() {
         serde_json::to_string_pretty(&footprints).unwrap()
     );
 
-    let (_, _, airq_raw) = read_npy_raw(Path::new("tmp/heldout_data/pco_airq_sensors_cf_2d.npy"));
+    let (_, _, pm25_raw) = read_npy_raw(Path::new("tmp/sample_data/pco_airq_pm25_1d.npy"));
+    let (_, _, p03_raw) = read_npy_raw(Path::new("tmp/sample_data/pco_airq_p03_1d.npy"));
+    let mut airq_raw = Vec::with_capacity(64 * 128 * 2 * 2);
+    for r in 0..(64 * 128) {
+        airq_raw.extend_from_slice(&pm25_raw[2 * r..2 * r + 2]);
+        airq_raw.extend_from_slice(&p03_raw[2 * r..2 * r + 2]);
+    }
     let (_, _, jason_alt_raw) = read_npy_raw(Path::new("tmp/sample_data/jason3_altitude_1d.npy"));
     let (_, _, jason_rng_all) = read_npy_raw(Path::new("tmp/sample_data/jason3_range_ocean_1d.npy"));
     let mut jason_rng_valid = Vec::with_capacity(8192 * 4);
@@ -324,7 +330,8 @@ fn main() {
             }
         }
     }
-    let (_, _, audio_all) = read_npy_raw(Path::new("tmp/heldout_data/xiph_ed_audio_stereo_2d.npy"));
+    let (_, _, pam_bird_all) = read_npy_raw(Path::new("tmp/sample_data/pam_audiomoth_bird_1d.npy"));
+    let (_, _, audio_all) = read_npy_raw(Path::new("tmp/sample_data/xiph_ed_audio_stereo_2d.npy"));
 
     struct StreamBench<'a> {
         name: &'a str,
@@ -341,13 +348,13 @@ fn main() {
 
     let streams = [
         StreamBench {
-            name: "pms5003_airq_12ch",
-            label: "PMS5003 Air Quality (128x12 i16, 3.07 KB/pkt)",
-            raw: &airq_raw[..64 * 128 * 12 * 2],
+            name: "pms5003_airq_2ch",
+            label: "PMS5003 Air Quality (128x2 i16, 512 B/pkt)",
+            raw: &airq_raw,
             dt: MicroDtype::I16,
             core_dt: Dtype::I16,
             pkt_steps: 128,
-            channels: 12,
+            channels: 2,
             num_pkts: 64,
             int_step: 1,
             max_err: None,
@@ -401,6 +408,18 @@ fn main() {
             max_err: None,
         },
         StreamBench {
+            name: "audiomoth_pam_bird_1d",
+            label: "AudioMoth 48 kHz Bird PAM (512x1 i16, 1.02 KB/pkt)",
+            raw: &pam_bird_all[..128 * 512 * 2],
+            dt: MicroDtype::I16,
+            core_dt: Dtype::I16,
+            pkt_steps: 512,
+            channels: 1,
+            num_pkts: 128,
+            int_step: 1,
+            max_err: None,
+        },
+        StreamBench {
             name: "acoustic_stereo_2ch",
             label: "Stereo Acoustic Stream (256x2 i16, 1.02 KB/pkt)",
             raw: &audio_all[..128 * 256 * 2 * 2],
@@ -416,8 +435,8 @@ fn main() {
 
     let mut rows = Vec::new();
     println!(
-        "\n{:48} | {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} | {:>8}",
-        "Sensor Stream", "MicroD1", "MicroAR", "MuxZarr", "FullLP1", "LEC", "Sprintz", "B2Shf", "MicroMB/s"
+        "\n{:50} | {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} | {:>8}",
+        "Sensor Stream", "MicroD1", "MicroAR", "MuxZarr", "FullLPD", "LEC", "Sprintz", "B2Shf", "MicroMB/s"
     );
     println!("{}", "-".repeat(119));
 
@@ -456,6 +475,7 @@ fn main() {
                 (s.pkt_steps * s.num_pkts) as u32,
                 s.pkt_steps as u32,
                 s.channels as u32,
+                s.int_step,
                 &mut lens_sc,
                 &mut muxed,
             )
@@ -494,7 +514,7 @@ fn main() {
                 Some(me) => Tolerance::Absolute { max_error: me },
                 None => Tolerance::Lossless,
             },
-            ..EncodeConfig::default()
+            ..EncodeConfig::lpcodecd_default()
         };
         let (full_enc, _) = encode_array(s.raw, s.core_dt, &shape_vec, &full_cfg).unwrap();
 
@@ -518,7 +538,7 @@ fn main() {
         let sram_work_bytes = pkt_elems * 4 + 224;
 
         println!(
-            "{:48} | {:5.2}x {:5.2}x {:5.2}x {:5.2}x {:>6} {:>6} {:>6} | {:7.1}",
+            "{:50} | {:5.2}x {:5.2}x {:5.2}x {:5.2}x {:>6} {:>6} {:>6} | {:7.1}",
             s.label,
             r(d1_bytes),
             r(ar_bytes),
@@ -544,7 +564,7 @@ fn main() {
             "micro_delta2_ratio": (r(d2_bytes) * 1000.0).round() / 1000.0,
             "micro_ar2_pkt_ratio": (r(ar_bytes) * 1000.0).round() / 1000.0,
             "micro_muxed_zarr_ratio": (r(mux_bytes) * 1000.0).round() / 1000.0,
-            "full_lpcodec1_ratio": (r(full_enc.len()) * 1000.0).round() / 1000.0,
+            "full_lpcodecd_ratio": (r(full_enc.len()) * 1000.0).round() / 1000.0,
             "zstd3_pkt_ratio": if zstd_pkt_bytes > 0 { Some((r(zstd_pkt_bytes) * 1000.0).round() / 1000.0) } else { None },
             "byteshuf_zstd3_pkt_ratio": if bshf_pkt_bytes > 0 { Some((r(bshf_pkt_bytes) * 1000.0).round() / 1000.0) } else { None },
             "lec_wsn_pkt_ratio": if lec_bytes > 0 { Some((r(lec_bytes) * 1000.0).round() / 1000.0) } else { None },

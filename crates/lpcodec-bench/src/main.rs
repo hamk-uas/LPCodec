@@ -3,6 +3,7 @@ mod categorical;
 mod dither;
 mod dither_rng_boundary;
 mod gap_passes;
+mod header_study;
 mod lp2_startup;
 mod npy;
 mod regimes;
@@ -3275,6 +3276,16 @@ pub(crate) fn physical_noise_tolerances(name: &str) -> (&'static str, lpcodec::T
             Tolerance::Lossless,
             Tolerance::Absolute { max_error: 1.0 },
         ),
+        "pam_audiomoth_bird_1d" => (
+            "Add(σ=123)",
+            Tolerance::from_noise_sigma(122.66, 0.5),
+            Tolerance::from_noise_sigma(122.66, 1.0),
+        ),
+        "pam_bat_ultrasound_1d" => (
+            "Add(σ=57)",
+            Tolerance::from_noise_sigma(57.02, 0.5),
+            Tolerance::from_noise_sigma(57.02, 1.0),
+        ),
         "jason3_altitude_1d" => ("Matched(0.6)", Tolerance::Lossless, Tolerance::Lossless),
         "cmip6_ocean_thetao_bitround_4d" => (
             "Groomed(BR11)",
@@ -4398,7 +4409,10 @@ fn run_tolerance_benchmark(datasets: &[LoadedDataset], json_out: Option<&Path>) 
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then_with(|| a.0.cmp(&b.0))
         });
-        println!("\n--- Stratified Global Scientific Array Volume Breakdown (12 Modalities) ---");
+        println!(
+            "\n--- Stratified Global Scientific Array Volume Breakdown ({} Modalities) ---",
+            ordered_strata.len()
+        );
         println!(
             "{:52} {:>6} {:>4} | {:>6} {:>6} | {:>6} {:>6} {:>+7} | {:>6} {:>6}",
             "Scientific Modality Stratum",
@@ -5221,6 +5235,27 @@ fn main() {
                     .then_with(|| a.meta.name.cmp(&b.meta.name))
             });
             track_bd_ablation::run_track_bd_ablation_study(
+                &all_ds,
+                host_specs_summary(),
+                json_out.as_deref(),
+                markdown_out.as_deref(),
+            );
+        }
+        "header-study" => {
+            let mut all_ds = datasets;
+            let mut complex_ds =
+                load_datasets(&data_dir, &only, &domains, &ndims, true).unwrap_or_default();
+            for cds in &mut complex_ds {
+                cds.arr.shape.push(2);
+            }
+            all_ds.extend(complex_ds);
+            all_ds.sort_by(|a, b| {
+                a.meta
+                    .ndim
+                    .cmp(&b.meta.ndim)
+                    .then_with(|| a.meta.name.cmp(&b.meta.name))
+            });
+            header_study::run_header_study(
                 &all_ds,
                 host_specs_summary(),
                 json_out.as_deref(),

@@ -270,6 +270,12 @@ pub fn read_unsigned_subexp(
     }
 }
 
+/// Exact bit length of `write_unsigned_subexp(n, k, width)` given `d = unsigned_bit_depth(n).min(width)`.
+#[inline]
+pub fn unsigned_subexp_len(d: u32, k: u32, width: u32) -> u32 {
+    signed_subexp_len(d, k, width)
+}
+
 /// Optimal parameter `k` for unsigned subexponential code (same convex recurrence).
 pub fn best_unsigned_subexp_k(counts: &[u64], width: u32, k_min: u32) -> (u32, u64) {
     best_signed_subexp_k(counts, width, k_min)

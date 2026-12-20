@@ -35,9 +35,9 @@ LPCodec supports both **exact lossless compression** (recovering every bit of th
 
 ---
 
-## Development Dataset Corpus (`75` Arrays, `623.5 MB`, 10 Domains + Global Scientific Volume Weighting)
+## Development Dataset Corpus (`77` Arrays, `636.6 MB`, 10 Domains + Global Scientific Volume Weighting)
 
-All algorithm design, tuning, and speed benchmarking on `lpcodec2` use an open, checksum-verified **75-array development corpus** (`623.5 MB` / `594.6 MiB` across 1D–5D integer, real floating-point, and complex floating-point arrays, paired with `30` per-sample, per-band, or Matryoshka-weighted standard-error arrays under `sigma/`) managed by [scripts/download_samples.py](scripts/download_samples.py) and documented in [docs/sample_datasets.md](docs/sample_datasets.md). Eighteen datasets carry official instrument or dark-calibration standard errors ($\sigma$), two **TESSERA v2 Matryoshka** embedding cubes (`float32` and `int8`) carry nested-prefix-weighted channel tolerances across $K \in \{4, 16, 32, 64, 128\}$, forty-five datasets missing archive error arrays have $\sigma$ estimated via outlier-resistant statistical noise estimators ([scripts/noise_estimation.py](scripts/noise_estimation.py)), and ten discrete/categorical/segmentation/clock arrays stay strictly lossless at sensor-noise tiers. To prevent arbitrary local crop sizes from skewing aggregate metrics, [scripts/volume_weights.py](scripts/volume_weights.py) also weights all scientific datasets across **12 modality strata calibrated to published worldwide archive volumes** (`GLOBAL-VOL`: weather/climate grids `28%`, SAR `16%`, optical/geostationary EO `15%`, medical CT/MRI/segmentation `11%`, radio interferometry `9%`, HPC simulations `7%`, bioimaging/XFEL/segmentation `5%`, hyperspectral/sounders `3%`, optical/IR/solar astronomy `3%`, geophysics/DAS/ocean acoustics `2%`, geospatial embeddings `0.5%`, environmental telemetry `0.5%`). A brand-new, unseen held-out dataset suite will be kept strictly separate for final evaluation after the format is frozen.
+All algorithm design, tuning, and speed benchmarking on `lpcodec2` use an open, checksum-verified **77-array development corpus** (`636.6 MB` / `607.1 MiB` across 1D–5D integer, real floating-point, and complex floating-point arrays, paired with `30` per-sample, per-band, or Matryoshka-weighted standard-error arrays under `sigma/`) managed by [scripts/download_samples.py](scripts/download_samples.py) and documented in [docs/sample_datasets.md](docs/sample_datasets.md). Eighteen datasets carry official instrument or dark-calibration standard errors ($\sigma$), two **TESSERA v2 Matryoshka** embedding cubes (`float32` and `int8`) carry nested-prefix-weighted channel tolerances across $K \in \{4, 16, 32, 64, 128\}$, forty-seven datasets missing archive error arrays have $\sigma$ estimated via outlier-resistant statistical noise estimators ([scripts/noise_estimation.py](scripts/noise_estimation.py)), and ten discrete/categorical/segmentation/clock arrays stay strictly lossless at sensor-noise tiers. To prevent arbitrary local crop sizes from skewing aggregate metrics, [scripts/volume_weights.py](scripts/volume_weights.py) weights all 77 datasets across **13 modality strata calibrated to published worldwide archive volumes** (`GLOBAL-VOL`: weather/climate grids `27.5%`, SAR `15.5%`, optical/geostationary EO `15.0%`, medical CT/MRI/segmentation `11.0%`, radio interferometry `9.0%`, HPC simulations `7.0%`, bioimaging/XFEL/segmentation `5.0%`, hyperspectral/sounders `3.0%`, optical/IR/solar astronomy `3.0%`, geophysics/DAS `2.0%`, biodiversity passive acoustic monitoring & ecoacoustics `1.0%`, geospatial embeddings `0.5%`, environmental telemetry `0.5%`). A brand-new, unseen held-out dataset suite will be kept strictly separate for final evaluation after the format is frozen.
 
 | Domain (`--domain` flag) | Arrays (`native σ`) | Uncompressed Size | Plain-Language Overview of Included Data |
 | :--- | ---: | ---: | :--- |
@@ -46,15 +46,15 @@ All algorithm design, tuning, and speed benchmarking on `lpcodec2` use an open, 
 | **Microscopy, Cryo-EM & XFEL** (`microscopy`) | 6 (`2`) | `62.8 MB` | 4D X-ray free-electron laser crystallography detector frames (with dark-run noise map), 3D cryo-electron microscopy density maps, 3D `uint32` 671-region whole-brain atlas parcellation, 3D `uint8` 13-class subcellular organelle segmentation, 3D electron microscopy (`8`-bit), and 4D fluorescence microscopy (`16`-bit) |
 | **Astrophysics** (`astrophysics`) | 9 (`5`) | `55.7 MB` | Exoplanet transit light curves, galaxy redshift spectra, gravitational-wave strain, cosmic microwave background sky maps, radio-burst spectra, space-telescope images and 3D spectral cubes, solar magnetic fields, and radio-interferometer visibilities |
 | **Satellite Time Series** (`sits`) | 7 (`0`) | `36.2 MB` | Multi-season optical and radar satellite image stacks, 4-year 75-class agricultural crop-rotation maps, and orbital cloud/quality bitmasks |
+| **Bioacoustics & Audio** (`audio`) | 4 (`0`) | `30.4 MB` | Biodiversity passive acoustic monitoring (*PAM*): `48 kHz` 16-bit `AudioMoth` forest avian soundscape (`1D`) and `375 kHz` 16-bit ultrasonic bat echolocation (`1D`), plus `48 kHz` 16-bit stereo (`2D`) and mono (`1D`) reference audio |
 | **HPC Simulations** (`simulation`) | 2 (`0`) | `22.5 MB` | 3D cosmological hydrodynamics baryon density (`float32`, 5 orders of magnitude) and 3D double-precision Rayleigh–Taylor fluid turbulence (`float64`) from `SDRBench` |
 | **Learned Embeddings** (`embeddings`) | 4 (`0`) | `20.2 MB` | Multi-year 128-channel `TESSERA v2` nested-prefix (*Matryoshka*) `float32` and `int8` feature cubes (with prefix-weighted error maps), `TESSERA v1` `int8` features, and `float32` per-pixel scale factors |
-| **Audio** (`audio`) | 2 (`0`) | `17.3 MB` | 48 kHz 16-bit stereo (`2D`) and mono (`1D`) general reference audio waveforms (`0%` weight in scientific global-volume aggregates) |
 | **Tabular Sensor Logs** (`tabular`) | 4 (`0`) | `16.5 MB` | Long 1D air-quality sensor columns: event and server timestamps (`64`-bit integers) and particle-count series (`16`-bit integers) |
-| **Geophysics & Acoustics** (`geophysics`) | 2 (`0`) | `14.7 MB` | 2D borehole fiber-optic Distributed Acoustic Sensing (*DAS*) seismic strain-rate array (`float32`) and 1D 256 kHz 24-bit deep-ocean hydrophone waveform (`int32`) |
-| **Total (`71` real + `4` complex)** | **75 (`18`)** | **`623.5 MB` (`594.6 MiB`)** | **Signed/unsigned `8`–`64`-bit integers, `32`/`64`-bit floats, and `64`/`128`-bit complex numbers** |
+| **Geophysics & Ocean Acoustics** (`geophysics`) | 2 (`0`) | `14.7 MB` | 2D borehole fiber-optic Distributed Acoustic Sensing (*DAS*) seismic strain-rate array (`float32`) and 1D 256 kHz 24-bit deep-ocean hydrophone waveform (`int32`) |
+| **Total (`73` real + `4` complex)** | **77 (`18`)** | **`636.6 MB` (`607.1 MiB`)** | **Signed/unsigned `8`–`64`-bit integers, `32`/`64`-bit floats, and `64`/`128`-bit complex numbers** |
 
 ```sh
-# List all 48 dataset groups, download into ./tmp/sample_data/, and verify SHA-256 checksums
+# List all 50 dataset groups, download into ./tmp/sample_data/, and verify SHA-256 checksums
 python3 scripts/download_samples.py --list
 python3 scripts/download_samples.py
 python3 scripts/download_samples.py --verify
@@ -68,15 +68,15 @@ During active exploration on `lpcodec2`, **[crates/lpcodec-lab](crates/lpcodec-l
 
 | Path | Purpose |
 | :--- | :--- |
-| [crates/lpcodec-lab](crates/lpcodec-lab) | Living **`LPCodecD`** (`b"LPCodecD"`) research and prototype engine. |
-| [crates/lpcodec-bench](crates/lpcodec-bench) | Command-line benchmark runner comparing `LPCodecD`, `LPCodec1`, and external codecs across the 75-array corpus (`Lossless`, `±0.25σ`/`±0.50σ`/`±1.00σ`, Matryoshka-weighted tiers, `VQ-Xovr`, and 12-stratum `GLOBAL-VOL` worldwide scientific archive weighting). |
+| [crates/lpcodec-lab](crates/lpcodec-lab) | Living **`LPCodecD`** (`b"LPCodecD"`) Revision-0 engine and `has_ext` forward-extendability envelope ([docs/format_spec.md](docs/format_spec.md)). |
+| [crates/lpcodec-bench](crates/lpcodec-bench) | Command-line benchmark runner comparing `LPCodecD`, `LPCodec1`, and external codecs across the 77-array corpus (`Lossless`, `±0.25σ`/`±0.50σ`/`±1.00σ`, Matryoshka-weighted tiers, `VQ-Xovr`, and 13-stratum `GLOBAL-VOL` worldwide scientific archive weighting). |
 | [crates/lpcodec](crates/lpcodec) | Zero-dependency core Rust crate (currently holding the `LPCodec1` baseline; target for verified v2 at format freeze). |
 | [crates/lpcodec-zarrs](crates/lpcodec-zarrs) | Plugin for the Rust `zarrs` Zarr v3 library, including partial tile reads. |
 | [crates/lpcodec-py](crates/lpcodec-py) | Python bindings for NumPy, Zarr v3, and `numcodecs`. |
 | [crates/lpcodec-wasm](crates/lpcodec-wasm) | WebAssembly package and JavaScript/TypeScript `zarrita.js` Zarr v3 browser plugin. |
 | [crates/lpcodec-cli](crates/lpcodec-cli) & [crates/lpcodec-capi](crates/lpcodec-capi) | Standalone `lpcodec` command-line tool and C99/C++11 shared/static library (`include/lpcodec.h`). |
-| [crates/lpcodec-micro](crates/lpcodec-micro) | Small, zero-allocation Rust and single-header C99 encoder for low-power 32-bit microcontrollers without floating-point hardware. |
-| [docs/](docs) | Design overview ([design.md](docs/design.md)), research roadmap ([lpcodec2_guidance.md](docs/lpcodec2_guidance.md)), 75-dataset guide & global volume census ([sample_datasets.md](docs/sample_datasets.md)), and experiment reports. |
+| [crates/lpcodec-micro](crates/lpcodec-micro) | Zero-allocation `b"LPCodecD"` Rust (`#![no_std]`) and single-header C99 (`lpcodec_micro.h`) encoder for low-power 32-bit `RV32IMAC` microcontrollers without floating-point hardware (`11.1 KiB` full / `3.97 KiB` minimal `.text`). |
+| [docs/](docs) | Design overview ([design.md](docs/design.md)), `b"LPCodecD"` wire specification & compatibility contract ([format_spec.md](docs/format_spec.md)), research roadmap ([lpcodec2_guidance.md](docs/lpcodec2_guidance.md)), 77-dataset guide & global volume census ([sample_datasets.md](docs/sample_datasets.md)), and experiment reports. |
 | [paper/](paper) | Standalone technical paper draft ([main.tex](paper/main.tex), [main.pdf](paper/main.pdf), [metadata.json](paper/metadata.json), [CHANGELOG.md](paper/CHANGELOG.md)), written from scratch for a multidisciplinary audience. |
 | [AGENTS.md](AGENTS.md) | Contributor and AI-agent guide covering naming rules, plain-language documentation standards, mathematical invariants, and verification workflow. |
 
@@ -105,8 +105,9 @@ python3 scripts/check-paper
 ## Documentation & Standalone Paper
 
 - **How LPCodec Works (Accessible Overview):** [docs/design.md](docs/design.md)
+- **`LPCodecD` Bitstream Format, Compatibility & Extendability Specification:** [docs/format_spec.md](docs/format_spec.md)
 - **Research Roadmap & Design Trade-Offs:** [docs/lpcodec2_guidance.md](docs/lpcodec2_guidance.md)
-- **75-Dataset Corpus Guide & Global Volume Weighting:** [docs/sample_datasets.md](docs/sample_datasets.md)
+- **77-Dataset Corpus Guide & Global Volume Weighting:** [docs/sample_datasets.md](docs/sample_datasets.md)
 - **Standalone Technical Paper Draft:** [paper/main.tex](paper/main.tex) ([paper/CHANGELOG.md](paper/CHANGELOG.md)) — written from scratch on `lpcodec2` for a broad scientific and engineering readership, with zero exposition dependencies on the earlier `LPCodec1` report (`aixiv.261209.000004 v1.7`).
 
 ---

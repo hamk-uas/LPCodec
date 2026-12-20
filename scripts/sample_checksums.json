@@ -548,6 +548,24 @@
       "data_sha256": "ea2c44ddb2775f690dec253ddba508fbfb6e7c2141787f17bf147252ba544362",
       "npy_sha256": "fe47418658237343c3644abb6bc4f27dcda8af289d0aa7500564e0d50882a98e"
     },
+    "pam_audiomoth_bird_1d": {
+      "group": "biodiversity_pam",
+      "shape": [
+        2880000
+      ],
+      "dtype": "int16",
+      "data_sha256": "c3be806f8961ee8d184cf5b4415608643a85c04f8d0ea079c9ca43c3593b15b1",
+      "npy_sha256": "f59145ccb5a06ad1770364d05694f7c194a7dfa21cf4a517f670653087e7b038"
+    },
+    "pam_bat_ultrasound_1d": {
+      "group": "biodiversity_pam",
+      "shape": [
+        3653632
+      ],
+      "dtype": "int16",
+      "data_sha256": "72876db26d8be04665ce27b1717e309f51dd528d4c3e95b492f7d21328d881b5",
+      "npy_sha256": "4d33f186c06c1237d9f3eed167611bd742b7b95a1e165a3ede3c9243a40e0b67"
+    },
     "pco_airq_kafkats_1d": {
       "group": "pco_air_quality",
       "shape": [

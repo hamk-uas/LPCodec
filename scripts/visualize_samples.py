@@ -482,6 +482,45 @@ def plot_1d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
         plt.close(fig)
         return
 
+    if name in ("pam_audiomoth_bird_1d", "pam_bat_ultrasound_1d"):
+        fs = 48_000.0 if name == "pam_audiomoth_bird_1d" else 375_000.0
+        t_sec = x / fs
+        step = 120 if name == "pam_audiomoth_bird_1d" else 160
+        axes[0].plot(t_sec[::step], y[::step], linewidth=0.5, color="#0f766e")
+        axes[0].set_title(
+            "60 s AudioMoth forest bird PAM (48 kHz)"
+            if name == "pam_audiomoth_bird_1d"
+            else "9.74 s ultrasonic bat & moth bioacoustics (375 kHz)"
+        )
+        axes[0].set_xlabel("time (s)")
+        axes[0].set_ylabel("amplitude (int16)")
+
+        nperseg = 4096 if name == "pam_audiomoth_bird_1d" else 8192
+        win = np.hanning(nperseg)
+        w_norm = float(np.sum(win * win)) * fs
+        n_seg = arr.shape[0] // nperseg
+        psd = np.zeros(nperseg // 2 + 1, dtype=np.float64)
+        for s_i in range(n_seg):
+            seg = y[s_i * nperseg : (s_i + 1) * nperseg]
+            ft = np.fft.rfft((seg - seg.mean()) * win)
+            psd += (np.abs(ft) ** 2) * (2.0 / w_norm)
+        psd /= max(n_seg, 1)
+        freqs = np.fft.rfftfreq(nperseg, d=1.0 / fs) / 1000.0
+        axes[1].semilogy(freqs[2:], np.sqrt(psd[2:]), linewidth=0.75, color="#d97706")
+        axes[1].set_xlim(0.2, fs / 2000.0)
+        axes[1].set_title(
+            "Avian vocalization & MEMS noise spectrum (0.2–24 kHz)"
+            if name == "pam_audiomoth_bird_1d"
+            else "Ultrasonic echolocation & click spectrum (0.2–187.5 kHz)"
+        )
+        axes[1].set_xlabel("frequency (kHz)")
+        axes[1].set_ylabel("counts / √Hz")
+        plot_dist_and_rho(axes[2], arr, valid, stats)
+        add_header(fig, stats)
+        fig.savefig(out_path)
+        plt.close(fig)
+        return
+
     if name == "xiph_ed_audio_mono_1d":
         fs = 48_000.0
         t_sec = x / fs
