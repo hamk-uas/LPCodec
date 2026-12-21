@@ -256,7 +256,7 @@ def main() -> None:
     codec_specs = [
         ("LPCodecD\n(Direct Pixel)", "lpcodecd", 1.0, 6500.0, True, codec_lpcodecd),
         ("DCT + LPCodecD\n(5D Dithered)", "dct5d_lpcodecd", 1.2, 7.0, True, codec_dct5d_lpcodecd),
-        ("sRGB+DCT+LPCodecD\n(5D Undith AC→0)", "srgb_dct5d_undith", 0.4, 3.8, True, codec_srgb_dct5d_undith),
+        ("sRGB+DCT+LPCodecD\n(5D Undithered)", "srgb_dct5d_undith", 0.4, 3.8, True, codec_srgb_dct5d_undith),
         ("GeoZL-Linear\n(Undithered Quant)", "geozl_linear", 1.0, 4500.0, True, codec_geozl_linear),
         ("SPERR 3D\n(Wavelet)", "sperr", 0.08, 6.0, False, codec_sperr),
         ("ZFP 3D\n(4x4x4 Transform)", "zfp", 0.20, 3.50, False, codec_zfp),
