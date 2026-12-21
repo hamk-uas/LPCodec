@@ -701,23 +701,28 @@ fn native_tolerance_absolute_and_relative_error_bounds_all_12_dtypes() {
     //        - `U8` with `max_error = 8.0` -> `int_step = 17`, `max_qu = 15 = 2^4 - 1`
     //        - `U16` with `max_error = 516.0` -> `int_step = 1033`, `max_qu = 63 = 2^6 - 1`
     let u8_edge: Vec<u8> = (0u8..=255u8).collect();
-    let cfg_u8 = EncodeConfig {
-        tolerance: Tolerance::Absolute { max_error: 8.0 },
-        ..EncodeConfig::default()
-    };
-    let (enc_u8, _) = encode_array(&u8_edge, Dtype::U8, &[16, 16], &cfg_u8).unwrap();
-    let dec_u8 = decode_array(&enc_u8, 256).unwrap();
-    for i in 0..256 {
-        let r0 = u8_edge[i];
-        let r1 = dec_u8.data[i];
-        assert!(
-            r1.abs_diff(r0) <= 8,
-            "U8 max_qu=2^b-1 regression at {r0}: decoded {r1} (diff {})",
-            r1.abs_diff(r0)
-        );
+    for dither in [lpcodec::DitherMode::None, lpcodec::DitherMode::Auto] {
+        let cfg_u8 = EncodeConfig {
+            tolerance: Tolerance::Absolute { max_error: 8.0 },
+            dither,
+            ..EncodeConfig::default()
+        };
+        let (enc_u8, _) = encode_array(&u8_edge, Dtype::U8, &[16, 16], &cfg_u8).unwrap();
+        let dec_u8 = decode_array(&enc_u8, 256).unwrap();
+        for i in 0..256 {
+            let r0 = u8_edge[i];
+            let r1 = dec_u8.data[i];
+            assert!(
+                r1.abs_diff(r0) <= 8,
+                "U8 max_qu=2^b-1 regression ({dither:?}) at {r0}: decoded {r1} (diff {})",
+                r1.abs_diff(r0)
+            );
+        }
+        if matches!(dither, lpcodec::DitherMode::None) {
+            assert_eq!(dec_u8.data[0], 0);
+            assert_eq!(dec_u8.data[255], 255);
+        }
     }
-    assert_eq!(dec_u8.data[0], 0);
-    assert_eq!(dec_u8.data[255], 255);
 
     let mut u16_edge = Vec::with_capacity(64 * 2);
     for i in 0..64u16 {
@@ -909,6 +914,32 @@ fn verified_end_to_end_lossless_witness_all_modes_and_dtypes() {
     assert_eq!(Tolerance::int_step_for_max_error(127.0, Dtype::I8), 255);
     assert_eq!(Tolerance::int_step_for_max_error(2_147_483_647.0, Dtype::I32), u32::MAX as u64);
     assert_eq!(Tolerance::int_step_for_max_error(1e30, Dtype::I64), u64::MAX);
+
+    // Regression check: `encode_array` on unsigned `U8`/`U16` when raw step `2 * floor(max_error) + 1`
+    // lands on a Mersenne `max_qu == 2^b - 1` (`max_error = 8.0` on `U8` -> `st0 = 17` -> `step = 15`)
+    // must step down to `15` rather than collapsing to lossless `step = 1`.
+    let u8_ramp: Vec<u8> = (0..4096).map(|i| ((i * 7 + (i / 64) * 13) & 0xff) as u8).collect();
+    let (enc_mersenne, _) = encode_array(
+        &u8_ramp,
+        Dtype::U8,
+        &[64, 64],
+        &EncodeConfig {
+            tolerance: Tolerance::Absolute { max_error: 8.0 },
+            dither: lpcodec::DitherMode::Seeded([11, 22, 33, 44]),
+            ..EncodeConfig::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        enc_mersenne.len() * 2 < u8_ramp.len(),
+        "expected >2x lossy compression at U8 max_error=8.0, got {} vs {}",
+        enc_mersenne.len(),
+        u8_ramp.len()
+    );
+    let dec_mersenne = decode_array(&enc_mersenne, u8_ramp.len()).unwrap().data;
+    for (&orig, &rec) in u8_ramp.iter().zip(dec_mersenne.iter()) {
+        assert!((orig as i16 - rec as i16).abs() <= 8);
+    }
 }
 
 #[test]

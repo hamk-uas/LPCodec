@@ -173,8 +173,38 @@ def check_metadata_sync(tex: str) -> None:
         )
 
 
+def load_expanded_tex(root_tex: pathlib.Path) -> str:
+    raw = root_tex.read_text()
+
+    def _sub(match: re.Match[str]) -> str:
+        rel = match.group(1).strip()
+        if not rel.endswith(".tex"):
+            rel += ".tex"
+        inc = root_tex.parent / rel
+        if not inc.is_file():
+            fail(f"missing \\input target: {inc}")
+        return inc.read_text()
+
+    return re.sub(r"(?<!%)\\input\{([^}]+)\}", _sub, raw)
+
+
+def check_guidance_number_free() -> None:
+    gpath = REPO / "scripts" / "producer_guidance.py"
+    if not gpath.is_file():
+        fail("scripts/producer_guidance.py does not exist")
+    sys.path.insert(0, str(REPO / "scripts"))
+    import producer_guidance as pg  # type: ignore
+
+    for dname, entry in pg.DATASET_GUIDANCE.items():
+        for field in ("summary", "guidance"):
+            digits = re.findall(r"\d+", entry[field])
+            if digits:
+                fail(f"scripts/producer_guidance.py contains hardcoded numbers {digits} in {dname}.{field}")
+
+
 def main() -> None:
-    tex = (REPO / "paper" / "main.tex").read_text()
+    tex = load_expanded_tex(REPO / "paper" / "main.tex")
+    check_guidance_number_free()
     pages, pdf_text = check_clean_tectonic_and_fresh_pdf()
     check_pdf_text_layer(pdf_text)
     nbib = check_citations_and_labels(tex)

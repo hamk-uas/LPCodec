@@ -95,7 +95,12 @@ cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode categorical -
 cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode track-bd-ablation --json-out docs/experiments/track_b_d_and_ablation.json --markdown-out docs/experiments/track_b_d_and_ablation.md
 cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode regimes --json-out docs/experiments/lpcodecd_regimes.json --markdown-out docs/experiments/lpcodecd_regimes.md
 
-# Build and check the standalone paper PDF
+# Regenerate the 77-dataset Rate-RMSE appendix, 2x2-chunk visual figure, and paper PDF
+cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode tolerance --json-out docs/experiments/corpus_tolerance_results.json
+cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode appendix-rd --json-out tmp/lpcodec_appendix_rd_rust.json
+python3 scripts/exp_corpus_appendix_rd.py
+python3 scripts/render_paper_appendix.py
+python3 scripts/render_2x2_chunk_visual.py
 ./scripts/build-paper
 python3 scripts/check-paper
 ```
