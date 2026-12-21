@@ -3794,9 +3794,10 @@ fn verify_and_time_sigma_tolerance(
 }
 
 /// Encode, decode, and exhaustively verify formally verified **`LPCodecD`** (`crates/lpcodec` Revision-0) at `|x_hat - x| <= tol_sigma * sigma_i`.
-fn verify_and_time_lpcodecd_sigma_tolerance(
+fn verify_and_time_lpcodecd_sigma_tolerance_mode(
     ds: &LoadedDataset,
     tol_sigma: f64,
+    use_dither: bool,
 ) -> (usize, f64, f64, f64) {
     let dt = ds.arr.dtype;
     let pd = to_prod_dtype(dt);
@@ -3818,16 +3819,19 @@ fn verify_and_time_lpcodecd_sigma_tolerance(
     }
 
     let Some(se) = ds.meta.standard_error.as_ref() else {
-        return verify_and_time_lpcodecd_sigma_tolerance(ds, 0.0);
+        return verify_and_time_lpcodecd_sigma_tolerance_mode(ds, 0.0, use_dither);
     };
     if se.kind == "exact_discrete" || se.error_model == "exact" {
-        return verify_and_time_lpcodecd_sigma_tolerance(ds, 0.0);
+        return verify_and_time_lpcodecd_sigma_tolerance_mode(ds, 0.0, use_dither);
     }
 
     if let Some(map) = ds.sigma_map.as_ref() {
         let step_over_sigma = 2.0 * tol_sigma;
         let mut cfg = lpcodec::EncodeConfig::default();
         cfg.nodata = pnd;
+        if !use_dither {
+            cfg.dither = lpcodec::DitherMode::None;
+        }
         let t0 = Instant::now();
         let (enc, _) = lpcodec::encode_array_noise_sigma_map_with_policy(
             &ds.arr.data,
@@ -3942,11 +3946,14 @@ fn verify_and_time_lpcodecd_sigma_tolerance(
 
     let sigma_scalar = se.sigma_scalar.unwrap_or(0.0);
     if sigma_scalar <= 0.0 || !sigma_scalar.is_finite() {
-        return verify_and_time_lpcodecd_sigma_tolerance(ds, 0.0);
+        return verify_and_time_lpcodecd_sigma_tolerance_mode(ds, 0.0, use_dither);
     }
 
     let mut cfg = lpcodec::EncodeConfig::default();
     cfg.nodata = pnd;
+    if !use_dither {
+        cfg.dither = lpcodec::DitherMode::None;
+    }
     let is_mult = se.error_model == "multiplicative";
     let lab_tol = if is_mult {
         lpcodec_lab::Tolerance::relative_max_error(tol_sigma * sigma_scalar)
@@ -4058,24 +4065,28 @@ fn verify_and_time_vq_crossover_lpcodec1(ds: &LoadedDataset) -> (usize, f64, f64
 }
 
 /// Evaluate `LPCodecD` at the approximate VQ-LPCodec crossover threshold (`vq_crossover_max_error`).
-fn verify_and_time_vq_crossover_lpcodecd(ds: &LoadedDataset) -> (usize, f64, f64) {
+fn verify_and_time_vq_crossover_lpcodecd_mode(
+    ds: &LoadedDataset,
+    use_dither: bool,
+) -> (usize, f64, f64) {
     let Some(se) = ds.meta.standard_error.as_ref() else {
-        let (b, e, d, _) = verify_and_time_lpcodecd_sigma_tolerance(ds, 0.0);
+        let (b, e, d, _) = verify_and_time_lpcodecd_sigma_tolerance_mode(ds, 0.0, use_dither);
         return (b, e, d);
     };
     let vq_emax = se.vq_crossover_max_error.unwrap_or(0.0);
     if vq_emax <= 0.0 || !vq_emax.is_finite() {
-        let (b, e, d, _) = verify_and_time_lpcodecd_sigma_tolerance(ds, 0.0);
+        let (b, e, d, _) = verify_and_time_lpcodecd_sigma_tolerance_mode(ds, 0.0, use_dither);
         return (b, e, d);
     }
     let vq_mult = se.vq_crossover_sigma_mult.unwrap_or(0.0);
     if ds.sigma_map.is_some() && vq_mult > 0.0 {
-        let (b, e, d, _) = verify_and_time_lpcodecd_sigma_tolerance(ds, vq_mult);
+        let (b, e, d, _) = verify_and_time_lpcodecd_sigma_tolerance_mode(ds, vq_mult, use_dither);
         return (b, e, d);
     }
     let sig_s = se.sigma_scalar.unwrap_or(0.0);
     if se.kind != "exact_discrete" && se.error_model != "exact" && sig_s > 0.0 {
-        let (b, e, d, _) = verify_and_time_lpcodecd_sigma_tolerance(ds, vq_emax / sig_s);
+        let (b, e, d, _) =
+            verify_and_time_lpcodecd_sigma_tolerance_mode(ds, vq_emax / sig_s, use_dither);
         return (b, e, d);
     }
 
@@ -4086,6 +4097,9 @@ fn verify_and_time_vq_crossover_lpcodecd(ds: &LoadedDataset) -> (usize, f64, f64
     let n_elems: usize = ds.arr.shape.iter().product();
     let mut cfg = lpcodec::EncodeConfig::default();
     cfg.nodata = to_prod_nodata(nd);
+    if !use_dither {
+        cfg.dither = lpcodec::DitherMode::None;
+    }
     cfg.tolerance = lpcodec::Tolerance::Absolute { max_error: vq_emax };
 
     let t0 = Instant::now();
@@ -4182,12 +4196,15 @@ fn run_tolerance_benchmark(datasets: &[LoadedDataset], json_out: Option<&Path>) 
     let mut sum_vq_elems = 0usize;
     let mut sum_vq_bytes = 0usize;
     let mut d_sum = [0usize; 5];
+    let mut du_sum = [0usize; 5];
     let mut v1_sum = [0usize; 5];
     let mut d_geo = [0.0f64; 5];
+    let mut du_geo = [0.0f64; 5];
     let mut v1_geo = [0.0f64; 5];
 
     let mut nat_raw = 0usize;
     let mut d_nat_sum = [0usize; 5];
+    let mut du_nat_sum = [0usize; 5];
     let mut v1_nat_sum = [0usize; 5];
     let mut d_nat_geo = [0.0f64; 5];
     let mut v1_nat_geo = [0.0f64; 5];
@@ -4196,6 +4213,8 @@ fn run_tolerance_benchmark(datasets: &[LoadedDataset], json_out: Option<&Path>) 
 
     let mut d_enc_s = [0.0f64; 5];
     let mut d_dec_s = [0.0f64; 5];
+    let mut du_enc_s = [0.0f64; 5];
+    let mut du_dec_s = [0.0f64; 5];
     let mut v1_enc_s = [0.0f64; 5];
     let mut v1_dec_s = [0.0f64; 5];
     let mut wins_025 = 0usize;
@@ -4208,13 +4227,15 @@ fn run_tolerance_benchmark(datasets: &[LoadedDataset], json_out: Option<&Path>) 
     let gweights = compute_global_volume_weights(datasets);
     let has_gvol = gweights.iter().any(|&w| w > 0.0);
     let mut gv_d_cf = [0.0f64; 5];
+    let mut gv_du_cf = [0.0f64; 5];
     let mut gv_v1_cf = [0.0f64; 5];
     let mut gv_d_ln = [0.0f64; 5];
+    let mut gv_du_ln = [0.0f64; 5];
     let mut gv_v1_ln = [0.0f64; 5];
-    // Per-stratum `(label, share, count, d_cf[5], v1_cf[5])` ordered by global share descending.
+    // Per-stratum `(label, share, count, d_cf[5], v1_cf[5], du_cf[5])` ordered by global share descending.
     let mut strata_acc: std::collections::HashMap<
         String,
-        (String, f64, usize, [f64; 5], [f64; 5]),
+        (String, f64, usize, [f64; 5], [f64; 5], [f64; 5]),
     > = std::collections::HashMap::new();
 
     let tols = [0.0f64, 0.25, 0.50, 1.00];
@@ -4227,32 +4248,50 @@ fn run_tolerance_benchmark(datasets: &[LoadedDataset], json_out: Option<&Path>) 
         let gw = gweights[di];
 
         let mut db = [0usize; 5];
+        let mut dub = [0usize; 5];
         let mut vb = [0usize; 5];
         for (ti, &ts) in tols.iter().enumerate() {
-            let (b_d, e_d, d_d, _) = verify_and_time_lpcodecd_sigma_tolerance(ds, ts);
+            let (b_d, e_d, d_d, _) = verify_and_time_lpcodecd_sigma_tolerance_mode(ds, ts, true);
+            let (b_du, e_du, d_du) = if ti == 0 {
+                (b_d, e_d, d_d)
+            } else {
+                let (bu, eu, du, _) = verify_and_time_lpcodecd_sigma_tolerance_mode(ds, ts, false);
+                (bu, eu, du)
+            };
             let (b_1, e_1, d_1, _) = verify_and_time_sigma_tolerance(ds, ts);
             db[ti] = b_d;
+            dub[ti] = b_du;
             vb[ti] = b_1;
             d_sum[ti] += b_d;
+            du_sum[ti] += b_du;
             v1_sum[ti] += b_1;
             d_geo[ti] += ratio(raw_len, b_d).ln();
+            du_geo[ti] += ratio(raw_len, b_du).ln();
             v1_geo[ti] += ratio(raw_len, b_1).ln();
             d_enc_s[ti] += e_d;
             d_dec_s[ti] += d_d;
+            du_enc_s[ti] += e_du;
+            du_dec_s[ti] += d_du;
             v1_enc_s[ti] += e_1;
             v1_dec_s[ti] += d_1;
         }
 
-        let (b_dvq, e_dvq, d_dvq) = verify_and_time_vq_crossover_lpcodecd(ds);
+        let (b_dvq, e_dvq, d_dvq) = verify_and_time_vq_crossover_lpcodecd_mode(ds, true);
+        let (b_duvq, e_duvq, d_duvq) = verify_and_time_vq_crossover_lpcodecd_mode(ds, false);
         let (b_1vq, e_1vq, d_1vq) = verify_and_time_vq_crossover_lpcodec1(ds);
         db[4] = b_dvq;
+        dub[4] = b_duvq;
         vb[4] = b_1vq;
         d_sum[4] += b_dvq;
+        du_sum[4] += b_duvq;
         v1_sum[4] += b_1vq;
         d_geo[4] += ratio(raw_len, b_dvq).ln();
+        du_geo[4] += ratio(raw_len, b_duvq).ln();
         v1_geo[4] += ratio(raw_len, b_1vq).ln();
         d_enc_s[4] += e_dvq;
         d_dec_s[4] += d_dvq;
+        du_enc_s[4] += e_duvq;
+        du_dec_s[4] += d_duvq;
         v1_enc_s[4] += e_1vq;
         v1_dec_s[4] += d_1vq;
 
@@ -4289,10 +4328,13 @@ fn run_tolerance_benchmark(datasets: &[LoadedDataset], json_out: Option<&Path>) 
             let rf = raw_len.max(1) as f64;
             for ti in 0..5 {
                 let c_d = (db[ti] as f64) / rf;
+                let c_du = (dub[ti] as f64) / rf;
                 let c_1 = (vb[ti] as f64) / rf;
                 gv_d_cf[ti] += gw * c_d;
+                gv_du_cf[ti] += gw * c_du;
                 gv_v1_cf[ti] += gw * c_1;
                 gv_d_ln[ti] += gw * ratio(raw_len, db[ti]).ln();
+                gv_du_ln[ti] += gw * ratio(raw_len, dub[ti]).ln();
                 gv_v1_ln[ti] += gw * ratio(raw_len, vb[ti]).ln();
             }
             if let Some(gv) = ds.meta.global_volume.as_ref() {
@@ -4303,12 +4345,14 @@ fn run_tolerance_benchmark(datasets: &[LoadedDataset], json_out: Option<&Path>) 
                         0usize,
                         [0.0; 5],
                         [0.0; 5],
+                        [0.0; 5],
                     )
                 });
                 ent.2 += 1;
                 for ti in 0..5 {
                     ent.3[ti] += (db[ti] as f64) / rf;
                     ent.4[ti] += (vb[ti] as f64) / rf;
+                    ent.5[ti] += (dub[ti] as f64) / rf;
                 }
             }
         }
@@ -4317,6 +4361,7 @@ fn run_tolerance_benchmark(datasets: &[LoadedDataset], json_out: Option<&Path>) 
             nat_raw += raw_len;
             for ti in 0..5 {
                 d_nat_sum[ti] += db[ti];
+                du_nat_sum[ti] += dub[ti];
                 v1_nat_sum[ti] += vb[ti];
                 d_nat_geo[ti] += ratio(raw_len, db[ti]).ln();
                 v1_nat_geo[ti] += ratio(raw_len, vb[ti]).ln();
@@ -4334,6 +4379,7 @@ fn run_tolerance_benchmark(datasets: &[LoadedDataset], json_out: Option<&Path>) 
             ds.arr.dtype.name()
         };
         let bpe_vq = (b_dvq as f64 * 8.0) / (n_el.max(1) as f64);
+        let bpe_uvq = (b_duvq as f64 * 8.0) / (n_el.max(1) as f64);
         let delta_025_pct = ((db[1] as f64 - vb[1] as f64) / (vb[1].max(1) as f64)) * 100.0;
         json_rows.push(serde_json::json!({
             "name": ds.meta.name,
@@ -4344,10 +4390,13 @@ fn run_tolerance_benchmark(datasets: &[LoadedDataset], json_out: Option<&Path>) 
             "sigma_source": src_lbl,
             "global_volume_weight": gw,
             "lpcodecd_bytes": db,
+            "lpcodecd_undith_bytes": dub,
             "lpcodec1_bytes": vb,
             "lpcodecd_ratios": db.map(|b| ratio(raw_len, b)),
+            "lpcodecd_undith_ratios": dub.map(|b| ratio(raw_len, b)),
             "lpcodec1_ratios": vb.map(|b| ratio(raw_len, b)),
             "vq_xovr_bits_per_el": bpe_vq,
+            "vq_xovr_undith_bits_per_el": bpe_uvq,
             "delta_025_pct": delta_025_pct,
         }));
         println!(
@@ -4523,7 +4572,7 @@ fn run_tolerance_benchmark(datasets: &[LoadedDataset], json_out: Option<&Path>) 
             "1:VQXo",
         );
         println!("{}", "-".repeat(118));
-        for (_sid, (lbl, share, cnt, d_cf_sum, v1_cf_sum)) in &ordered_strata {
+        for (_sid, (lbl, share, cnt, d_cf_sum, v1_cf_sum, _du_cf_sum)) in &ordered_strata {
             let c = (*cnt).max(1) as f64;
             let d0 = c / d_cf_sum[0].max(1e-12);
             let v0 = c / v1_cf_sum[0].max(1e-12);
@@ -4553,18 +4602,23 @@ fn run_tolerance_benchmark(datasets: &[LoadedDataset], json_out: Option<&Path>) 
         if let Some(parent) = jpath.parent() {
             let _ = fs::create_dir_all(parent);
         }
+        let _ = (&du_geo, &du_nat_sum, &du_enc_s, &du_dec_s, &gv_du_ln);
         let payload = serde_json::json!({
             "host": host_specs_summary(),
             "tiers": ["lossless", "pm_0.25_sigma", "pm_0.50_sigma", "pm_1.00_sigma", "vq_crossover"],
             "num_datasets": datasets.len(),
             "total_raw_bytes": sum_raw,
             "crop_weighted_lpcodecd_ratios": d_sum.map(|b| ratio(sum_raw, b)),
+            "crop_weighted_lpcodecd_undith_ratios": du_sum.map(|b| ratio(sum_raw, b)),
             "crop_weighted_lpcodec1_ratios": v1_sum.map(|b| ratio(sum_raw, b)),
             "equal_geomean_lpcodecd_ratios": d_geo.map(|g| (g / n).exp()),
+            "equal_geomean_lpcodecd_undith_ratios": du_geo.map(|g| (g / n).exp()),
             "equal_geomean_lpcodec1_ratios": v1_geo.map(|g| (g / n).exp()),
             "global_vol_storage_lpcodecd_ratios": gv_d_cf.map(|cf| 1.0 / cf.max(1e-12)),
+            "global_vol_storage_lpcodecd_undith_ratios": gv_du_cf.map(|cf| 1.0 / cf.max(1e-12)),
             "global_vol_storage_lpcodec1_ratios": gv_v1_cf.map(|cf| 1.0 / cf.max(1e-12)),
             "global_vol_geomean_lpcodecd_ratios": gv_d_ln.map(|ln| ln.exp()),
+            "global_vol_geomean_lpcodecd_undith_ratios": gv_du_ln.map(|ln| ln.exp()),
             "global_vol_geomean_lpcodec1_ratios": gv_v1_ln.map(|ln| ln.exp()),
             "datasets": json_rows,
         });
@@ -4766,6 +4820,7 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
 
         let mut valid_taus = Vec::new();
         let mut d_rd = Vec::new();
+        let mut du_rd = Vec::new();
         let mut v1_rd = Vec::new();
         for &tau in &taus {
             let tol_d = if is_mult {
@@ -4808,6 +4863,35 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
                 "rmse": rmse_d,
                 "z_rmse": z_rmse_d,
             }));
+
+            let cfg_du = lpcodec::EncodeConfig {
+                nodata: pnd,
+                tolerance: tol_d,
+                dither: lpcodec::DitherMode::None,
+                num_threads: 0,
+                ..lpcodec::EncodeConfig::default()
+            };
+            let (enc_du, _) = lpcodec::encode_array(&ds.arr.data, pd, &ds.arr.shape, &cfg_du).unwrap();
+            let dec_du = lpcodec::decode_array_with_threads(&enc_du, n_el, 0).unwrap();
+            let (rmse_du, z_rmse_du) = compute_empirical_distortion_bytes(
+                &ds.arr.data,
+                &dec_du.data,
+                dt,
+                nd,
+                &ds.arr.shape,
+                ds.sigma_map.as_ref(),
+                n_el,
+                is_mult,
+            );
+            if rmse_du > 0.0 {
+                du_rd.push(serde_json::json!({
+                    "tau": tau,
+                    "bytes": enc_du.len(),
+                    "bpe": (enc_du.len() as f64 * 8.0) / bpe_denom,
+                    "rmse": rmse_du,
+                    "z_rmse": z_rmse_du,
+                }));
+            }
 
             let tol_1 = if is_mult {
                 lpcodec_v1::Tolerance::relative_max_error(tau)
@@ -4852,6 +4936,7 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
 
         // Also record dense sigma-map native curve on companion/Matryoshka datasets when `sigma_map` is present
         let mut d_sigmap_rd = Vec::new();
+        let mut du_sigmap_rd = Vec::new();
         if let Some(map) = ds.sigma_map.as_ref() {
             let mut mults: Vec<f64> = Vec::new();
             if dt.is_float() {
@@ -4921,6 +5006,44 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
                         }));
                     }
                 }
+
+                let cfg_dum = lpcodec::EncodeConfig {
+                    nodata: pnd,
+                    dither: lpcodec::DitherMode::None,
+                    num_threads: 0,
+                    ..lpcodec::EncodeConfig::default()
+                };
+                if let Ok((enc_dum, _)) = lpcodec::encode_array_noise_sigma_map_with_policy(
+                    &ds.arr.data,
+                    pd,
+                    &ds.arr.shape,
+                    &cfg_dum,
+                    &map.le_bytes,
+                    &map.shape,
+                    2.0 * mult,
+                    lpcodec::InvalidMapEntryPolicy::Lossless,
+                ) {
+                    let dec_dum = lpcodec::decode_array_with_threads(&enc_dum, n_el, 0).unwrap();
+                    let (rmse_dum, z_rmse_dum) = compute_empirical_distortion_bytes(
+                        &ds.arr.data,
+                        &dec_dum.data,
+                        dt,
+                        nd,
+                        &ds.arr.shape,
+                        Some(map),
+                        n_el,
+                        false,
+                    );
+                    if rmse_dum > 0.0 {
+                        du_sigmap_rd.push(serde_json::json!({
+                            "sigma_mult": mult,
+                            "bytes": enc_dum.len(),
+                            "bpe": (enc_dum.len() as f64 * 8.0) / bpe_denom,
+                            "rmse": rmse_dum,
+                            "z_rmse": z_rmse_dum,
+                        }));
+                    }
+                }
             }
         }
 
@@ -4953,8 +5076,10 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
                 },
             },
             "lpcodecd_rd": d_rd,
+            "lpcodecd_undith_rd": du_rd,
             "lpcodec1_rd": v1_rd,
             "lpcodecd_sigmap_rd": d_sigmap_rd,
+            "lpcodecd_sigmap_undith_rd": du_sigmap_rd,
         }));
     }
 

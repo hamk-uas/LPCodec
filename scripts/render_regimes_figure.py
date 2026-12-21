@@ -30,9 +30,9 @@ def main() -> None:
     mg.sort(key=lambda r: r["generation"])
     e_max_sst = mg[0]["e_max"]
 
-    # Map Panel (a): x = bpe in [0.4 .. 4.6] -> [0.9 .. 8.3], y = max_over_bound in [0.0 .. 5.4] -> [0.9 .. 4.9]
+    # Map Panel (a): x = bpe in [0.3 .. 4.6] -> [0.9 .. 8.3], y = max_over_bound in [0.0 .. 5.4] -> [0.9 .. 4.9]
     def px_a(bpe: float) -> float:
-        return 0.9 + (bpe - 0.4) / (4.6 - 0.4) * 7.4
+        return 0.9 + (bpe - 0.3) / (4.6 - 0.3) * 7.4
 
     def py_a(mob: float) -> float:
         return 0.9 + (min(mob, 5.4) / 5.4) * 4.0
@@ -48,12 +48,14 @@ def main() -> None:
         return " -- ".join(f"({x:.3f},{y:.3f})" for x, y in pts)
 
     lpd_pts = [(px_a(r["bpe"]), py_a(r["stats"]["max_over_bound"])) for r in by_method["LPCodecD (White)"]]
+    lpdu_pts = [(px_a(r["bpe"]), py_a(r["stats"]["max_over_bound"])) for r in by_method["LPCodecD (Undithered)"]]
     pw_pts = [(px_a(r["bpe"]), py_a(r["stats"]["max_over_bound"])) for r in by_method["LPD + PostWiener"]]
     d4_l2_pts = [(px_a(r["bpe"]), py_a(r["stats"]["max_over_bound"])) for r in by_method["D4-Lattice (L2)"]]
     d4_li_pts = [(px_a(r["bpe"]), py_a(r["stats"]["max_over_bound"])) for r in by_method["D4-Lattice (Linf)"]]
     dct_pts = [(px_a(r["bpe"]), py_a(r["stats"]["max_over_bound"])) for r in by_method["DCT-8x8 (WaterF)"]]
 
     lpd_coarse = by_method["LPCodecD (White)"][-1]
+    lpdu_coarse = by_method["LPCodecD (Undithered)"][-1]
     dct_coarse = by_method["DCT-8x8 (WaterF)"][-1]
     d4_li_coarse = by_method["D4-Lattice (Linf)"][-1]
     d4_l2_coarse = by_method["D4-Lattice (L2)"][-1]
@@ -98,7 +100,7 @@ def main() -> None:
 \node[text=lpink, rotate=90] at (0.22, 2.9) {{Peak error / $e_{{\max}}$}};
 
 \foreach \bv in {{1, 2, 3, 4}} {{
-  \pgfmathsetmacro{{\xx}}{{0.9 + (\bv - 0.4) / 4.2 * 7.4}}
+  \pgfmathsetmacro{{\xx}}{{0.9 + (\bv - 0.3) / 4.3 * 7.4}}
   \draw[lpink] (\xx, 0.9) -- (\xx, 0.82) node[below, font=\tiny\sffamily] {{\bv}};
 }}
 \foreach \yv in {{0, 1, 2, 3, 4, 5}} {{
@@ -119,6 +121,9 @@ def main() -> None:
 \draw[lpgray, line width=1.0pt, dotted] {poly(d4_li_pts)};
 \foreach \p in {{{",".join(f"({x:.3f},{y:.3f})" for x, y in d4_li_pts)}}} \fill[lpgray] \p circle (1.6pt);
 
+\draw[lpblue, line width=1.15pt, densely dotted] {poly(lpdu_pts)};
+\foreach \p in {{{",".join(f"({x:.3f},{y:.3f})" for x, y in lpdu_pts)}}} \draw[lpblue, fill=white, line width=0.8pt] \p circle (2.0pt);
+
 \draw[lpteal, line width=1.4pt] {poly(lpd_pts)};
 \foreach \p in {{{",".join(f"({x:.3f},{y:.3f})" for x, y in lpd_pts)}}} \fill[lpteal] \p circle (2.1pt);
 
@@ -135,8 +140,8 @@ def main() -> None:
 \node[text=lpgray, fill=white, inner sep=1.2pt, anchor=north east, align=right, font=\tiny\sffamily] at (8.25, {y_bound_a - 0.06:.3f})
   {{\textbf{{$D_4$ Lattice (strict $L_\infty$)}}: {d4_li_coarse["bpe"]:.2f} b/val}};
 
-\node[text=lpteal, anchor=south west, align=left, font=\tiny\sffamily\bfseries] at (0.96, 0.94)
-  {{LPCodecD: {lpd_coarse["bpe"]:.2f} b/val, 0\% viol., $|\mathrm{{AC}}_1|={abs(lpd_coarse["stats"]["ac1"]):.4f}$}};
+\node[text=lpteal, anchor=south west, align=left, font=\tiny\sffamily\bfseries] at (0.94, 0.93)
+  {{LPCodecD (dithered): {lpd_coarse["bpe"]:.2f}b, 0\% viol., $|\mathrm{{AC}}_1|={abs(lpd_coarse["stats"]["ac1"]):.4f}$ \textcolor{{lpblue}}{{$\cdot$ (undithered: {lpdu_coarse["bpe"]:.2f}b, {lpdu_coarse["stats"]["box16_excess"]:.2f}$\times$ reg.\ excess)}}}};
 
 % ================= PANEL (B) =================
 \node[font=\footnotesize\sffamily\bfseries, text=lpink, anchor=west] at (10.1, 5.42)

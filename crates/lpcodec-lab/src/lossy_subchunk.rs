@@ -293,8 +293,18 @@ fn choose_float_lattice_q(
     valid_range: ResolvedValidRange,
     mut recon_unclamped: impl FnMut(i64) -> u64,
 ) -> Option<i64> {
+    let (q_near, q_far) = if q0.abs() <= MAX_FLOAT_ABS_Q - 2 {
+        let x0 = raw_float_to_f64(dtype, recon_unclamped(q0) & dtype.width_mask());
+        if x >= x0 {
+            (q0 + 1, q0 - 1)
+        } else {
+            (q0 - 1, q0 + 1)
+        }
+    } else {
+        (q0 - 1, q0 + 1)
+    };
     if valid_range.is_none() {
-        for cq in [q0, q0 - 1, q0 + 1] {
+        for cq in [q0, q_near, q_far] {
             if cq.abs() <= MAX_FLOAT_ABS_Q - 2 {
                 let rh = recon_unclamped(cq);
                 if !exact_policy.is_forbidden_recon(dtype, nodata, rh)
@@ -320,7 +330,7 @@ fn choose_float_lattice_q(
 
     let mut best_q: Option<i64> = None;
     let mut best_err = f64::INFINITY;
-    for cq in [q0, q0 - 1, q0 + 1] {
+    for cq in [q0, q_near, q_far] {
         if cq.abs() <= MAX_FLOAT_ABS_Q - 2 {
             let rh_raw = recon_unclamped(cq);
             let rh = clamp_raw_to_valid_range(dtype, rh_raw, valid_range);
@@ -384,6 +394,64 @@ fn choose_float_lattice_q_reencode_or_bound(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn choose_int_lattice_q(
+    dtype: Dtype,
+    nodata: NodataValue,
+    exact_policy: LossyExactPolicy<'_>,
+    r0: u64,
+    qi: i64,
+    st: u64,
+    d: i64,
+    elem_e: f64,
+    reencode_exact: bool,
+    valid_range: ResolvedValidRange,
+) -> Option<i64> {
+    let mask = dtype.width_mask();
+    if reencode_exact {
+        for cq in [qi, qi.saturating_add(1), qi.saturating_sub(1)] {
+            let r_hat =
+                clamp_raw_to_valid_range(dtype, int_dither_recon(dtype, cq, st, d), valid_range)
+                    & mask;
+            if !exact_policy.is_forbidden_recon(dtype, nodata, r_hat) && r_hat == r0 {
+                return Some(cq);
+            }
+        }
+        return None;
+    }
+    if !elem_e.is_finite() || elem_e < 1.0 {
+        return None;
+    }
+    let r_hat0 = int_dither_recon(dtype, qi, st, d) & mask;
+    let x_ge_hat0 = if dtype.is_unsigned_int() {
+        r0 >= r_hat0
+    } else {
+        int_raw_to_signed(dtype, r0) >= int_raw_to_signed(dtype, r_hat0)
+    };
+    let (q_near, q_far) = if x_ge_hat0 {
+        (qi.saturating_add(1), qi.saturating_sub(1))
+    } else {
+        (qi.saturating_sub(1), qi.saturating_add(1))
+    };
+    for cq in [qi, q_near, q_far] {
+        let r_hat =
+            clamp_raw_to_valid_range(dtype, int_dither_recon(dtype, cq, st, d), valid_range) & mask;
+        if exact_policy.is_forbidden_recon(dtype, nodata, r_hat) {
+            continue;
+        }
+        let err_abs = if dtype.is_unsigned_int() {
+            r_hat.abs_diff(r0) as f64
+        } else {
+            (int_raw_to_signed(dtype, r_hat) as i128 - int_raw_to_signed(dtype, r0) as i128).abs()
+                as f64
+        };
+        if err_abs <= elem_e {
+            return Some(cq);
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
 fn encode_q_adaptive_elem(
     writer: &mut BitWriter,
     q_perm: &[i64],
@@ -419,7 +487,7 @@ fn encode_q_adaptive_elem(
     }
     let q_width = (max_d + 1).clamp(2, 64);
 
-    if enable_dither_cond && (has_active_dither || elem_scale.is_some()) {
+    if enable_dither_cond && (has_active_dither || elem_scale.is_some() || effort != Effort::Fast) {
         let mut w_dc = BitWriter::new();
         w_dc.write_bit(true); // predictor_kind = 1 (closed-loop Q8 N-D dither-conditioned)
         if let Some(es) = elem_scale {
@@ -447,7 +515,8 @@ fn encode_q_adaptive_elem(
         let skip_casc = match effort {
             Effort::Fast => true,
             Effort::Default => {
-                !force_try_cascade
+                has_active_dither
+                    && !force_try_cascade
                     && n_val > 0
                     && n_eq_prev * 4 < n_val
                     && w_dc.bit_len() <= n_val * 2
@@ -728,6 +797,7 @@ pub fn try_encode_lossy_subchunk(
     valid_range: ResolvedValidRange,
     exact_policy: LossyExactPolicy<'_>,
     elem_max_err_perm: Option<&[f64]>,
+    scalar_max_abs_err: Option<f64>,
     reencode_exact: bool,
     mask_coding: MaskCoding,
     dominant_bg: bool,
@@ -1193,7 +1263,7 @@ pub fn try_encode_lossy_subchunk(
                 let mut u_q8_perm = vec![0i64; n];
                 let mut outlier_mask = vec![false; n];
                 let mut pt_words = Vec::new();
-                let default_e = ((st - 1) / 2) as f64;
+                let default_e = scalar_max_abs_err.unwrap_or(((st - 1) / 2) as f64);
 
                 for i in 0..n {
                     if !fg_non_bg[i] {
@@ -1207,29 +1277,20 @@ pub fn try_encode_lossy_subchunk(
                     }
                     let d = r64_perm.map_or(0, |a| dither_int_mulhi64(a[i], st));
                     let qi = quantize_int_odd_step(dtype, r0, st, d);
-                    let r_hat = clamp_raw_to_valid_range(
+                    let elem_e = elem_max_err_perm.map_or(default_e, |em| em[i]);
+                    if let Some(cq) = choose_int_lattice_q(
                         dtype,
-                        int_dither_recon(dtype, qi, st, d),
+                        nodata,
+                        exact_policy,
+                        r0,
+                        qi,
+                        st,
+                        d,
+                        elem_e,
+                        reencode_exact,
                         valid_range,
-                    ) & dtype.width_mask();
-                    let ok = if reencode_exact {
-                        !exact_policy.is_forbidden_recon(dtype, nodata, r_hat) && r_hat == r0
-                    } else {
-                        let elem_e = elem_max_err_perm.map_or(default_e, |em| em[i]);
-                        let err_abs = if dtype.is_unsigned_int() {
-                            r_hat.abs_diff(r0) as f64
-                        } else {
-                            (int_raw_to_signed(dtype, r_hat) as i128
-                                - int_raw_to_signed(dtype, r0) as i128)
-                                .abs() as f64
-                        };
-                        elem_e.is_finite()
-                            && elem_e >= 1.0
-                            && !exact_policy.is_forbidden_recon(dtype, nodata, r_hat)
-                            && err_abs <= elem_e
-                    };
-                    if ok {
-                        q_perm[i] = qi;
+                    ) {
+                        q_perm[i] = cq;
                         d_vec[i] = d;
                         u_q8_perm[i] = d_to_u_q8(d, st);
                     } else {
@@ -1307,7 +1368,7 @@ pub fn try_encode_lossy_subchunk(
             let bb = *b_bits;
             let two_b_f = (1u64 << bb) as f64;
             let step = raw_float_to_f64(dtype, sbits) * (2.0 * two_b_f);
-            let default_e = 0.5 * step;
+            let default_e = scalar_max_abs_err.unwrap_or(0.5 * step);
             let bg_cand = select_lossy_background(
                 raw_perm,
                 nodata_valid,
@@ -1500,30 +1561,21 @@ pub fn try_encode_lossy_subchunk(
                     } else {
                         let d = r64_perm.map_or(0, |a| dither_int_mulhi64(a[i], st));
                         let qi = quantize_int_odd_step(dtype, r0, st, d);
-                        let r_hat = clamp_raw_to_valid_range(
-                            dtype,
-                            int_dither_recon(dtype, qi, st, d),
-                            valid_range,
-                        ) & dtype.width_mask();
                         let default_e = ((st - 1) / 2) as f64;
-                        let ok = if reencode_exact {
-                            !exact_policy.is_forbidden_recon(dtype, nodata, r_hat) && r_hat == r0
-                        } else {
-                            let elem_e = elem_max_err_perm.map_or(default_e, |em| em[i]);
-                            let err_abs = if dtype.is_unsigned_int() {
-                                r_hat.abs_diff(r0) as f64
-                            } else {
-                                (int_raw_to_signed(dtype, r_hat) as i128
-                                    - int_raw_to_signed(dtype, r0) as i128)
-                                    .abs() as f64
-                            };
-                            elem_e.is_finite()
-                                && elem_e >= 1.0
-                                && !exact_policy.is_forbidden_recon(dtype, nodata, r_hat)
-                                && err_abs <= elem_e
-                        };
-                        if ok {
-                            q_perm[i] = qi;
+                        let elem_e = elem_max_err_perm.map_or(default_e, |em| em[i]);
+                        if let Some(cq) = choose_int_lattice_q(
+                            dtype,
+                            nodata,
+                            exact_policy,
+                            r0,
+                            qi,
+                            st,
+                            d,
+                            elem_e,
+                            reencode_exact,
+                            valid_range,
+                        ) {
+                            q_perm[i] = cq;
                             d_vec[i] = d;
                             u_q8_perm[i] = d_to_u_q8(d, st);
                         } else {
@@ -1824,30 +1876,21 @@ pub fn try_encode_lossy_subchunk(
                     } else {
                         let d = r64_perm.map_or(0, |a| dither_int_mulhi64(a[i], st));
                         let qi = quantize_int_odd_step(dtype, r0, st, d);
-                        let r_hat = clamp_raw_to_valid_range(
-                            dtype,
-                            int_dither_recon(dtype, qi, st, d),
-                            valid_range,
-                        ) & dtype.width_mask();
                         let default_e = ((st - 1) / 2) as f64;
-                        let ok = if reencode_exact {
-                            !exact_policy.is_forbidden_recon(dtype, nodata, r_hat) && r_hat == r0
-                        } else {
-                            let elem_e = elem_max_err_perm.map_or(default_e, |em| em[i]);
-                            let err_abs = if dtype.is_unsigned_int() {
-                                r_hat.abs_diff(r0) as f64
-                            } else {
-                                (int_raw_to_signed(dtype, r_hat) as i128
-                                    - int_raw_to_signed(dtype, r0) as i128)
-                                    .abs() as f64
-                            };
-                            elem_e.is_finite()
-                                && elem_e >= 1.0
-                                && !exact_policy.is_forbidden_recon(dtype, nodata, r_hat)
-                                && err_abs <= elem_e
-                        };
-                        if ok {
-                            q_perm[i] = qi;
+                        let elem_e = elem_max_err_perm.map_or(default_e, |em| em[i]);
+                        if let Some(cq) = choose_int_lattice_q(
+                            dtype,
+                            nodata,
+                            exact_policy,
+                            r0,
+                            qi,
+                            st,
+                            d,
+                            elem_e,
+                            reencode_exact,
+                            valid_range,
+                        ) {
+                            q_perm[i] = cq;
                             d_vec[i] = d;
                             u_q8_perm[i] = d_to_u_q8(d, st);
                         } else {
