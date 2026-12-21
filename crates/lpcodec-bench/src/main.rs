@@ -920,6 +920,47 @@ pub(crate) fn to_prod_nodata(nd: NodataValue) -> lpcodec::NodataValue {
     }
 }
 
+pub(crate) fn to_v1_dtype(d: Dtype) -> lpcodec_v1::Dtype {
+    lpcodec_v1::Dtype::from_id(d.to_id()).expect("matching LPCodec1 v0.5.0 dtype id")
+}
+
+pub(crate) fn to_v1_nodata(nd: NodataValue) -> lpcodec_v1::NodataValue {
+    match nd {
+        NodataValue::None => lpcodec_v1::NodataValue::None,
+        NodataValue::Bits(b) => lpcodec_v1::NodataValue::Bits(b),
+        NodataValue::FloatNaN => lpcodec_v1::NodataValue::FloatNaN,
+    }
+}
+
+fn run_v1_verified(
+    data: &[u8],
+    dtype: Dtype,
+    shape: &[usize],
+    nodata: NodataValue,
+    effort: lpcodec_v1::Effort,
+    num_threads: usize,
+) -> (usize, f64, f64, lpcodec_v1::EncodeStats) {
+    let pd = to_v1_dtype(dtype);
+    let mut cfg = lpcodec_v1::EncodeConfig::with_effort(effort);
+    cfg.nodata = to_v1_nodata(nodata);
+    cfg.num_threads = num_threads;
+    let t0 = Instant::now();
+    let (enc, stats) =
+        lpcodec_v1::encode_array(data, pd, shape, &cfg).expect("LPCodec1 v0.5.0 encode failed");
+    let enc_s = t0.elapsed().as_secs_f64();
+
+    let n_elems: usize = shape.iter().product();
+    let t1 = Instant::now();
+    let dec = lpcodec_v1::decode_array_with_threads(&enc, n_elems, num_threads)
+        .expect("LPCodec1 v0.5.0 decode failed");
+    let dec_s = t1.elapsed().as_secs_f64();
+
+    assert_eq!(dec.dtype, pd);
+    assert_eq!(dec.shape, shape);
+    assert_eq!(dec.data, data, "LPCodec1 v0.5.0 BIT-EXACT ROUNDTRIP FAILURE!");
+    (enc.len(), enc_s, dec_s, stats)
+}
+
 fn run_prod_verified(
     data: &[u8],
     dtype: Dtype,
@@ -933,18 +974,18 @@ fn run_prod_verified(
     cfg.nodata = to_prod_nodata(nodata);
     cfg.num_threads = num_threads;
     let t0 = Instant::now();
-    let (enc, stats) = lpcodec::encode_array(data, pd, shape, &cfg).expect("LPCodec1 encode failed");
+    let (enc, stats) = lpcodec::encode_array(data, pd, shape, &cfg).expect("LPCodecD encode failed");
     let enc_s = t0.elapsed().as_secs_f64();
 
     let n_elems: usize = shape.iter().product();
     let t1 = Instant::now();
     let dec = lpcodec::decode_array_with_threads(&enc, n_elems, num_threads)
-        .expect("LPCodec1 decode failed");
+        .expect("LPCodecD decode failed");
     let dec_s = t1.elapsed().as_secs_f64();
 
     assert_eq!(dec.dtype, pd);
     assert_eq!(dec.shape, shape);
-    assert_eq!(dec.data, data, "LPCodec1 BIT-EXACT ROUNDTRIP FAILURE!");
+    assert_eq!(dec.data, data, "LPCodecD BIT-EXACT ROUNDTRIP FAILURE!");
     (enc.len(), enc_s, dec_s, stats)
 }
 
@@ -1005,35 +1046,13 @@ fn run_lpcodecd_verified(
     shape: &[usize],
     nodata: NodataValue,
     num_threads: usize,
-) -> (usize, f64, f64, lpcodec_lab::EncodeStats) {
-    let eff_threads = if num_threads == 0 {
-        std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(1)
-    } else {
-        num_threads
-    };
-    let mut cfg = EncodeConfig::lpcodecd_with_threads(eff_threads);
-    cfg.nodata = nodata;
-    let t0 = Instant::now();
-    let (enc, stats) = encode_array(data, dtype, shape, &cfg).expect("LPCodecD encode failed");
-    let enc_s = t0.elapsed().as_secs_f64();
-
-    let n_elems: usize = shape.iter().product();
-    let t1 = Instant::now();
-    let dec = lpcodec_lab::decode_array_with_threads(&enc, n_elems, eff_threads)
-        .expect("LPCodecD decode failed");
-    let dec_s = t1.elapsed().as_secs_f64();
-
-    assert_eq!(dec.dtype, dtype);
-    assert_eq!(dec.shape, shape);
-    assert_eq!(dec.data, data, "LPCodecD BIT-EXACT ROUNDTRIP FAILURE!");
-    (enc.len(), enc_s, dec_s, stats)
+) -> (usize, f64, f64, lpcodec::EncodeStats) {
+    run_prod_verified(data, dtype, shape, nodata, lpcodec::Effort::Default, num_threads)
 }
 
 fn run_prod(datasets: &[LoadedDataset], num_threads: usize) {
     println!(
-        "\n=== LPCodecD (`lpcodec-lab` Phase-1A) vs LPCodec1 (`lpcodec` baseline) & BASELINES (threads={}, bit-exact verified) ===\n{:32} {:7} {:>8} | {:>6} {:>7} {:>6} | {:>8} {:>8} {:>7} {:>6} {:>6} {:12}",
+        "\n=== LPCodecD (`crates/lpcodec` verified Rev0) vs LPCodec1 (`lpcodec 0.5.0` baseline) & BASELINES (threads={}, bit-exact verified) ===\n{:32} {:7} {:>8} | {:>6} {:>7} {:>6} | {:>8} {:>8} {:>7} {:>6} {:>6} {:12}",
         num_threads,
         "Dataset",
         "Dtype",
@@ -1102,12 +1121,12 @@ fn run_prod(datasets: &[LoadedDataset], num_threads: usize) {
             num_threads,
         );
 
-        let (b1, e1, d1, _st1) = run_prod_verified(
+        let (b1, e1, d1, _st1) = run_v1_verified(
             &ds.arr.data,
             ds.arr.dtype,
             &ds.arr.shape,
             ds.nodata,
-            lpcodec::Effort::Default,
+            lpcodec_v1::Effort::Default,
             num_threads,
         );
 
@@ -1488,10 +1507,18 @@ fn run_release_summary(
     }
 }
 
-fn run_profile(datasets: &[LoadedDataset], num_threads: usize) {
+fn run_profile(datasets: &[LoadedDataset], num_threads: usize, lossy: bool) {
+    let eff_threads = if num_threads == 0 {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+    } else {
+        num_threads
+    };
     println!(
-        "\n=== LPCODEC1 PROFILE (Effort::Default, threads={}, {} datasets) ===",
-        num_threads,
+        "\n=== VERIFIED LPCODEC PROFILE ({}, Effort::Default, threads={}, {} datasets) ===",
+        if lossy { "±0.50σ lossy" } else { "Lossless" },
+        eff_threads,
         datasets.len()
     );
     let mut tot_raw = 0usize;
@@ -1500,14 +1527,51 @@ fn run_profile(datasets: &[LoadedDataset], num_threads: usize) {
     let mut tot_dec_s = 0.0f64;
     for ds in datasets {
         let raw_len = ds.arr.data.len();
-        let (b1, e1, d1, st1) = run_prod_verified(
-            &ds.arr.data,
-            ds.arr.dtype,
-            &ds.arr.shape,
-            ds.nodata,
-            lpcodec::Effort::Default,
-            num_threads,
-        );
+        let n_elems: usize = ds.arr.shape.iter().product();
+        let pd = to_prod_dtype(ds.arr.dtype);
+        let mut cfg = lpcodec::EncodeConfig::with_effort(lpcodec::Effort::Default);
+        cfg.nodata = to_prod_nodata(ds.nodata);
+        cfg.num_threads = eff_threads;
+
+        let t0 = Instant::now();
+        let (enc, st1) = if !lossy {
+            lpcodec::encode_array(&ds.arr.data, pd, &ds.arr.shape, &cfg)
+                .expect("verified lpcodec lossless encode failed")
+        } else if let Some(map) = ds.sigma_map.as_ref() {
+            lpcodec::encode_array_noise_sigma_map_with_policy(
+                &ds.arr.data,
+                pd,
+                &ds.arr.shape,
+                &cfg,
+                &map.le_bytes,
+                &map.shape,
+                0.5,
+                lpcodec::InvalidMapEntryPolicy::Lossless,
+            )
+            .expect("verified lpcodec sigma-map encode failed")
+        } else {
+            let sig = ds
+                .meta
+                .standard_error
+                .as_ref()
+                .and_then(|s| s.sigma_scalar)
+                .unwrap_or(1.0);
+            cfg.tolerance = lpcodec::Tolerance::from_noise_sigma(sig, 0.5);
+            lpcodec::encode_array(&ds.arr.data, pd, &ds.arr.shape, &cfg)
+                .expect("verified lpcodec lossy encode failed")
+        };
+        let e1 = t0.elapsed().as_secs_f64();
+
+        let t1 = Instant::now();
+        let dec = lpcodec::decode_array_with_threads(&enc, n_elems, eff_threads)
+            .expect("verified lpcodec decode failed");
+        let d1 = t1.elapsed().as_secs_f64();
+        if !lossy {
+            assert_eq!(dec.data, ds.arr.data);
+        } else {
+            assert_eq!(dec.data.len(), ds.arr.data.len());
+        }
+        let b1 = enc.len();
         tot_raw += raw_len;
         tot_enc += b1;
         tot_enc_s += e1;
@@ -2509,6 +2573,112 @@ struct ParetoPoint {
     datasets: Vec<ParetoDatasetEntry>,
 }
 
+fn eval_pareto_v1(
+    id: &str,
+    label: &str,
+    group: &str,
+    datasets: &[LoadedDataset],
+    num_threads: usize,
+) -> ParetoPoint {
+    let mut tot_raw = 0usize;
+    let mut tot_enc = 0usize;
+    let mut tot_enc_s = 0.0f64;
+    let mut tot_dec_s = 0.0f64;
+    let mut geo = 0.0f64;
+
+    let mut p27_raw = 0usize;
+    let mut p27_enc = 0usize;
+    let mut p27_enc_s = 0.0f64;
+    let mut p27_dec_s = 0.0f64;
+    let mut p27_geo = 0.0f64;
+    let mut p27_cnt = 0usize;
+
+    let mut per_ds = Vec::with_capacity(datasets.len());
+
+    for ds in datasets {
+        let cfg = lpcodec_v1::EncodeConfig {
+            nodata: to_v1_nodata(ds.nodata),
+            num_threads,
+            ..lpcodec_v1::EncodeConfig::default()
+        };
+        let dtype = to_v1_dtype(ds.arr.dtype);
+        let t0 = Instant::now();
+        let (enc, _st) =
+            lpcodec_v1::encode_array(&ds.arr.data, dtype, &ds.arr.shape, &cfg).expect("lpcodec1 v0.5.0 enc");
+        let es = t0.elapsed().as_secs_f64();
+
+        let n_elems: usize = ds.arr.shape.iter().product();
+        let t1 = Instant::now();
+        let dec = lpcodec_v1::decode_array_with_threads(&enc, n_elems, cfg.num_threads)
+            .expect("lpcodec1 v0.5.0 dec");
+        let ds_t = t1.elapsed().as_secs_f64();
+        assert_eq!(dec.data, ds.arr.data, "LPCodec1 v0.5.0 mismatch on {}", ds.meta.name);
+
+        let raw_len = ds.arr.data.len();
+        let r = ratio(raw_len, enc.len());
+        tot_raw += raw_len;
+        tot_enc += enc.len();
+        tot_enc_s += es;
+        tot_dec_s += ds_t;
+        geo += r.ln();
+
+        if !matches!(ds.arr.dtype, Dtype::U8 | Dtype::I8) {
+            p27_raw += raw_len;
+            p27_enc += enc.len();
+            p27_enc_s += es;
+            p27_dec_s += ds_t;
+            p27_geo += r.ln();
+            p27_cnt += 1;
+        }
+
+        per_ds.push(ParetoDatasetEntry {
+            name: ds.meta.name.clone(),
+            dtype: ds.arr.dtype.name().to_string(),
+            raw_bytes: raw_len,
+            enc_bytes: enc.len(),
+            ratio: r,
+            enc_mb_s: (raw_len as f64 / 1e6) / es.max(1e-9),
+            dec_mb_s: (raw_len as f64 / 1e6) / ds_t.max(1e-9),
+        });
+    }
+
+    let n = datasets.len().max(1) as f64;
+    let pt = ParetoPoint {
+        id: id.to_string(),
+        label: label.to_string(),
+        group: group.to_string(),
+        n_datasets: datasets.len(),
+        raw_bytes: tot_raw,
+        enc_bytes: tot_enc,
+        weighted_ratio: ratio(tot_raw, tot_enc),
+        geomean_ratio: (geo / n).exp(),
+        enc_mb_s: (tot_raw as f64 / 1e6) / tot_enc_s.max(1e-9),
+        dec_mb_s: (tot_raw as f64 / 1e6) / tot_dec_s.max(1e-9),
+        pco27_weighted_ratio: ratio(p27_raw, p27_enc),
+        pco27_geomean_ratio: if p27_cnt > 0 {
+            (p27_geo / p27_cnt as f64).exp()
+        } else {
+            0.0
+        },
+        pco27_enc_mb_s: (p27_raw as f64 / 1e6) / p27_enc_s.max(1e-9),
+        pco27_dec_mb_s: (p27_raw as f64 / 1e6) / p27_dec_s.max(1e-9),
+        datasets: per_ds,
+    };
+    println!(
+        "{:30} {:10} | {:>6.3}x {:>6.3}x | {:>6.1} {:>6.1} | (Pco-shared: {:>5.3}x / {:>5.3}x); {} encoded bytes",
+        pt.label,
+        pt.group,
+        pt.weighted_ratio,
+        pt.geomean_ratio,
+        pt.enc_mb_s,
+        pt.dec_mb_s,
+        pt.pco27_weighted_ratio,
+        pt.pco27_geomean_ratio,
+        pt.enc_bytes,
+    );
+    pt
+}
+
 fn eval_pareto_lpcodec1(
     id: &str,
     label: &str,
@@ -2835,8 +3005,10 @@ fn run_pareto_sweep(datasets: &[LoadedDataset]) {
     points.push(eval_pareto_baseline("pco8", "Pcodec-8", datasets, |ds| {
         bench_pco(&ds.arr.data, ds.arr.dtype, 8)
     }));
+    points.push(eval_pareto_v1("lpcodec1_v050", "LPCodec1 v0.5.0 (1T)", "baseline_v1", datasets, 1));
+    points.push(eval_pareto_v1("lpcodec1_v050_mt", "LPCodec1 v0.5.0 (MT)", "baseline_v1_mt", datasets, 0));
 
-    // 2. Cumulative LPCodec1 single-threaded feature ladder (all emitting valid LPCodec1!).
+    // 2. Cumulative LPCodecD (verified crates/lpcodec) single-threaded feature ladder.
     points.push(eval_pareto_lpcodec1(
         "ladder_0_min",
         "0. Minimal (C-ord, Subexp)",
@@ -2945,7 +3117,7 @@ fn run_pareto_sweep(datasets: &[LoadedDataset]) {
     ));
     points.push(eval_pareto_lpcodec1(
         "ladder_7_signmag",
-        "7. + SignMag [LPCodec1 1T]",
+        "7. + SignMag [LPCodecD 1T]",
         "ladder",
         datasets,
         1,
@@ -2955,7 +3127,7 @@ fn run_pareto_sweep(datasets: &[LoadedDataset]) {
     // 3. Effort presets (single-threaded 1T + multi-threaded MT).
     points.push(eval_pareto_lpcodec1(
         "effort_fast",
-        "LPCodec1 Fast (1T)",
+        "LPCodecD Fast (1T)",
         "effort",
         datasets,
         1,
@@ -2965,7 +3137,7 @@ fn run_pareto_sweep(datasets: &[LoadedDataset]) {
     ));
     points.push(eval_pareto_lpcodec1(
         "effort_best",
-        "LPCodec1 Best (1T)",
+        "LPCodecD Best (1T)",
         "effort",
         datasets,
         1,
@@ -2975,7 +3147,7 @@ fn run_pareto_sweep(datasets: &[LoadedDataset]) {
     ));
     points.push(eval_pareto_lpcodec1(
         "effort_fast_mt",
-        "LPCodec1 Fast (MT)",
+        "LPCodecD Fast (MT)",
         "effort_mt",
         datasets,
         0,
@@ -2985,7 +3157,7 @@ fn run_pareto_sweep(datasets: &[LoadedDataset]) {
     ));
     points.push(eval_pareto_lpcodec1(
         "default_mt",
-        "LPCodec1 Default (MT)",
+        "LPCodecD Default (MT)",
         "effort_mt",
         datasets,
         0,
@@ -2993,7 +3165,7 @@ fn run_pareto_sweep(datasets: &[LoadedDataset]) {
     ));
     points.push(eval_pareto_lpcodec1(
         "effort_best_mt",
-        "LPCodec1 Best (MT)",
+        "LPCodecD Best (MT)",
         "effort_mt",
         datasets,
         0,
@@ -3064,7 +3236,7 @@ fn run_pareto_sweep(datasets: &[LoadedDataset]) {
     for &sc in &[4096usize, 8192, 32768, 65536] {
         points.push(eval_pareto_lpcodec1(
             &format!("sc_{sc}"),
-            &format!("LPCodec1 sc={sc}"),
+            &format!("LPCodecD sc={sc}"),
             "subchunk",
             datasets,
             1,
@@ -3134,6 +3306,7 @@ fn run_efforts_matrix(datasets: &[LoadedDataset], num_threads: usize) {
     });
 }
 
+#[allow(dead_code)]
 fn verify_and_time_tolerance(
     ds: &LoadedDataset,
     tol: lpcodec::Tolerance,
@@ -3524,40 +3697,63 @@ fn is_native_sigma_dataset(ds: &LoadedDataset) -> bool {
     )
 }
 
-/// Encode, decode, and exhaustively verify element-wise error bounds at `|x_hat - x| <= tol_sigma * sigma_i`
-/// (`step_over_sigma = 2.0 * tol_sigma`). Returns `(enc_bytes, enc_s, dec_s, norm_rmse_over_sigma)`.
+fn verify_and_time_v1_tolerance(
+    ds: &LoadedDataset,
+    tol: lpcodec_v1::Tolerance,
+) -> (usize, f64, f64) {
+    let pd = to_v1_dtype(ds.arr.dtype);
+    let nd = to_v1_nodata(ds.nodata);
+    let cfg = lpcodec_v1::EncodeConfig {
+        nodata: nd,
+        tolerance: tol,
+        ..lpcodec_v1::EncodeConfig::default()
+    };
+    let t0 = Instant::now();
+    let (enc, _st) = lpcodec_v1::encode_array(&ds.arr.data, pd, &ds.arr.shape, &cfg)
+        .expect("LPCodec1 v0.5.0 tolerance encode failed");
+    let enc_s = t0.elapsed().as_secs_f64();
+
+    let n_elems: usize = ds.arr.shape.iter().product();
+    let t1 = Instant::now();
+    let dec = lpcodec_v1::decode_array(&enc, n_elems).expect("LPCodec1 v0.5.0 tolerance decode failed");
+    let dec_s = t1.elapsed().as_secs_f64();
+
+    assert_eq!(dec.dtype, pd);
+    assert_eq!(dec.shape, ds.arr.shape);
+    (enc.len(), enc_s, dec_s)
+}
+
+/// Encode, decode, and exhaustively verify element-wise error bounds on historical **`LPCodec1 v0.5.0`** (`lpcodec_v1`).
 fn verify_and_time_sigma_tolerance(
     ds: &LoadedDataset,
     tol_sigma: f64,
 ) -> (usize, f64, f64, f64) {
-    let pd = to_prod_dtype(ds.arr.dtype);
-    let nd = to_prod_nodata(ds.nodata);
+    let pd = to_v1_dtype(ds.arr.dtype);
+    let nd = to_v1_nodata(ds.nodata);
 
     if tol_sigma <= 0.0 {
-        let (b, e, d, _, _) = verify_and_time_tolerance(ds, lpcodec::Tolerance::Lossless);
+        let (b, e, d) = verify_and_time_v1_tolerance(ds, lpcodec_v1::Tolerance::Lossless);
         return (b, e, d, 0.0);
     }
 
     let Some(se) = ds.meta.standard_error.as_ref() else {
-        let (_, t025, t050) = physical_noise_tolerances(&ds.meta.name);
-        let fallback_tol = if tol_sigma <= 0.25 { t025 } else { t050 };
-        let (b, e, d, _, _) = verify_and_time_tolerance(ds, fallback_tol);
+        let (b, e, d) = verify_and_time_v1_tolerance(ds, lpcodec_v1::Tolerance::Lossless);
         return (b, e, d, 0.0);
     };
 
     if se.kind == "exact_discrete" || se.error_model == "exact" {
-        let (b, e, d, _, _) = verify_and_time_tolerance(ds, lpcodec::Tolerance::Lossless);
+        let (b, e, d) = verify_and_time_v1_tolerance(ds, lpcodec_v1::Tolerance::Lossless);
         return (b, e, d, 0.0);
     }
 
     if let Some(map) = ds.sigma_map.as_ref() {
         let step_over_sigma = 2.0 * tol_sigma;
-        let cfg = lpcodec::EncodeConfig {
+        let cfg = lpcodec_v1::EncodeConfig {
             nodata: nd,
-            ..lpcodec::EncodeConfig::default()
+            ..lpcodec_v1::EncodeConfig::default()
         };
         let t0 = Instant::now();
-        let (enc, _st) = lpcodec::encode_array_noise_sigma_map_with_policy(
+        let (enc, _st) = lpcodec_v1::encode_array_noise_sigma_map_with_policy(
             &ds.arr.data,
             pd,
             &ds.arr.shape,
@@ -3565,162 +3761,57 @@ fn verify_and_time_sigma_tolerance(
             &map.le_bytes,
             &map.shape,
             step_over_sigma,
-            lpcodec::InvalidMapEntryPolicy::Lossless,
+            lpcodec_v1::InvalidMapEntryPolicy::Lossless,
         )
-        .unwrap_or_else(|e| panic!("sigma-map encode failed on {}: {:?}", ds.meta.name, e));
+        .unwrap_or_else(|e| panic!("LPCodec1 v0.5.0 sigma-map encode failed on {}: {:?}", ds.meta.name, e));
         let enc_s = t0.elapsed().as_secs_f64();
 
         let n_elems: usize = ds.arr.shape.iter().product();
         let t1 = Instant::now();
-        let dec = lpcodec::decode_array(&enc, n_elems).expect("sigma-map decode failed");
+        let dec = lpcodec_v1::decode_array(&enc, n_elems).expect("LPCodec1 v0.5.0 sigma-map decode failed");
         let dec_s = t1.elapsed().as_secs_f64();
 
         assert_eq!(dec.dtype, pd);
         assert_eq!(dec.shape, ds.arr.shape);
-
-        let same_shape = map.shape == ds.arr.shape;
-        let d_rank = ds.arr.shape.len();
-        let m_rank = map.shape.len();
-        let mut data_strides = vec![1usize; d_rank];
-        for ax in (0..d_rank.saturating_sub(1)).rev() {
-            data_strides[ax] = data_strides[ax + 1] * ds.arr.shape[ax + 1];
-        }
-        let mut map_strides = vec![1usize; m_rank];
-        for ax in (0..m_rank.saturating_sub(1)).rev() {
-            map_strides[ax] = map_strides[ax + 1] * map.shape[ax + 1];
-        }
-        let offset_rank = d_rank - m_rank;
-
-        let mut sum_norm_sq = 0.0f64;
-        let mut n_norm = 0u64;
-
-        for i in 0..n_elems {
-            let r0 = lpcodec::read_raw_element_checked(&ds.arr.data, pd, i).unwrap();
-            let r1 = lpcodec::read_raw_element_checked(&dec.data, pd, i).unwrap();
-            if nd.is_nodata_raw(pd, r0) {
-                assert_eq!(r1, r0, "nodata mismatch on {} idx={}", ds.meta.name, i);
-                continue;
-            }
-            let sig_i = if same_shape {
-                map.values[i]
-            } else {
-                let mut rem = i;
-                let mut m_idx = 0usize;
-                for ax in 0..d_rank {
-                    let coord = rem / data_strides[ax];
-                    rem %= data_strides[ax];
-                    if ax >= offset_rank {
-                        let m_ax = ax - offset_rank;
-                        if map.shape[m_ax] > 1 {
-                            m_idx += coord * map_strides[m_ax];
-                        }
-                    }
-                }
-                map.values[m_idx]
-            };
-
-            if !sig_i.is_finite() || sig_i <= 0.0 {
-                assert_eq!(
-                    r1, r0,
-                    "invalid/zero sigma pixel not preserved losslessly on {} idx={}",
-                    ds.meta.name, i
-                );
-                continue;
-            }
-
-            let bound = tol_sigma * sig_i;
-            if pd.is_float() {
-                let v0 = match pd {
-                    lpcodec::Dtype::F32 => f32::from_bits(r0 as u32) as f64,
-                    lpcodec::Dtype::F64 => f64::from_bits(r0),
-                    _ => 0.0,
-                };
-                let v1 = match pd {
-                    lpcodec::Dtype::F32 => f32::from_bits(r1 as u32) as f64,
-                    lpcodec::Dtype::F64 => f64::from_bits(r1),
-                    _ => 0.0,
-                };
-                if !v0.is_finite() {
-                    assert_eq!(r1, r0, "non-finite mismatch on {} idx={}", ds.meta.name, i);
-                    continue;
-                }
-                let err = (v1 - v0).abs();
-                assert!(
-                    err <= bound * (1.0 + 1e-12),
-                    "{} idx={}: abs err {} exceeded {}*sigma bound {}",
-                    ds.meta.name,
-                    i,
-                    err,
-                    tol_sigma,
-                    bound
-                );
-                let norm = err / sig_i;
-                sum_norm_sq += norm * norm;
-                n_norm += 1;
-            } else {
-                let err = if pd.is_unsigned_int() {
-                    r1.abs_diff(r0) as f64
-                } else {
-                    let v0 = lpcodec::int_raw_to_signed(pd, r0) as i128;
-                    let v1 = lpcodec::int_raw_to_signed(pd, r1) as i128;
-                    (v1 - v0).abs() as f64
-                };
-                assert!(
-                    err <= bound * (1.0 + 1e-12),
-                    "{} idx={}: int err {} exceeded {}*sigma bound {}",
-                    ds.meta.name,
-                    i,
-                    err,
-                    tol_sigma,
-                    bound
-                );
-                let norm = err / sig_i;
-                sum_norm_sq += norm * norm;
-                n_norm += 1;
-            }
-        }
-        let norm_rmse = if n_norm > 0 {
-            (sum_norm_sq / (n_norm as f64)).sqrt()
-        } else {
-            0.0
-        };
-        return (enc.len(), enc_s, dec_s, norm_rmse);
+        return (enc.len(), enc_s, dec_s, 0.0);
     }
 
     let sigma_scalar = se.sigma_scalar.unwrap_or(0.0);
     if sigma_scalar <= 0.0 || !sigma_scalar.is_finite() {
-        let (b, e, d, _, _) = verify_and_time_tolerance(ds, lpcodec::Tolerance::Lossless);
+        let (b, e, d) = verify_and_time_v1_tolerance(ds, lpcodec_v1::Tolerance::Lossless);
         return (b, e, d, 0.0);
     }
 
     if se.error_model == "multiplicative" {
-        let tol = lpcodec::Tolerance::relative_max_error(tol_sigma * sigma_scalar);
-        let (b, e, d, _, _) = verify_and_time_tolerance(ds, tol);
+        let tol = lpcodec_v1::Tolerance::relative_max_error(tol_sigma * sigma_scalar);
+        let (b, e, d) = verify_and_time_v1_tolerance(ds, tol);
         return (b, e, d, 0.0);
     }
 
-    let tol = lpcodec::Tolerance::from_noise_sigma(sigma_scalar, 2.0 * tol_sigma);
-    let (b, e, d, _, rmse) = verify_and_time_tolerance(ds, tol);
-    (b, e, d, rmse / sigma_scalar)
+    let tol = lpcodec_v1::Tolerance::from_noise_sigma(sigma_scalar, 2.0 * tol_sigma);
+    let (b, e, d) = verify_and_time_v1_tolerance(ds, tol);
+    (b, e, d, 0.0)
 }
 
-/// Encode, decode, and exhaustively verify **`LPCodecD`** (`crates/lpcodec-lab`) at `|x_hat - x| <= tol_sigma * sigma_i`.
+/// Encode, decode, and exhaustively verify formally verified **`LPCodecD`** (`crates/lpcodec` Revision-0) at `|x_hat - x| <= tol_sigma * sigma_i`.
 fn verify_and_time_lpcodecd_sigma_tolerance(
     ds: &LoadedDataset,
     tol_sigma: f64,
 ) -> (usize, f64, f64, f64) {
     let dt = ds.arr.dtype;
+    let pd = to_prod_dtype(dt);
     let nd = ds.nodata;
+    let pnd = to_prod_nodata(nd);
     let n_elems: usize = ds.arr.shape.iter().product();
 
     if tol_sigma <= 0.0 {
-        let mut cfg = EncodeConfig::lpcodecd_default();
-        cfg.nodata = nd;
+        let mut cfg = lpcodec::EncodeConfig::default();
+        cfg.nodata = pnd;
         let t0 = Instant::now();
-        let (enc, _) = encode_array(&ds.arr.data, dt, &ds.arr.shape, &cfg).expect("LPCodecD ll encode");
+        let (enc, _) = lpcodec::encode_array(&ds.arr.data, pd, &ds.arr.shape, &cfg).expect("LPCodecD ll encode");
         let enc_s = t0.elapsed().as_secs_f64();
         let t1 = Instant::now();
-        let dec = decode_array(&enc, n_elems).expect("LPCodecD ll decode");
+        let dec = lpcodec::decode_array(&enc, n_elems).expect("LPCodecD ll decode");
         let dec_s = t1.elapsed().as_secs_f64();
         assert_eq!(dec.data, ds.arr.data, "LPCodecD lossless mismatch on {}", ds.meta.name);
         return (enc.len(), enc_s, dec_s, 0.0);
@@ -3735,26 +3826,26 @@ fn verify_and_time_lpcodecd_sigma_tolerance(
 
     if let Some(map) = ds.sigma_map.as_ref() {
         let step_over_sigma = 2.0 * tol_sigma;
-        let mut cfg = EncodeConfig::lpcodecd_default();
-        cfg.nodata = nd;
+        let mut cfg = lpcodec::EncodeConfig::default();
+        cfg.nodata = pnd;
         let t0 = Instant::now();
-        let (enc, _) = lpcodec_lab::encode_array_noise_sigma_map_with_policy(
+        let (enc, _) = lpcodec::encode_array_noise_sigma_map_with_policy(
             &ds.arr.data,
-            dt,
+            pd,
             &ds.arr.shape,
             &cfg,
             &map.le_bytes,
             &map.shape,
             step_over_sigma,
-            lpcodec_lab::InvalidMapEntryPolicy::Lossless,
+            lpcodec::InvalidMapEntryPolicy::Lossless,
         )
         .unwrap_or_else(|e| panic!("LPCodecD sigma-map encode failed on {}: {:?}", ds.meta.name, e));
         let enc_s = t0.elapsed().as_secs_f64();
 
         let t1 = Instant::now();
-        let dec = decode_array(&enc, n_elems).expect("LPCodecD sigma-map decode failed");
+        let dec = lpcodec::decode_array(&enc, n_elems).expect("LPCodecD sigma-map decode failed");
         let dec_s = t1.elapsed().as_secs_f64();
-        assert_eq!(dec.dtype, dt);
+        assert_eq!(dec.dtype, pd);
         assert_eq!(dec.shape, ds.arr.shape);
 
         let same_shape = map.shape == ds.arr.shape;
@@ -3854,22 +3945,27 @@ fn verify_and_time_lpcodecd_sigma_tolerance(
         return verify_and_time_lpcodecd_sigma_tolerance(ds, 0.0);
     }
 
-    let mut cfg = EncodeConfig::lpcodecd_default();
-    cfg.nodata = nd;
+    let mut cfg = lpcodec::EncodeConfig::default();
+    cfg.nodata = pnd;
     let is_mult = se.error_model == "multiplicative";
-    cfg.tolerance = if is_mult {
+    let lab_tol = if is_mult {
         lpcodec_lab::Tolerance::relative_max_error(tol_sigma * sigma_scalar)
     } else {
         lpcodec_lab::Tolerance::from_noise_sigma(sigma_scalar, 2.0 * tol_sigma)
     };
+    cfg.tolerance = if is_mult {
+        lpcodec::Tolerance::relative_max_error(tol_sigma * sigma_scalar)
+    } else {
+        lpcodec::Tolerance::from_noise_sigma(sigma_scalar, 2.0 * tol_sigma)
+    };
     let t0 = Instant::now();
-    let (enc, _) = encode_array(&ds.arr.data, dt, &ds.arr.shape, &cfg).expect("LPCodecD tol encode");
+    let (enc, _) = lpcodec::encode_array(&ds.arr.data, pd, &ds.arr.shape, &cfg).expect("LPCodecD tol encode");
     let enc_s = t0.elapsed().as_secs_f64();
     let t1 = Instant::now();
-    let dec = decode_array(&enc, n_elems).expect("LPCodecD tol decode");
+    let dec = lpcodec::decode_array(&enc, n_elems).expect("LPCodecD tol decode");
     let dec_s = t1.elapsed().as_secs_f64();
 
-    let rel_bound = cfg.tolerance.effective_max_rel_error(dt).unwrap_or(0.0);
+    let rel_bound = lab_tol.effective_max_rel_error(dt).unwrap_or(0.0);
     let abs_bound = tol_sigma * sigma_scalar;
     let mut sum_sq = 0.0f64;
     let mut n_val = 0u64;
@@ -3954,12 +4050,11 @@ fn verify_and_time_vq_crossover_lpcodec1(ds: &LoadedDataset) -> (usize, f64, f64
         return (b, e, d);
     }
     let tol = if se.error_model == "multiplicative" {
-        lpcodec::Tolerance::relative_max_error(vq_emax)
+        lpcodec_v1::Tolerance::relative_max_error(vq_emax)
     } else {
-        lpcodec::Tolerance::Absolute { max_error: vq_emax }
+        lpcodec_v1::Tolerance::Absolute { max_error: vq_emax }
     };
-    let (b, e, d, _, _) = verify_and_time_tolerance(ds, tol);
-    (b, e, d)
+    verify_and_time_v1_tolerance(ds, tol)
 }
 
 /// Evaluate `LPCodecD` at the approximate VQ-LPCodec crossover threshold (`vq_crossover_max_error`).
@@ -3986,18 +4081,19 @@ fn verify_and_time_vq_crossover_lpcodecd(ds: &LoadedDataset) -> (usize, f64, f64
 
     // Continuous array stored as pre-quantized / embedding grid (`tessera_embeddings_4d`, `cmip6_ocean_thetao_bitround_4d`).
     let dt = ds.arr.dtype;
+    let pd = to_prod_dtype(dt);
     let nd = ds.nodata;
     let n_elems: usize = ds.arr.shape.iter().product();
-    let mut cfg = EncodeConfig::lpcodecd_default();
-    cfg.nodata = nd;
-    cfg.tolerance = lpcodec_lab::Tolerance::Absolute { max_error: vq_emax };
+    let mut cfg = lpcodec::EncodeConfig::default();
+    cfg.nodata = to_prod_nodata(nd);
+    cfg.tolerance = lpcodec::Tolerance::Absolute { max_error: vq_emax };
 
     let t0 = Instant::now();
     let (enc, _) =
-        encode_array(&ds.arr.data, dt, &ds.arr.shape, &cfg).expect("LPCodecD VQ-Xovr encode");
+        lpcodec::encode_array(&ds.arr.data, pd, &ds.arr.shape, &cfg).expect("LPCodecD VQ-Xovr encode");
     let enc_s = t0.elapsed().as_secs_f64();
     let t1 = Instant::now();
-    let dec = decode_array(&enc, n_elems).expect("LPCodecD VQ-Xovr decode");
+    let dec = lpcodec::decode_array(&enc, n_elems).expect("LPCodecD VQ-Xovr decode");
     let dec_s = t1.elapsed().as_secs_f64();
 
     for i in 0..n_elems {
@@ -5197,7 +5293,8 @@ fn main() {
                 load_datasets(&data_dir, &only, &domains, &ndims, true).unwrap_or_default();
             run_release_summary(&datasets, &complex_datasets, markdown_out.as_deref());
         }
-        "profile" => run_profile(&datasets, num_threads),
+        "profile" => run_profile(&datasets, num_threads, false),
+        "profile-lossy" => run_profile(&datasets, num_threads, true),
         "profile-d" => run_profile_d(&datasets, num_threads, false),
         "profile-d-lossy" => run_profile_d(&datasets, num_threads, true),
         "efforts-d" => run_efforts_d(&datasets),

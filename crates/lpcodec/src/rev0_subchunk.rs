@@ -12,7 +12,7 @@ use crate::bitstream::{
     lemma_wbits_bound, lemma_wbits_split, wbits,
 };
 use crate::decoder::{make_bool_vec, make_u64_vec};
-use crate::dither::{dither_int_mulhi64, dither_u64_at, float_rel_dither_recon};
+use crate::dither::{dither_int_mulhi64, dither_u64_at, dither_u64_x16, float_rel_dither_recon};
 #[cfg(verus_only)]
 use crate::dither::{dither_int_mulhi64_spec, dither_u64_at_spec, float_rel_dither_recon_spec};
 use crate::dtype::{Dtype, NodataValue};
@@ -825,6 +825,122 @@ pub(crate) fn fill_subchunk_global_r64_perm_rev0(
     Ok(permute_tile_u64_rev0(r64_orig.as_slice(), clipped, perm))
 }
 
+proof fn lemma_div_mod_within_rem(idx: int, j: int, s: int)
+    requires
+        s >= 1,
+        0 <= idx,
+        0 <= j,
+        (idx % s) + j < s,
+    ensures
+        (idx + j) / s == idx / s,
+        (idx + j) % s == (idx % s) + j,
+{
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(idx, s);
+    vstd::arithmetic::mul::lemma_mul_is_commutative(s, idx / s);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+        idx + j,
+        s,
+        idx / s,
+        (idx % s) + j,
+    );
+}
+
+proof fn lemma_contiguous_row_global_idx_loop(
+    idx: usize,
+    j: usize,
+    idx_j: usize,
+    origin: Seq<usize>,
+    clipped: Seq<usize>,
+    clip_strides: Seq<usize>,
+    full_strides: Seq<usize>,
+    d: nat,
+    g_acc: usize,
+    g0: usize,
+)
+    requires
+        clipped.len() >= 1,
+        origin.len() == clipped.len(),
+        clip_strides.len() == clipped.len(),
+        full_strides.len() == clipped.len(),
+        d < clipped.len(),
+        idx_j as nat == (idx as nat) + (j as nat),
+        forall|k: int|
+            #![trigger clip_strides[k]]
+            0 <= k < clipped.len() - 1 ==> (
+                clip_strides[k] >= 1
+                && ((idx as int) % (clip_strides[k] as int)) + (j as int) < (clip_strides[k] as int)
+            ),
+        clipped[clipped.len() - 1] >= 1,
+        clip_strides[clipped.len() - 1] == 1usize,
+        full_strides[clipped.len() - 1] == 1usize,
+        ((idx as int) % (clipped[clipped.len() - 1] as int)) + (j as int)
+            < (clipped[clipped.len() - 1] as int),
+        (origin[clipped.len() - 1] as nat)
+            + (((idx as nat) % (clipped[clipped.len() - 1] as nat)) + (j as nat))
+            <= usize::MAX as nat,
+        (g0 as nat) + (j as nat) <= usize::MAX as nat,
+        compute_elem_global_idx_loop_spec(
+            idx,
+            origin,
+            clipped,
+            clip_strides,
+            full_strides,
+            d,
+            g_acc,
+        ) == Some(g0),
+    ensures
+        compute_elem_global_idx_loop_spec(
+            idx_j,
+            origin,
+            clipped,
+            clip_strides,
+            full_strides,
+            d,
+            g_acc,
+        ) == Some(((g0 as nat) + (j as nat)) as usize),
+    decreases clipped.len() - d,
+{
+    reveal_with_fuel(compute_elem_global_idx_loop_spec, 2);
+    let last: nat = (clipped.len() - 1) as nat;
+    if d < last {
+        let s: usize = clip_strides[d as int];
+        lemma_div_mod_within_rem(idx as int, j as int, s as int);
+        assert((idx_j / s) == (idx / s));
+        let cd = clipped[d as int];
+        let local_c: usize = ((idx / s) % cd) as usize;
+        let gc_nat: nat = (origin[d as int] as nat) + (local_c as nat);
+        let term_nat: nat = gc_nat * (full_strides[d as int] as nat);
+        let next_nat: nat = (g_acc as nat) + term_nat;
+        lemma_contiguous_row_global_idx_loop(
+            idx,
+            j,
+            idx_j,
+            origin,
+            clipped,
+            clip_strides,
+            full_strides,
+            d + 1,
+            next_nat as usize,
+            g0,
+        );
+    } else {
+        let cd: usize = clipped[last as int];
+        lemma_div_mod_within_rem(idx as int, j as int, cd as int);
+        assert((idx / 1usize) == idx);
+        assert((idx_j / 1usize) == idx_j);
+        let lc0: usize = idx % cd;
+        let lcj: usize = idx_j % cd;
+        assert(lcj as int == (lc0 as int) + (j as int));
+        let gc0: nat = (origin[last as int] as nat) + (lc0 as nat);
+        let gcj: nat = (origin[last as int] as nat) + (lcj as nat);
+        assert(gc0 * 1nat == gc0);
+        assert(gcj * 1nat == gcj);
+        assert((g_acc as nat) + gc0 == g0 as nat);
+        assert((g_acc as nat) + gcj == (g0 as nat) + (j as nat));
+    }
+}
+
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
 fn fill_r64_orig_loop_exec(
     chunk_key: [u32; 4],
     full_strides: &[usize],
@@ -834,6 +950,7 @@ fn fill_r64_orig_loop_exec(
     n: usize,
 ) -> (res: Result<Vec<u64>, LpcodecError>)
     requires
+        clipped@.len() >= 1,
         full_strides@.len() == origin@.len(),
         clipped@.len() == origin@.len(),
         clip_strides@.len() == origin@.len(),
@@ -867,6 +984,11 @@ fn fill_r64_orig_loop_exec(
             }
         },
 {
+    let ndim = clipped.len();
+    let last = ndim - 1;
+    let cd_last = clipped[last];
+    let can_row_batch = cd_last >= 2 && clip_strides[last] == 1 && full_strides[last] == 1;
+
     let mut r64_orig: Vec<u64> = Vec::with_capacity(n);
     proof { assert(r64_orig@ =~= Seq::empty()); }
     let ghost init_spec = fill_r64_orig_loop_spec(
@@ -883,6 +1005,11 @@ fn fill_r64_orig_loop_exec(
     while idx < n
         invariant
             0 <= idx <= n,
+            ndim == clipped@.len(),
+            ndim >= 1,
+            last == ndim - 1,
+            cd_last == clipped@[last as int],
+            can_row_batch == (cd_last >= 2 && clip_strides@[last as int] == 1usize && full_strides@[last as int] == 1usize),
             full_strides@.len() == origin@.len(),
             clipped@.len() == origin@.len(),
             clip_strides@.len() == origin@.len(),
@@ -939,6 +1066,357 @@ fn fill_r64_orig_loop_exec(
                 return Err(e);
             }
         };
+
+        if can_row_batch {
+            let lc_last = idx % cd_last;
+            let mut run_len: usize = cd_last - lc_last;
+            if n - idx < run_len {
+                run_len = n - idx;
+            }
+            if usize::MAX - g_idx < run_len - 1 {
+                run_len = (usize::MAX - g_idx) + 1;
+            }
+            if origin[last] > usize::MAX - lc_last {
+                run_len = 1;
+            } else {
+                let g_last_cur = origin[last] + lc_last;
+                if usize::MAX - g_last_cur < run_len - 1 {
+                    run_len = (usize::MAX - g_last_cur) + 1;
+                }
+            }
+            let mut d_ax: usize = 0;
+            while d_ax < last
+                invariant
+                    0 <= d_ax <= last,
+                    last == ndim - 1,
+                    ndim == clip_strides@.len(),
+                    1 <= run_len <= n - idx,
+                        run_len <= cd_last - lc_last,
+                    forall|k: int| #![trigger clip_strides@[k]] 0 <= k < ndim ==> clip_strides@[k] >= 1,
+                    forall|k: int| #![trigger clip_strides@[k]] 0 <= k < d_ax as int ==>
+                        ((idx as int) % (clip_strides@[k] as int)) + (run_len as int) <= (clip_strides@[k] as int),
+                decreases last - d_ax,
+            {
+                let sd = clip_strides[d_ax];
+                let rem_d = sd - (idx % sd);
+                if rem_d < run_len {
+                    run_len = rem_d;
+                }
+                d_ax += 1;
+            }
+
+            if run_len >= 2
+                && origin[last] <= usize::MAX - lc_last
+                && (run_len - 1) <= usize::MAX - (origin[last] + lc_last)
+                && (run_len - 1) <= usize::MAX - g_idx
+            {
+                let idx0 = idx;
+                let mut j: usize = 0;
+                if (g_idx & 1usize) == 1usize {
+                    let ghost pre_r = r64_orig@;
+                    let d0 = dither_u64_at(chunk_key, g_idx);
+                    r64_orig.push(d0);
+                    proof {
+                        assert(r64_orig@ =~= pre_r.push(d0));
+                        assert(fill_r64_orig_loop_spec(
+                            chunk_key,
+                            full_strides@,
+                            origin@,
+                            clipped@,
+                            clip_strides@,
+                            idx as nat,
+                            n,
+                            pre_r,
+                        ) == fill_r64_orig_loop_spec(
+                            chunk_key,
+                            full_strides@,
+                            origin@,
+                            clipped@,
+                            clip_strides@,
+                            (idx + 1) as nat,
+                            n,
+                            r64_orig@,
+                        )) by {
+                            reveal(fill_r64_orig_loop_spec);
+                        };
+                    }
+                        idx += 1;
+                        j = 1;
+                        let g1: usize = g_idx + 1;
+                        proof {
+                            assert(g1 == add(g_idx, 1usize));
+                            assert(((g_idx & 1usize) == 1usize) ==> ((add(g_idx, 1usize) & 1usize) == 0usize))
+                                by (bit_vector);
+                            assert((((g_idx + j) as usize) & 1usize) == 0usize);
+                        }
+                    } else {
+                        proof {
+                            assert((g_idx & 1usize) != 1usize ==> (g_idx & 1usize) == 0usize) by (bit_vector);
+                            assert((((g_idx + j) as usize) & 1usize) == 0usize);
+                        }
+                    }
+
+                    while run_len - j >= 16
+                    invariant
+                        0 <= j <= run_len,
+                        run_len <= n - idx0,
+                        idx == idx0 + j,
+                        0 <= idx <= n,
+                        ndim == clipped@.len(),
+                        ndim >= 1,
+                        last == ndim - 1,
+                        cd_last == clipped@[last as int],
+                        cd_last >= 2,
+                        clip_strides@[last as int] == 1usize,
+                        full_strides@[last as int] == 1usize,
+                        lc_last == idx0 % cd_last,
+                        (lc_last as int) + (run_len as int) <= (cd_last as int),
+                        (origin@[last as int] as nat) + (lc_last as nat) + ((run_len - 1) as nat) <= usize::MAX as nat,
+                        (g_idx as nat) + ((run_len - 1) as nat) <= usize::MAX as nat,
+                        j < run_len ==> ((((g_idx + j) as usize) & 1usize) == 0usize),
+                        full_strides@.len() == origin@.len(),
+                        clipped@.len() == origin@.len(),
+                        clip_strides@.len() == origin@.len(),
+                        forall|k: int| #![trigger clip_strides@[k]] 0 <= k < ndim ==> clip_strides@[k] >= 1,
+                        forall|k: int| #![trigger clip_strides@[k]] 0 <= k < last as int ==>
+                            ((idx0 as int) % (clip_strides@[k] as int)) + (run_len as int) <= (clip_strides@[k] as int),
+                        compute_elem_global_idx_rev0_spec(
+                            idx0,
+                            origin@,
+                            clipped@,
+                            clip_strides@,
+                            full_strides@,
+                        ) == Some(g_idx),
+                        r64_orig@.len() == idx,
+                        init_spec
+                            == fill_r64_orig_loop_spec(
+                                chunk_key,
+                                full_strides@,
+                                origin@,
+                                clipped@,
+                                clip_strides@,
+                                idx as nat,
+                                n,
+                                r64_orig@,
+                            ),
+                    decreases run_len - j,
+                {
+                    let g_base: usize = g_idx + j;
+                    if g_base > usize::MAX - 16 {
+                        break;
+                    }
+                    let batch16 = dither_u64_x16(chunk_key, g_base);
+                    let mut lane: usize = 0;
+                    while lane < 16
+                        invariant
+                            0 <= lane <= 16,
+                            j + 16 <= run_len,
+                            run_len <= n - idx0,
+                            idx == idx0 + j + lane,
+                            0 <= idx <= n,
+                            ndim == clipped@.len(),
+                            ndim >= 1,
+                            last == ndim - 1,
+                            cd_last == clipped@[last as int],
+                            cd_last >= 2,
+                            clip_strides@[last as int] == 1usize,
+                            full_strides@[last as int] == 1usize,
+                            lc_last == idx0 % cd_last,
+                            (lc_last as int) + (run_len as int) <= (cd_last as int),
+                            (origin@[last as int] as nat) + (lc_last as nat) + ((run_len - 1) as nat) <= usize::MAX as nat,
+                            (g_idx as nat) + ((run_len - 1) as nat) <= usize::MAX as nat,
+                            g_base == g_idx + j,
+                            (g_base as nat) + 16 <= usize::MAX as nat,
+                            forall|u: int| 0 <= u < 16 ==>
+                                #[trigger] batch16@[u] == dither_u64_at_spec(chunk_key, (g_base as nat) + (u as nat)),
+                            full_strides@.len() == origin@.len(),
+                            clipped@.len() == origin@.len(),
+                            clip_strides@.len() == origin@.len(),
+                            forall|k: int| #![trigger clip_strides@[k]] 0 <= k < ndim ==> clip_strides@[k] >= 1,
+                            forall|k: int| #![trigger clip_strides@[k]] 0 <= k < last as int ==>
+                                ((idx0 as int) % (clip_strides@[k] as int)) + (run_len as int) <= (clip_strides@[k] as int),
+                            compute_elem_global_idx_rev0_spec(
+                                idx0,
+                                origin@,
+                                clipped@,
+                                clip_strides@,
+                                full_strides@,
+                            ) == Some(g_idx),
+                            r64_orig@.len() == idx,
+                            init_spec
+                                == fill_r64_orig_loop_spec(
+                                    chunk_key,
+                                    full_strides@,
+                                    origin@,
+                                    clipped@,
+                                    clip_strides@,
+                                    idx as nat,
+                                    n,
+                                    r64_orig@,
+                                ),
+                        decreases 16 - lane,
+                    {
+                        let ghost pre_r = r64_orig@;
+                        let dl = batch16[lane];
+                        r64_orig.push(dl);
+                        proof {
+                            reveal(compute_elem_global_idx_rev0_spec);
+                            let jl: usize = (j + lane) as usize;
+                            lemma_contiguous_row_global_idx_loop(
+                                idx0,
+                                jl,
+                                idx,
+                                origin@,
+                                clipped@,
+                                clip_strides@,
+                                full_strides@,
+                                0,
+                                0,
+                                g_idx,
+                            );
+                            assert(compute_elem_global_idx_rev0_spec(
+                                idx,
+                                origin@,
+                                clipped@,
+                                clip_strides@,
+                                full_strides@,
+                            ) == Some((g_base + lane) as usize));
+                            assert(dl == dither_u64_at_spec(chunk_key, (g_base + lane) as nat));
+                            assert(r64_orig@ =~= pre_r.push(dl));
+                            assert(fill_r64_orig_loop_spec(
+                                chunk_key,
+                                full_strides@,
+                                origin@,
+                                clipped@,
+                                clip_strides@,
+                                idx as nat,
+                                n,
+                                pre_r,
+                            ) == fill_r64_orig_loop_spec(
+                                chunk_key,
+                                full_strides@,
+                                origin@,
+                                clipped@,
+                                clip_strides@,
+                                (idx + 1) as nat,
+                                n,
+                                r64_orig@,
+                            )) by {
+                                reveal(fill_r64_orig_loop_spec);
+                            };
+                        }
+                        idx += 1;
+                        lane += 1;
+                    }
+                        let g_next: usize = g_base + 16;
+                        j += 16;
+                    proof {
+                            assert(g_next == add(g_base, 16usize));
+                        assert(((g_base & 1usize) == 0usize) ==> ((add(g_base, 16usize) & 1usize) == 0usize))
+                            by (bit_vector);
+                            assert((((g_idx + j) as usize) & 1usize) == 0usize);
+                    }
+                }
+
+                while j < run_len
+                    invariant
+                        0 <= j <= run_len,
+                        run_len <= n - idx0,
+                        idx == idx0 + j,
+                        0 <= idx <= n,
+                        ndim == clipped@.len(),
+                        ndim >= 1,
+                        last == ndim - 1,
+                        cd_last == clipped@[last as int],
+                        cd_last >= 2,
+                        clip_strides@[last as int] == 1usize,
+                        full_strides@[last as int] == 1usize,
+                        lc_last == idx0 % cd_last,
+                        (lc_last as int) + (run_len as int) <= (cd_last as int),
+                        (origin@[last as int] as nat) + (lc_last as nat) + ((run_len - 1) as nat) <= usize::MAX as nat,
+                        (g_idx as nat) + ((run_len - 1) as nat) <= usize::MAX as nat,
+                        full_strides@.len() == origin@.len(),
+                        clipped@.len() == origin@.len(),
+                        clip_strides@.len() == origin@.len(),
+                        forall|k: int| #![trigger clip_strides@[k]] 0 <= k < ndim ==> clip_strides@[k] >= 1,
+                        forall|k: int| #![trigger clip_strides@[k]] 0 <= k < last as int ==>
+                            ((idx0 as int) % (clip_strides@[k] as int)) + (run_len as int) <= (clip_strides@[k] as int),
+                        compute_elem_global_idx_rev0_spec(
+                            idx0,
+                            origin@,
+                            clipped@,
+                            clip_strides@,
+                            full_strides@,
+                        ) == Some(g_idx),
+                        r64_orig@.len() == idx,
+                        init_spec
+                            == fill_r64_orig_loop_spec(
+                                chunk_key,
+                                full_strides@,
+                                origin@,
+                                clipped@,
+                                clip_strides@,
+                                idx as nat,
+                                n,
+                                r64_orig@,
+                            ),
+                    decreases run_len - j,
+                {
+                    let ghost pre_r = r64_orig@;
+                    let gj: usize = g_idx + j;
+                    let dj = dither_u64_at(chunk_key, gj);
+                    r64_orig.push(dj);
+                    proof {
+                        reveal(compute_elem_global_idx_rev0_spec);
+                        lemma_contiguous_row_global_idx_loop(
+                            idx0,
+                            j,
+                            idx,
+                            origin@,
+                            clipped@,
+                            clip_strides@,
+                            full_strides@,
+                            0,
+                            0,
+                            g_idx,
+                        );
+                        assert(compute_elem_global_idx_rev0_spec(
+                            idx,
+                            origin@,
+                            clipped@,
+                            clip_strides@,
+                            full_strides@,
+                        ) == Some(gj));
+                        assert(r64_orig@ =~= pre_r.push(dj));
+                        assert(fill_r64_orig_loop_spec(
+                            chunk_key,
+                            full_strides@,
+                            origin@,
+                            clipped@,
+                            clip_strides@,
+                            idx as nat,
+                            n,
+                            pre_r,
+                        ) == fill_r64_orig_loop_spec(
+                            chunk_key,
+                            full_strides@,
+                            origin@,
+                            clipped@,
+                            clip_strides@,
+                            (idx + 1) as nat,
+                            n,
+                            r64_orig@,
+                        )) by {
+                            reveal(fill_r64_orig_loop_spec);
+                        };
+                    }
+                    idx += 1;
+                    j += 1;
+                }
+                continue;
+            }
+        }
+
         let ghost pre_r = r64_orig@;
         let d = dither_u64_at(chunk_key, g_idx);
         r64_orig.push(d);

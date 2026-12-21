@@ -3009,6 +3009,52 @@ fn lpcodecd_rev0_valid_range_categorical_packed_bits_and_mux() {
     assert_eq!(dec_direct6.data, expected_full);
 }
 
+#[test]
+fn encode_config_feature_toggles_emit_compressed_rev0_streams() {
+    // Regression test: disabling any combination of `enable_rice`, `enable_sparse_bg`,
+    // `enable_slice_k`, `enable_decimal_float`, `enable_sign_mag_float`, and
+    // `enable_corr_aware_subchunk` must emit valid compressed Revision-0 streams (`has_ext == 0`,
+    // `!stats.chunk_raw_bypass`) rather than triggering `CHUNK_MODE_RAW` fallback.
+    let shape = [4usize, 32, 32];
+    let n: usize = shape.iter().product();
+    let mut f32_bytes = Vec::with_capacity(n * 4);
+    for z in 0..shape[0] {
+        for y in 0..shape[1] {
+            for x in 0..shape[2] {
+                let v = if x < 20 {
+                    0.0f32 // sparse/dominant background trigger
+                } else {
+                    ((z as i32 * 10 + y as i32 - 16) as f32) * 0.1f32 // decimal + zero-crossing trigger
+                };
+                f32_bytes.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
 
-
-
+    for &(rice, sparse, slice_k, dec, sign_mag) in &[
+        (false, false, false, false, false),
+        (false, true, true, true, true),
+        (true, false, true, true, true),
+        (true, true, false, true, true),
+        (true, true, true, false, true),
+        (true, true, true, true, false),
+    ] {
+        let cfg = EncodeConfig {
+            enable_corr_aware_subchunk: false,
+            enable_rice: rice,
+            enable_sparse_bg: sparse,
+            enable_slice_k: slice_k,
+            enable_decimal_float: dec,
+            enable_sign_mag_float: sign_mag,
+            ..EncodeConfig::default()
+        };
+        let (enc, stats) = encode_array(&f32_bytes, Dtype::F32, &shape, &cfg).unwrap();
+        assert!(
+            !stats.chunk_raw_bypass && enc.len() * 2 < f32_bytes.len(),
+            "expected >2x Rev0 compression for toggles ({rice},{sparse},{slice_k},{dec},{sign_mag}), got {} B",
+            enc.len()
+        );
+        let dec_arr = decode_array(&enc, n).unwrap();
+        assert_eq!(dec_arr.data, f32_bytes);
+    }
+}

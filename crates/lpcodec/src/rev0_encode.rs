@@ -147,6 +147,208 @@ fn dither_witness_for_elem_hint(
     )
 }
 
+pub(crate) const WITNESS_BLOCK_ELEMS: usize = 16_384;
+
+pub(crate) open spec fn witness_block_count_spec(num_elems: usize) -> usize {
+    if num_elems == 0 {
+        0usize
+    } else {
+        (((num_elems - 1) as nat / (WITNESS_BLOCK_ELEMS as nat)) + 1) as usize
+    }
+}
+
+#[inline]
+fn witness_block_count(num_elems: usize) -> (nb: usize)
+    ensures
+        nb == witness_block_count_spec(num_elems),
+        num_elems == 0 ==> nb == 0,
+        num_elems > 0 ==> (
+            1 <= nb
+            && ((nb - 1) as nat) * (WITNESS_BLOCK_ELEMS as nat) < (num_elems as nat)
+            && (nb as nat) * (WITNESS_BLOCK_ELEMS as nat) >= (num_elems as nat)
+        ),
+{
+    if num_elems == 0 {
+        0
+    } else {
+        let q = (num_elems - 1) / WITNESS_BLOCK_ELEMS;
+        proof {
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(
+                (num_elems - 1) as int,
+                WITNESS_BLOCK_ELEMS as int,
+            );
+            vstd::arithmetic::div_mod::lemma_div_nonincreasing(
+                (num_elems - 1) as int,
+                WITNESS_BLOCK_ELEMS as int,
+            );
+            assert((q as nat) < usize::MAX as nat);
+            assert((q as nat) * (WITNESS_BLOCK_ELEMS as nat) <= (num_elems - 1) as nat)
+                by (nonlinear_arith)
+                requires
+                    (num_elems - 1) as int
+                        == (WITNESS_BLOCK_ELEMS as int) * (q as int)
+                            + (((num_elems - 1) as int) % (WITNESS_BLOCK_ELEMS as int)),
+                    (((num_elems - 1) as int) % (WITNESS_BLOCK_ELEMS as int)) >= 0;
+            assert(((q + 1) as nat) * (WITNESS_BLOCK_ELEMS as nat) >= (num_elems as nat))
+                by (nonlinear_arith)
+                requires
+                    (num_elems - 1) as int
+                        == (WITNESS_BLOCK_ELEMS as int) * (q as int)
+                            + (((num_elems - 1) as int) % (WITNESS_BLOCK_ELEMS as int)),
+                    (((num_elems - 1) as int) % (WITNESS_BLOCK_ELEMS as int))
+                        < (WITNESS_BLOCK_ELEMS as int);
+        }
+        q + 1
+    }
+}
+
+#[inline]
+fn witness_block_bounds(bi: usize, n_blocks: usize, num_elems: usize) -> (bounds: (usize, usize))
+    requires
+        bi < n_blocks,
+        num_elems > 0,
+        ((n_blocks - 1) as nat) * (WITNESS_BLOCK_ELEMS as nat) < (num_elems as nat),
+    ensures
+        bounds.0 <= bounds.1 <= num_elems,
+        bounds.0 as nat == (bi as nat) * (WITNESS_BLOCK_ELEMS as nat),
+        bounds.1 as nat == (
+            if ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat) <= (num_elems as nat) {
+                ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat)
+            } else {
+                num_elems as nat
+            }
+        ),
+{
+    proof {
+        assert(
+            (bi as nat) * (WITNESS_BLOCK_ELEMS as nat)
+                <= ((n_blocks - 1) as nat) * (WITNESS_BLOCK_ELEMS as nat)
+        ) by (nonlinear_arith)
+            requires bi <= n_blocks - 1;
+    }
+    let start: usize = bi * WITNESS_BLOCK_ELEMS;
+    let end: usize = if num_elems - start >= WITNESS_BLOCK_ELEMS {
+        start + WITNESS_BLOCK_ELEMS
+    } else {
+        num_elems
+    };
+    proof {
+        assert(
+            ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat)
+                == (start as nat) + (WITNESS_BLOCK_ELEMS as nat)
+        ) by (nonlinear_arith)
+            requires start as nat == (bi as nat) * (WITNESS_BLOCK_ELEMS as nat);
+    }
+    (start, end)
+}
+
+fn verify_blocks_parallel<F: Fn(usize) -> bool + Sync>(
+    num_elems: usize,
+    n_blocks: usize,
+    eff_threads: usize,
+    pred: Ghost<spec_fn(int) -> bool>,
+    block_fn: &F,
+) -> (all_ok: bool)
+    requires
+        n_blocks == witness_block_count_spec(num_elems),
+        num_elems == 0 ==> n_blocks == 0,
+        num_elems > 0 ==> (
+            1 <= n_blocks
+            && ((n_blocks - 1) as nat) * (WITNESS_BLOCK_ELEMS as nat) < (num_elems as nat)
+            && (n_blocks as nat) * (WITNESS_BLOCK_ELEMS as nat) >= (num_elems as nat)
+        ),
+        forall|bi: usize| bi < n_blocks ==> #[trigger] block_fn.requires((bi,)),
+        forall|bi: usize, ok: bool|
+            (bi < n_blocks && #[trigger] block_fn.ensures((bi,), ok) && ok) ==> ({
+                let s_nat: nat = (bi as nat) * (WITNESS_BLOCK_ELEMS as nat);
+                let e_nat: nat = if ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat) <= (num_elems as nat) {
+                    ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat)
+                } else {
+                    num_elems as nat
+                };
+                forall|k: int| (s_nat as int) <= k < (e_nat as int) ==> #[trigger] pred@(k)
+            }),
+    ensures
+        all_ok ==> (forall|k: int| 0 <= k < num_elems as int ==> #[trigger] pred@(k)),
+{
+    let par_res = crate::par::run(n_blocks, eff_threads, block_fn);
+    let mut all_ok = true;
+    let mut bi: usize = 0;
+    while bi < n_blocks && all_ok
+        invariant
+            0 <= bi <= n_blocks,
+            par_res@.len() == n_blocks,
+            num_elems == 0 ==> n_blocks == 0,
+            num_elems > 0 ==> (
+                1 <= n_blocks
+                && ((n_blocks - 1) as nat) * (WITNESS_BLOCK_ELEMS as nat) < (num_elems as nat)
+                && (n_blocks as nat) * (WITNESS_BLOCK_ELEMS as nat) >= (num_elems as nat)
+            ),
+            forall|j: int| 0 <= j < n_blocks ==> match #[trigger] par_res@[j] {
+                Some(v) => block_fn.ensures((j as usize,), v),
+                None => true,
+            },
+            forall|j: usize| j < n_blocks ==> #[trigger] block_fn.requires((j,)),
+            forall|j: usize, ok: bool|
+                (j < n_blocks && #[trigger] block_fn.ensures((j,), ok) && ok) ==> ({
+                    let s_nat: nat = (j as nat) * (WITNESS_BLOCK_ELEMS as nat);
+                    let e_nat: nat = if ((j as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat) <= (num_elems as nat) {
+                        ((j as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat)
+                    } else {
+                        num_elems as nat
+                    };
+                    forall|k: int| (s_nat as int) <= k < (e_nat as int) ==> #[trigger] pred@(k)
+                }),
+            all_ok ==> ({
+                let cov: nat = if (bi as nat) * (WITNESS_BLOCK_ELEMS as nat) <= (num_elems as nat) {
+                    (bi as nat) * (WITNESS_BLOCK_ELEMS as nat)
+                } else {
+                    num_elems as nat
+                };
+                forall|k: int| 0 <= k < cov as int ==> #[trigger] pred@(k)
+            }),
+        decreases if all_ok { 1int } else { 0int }, n_blocks - bi,
+    {
+        let slot = par_res[bi];
+        let blk_ok = match slot {
+            Some(v) => {
+                proof {
+                    assert(par_res@[bi as int] == Some(v));
+                    assert(block_fn.ensures((bi,), v));
+                }
+                v
+            }
+            None => block_fn(bi),
+        };
+        if !blk_ok {
+            all_ok = false;
+        } else {
+            proof {
+                assert(block_fn.ensures((bi,), true));
+                assert((bi as nat) * (WITNESS_BLOCK_ELEMS as nat) <= ((n_blocks - 1) as nat) * (WITNESS_BLOCK_ELEMS as nat))
+                    by (nonlinear_arith)
+                    requires bi <= n_blocks - 1;
+                let s_nat: nat = (bi as nat) * (WITNESS_BLOCK_ELEMS as nat);
+                let e_nat: nat = if ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat) <= (num_elems as nat) {
+                    ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat)
+                } else {
+                    num_elems as nat
+                };
+                assert(((bi + 1) as nat) == (bi as nat) + 1);
+                assert forall|k: int| 0 <= k < e_nat as int implies #[trigger] pred@(k) by {
+                    if k < s_nat as int {
+                        assert(0 <= k < s_nat as int);
+                    } else {
+                        assert((s_nat as int) <= k < (e_nat as int));
+                    }
+                };
+            }
+            bi += 1;
+        }
+    }
+    all_ok
+}
+
 // =========================================================================
 // 2. Constructive `CHUNK_MODE_RAW` <-> `spec_decode_array` Bridge Theorems
 // =========================================================================
@@ -1303,26 +1505,30 @@ pub(crate) fn encode_array_relative_rev0(
                     && keepbits + 2 <= m_bits
                     && matches!(nd, NodataValue::None | NodataValue::FloatNaN)
                     && config.exact_special_bits.is_none();
-                let mut all_ok = true;
-                let mut i: usize = 0;
-                while i < num_elems && all_ok
-                    invariant
-                        0 <= i <= num_elems,
+                let n_blocks = witness_block_count(num_elems);
+                let eff_threads = crate::par::effective_threads(config.num_threads, num_elems);
+                let dec_slice = dec_bytes.as_slice();
+                let dir_ref = &dir;
+                let ck_opt = cand_stats.dither_chunk_key;
+                let check_rel_range = |start: usize, end: usize| -> (ok: bool)
+                    requires
+                        start <= end <= num_elems,
                         dtype.is_float_spec(),
                         bw == dtype.byte_width_spec(),
                         data@.len() == (num_elems as nat) * (bw as nat),
-                        dec_bytes@.len() == data@.len(),
-                        need_rel_dith ==> cand_stats.dither_chunk_key.is_some(),
+                        dec_slice@.len() == data@.len(),
+                        need_rel_dith ==> ck_opt.is_some(),
                         pure_rel_mode == (
                             keepbits <= 50u32
                             && add(keepbits, 2u32) <= crate::quant::float_mant_bits_spec(dtype)
                             && matches!(nd, NodataValue::None | NodataValue::FloatNaN)
                             && config.exact_special_bits.is_none()
                         ),
-                        all_ok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int))]
-                            0 <= k < i as int ==> ({
+                    ensures
+                        ok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
+                            start as int <= k < end as int ==> ({
                                 let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                                let r1 = le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int));
+                                let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
                                 float_rel_elem_ok(
                                     dtype,
                                     nd,
@@ -1335,7 +1541,7 @@ pub(crate) fn encode_array_relative_rev0(
                                     keepbits,
                                 )
                                 && (need_rel_dith ==> ({
-                                    let ck = cand_stats.dither_chunk_key.unwrap();
+                                    let ck = ck_opt.unwrap();
                                     float_rel_elem_dither_or_exact_spec(
                                         dtype, nd, r0, r1, keepbits, keep_signed_zero, ck, k as nat,
                                     )
@@ -1353,40 +1559,162 @@ pub(crate) fn encode_array_relative_rev0(
                                     ))
                                 }))
                             })),
-                    decreases if all_ok { 1int } else { 0int }, num_elems - i,
                 {
-                    proof {
-                        lemma_elem_byte_end(i as int, num_elems as int, bw as int);
-                    }
-                    let r0 = read_raw_element(data, dtype, i);
-                    let r1 = read_raw_element(dec_bytes.as_slice(), dtype, i);
-                    let r_eff = if nd.is_nodata_raw(dtype, r0) || keep_signed_zero {
-                        r0
-                    } else {
-                        canonicalize_float_zero_raw(dtype, r0)
-                    };
-                    if !float_rel_elem_check_exec(dtype, nd, r_eff, r1, keepbits) {
-                        all_ok = false;
-                    } else if need_rel_dith {
-                        let ck = cand_stats.dither_chunk_key.unwrap();
-                        if pure_rel_mode {
-                            let expected_r1 = float_rel_dither_elem_exec(
-                                dtype, nd, r0, keepbits, keep_signed_zero, None, ck, i,
-                            );
-                            if r1 != expected_r1 {
-                                all_ok = false;
-                            }
+                    let mut rok = true;
+                    let mut i: usize = start;
+                    while i < end && rok
+                        invariant
+                            start <= i <= end <= num_elems,
+                            dtype.is_float_spec(),
+                            bw == dtype.byte_width_spec(),
+                            data@.len() == (num_elems as nat) * (bw as nat),
+                            dec_slice@.len() == data@.len(),
+                            need_rel_dith ==> ck_opt.is_some(),
+                            pure_rel_mode == (
+                                keepbits <= 50u32
+                                && add(keepbits, 2u32) <= crate::quant::float_mant_bits_spec(dtype)
+                                && matches!(nd, NodataValue::None | NodataValue::FloatNaN)
+                                && config.exact_special_bits.is_none()
+                            ),
+                            rok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
+                                start as int <= k < i as int ==> ({
+                                    let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
+                                    let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
+                                    float_rel_elem_ok(
+                                        dtype,
+                                        nd,
+                                        if nd.is_nodata_raw_spec(dtype, r0) || keep_signed_zero {
+                                            r0
+                                        } else {
+                                            canonicalize_float_zero_raw_spec(dtype, r0)
+                                        },
+                                        r1,
+                                        keepbits,
+                                    )
+                                    && (need_rel_dith ==> ({
+                                        let ck = ck_opt.unwrap();
+                                        float_rel_elem_dither_or_exact_spec(
+                                            dtype, nd, r0, r1, keepbits, keep_signed_zero, ck, k as nat,
+                                        )
+                                        && (pure_rel_mode ==> (
+                                            r1 == float_rel_dither_pure_elem_spec(
+                                                dtype, nd, r0, keepbits, keep_signed_zero,
+                                                dither_u64_at_spec(ck, k as nat),
+                                            )
+                                            && ((!nd.is_nodata_raw_spec(dtype, r0)
+                                                && 2u64 <= crate::quant::float_exp_spec(dtype, r0)
+                                                && add(crate::quant::float_exp_spec(dtype, r0), 1u64) < crate::quant::float_exp_mask_spec(dtype))
+                                                ==> float_rel_elem_dither_active_spec(
+                                                    dtype, nd, r1, keepbits, ck, k as nat,
+                                                ))
+                                        ))
+                                    }))
+                                })),
+                        decreases if rok { 1int } else { 0int }, end - i,
+                    {
+                        proof {
+                            lemma_elem_byte_end(i as int, num_elems as int, bw as int);
+                        }
+                        let r0 = read_raw_element(data, dtype, i);
+                        let r1 = read_raw_element(dec_slice, dtype, i);
+                        let r_eff = if nd.is_nodata_raw(dtype, r0) || keep_signed_zero {
+                            r0
                         } else {
-                            let w = dither_witness_for_elem_hint(&dir, dtype, r0, r1, ck, i);
-                            if !check_float_rel_dither_or_exact_exec(
-                                dtype, nd, r0, r1, keepbits, keep_signed_zero, w.rel_wire, ck, i,
-                            ) {
-                                all_ok = false;
+                            canonicalize_float_zero_raw(dtype, r0)
+                        };
+                        if !float_rel_elem_check_exec(dtype, nd, r_eff, r1, keepbits) {
+                            rok = false;
+                        } else if need_rel_dith {
+                            let ck = ck_opt.unwrap();
+                            if pure_rel_mode {
+                                let expected_r1 = float_rel_dither_elem_exec(
+                                    dtype, nd, r0, keepbits, keep_signed_zero, None, ck, i,
+                                );
+                                if r1 != expected_r1 {
+                                    rok = false;
+                                }
+                            } else {
+                                let w = dither_witness_for_elem_hint(dir_ref, dtype, r0, r1, ck, i);
+                                if !check_float_rel_dither_or_exact_exec(
+                                    dtype, nd, r0, r1, keepbits, keep_signed_zero, w.rel_wire, ck, i,
+                                ) {
+                                    rok = false;
+                                }
                             }
                         }
+                        if rok {
+                            i += 1;
+                        }
                     }
+                    rok
+                };
+                let ghost rel_pred = |k: int| -> bool {
+                    let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
+                    let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
+                    float_rel_elem_ok(
+                        dtype,
+                        nd,
+                        if nd.is_nodata_raw_spec(dtype, r0) || keep_signed_zero {
+                            r0
+                        } else {
+                            canonicalize_float_zero_raw_spec(dtype, r0)
+                        },
+                        r1,
+                        keepbits,
+                    )
+                    && (need_rel_dith ==> ({
+                        let ck = ck_opt.unwrap();
+                        float_rel_elem_dither_or_exact_spec(
+                            dtype, nd, r0, r1, keepbits, keep_signed_zero, ck, k as nat,
+                        )
+                        && (pure_rel_mode ==> (
+                            r1 == float_rel_dither_pure_elem_spec(
+                                dtype, nd, r0, keepbits, keep_signed_zero,
+                                dither_u64_at_spec(ck, k as nat),
+                            )
+                            && ((!nd.is_nodata_raw_spec(dtype, r0)
+                                && 2u64 <= crate::quant::float_exp_spec(dtype, r0)
+                                && add(crate::quant::float_exp_spec(dtype, r0), 1u64) < crate::quant::float_exp_mask_spec(dtype))
+                                ==> float_rel_elem_dither_active_spec(
+                                    dtype, nd, r1, keepbits, ck, k as nat,
+                                ))
+                        ))
+                    }))
+                };
+                let block_fn = |bi: usize| -> (ok: bool)
+                    requires
+                        bi < n_blocks,
+                    ensures
+                        ok ==> ({
+                            let s_nat: nat = (bi as nat) * (WITNESS_BLOCK_ELEMS as nat);
+                            let e_nat: nat = if ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat) <= (num_elems as nat) {
+                                ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat)
+                            } else {
+                                num_elems as nat
+                            };
+                            forall|k: int| (s_nat as int) <= k < (e_nat as int) ==> #[trigger] rel_pred(k)
+                        }),
+                {
+                    let (start, end) = witness_block_bounds(bi, n_blocks, num_elems);
+                    let rok = check_rel_range(start, end);
+                    proof {
+                        if rok {
+                            assert forall|k: int| start as int <= k < end as int implies #[trigger] rel_pred(k) by {
+                                let _ = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
+                            };
+                        }
+                    }
+                    rok
+                };
+                let all_ok = verify_blocks_parallel(num_elems, n_blocks, eff_threads, Ghost(rel_pred), &block_fn);
+                proof {
                     if all_ok {
-                        i += 1;
+                        assert(dec_slice@ == dec_bytes@);
+                        assert forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int))]
+                            0 <= k < num_elems as int
+                        implies rel_pred(k) by {
+                            assert(rel_pred(k));
+                        };
                     }
                 }
                 if all_ok {
@@ -1710,51 +2038,129 @@ pub(crate) fn encode_array_int_abs_rev0(
                 }
             };
             if dither_key_ok {
-                let mut all_ok = true;
-                let mut i: usize = 0;
-                while i < num_elems && all_ok
-                    invariant
-                        0 <= i <= num_elems,
+                let n_blocks = witness_block_count(num_elems);
+                let eff_threads = crate::par::effective_threads(config.num_threads, num_elems);
+                let dec_slice = dec_bytes.as_slice();
+                let dir_ref = &dir;
+                let ck_opt = cand_stats.dither_chunk_key;
+                let pres_zero = config.preserve_zero_in_lossy;
+                let check_int_range = |start: usize, end: usize| -> (ok: bool)
+                    requires
+                        start <= end <= num_elems,
                         !dtype.is_float_spec(),
                         1u64 <= step && step <= dtype.width_mask_spec(),
                         bw == dtype.byte_width_spec(),
                         data@.len() == (num_elems as nat) * (bw as nat),
-                        dec_bytes@.len() == data@.len(),
-                        need_abs_dith ==> cand_stats.dither_chunk_key.is_some(),
-                        all_ok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int))]
-                            0 <= k < i as int ==> ({
+                        dec_slice@.len() == data@.len(),
+                        need_abs_dith ==> ck_opt.is_some(),
+                    ensures
+                        ok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
+                            start as int <= k < end as int ==> ({
                                 let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                                let r1 = le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int));
+                                let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
                                 int_abs_elem_ok(dtype, nd, r0, r1, step)
-                                && ((config.preserve_zero_in_lossy
+                                && ((pres_zero
                                     && !nd.is_nodata_raw_spec(dtype, r0)
                                     && r0 == 0u64) ==> r1 == 0u64)
                                 && (need_abs_dith ==> int_elem_dither_or_exact_spec(
-                                    dtype, r0, r1, cand_stats.dither_chunk_key.unwrap(), k as nat,
+                                    dtype, r0, r1, ck_opt.unwrap(), k as nat,
                                 ))
                             })),
-                    decreases if all_ok { 1int } else { 0int }, num_elems - i,
                 {
-                    proof {
-                        lemma_elem_byte_end(i as int, num_elems as int, bw as int);
-                    }
-                    let r0 = read_raw_element(data, dtype, i);
-                    let r1 = read_raw_element(dec_bytes.as_slice(), dtype, i);
-                    let zero_ok = !config.preserve_zero_in_lossy
-                        || nd.is_nodata_raw(dtype, r0)
-                        || r0 != 0
-                        || r1 == 0;
-                    if !zero_ok || !int_abs_elem_check_exec(dtype, nd, r0, r1, step) {
-                        all_ok = false;
-                    } else if need_abs_dith {
-                        let ck = cand_stats.dither_chunk_key.unwrap();
-                        let w = dither_witness_for_elem_hint(&dir, dtype, r0, r1, ck, i);
-                        if !check_int_dither_or_exact_exec(dtype, r0, r1, w.int_step, w.q, ck, i) {
-                            all_ok = false;
+                    let mut rok = true;
+                    let mut i: usize = start;
+                    while i < end && rok
+                        invariant
+                            start <= i <= end <= num_elems,
+                            !dtype.is_float_spec(),
+                            1u64 <= step && step <= dtype.width_mask_spec(),
+                            bw == dtype.byte_width_spec(),
+                            data@.len() == (num_elems as nat) * (bw as nat),
+                            dec_slice@.len() == data@.len(),
+                            need_abs_dith ==> ck_opt.is_some(),
+                            rok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
+                                start as int <= k < i as int ==> ({
+                                    let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
+                                    let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
+                                    int_abs_elem_ok(dtype, nd, r0, r1, step)
+                                    && ((pres_zero
+                                        && !nd.is_nodata_raw_spec(dtype, r0)
+                                        && r0 == 0u64) ==> r1 == 0u64)
+                                    && (need_abs_dith ==> int_elem_dither_or_exact_spec(
+                                        dtype, r0, r1, ck_opt.unwrap(), k as nat,
+                                    ))
+                                })),
+                        decreases if rok { 1int } else { 0int }, end - i,
+                    {
+                        proof {
+                            lemma_elem_byte_end(i as int, num_elems as int, bw as int);
+                        }
+                        let r0 = read_raw_element(data, dtype, i);
+                        let r1 = read_raw_element(dec_slice, dtype, i);
+                        let zero_ok = !pres_zero
+                            || nd.is_nodata_raw(dtype, r0)
+                            || r0 != 0
+                            || r1 == 0;
+                        if !zero_ok || !int_abs_elem_check_exec(dtype, nd, r0, r1, step) {
+                            rok = false;
+                        } else if need_abs_dith {
+                            let ck = ck_opt.unwrap();
+                            let w = dither_witness_for_elem_hint(dir_ref, dtype, r0, r1, ck, i);
+                            if !check_int_dither_or_exact_exec(dtype, r0, r1, w.int_step, w.q, ck, i) {
+                                rok = false;
+                            }
+                        }
+                        if rok {
+                            i += 1;
                         }
                     }
+                    rok
+                };
+                let ghost int_pred = |k: int| -> bool {
+                    let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
+                    let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
+                    int_abs_elem_ok(dtype, nd, r0, r1, step)
+                    && ((pres_zero
+                        && !nd.is_nodata_raw_spec(dtype, r0)
+                        && r0 == 0u64) ==> r1 == 0u64)
+                    && (need_abs_dith ==> int_elem_dither_or_exact_spec(
+                        dtype, r0, r1, ck_opt.unwrap(), k as nat,
+                    ))
+                };
+                let block_fn = |bi: usize| -> (ok: bool)
+                    requires
+                        bi < n_blocks,
+                    ensures
+                        ok ==> ({
+                            let s_nat: nat = (bi as nat) * (WITNESS_BLOCK_ELEMS as nat);
+                            let e_nat: nat = if ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat) <= (num_elems as nat) {
+                                ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat)
+                            } else {
+                                num_elems as nat
+                            };
+                            forall|k: int| (s_nat as int) <= k < (e_nat as int) ==> #[trigger] int_pred(k)
+                        }),
+                {
+                    let (start, end) = witness_block_bounds(bi, n_blocks, num_elems);
+                    let rok = check_int_range(start, end);
+                    proof {
+                        if rok {
+                            assert forall|k: int| start as int <= k < end as int implies #[trigger] int_pred(k) by {
+                                let _ = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
+                            };
+                        }
+                    }
+                    rok
+                };
+                let all_ok = verify_blocks_parallel(num_elems, n_blocks, eff_threads, Ghost(int_pred), &block_fn);
+                proof {
                     if all_ok {
-                        i += 1;
+                        assert(dec_slice@ == dec_bytes@);
+                        assert forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int))]
+                            0 <= k < num_elems as int
+                        implies int_pred(k) by {
+                            assert(int_pred(k));
+                        };
                     }
                 }
                 if all_ok {
@@ -1920,54 +2326,126 @@ pub(crate) fn encode_array_float_abs_rev0(
                 }
             };
             if dither_key_ok {
-                let mut all_ok = true;
-                let mut i: usize = 0;
-                while i < num_elems && all_ok
-                    invariant
-                        0 <= i <= num_elems,
+                let n_blocks = witness_block_count(num_elems);
+                let eff_threads = crate::par::effective_threads(config.num_threads, num_elems);
+                let dec_slice = dec_bytes.as_slice();
+                let dir_ref = &dir;
+                let ck_opt = cand_stats.dither_chunk_key;
+                let check_flt_range = |start: usize, end: usize| -> (ok: bool)
+                    requires
+                        start <= end <= num_elems,
                         dtype.is_float_spec(),
                         float_is_finite_spec(Dtype::F64, clean_bits),
                         !float_sign_bit_spec(Dtype::F64, clean_bits),
                         bw == dtype.byte_width_spec(),
                         data@.len() == (num_elems as nat) * (bw as nat),
-                        dec_bytes@.len() == data@.len(),
-                        need_abs_dith ==> cand_stats.dither_chunk_key.is_some(),
-                        all_ok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int))]
-                            0 <= k < i as int ==> ({
+                        dec_slice@.len() == data@.len(),
+                        need_abs_dith ==> ck_opt.is_some(),
+                    ensures
+                        ok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
+                            start as int <= k < end as int ==> ({
                                 let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                                let r1 = le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int));
+                                let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
                                 float_abs_elem_ok(dtype, nd, r0, r1, clean_bits)
                                 && (need_abs_dith ==> float_abs_elem_dither_or_exact_spec(
-                                    dtype, r0, r1, keep_sz, cand_stats.dither_chunk_key.unwrap(), k as nat,
+                                    dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
                                 ))
                             })),
-                    decreases if all_ok { 1int } else { 0int }, num_elems - i,
                 {
-                    proof {
-                        lemma_elem_byte_end(i as int, num_elems as int, bw as int);
-                    }
-                    let r0 = read_raw_element(data, dtype, i);
-                    let r1 = read_raw_element(dec_bytes.as_slice(), dtype, i);
-                    if !float_abs_elem_check_exec(dtype, nd, r0, r1, clean_bits) {
-                        all_ok = false;
-                    } else if need_abs_dith {
-                        let ck = cand_stats.dither_chunk_key.unwrap();
-                        let w = dither_witness_for_elem_hint(&dir, dtype, r0, r1, ck, i);
-                        let dith_ok = if w.is_compand {
-                            check_compand_dither_or_exact_exec(
-                                dtype, r0, r1, keep_sz, w.compand, w.q, ck, i,
-                            )
-                        } else {
-                            check_float_abs_dither_or_exact_exec(
-                                dtype, r0, r1, keep_sz, w.sbits, w.b_bits, w.q, ck, i,
-                            )
-                        };
-                        if !dith_ok {
-                            all_ok = false;
+                    let mut rok = true;
+                    let mut i: usize = start;
+                    while i < end && rok
+                        invariant
+                            start <= i <= end <= num_elems,
+                            dtype.is_float_spec(),
+                            float_is_finite_spec(Dtype::F64, clean_bits),
+                            !float_sign_bit_spec(Dtype::F64, clean_bits),
+                            bw == dtype.byte_width_spec(),
+                            data@.len() == (num_elems as nat) * (bw as nat),
+                            dec_slice@.len() == data@.len(),
+                            need_abs_dith ==> ck_opt.is_some(),
+                            rok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
+                                start as int <= k < i as int ==> ({
+                                    let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
+                                    let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
+                                    float_abs_elem_ok(dtype, nd, r0, r1, clean_bits)
+                                    && (need_abs_dith ==> float_abs_elem_dither_or_exact_spec(
+                                        dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
+                                    ))
+                                })),
+                        decreases if rok { 1int } else { 0int }, end - i,
+                    {
+                        proof {
+                            lemma_elem_byte_end(i as int, num_elems as int, bw as int);
+                        }
+                        let r0 = read_raw_element(data, dtype, i);
+                        let r1 = read_raw_element(dec_slice, dtype, i);
+                        if !float_abs_elem_check_exec(dtype, nd, r0, r1, clean_bits) {
+                            rok = false;
+                        } else if need_abs_dith {
+                            let ck = ck_opt.unwrap();
+                            let w = dither_witness_for_elem_hint(dir_ref, dtype, r0, r1, ck, i);
+                            let dith_ok = if w.is_compand {
+                                check_compand_dither_or_exact_exec(
+                                    dtype, r0, r1, keep_sz, w.compand, w.q, ck, i,
+                                )
+                            } else {
+                                check_float_abs_dither_or_exact_exec(
+                                    dtype, r0, r1, keep_sz, w.sbits, w.b_bits, w.q, ck, i,
+                                )
+                            };
+                            if !dith_ok {
+                                rok = false;
+                            }
+                        }
+                        if rok {
+                            i += 1;
                         }
                     }
+                    rok
+                };
+                let ghost flt_pred = |k: int| -> bool {
+                    let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
+                    let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
+                    float_abs_elem_ok(dtype, nd, r0, r1, clean_bits)
+                    && (need_abs_dith ==> float_abs_elem_dither_or_exact_spec(
+                        dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
+                    ))
+                };
+                let block_fn = |bi: usize| -> (ok: bool)
+                    requires
+                        bi < n_blocks,
+                    ensures
+                        ok ==> ({
+                            let s_nat: nat = (bi as nat) * (WITNESS_BLOCK_ELEMS as nat);
+                            let e_nat: nat = if ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat) <= (num_elems as nat) {
+                                ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat)
+                            } else {
+                                num_elems as nat
+                            };
+                            forall|k: int| (s_nat as int) <= k < (e_nat as int) ==> #[trigger] flt_pred(k)
+                        }),
+                {
+                    let (start, end) = witness_block_bounds(bi, n_blocks, num_elems);
+                    let rok = check_flt_range(start, end);
+                    proof {
+                        if rok {
+                            assert forall|k: int| start as int <= k < end as int implies #[trigger] flt_pred(k) by {
+                                let _ = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
+                            };
+                        }
+                    }
+                    rok
+                };
+                let all_ok = verify_blocks_parallel(num_elems, n_blocks, eff_threads, Ghost(flt_pred), &block_fn);
+                proof {
                     if all_ok {
-                        i += 1;
+                        assert(dec_slice@ == dec_bytes@);
+                        assert forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int))]
+                            0 <= k < num_elems as int
+                        implies flt_pred(k) by {
+                            assert(flt_pred(k));
+                        };
                     }
                 }
                 if all_ok {
@@ -2477,101 +2955,219 @@ pub(crate) fn encode_array_hetero_rev0(
                 }
             };
             if dither_key_ok {
-                let mut all_ok = true;
-                let mut i: usize = 0;
-                while i < num_elems && all_ok
-                    invariant
-                        0 <= i <= num_elems,
+                let n_blocks = witness_block_count(num_elems);
+                let eff_threads = crate::par::effective_threads(config.num_threads, num_elems);
+                let dec_slice = dec_bytes.as_slice();
+                let full_strides_slice = full_strides.as_slice();
+                let padded_strides_slice = padded_strides.as_slice();
+                let dir_ref = &dir;
+                let ck_opt = cand_stats.dither_chunk_key;
+                let pres_zero = config.preserve_zero_in_lossy;
+                let check_het_range = |start: usize, end: usize| -> (ok: bool)
+                    requires
+                        start <= end <= num_elems,
                         ndim == shape@.len(),
                         ndim <= 15,
                         bw == dtype.byte_width_spec(),
                         data@.len() == (num_elems as nat) * (bw as nat),
-                        dec_bytes@.len() == data@.len(),
+                        dec_slice@.len() == data@.len(),
                         map_f64_le@.len() == (map_elems as nat) * 8,
                         (map_elems as nat) == crate::order::shape_suffix_prod(padded_vec@, 0),
                         padded_vec@ == crate::tile_proof::padded_map_shape_spec(map_shape@, ndim as nat),
                         crate::tile_proof::broadcast_shape_compatible_spec(map_shape@, shape@),
                         forall|d: int| 0 <= d < ndim ==> #[trigger] shape@[d] >= 1,
                         num_elems as nat == crate::order::shape_suffix_prod(shape@, 0),
-                        full_strides@.len() == ndim,
-                        padded_strides@.len() == ndim,
+                        full_strides_slice@.len() == ndim,
+                        padded_strides_slice@.len() == ndim,
                         forall|d: int| 0 <= d < ndim ==>
-                            #[trigger] full_strides@[d] as nat == crate::order::shape_suffix_prod(shape@, d + 1),
+                            #[trigger] full_strides_slice@[d] as nat == crate::order::shape_suffix_prod(shape@, d + 1),
                         forall|d: int| 0 <= d < ndim ==>
-                            #[trigger] padded_strides@[d] as nat == crate::order::shape_suffix_prod(padded_vec@, d + 1),
-                        need_abs_dith ==> cand_stats.dither_chunk_key.is_some(),
-                        all_ok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int))]
-                            0 <= k < i as int ==> ({
+                            #[trigger] padded_strides_slice@[d] as nat == crate::order::shape_suffix_prod(padded_vec@, d + 1),
+                        need_abs_dith ==> ck_opt.is_some(),
+                    ensures
+                        ok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
+                            start as int <= k < end as int ==> ({
                                 let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                                let r1 = le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int));
+                                let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
                                 let bi = crate::tile_proof::broadcast_flat_idx_spec(
                                     map_shape@, shape@, k as nat,
                                 ) as int;
                                 let eb = le_bytes_to_u64_spec(map_f64_le@, Dtype::F64, bi * 8);
                                 hetero_abs_elem_with_policy_ok(dtype, nd, r0, r1, eb, policy)
                                 && ((!dtype.is_float_spec()
-                                    && config.preserve_zero_in_lossy
+                                    && pres_zero
                                     && !nd.is_nodata_raw_spec(dtype, r0)
                                     && r0 == 0u64) ==> r1 == 0u64)
                                 && (need_abs_dith ==> (
                                     if dtype.is_float_spec() {
                                         float_abs_elem_dither_or_exact_spec(
-                                            dtype, r0, r1, keep_sz, cand_stats.dither_chunk_key.unwrap(), k as nat,
+                                            dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
                                         )
                                     } else {
                                         int_elem_dither_or_exact_spec(
-                                            dtype, r0, r1, cand_stats.dither_chunk_key.unwrap(), k as nat,
+                                            dtype, r0, r1, ck_opt.unwrap(), k as nat,
                                         )
                                     }
                                 ))
                             })),
-                    decreases if all_ok { 1int } else { 0int }, num_elems - i,
                 {
-                    proof {
-                        lemma_elem_byte_end(i as int, num_elems as int, bw as int);
-                    }
-                    let r0 = read_raw_element(data, dtype, i);
-                    let r1 = read_raw_element(dec_bytes.as_slice(), dtype, i);
-                    let bi = compute_broadcast_flat_idx_exec(
-                        map_shape,
-                        shape,
-                        full_strides.as_slice(),
-                        padded_strides.as_slice(),
-                        i,
-                    );
-                    proof {
-                        lemma_elem_byte_end(bi as int, map_elems as int, 8);
-                    }
-                    let eb = read_raw_element(map_f64_le, Dtype::F64, bi);
-                    let zero_ok = dtype.is_float()
-                        || !config.preserve_zero_in_lossy
-                        || nd.is_nodata_raw(dtype, r0)
-                        || r0 != 0
-                        || r1 == 0;
-                    if !zero_ok || !hetero_abs_elem_check_exec(dtype, nd, r0, r1, eb, policy) {
-                        all_ok = false;
-                    } else if need_abs_dith {
-                        let ck = cand_stats.dither_chunk_key.unwrap();
-                        let w = dither_witness_for_elem_hint(&dir, dtype, r0, r1, ck, i);
-                        let dith_ok = if dtype.is_float() {
-                            if w.is_compand {
-                                check_compand_dither_or_exact_exec(
-                                    dtype, r0, r1, keep_sz, w.compand, w.q, ck, i,
-                                )
+                    let mut rok = true;
+                    let mut i: usize = start;
+                    while i < end && rok
+                        invariant
+                            start <= i <= end <= num_elems,
+                            ndim == shape@.len(),
+                            ndim <= 15,
+                            bw == dtype.byte_width_spec(),
+                            data@.len() == (num_elems as nat) * (bw as nat),
+                            dec_slice@.len() == data@.len(),
+                            map_f64_le@.len() == (map_elems as nat) * 8,
+                            (map_elems as nat) == crate::order::shape_suffix_prod(padded_vec@, 0),
+                            padded_vec@ == crate::tile_proof::padded_map_shape_spec(map_shape@, ndim as nat),
+                            crate::tile_proof::broadcast_shape_compatible_spec(map_shape@, shape@),
+                            forall|d: int| 0 <= d < ndim ==> #[trigger] shape@[d] >= 1,
+                            num_elems as nat == crate::order::shape_suffix_prod(shape@, 0),
+                            full_strides_slice@.len() == ndim,
+                            padded_strides_slice@.len() == ndim,
+                            forall|d: int| 0 <= d < ndim ==>
+                                #[trigger] full_strides_slice@[d] as nat == crate::order::shape_suffix_prod(shape@, d + 1),
+                            forall|d: int| 0 <= d < ndim ==>
+                                #[trigger] padded_strides_slice@[d] as nat == crate::order::shape_suffix_prod(padded_vec@, d + 1),
+                            need_abs_dith ==> ck_opt.is_some(),
+                            rok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
+                                start as int <= k < i as int ==> ({
+                                    let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
+                                    let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
+                                    let bi = crate::tile_proof::broadcast_flat_idx_spec(
+                                        map_shape@, shape@, k as nat,
+                                    ) as int;
+                                    let eb = le_bytes_to_u64_spec(map_f64_le@, Dtype::F64, bi * 8);
+                                    hetero_abs_elem_with_policy_ok(dtype, nd, r0, r1, eb, policy)
+                                    && ((!dtype.is_float_spec()
+                                        && pres_zero
+                                        && !nd.is_nodata_raw_spec(dtype, r0)
+                                        && r0 == 0u64) ==> r1 == 0u64)
+                                    && (need_abs_dith ==> (
+                                        if dtype.is_float_spec() {
+                                            float_abs_elem_dither_or_exact_spec(
+                                                dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
+                                            )
+                                        } else {
+                                            int_elem_dither_or_exact_spec(
+                                                dtype, r0, r1, ck_opt.unwrap(), k as nat,
+                                            )
+                                        }
+                                    ))
+                                })),
+                        decreases if rok { 1int } else { 0int }, end - i,
+                    {
+                        proof {
+                            lemma_elem_byte_end(i as int, num_elems as int, bw as int);
+                        }
+                        let r0 = read_raw_element(data, dtype, i);
+                        let r1 = read_raw_element(dec_slice, dtype, i);
+                        let bi = compute_broadcast_flat_idx_exec(
+                            map_shape,
+                            shape,
+                            full_strides_slice,
+                            padded_strides_slice,
+                            i,
+                        );
+                        proof {
+                            lemma_elem_byte_end(bi as int, map_elems as int, 8);
+                        }
+                        let eb = read_raw_element(map_f64_le, Dtype::F64, bi);
+                        let zero_ok = dtype.is_float()
+                            || !pres_zero
+                            || nd.is_nodata_raw(dtype, r0)
+                            || r0 != 0
+                            || r1 == 0;
+                        if !zero_ok || !hetero_abs_elem_check_exec(dtype, nd, r0, r1, eb, policy) {
+                            rok = false;
+                        } else if need_abs_dith {
+                            let ck = ck_opt.unwrap();
+                            let w = dither_witness_for_elem_hint(dir_ref, dtype, r0, r1, ck, i);
+                            let dith_ok = if dtype.is_float() {
+                                if w.is_compand {
+                                    check_compand_dither_or_exact_exec(
+                                        dtype, r0, r1, keep_sz, w.compand, w.q, ck, i,
+                                    )
+                                } else {
+                                    check_float_abs_dither_or_exact_exec(
+                                        dtype, r0, r1, keep_sz, w.sbits, w.b_bits, w.q, ck, i,
+                                    )
+                                }
                             } else {
-                                check_float_abs_dither_or_exact_exec(
-                                    dtype, r0, r1, keep_sz, w.sbits, w.b_bits, w.q, ck, i,
-                                )
+                                check_int_dither_or_exact_exec(dtype, r0, r1, w.int_step, w.q, ck, i)
+                            };
+                            if !dith_ok {
+                                rok = false;
                             }
-                        } else {
-                            check_int_dither_or_exact_exec(dtype, r0, r1, w.int_step, w.q, ck, i)
-                        };
-                        if !dith_ok {
-                            all_ok = false;
+                        }
+                        if rok {
+                            i += 1;
                         }
                     }
+                    rok
+                };
+                let ghost het_pred = |k: int| -> bool {
+                    let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
+                    let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
+                    let bi_idx = crate::tile_proof::broadcast_flat_idx_spec(
+                        map_shape@, shape@, k as nat,
+                    ) as int;
+                    let eb = le_bytes_to_u64_spec(map_f64_le@, Dtype::F64, bi_idx * 8);
+                    hetero_abs_elem_with_policy_ok(dtype, nd, r0, r1, eb, policy)
+                    && ((!dtype.is_float_spec()
+                        && pres_zero
+                        && !nd.is_nodata_raw_spec(dtype, r0)
+                        && r0 == 0u64) ==> r1 == 0u64)
+                    && (need_abs_dith ==> (
+                        if dtype.is_float_spec() {
+                            float_abs_elem_dither_or_exact_spec(
+                                dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
+                            )
+                        } else {
+                            int_elem_dither_or_exact_spec(
+                                dtype, r0, r1, ck_opt.unwrap(), k as nat,
+                            )
+                        }
+                    ))
+                };
+                let block_fn = |bi: usize| -> (ok: bool)
+                    requires
+                        bi < n_blocks,
+                    ensures
+                        ok ==> ({
+                            let s_nat: nat = (bi as nat) * (WITNESS_BLOCK_ELEMS as nat);
+                            let e_nat: nat = if ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat) <= (num_elems as nat) {
+                                ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat)
+                            } else {
+                                num_elems as nat
+                            };
+                            forall|k: int| (s_nat as int) <= k < (e_nat as int) ==> #[trigger] het_pred(k)
+                        }),
+                {
+                    let (start, end) = witness_block_bounds(bi, n_blocks, num_elems);
+                    let rok = check_het_range(start, end);
+                    proof {
+                        if rok {
+                            assert forall|k: int| start as int <= k < end as int implies #[trigger] het_pred(k) by {
+                                let _ = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
+                            };
+                        }
+                    }
+                    rok
+                };
+                let all_ok = verify_blocks_parallel(num_elems, n_blocks, eff_threads, Ghost(het_pred), &block_fn);
+                proof {
                     if all_ok {
-                        i += 1;
+                        assert(dec_slice@ == dec_bytes@);
+                        assert forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int))]
+                            0 <= k < num_elems as int
+                        implies het_pred(k) by {
+                            assert(het_pred(k));
+                        };
                     }
                 }
                 if all_ok {

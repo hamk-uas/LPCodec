@@ -2,7 +2,7 @@
 //! 10-generation arbitrary-shape lossy re-tiling (`G = 1..10`), and closed-form + empirical
 //! `1 MiB` CSPRNG worst-case expansion audit for `LPCodecD`.
 
-use crate::{LoadedDataset, to_prod_dtype, to_prod_nodata};
+use crate::LoadedDataset;
 use lpcodec_lab::{
     DimPlan, DitherMode, Dtype, EncodeConfig, NodataValue, OrderStrategy, Tolerance, decode_array,
     encode_array, raw_float_is_finite, raw_float_to_f64, read_raw_element,
@@ -737,14 +737,14 @@ pub fn run_regimes_study(
         cfg_du.dither_mode = DitherMode::None;
         let (enc_du, _) = encode_array(&ds.arr.data, ds.arr.dtype, &ds.arr.shape, &cfg_du).unwrap();
 
-        let mut cfg_1 = lpcodec::EncodeConfig::default();
+        let mut cfg_1 = lpcodec_v1::EncodeConfig::default();
         cfg_1.num_threads = 18;
-        cfg_1.nodata = to_prod_nodata(ds.nodata);
-        cfg_1.tolerance = lpcodec::Tolerance::Absolute { max_error };
-        cfg_1.dither = lpcodec::DitherMode::Seeded([0x4C50_3131, 0x2026_0001, 0, 0]);
-        let (enc_1, _) = lpcodec::encode_array(
+        cfg_1.nodata = crate::to_v1_nodata(ds.nodata);
+        cfg_1.tolerance = lpcodec_v1::Tolerance::Absolute { max_error };
+        cfg_1.dither = lpcodec_v1::DitherMode::Seeded([0x4C50_3131, 0x2026_0001, 0, 0]);
+        let (enc_1, _) = lpcodec_v1::encode_array(
             &ds.arr.data,
-            to_prod_dtype(ds.arr.dtype),
+            crate::to_v1_dtype(ds.arr.dtype),
             &ds.arr.shape,
             &cfg_1,
         )

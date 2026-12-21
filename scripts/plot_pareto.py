@@ -46,14 +46,14 @@ def style_axes(ax: plt.Axes) -> None:
 
 
 def plot_vs_baselines(pts: dict[str, dict[str, Any]]) -> Path:
-    """Plot 1: LPCodec1 (1T & MT) vs External Baselines on the shared Pcodec-supported datasets."""
+    """Plot 1: LPCodecD (verified crates/lpcodec, 1T & MT) vs LPCodec1 v0.5.0 & External Baselines."""
     pco_ds = [d for d in pts["pco8"]["datasets"] if d.get("enc_bytes", 0) > 0]
     n_pco = len(pco_ds)
     pco_mb = sum(d["raw_bytes"] for d in pco_ds) / 1e6
     fig, axes = plt.subplots(1, 2, figsize=(15.5, 5.6), dpi=180)
     fig.suptitle(
-        f"LPCodec1 vs. Baselines — Compression Ratio vs. Throughput ({n_pco} Shared Datasets, {pco_mb:.1f} MB, Bit-Exact Verified)",
-        fontsize=13.5,
+        f"LPCodecD vs. Baselines — Lossless Compression Ratio vs. Throughput ({n_pco} Shared Datasets, {pco_mb:.1f} MB, Bit-Exact Verified)",
+        fontsize=13.2,
         fontweight="bold",
         y=0.98,
     )
@@ -67,11 +67,13 @@ def plot_vs_baselines(pts: dict[str, dict[str, Any]]) -> Path:
         ("byteshuf_zstd9", "ByteShuf+Zstd-9", "#0284c7", "^", 65, (-96, -4), (8, -4)),
         ("pco0", "Pcodec-0", "#f59e0b", "D", 70, (-62, 6), (-64, 6)),
         ("pco8", "Pcodec-8", "#d97706", "D", 90, (9, -12), (-64, 9)),
-        ("ladder_0_min", "LPCodec1 Min (1T)", "#9ca3af", "o", 60, (8, -11), (8, -10)),
-        ("effort_fast", "LPCodec1 Fast (1T)", "#34d399", "o", 75, (8, -12), (-94, -12)),
-        ("ladder_7_signmag", "LPCodec1 Default (1T)", "#059669", "*", 175, (-56, 12), (-62, 12)),
-        ("effort_fast_mt", "LPCodec1 Fast (MT)", "#14b8a6", "P", 95, (9, -12), (-94, -13)),
-        ("default_mt", "LPCodec1 Default (MT)", "#047857", "*", 210, (-48, 13), (-36, 13)),
+        ("lpcodec1_v050", "LPCodec1 v0.5.0 (1T)", "#be123c", "X", 80, (9, -12), (9, -11)),
+        ("lpcodec1_v050_mt", "LPCodec1 v0.5.0 (MT)", "#e11d48", "X", 90, (9, -12), (-106, -12)),
+        ("ladder_0_min", "LPCodecD Min (1T)", "#9ca3af", "o", 60, (8, -11), (8, -10)),
+        ("effort_fast", "LPCodecD Fast (1T)", "#34d399", "o", 75, (-96, -13), (-94, -12)),
+        ("ladder_7_signmag", "LPCodecD Default (1T)", "#059669", "*", 175, (-58, 13), (-68, 13)),
+        ("effort_fast_mt", "LPCodecD Fast (MT)", "#14b8a6", "P", 95, (10, -11), (-108, 3)),
+        ("default_mt", "LPCodecD Default (MT)", "#047857", "*", 210, (-72, 13), (-38, 16)),
     ]
 
     panels = [
@@ -81,7 +83,7 @@ def plot_vs_baselines(pts: dict[str, dict[str, Any]]) -> Path:
 
     single_thread_ids = {
         "zstd3", "zstd9", "bitshuf_zstd3", "byteshuf_zstd3", "byteshuf_zstd9",
-        "pco0", "pco8", "ladder_0_min", "effort_fast", "ladder_7_signmag",
+        "pco0", "pco8", "lpcodec1_v050", "ladder_0_min", "effort_fast", "ladder_7_signmag",
     }
 
     for ax, xk, yk, xlabel, ylabel, title, side in panels:
@@ -90,6 +92,8 @@ def plot_vs_baselines(pts: dict[str, dict[str, Any]]) -> Path:
         xs_all, ys_all = [], []
         xs_1t, ys_1t = [], []
         for pid, lbl, color, marker, sz, off_enc, off_dec in selected:
+            if pid not in pts:
+                continue
             p = pts[pid]
             x, y = p[xk], p[yk]
             xs_all.append(x)
@@ -105,7 +109,7 @@ def plot_vs_baselines(pts: dict[str, dict[str, Any]]) -> Path:
                 (x, y),
                 xytext=(dx, dy),
                 textcoords="offset points",
-                fontsize=8.1,
+                fontsize=8.0,
                 fontweight=weight,
                 color="#1f2937",
                 arrowprops=dict(arrowstyle="-", color="#9ca3af", lw=0.7, shrinkA=0, shrinkB=5)
@@ -116,7 +120,7 @@ def plot_vs_baselines(pts: dict[str, dict[str, Any]]) -> Path:
         fx1, fy1 = pareto_frontier(xs_1t, ys_1t)
         ax.plot(fx1, fy1, linestyle="--", linewidth=1.35, color="#0f766e", alpha=0.65, zorder=3, label="1T Pareto frontier")
         fxm, fym = pareto_frontier(xs_all, ys_all)
-        ax.plot(fxm, fym, linestyle=":", linewidth=1.4, color="#047857", alpha=0.85, zorder=4, label="Overall frontier (+MT LPCodec1)")
+        ax.plot(fxm, fym, linestyle=":", linewidth=1.4, color="#047857", alpha=0.85, zorder=4, label="Overall frontier (+MT LPCodecD)")
 
         ax.set_title(title, fontsize=11, fontweight="bold", pad=8)
         ax.set_xlabel(xlabel, fontsize=9.5)
@@ -134,12 +138,12 @@ def plot_vs_baselines(pts: dict[str, dict[str, Any]]) -> Path:
 
 
 def plot_feature_ablations(pts: dict[str, dict[str, Any]]) -> Path:
-    """Plot 2: Zoomed LPCodec1 Feature Ladder, Effort, Sub-Chunk Sweep, and Rejected Alternatives (all 36 scalar datasets, 1T)."""
+    """Plot 2: Zoomed LPCodecD Feature Ladder, Effort, Sub-Chunk Sweep, and Rejected Alternatives (all scalar datasets, 1T)."""
     n_ds = pts["ladder_7_signmag"]["n_datasets"]
     raw_mb = pts["ladder_7_signmag"]["raw_bytes"] / 1e6
     fig, axes = plt.subplots(1, 2, figsize=(16, 5.8), dpi=180)
     fig.suptitle(
-        f"LPCodec1 Feature Ablation & Design-Space Pareto View (All {n_ds} Scalar Datasets, {raw_mb:.1f} MB, Single-Threaded)",
+        f"LPCodecD Feature Ablation & Design-Space Pareto View (All {n_ds} Scalar Datasets, {raw_mb:.1f} MB, Single-Threaded)",
         fontsize=13.5,
         fontweight="bold",
         y=0.98,
@@ -181,13 +185,13 @@ def plot_feature_ablations(pts: dict[str, dict[str, Any]]) -> Path:
             "ladder_4_corrsc": (8, -4),
             "ladder_5_slicek": (-58, 5),
             "ladder_6_rice": (10, -8),
-            "ladder_7_signmag": (-62, 25),
-            "sc_4096": (-14, -18),
-            "sc_8192": (4, 12),
-            "sc_32768": (-36, -15),
-            "sc_65536": (-38, 10),
-            "effort_fast": (10, 6),
-            "effort_best": (8, -12),
+            "ladder_7_signmag": (-46, 22),
+            "sc_4096": (16, -15),
+            "sc_8192": (14, 10),
+            "sc_32768": (-52, -16),
+            "sc_65536": (-54, -3),
+            "effort_fast": (16, -3),
+            "effort_best": (-52, 9),
             "alt_q8": (-68, -15),
             "alt_freerun_kalman": (-88, 6),
             "alt_kalman_ma1": (-2, 12),
@@ -200,13 +204,13 @@ def plot_feature_ablations(pts: dict[str, dict[str, Any]]) -> Path:
             "ladder_4_corrsc": (-66, -4),
             "ladder_5_slicek": (-58, 7),
             "ladder_6_rice": (10, -10),
-            "ladder_7_signmag": (-52, 22),
+            "ladder_7_signmag": (-52, 25),
             "sc_4096": (16, -13),
-            "sc_8192": (16, 13),
+            "sc_8192": (-56, 11),
             "sc_32768": (-84, -19),
             "sc_65536": (-82, -5),
             "effort_fast": (24, 0),
-            "effort_best": (-82, 10),
+            "effort_best": (-84, 9),
             "alt_q8": (8, -11),
             "alt_freerun_kalman": (8, 3),
             "alt_kalman_ma1": (8, 8),
@@ -360,7 +364,7 @@ def plot_feature_tradeoffs(pts: dict[str, dict[str, Any]]) -> Path:
 
     fig, axes = plt.subplots(1, 3, figsize=(16, 6.4), dpi=180, sharey=True)
     fig.suptitle(
-        f"Marginal Feature Trade-Offs (Leave-One-Out Impact vs. LPCodec1 Default, {n_ds} Datasets, {raw_mb:.1f} MB, 1T)",
+        f"Marginal Feature Trade-Offs (Leave-One-Out Impact vs. LPCodecD Default, {n_ds} Datasets, {raw_mb:.1f} MB, 1T)",
         fontsize=13.2,
         fontweight="bold",
         y=0.98,

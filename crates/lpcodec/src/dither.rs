@@ -778,7 +778,7 @@ fn add_key_x8(x: &mut [u32; 8], k: u32)
 #[inline]
 pub(crate) fn dither_u64_x16(sc_key: [u32; 4], base_idx: usize) -> (out16: [u64; 16])
     requires
-        (base_idx & 15usize) == 0usize,
+        (base_idx & 1usize) == 0usize,
         (base_idx as nat) + 16 <= usize::MAX as nat,
     ensures
         forall|j: int| 0 <= j < 16 ==> #[trigger] out16@[j] == dither_u64_at_spec(sc_key, (base_idx as nat) + (j as nat)),
@@ -798,7 +798,7 @@ pub(crate) fn dither_u64_x16(sc_key: [u32; 4], base_idx: usize) -> (out16: [u64;
     while l < 8
         invariant
             0 <= l <= 8,
-            (base_idx & 15usize) == 0usize,
+            (base_idx & 1usize) == 0usize,
             (base_idx as nat) + 16 <= usize::MAX as nat,
             blk0 == ((base_idx as u64) >> 1u64),
             forall|j: int| #![trigger x0@[j]] #![trigger x1@[j]] 0 <= j < l ==> ({
@@ -884,7 +884,7 @@ pub(crate) fn dither_u64_x16(sc_key: [u32; 4], base_idx: usize) -> (out16: [u64;
     while p < 8
         invariant
             0 <= p <= 8,
-            (base_idx & 15usize) == 0usize,
+            (base_idx & 1usize) == 0usize,
             (base_idx as nat) + 16 <= usize::MAX as nat,
             blk0 == ((base_idx as u64) >> 1u64),
             forall|lane: int| #![trigger x0@[lane]] 0 <= lane < 8 ==> ({
@@ -911,7 +911,7 @@ pub(crate) fn dither_u64_x16(sc_key: [u32; 4], base_idx: usize) -> (out16: [u64;
                 && (i_odd >> 1u64) == add(blk0, p_u64)
                 && (i_odd & 1u64) == 1u64
             ) by (bit_vector)
-                requires (b_u64 & 15u64) == 0u64, b_u64 <= 0xFFFF_FFFF_FFFF_FFEFu64,
+                requires (b_u64 & 1u64) == 0u64, b_u64 <= 0xFFFF_FFFF_FFFF_FFEFu64,
                          blk0 == (b_u64 >> 1u64), p_u64 < 8u64,
                          i_even == add(b_u64, mul(2u64, p_u64)), i_odd == add(i_even, 1u64);
         }
@@ -964,6 +964,7 @@ impl DitherStream16 {
         proof {
             assert(
                 (blk_base & 15usize) == 0usize
+                && (blk_base & 1usize) == 0usize
                 && lane < 16usize
                 && (blk_base as nat) + (lane as nat) == (idx as nat)
             ) by (bit_vector)
