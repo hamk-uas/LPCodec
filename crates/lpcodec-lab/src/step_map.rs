@@ -1351,17 +1351,26 @@ fn run_deterministic_row_blocks<R: Send>(
                 if b0 >= b1 {
                     break;
                 }
-                handles.push(s.spawn(move || {
+                let h_res = std::thread::Builder::new().spawn_scoped(s, move || {
                     let mut part = Vec::with_capacity(b1 - b0);
                     for &(r0, r1) in &ranges_ref[b0..b1] {
-                            part.push(f_ref(r0, r1));
+                        part.push(f_ref(r0, r1));
                     }
                     part
-                }));
+                });
+                handles.push((b0, b1, h_res));
             }
             let mut out = Vec::with_capacity(nb);
-            for h in handles {
-                out.extend(h.join().expect("step_map worker panicked"));
+            for (b0, b1, h_res) in handles {
+                if let Ok(h) = h_res
+                    && let Ok(part) = h.join()
+                {
+                    out.extend(part);
+                } else {
+                    for &(r0, r1) in &ranges[b0..b1] {
+                        out.push(f(r0, r1));
+                    }
+                }
             }
             out
         })
@@ -1604,8 +1613,23 @@ fn resolve_error_map_chunk_spec(
         return Ok(None);
     }
 
+    if dtype.is_float() && select_float_dither_scale(dtype, max_e).is_none() {
+        return Ok(None);
+    }
+
+    let first_repr_flt = if dtype.is_float() {
+        select_float_dither_scale(dtype, min_e).or_else(|| {
+            pos_samples
+                .iter()
+                .copied()
+                .find_map(|e| select_float_dither_scale(dtype, e))
+        })
+    } else {
+        None
+    };
+
     let ref_step = if dtype.is_float() {
-        let Some((_, _, st)) = select_float_dither_scale(dtype, min_e) else {
+        let Some((_, _, st)) = first_repr_flt else {
             return Ok(None);
         };
         st
@@ -1614,8 +1638,17 @@ fn resolve_error_map_chunk_spec(
     };
 
     // Baseline Candidate 0: `FlatChunk` at `min_e` (`net_saved_bits = 0.0`) or `p01` (with `pt_words` on `<1%` outliers).
+    let n_sub_flt_u = if dtype.is_float() && select_float_dither_scale(dtype, min_e).is_none() {
+        (pos_samples
+            .iter()
+            .filter(|&&e| select_float_dither_scale(dtype, e).is_none())
+            .count() as f64)
+            * sample_scale
+    } else {
+        0.0
+    };
     let mut best_spec = if dtype.is_float() {
-        let (sb, bb, _) = select_float_dither_scale(dtype, min_e).unwrap();
+        let (sb, bb, _) = first_repr_flt.unwrap();
         ChunkLossySpec::FloatAbsUniform {
             scale_sub_bits: sb,
             b_bits: bb,
@@ -1638,6 +1671,8 @@ fn resolve_error_map_chunk_spec(
         };
         let n_sub1 = n_sub1_u as f64;
         (n_pos - n_sub1) * (st0 / ref_step).log2() - n_sub1 * ((dtype.bit_width() + 2) as f64)
+    } else if n_sub_flt_u > 0.0 {
+        -n_sub_flt_u * ((dtype.bit_width() + 2) as f64)
     } else {
         0.0f64
     };

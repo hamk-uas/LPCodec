@@ -2471,42 +2471,47 @@ where
     let first_err: std::sync::Mutex<Option<(usize, SubchunkVisitError<E>)>> =
         std::sync::Mutex::new(None);
 
-    std::thread::scope(|s| {
-        for _ in 0..eff_threads {
-            let stop_ref = &stop;
-            let next_ref = &next_tid;
-            let err_ref = &first_err;
-            let f_ref = &f;
-            s.spawn(move || {
-                while !stop_ref.load(std::sync::atomic::Ordering::Relaxed) {
-                    let tid = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if tid >= n_tiles {
-                        break;
-                    }
-                    let res: Result<(), SubchunkVisitError<E>> = (|| {
-                        let meta = dir.tile_meta(tid).map_err(SubchunkVisitError::Codec)?;
-                        let tile_slice = encoded
-                            .get(meta.byte_offset..meta.byte_offset + meta.byte_len)
-                            .ok_or(SubchunkVisitError::Codec(
-                                lpcodec::LpcodecError::TruncatedInput,
-                            ))?;
-                        let tile_bytes = dir
-                            .decode_tile_as_le(tile_slice, tid, out_spec)
-                            .map_err(SubchunkVisitError::Codec)?;
-                        f_ref(tid, &meta.origin, &meta.shape, &tile_bytes)
-                            .map_err(SubchunkVisitError::Callback)
-                    })();
-                    if let Err(err) = res {
-                        stop_ref.store(true, std::sync::atomic::Ordering::Relaxed);
-                        let mut guard = err_ref.lock().unwrap();
-                        if guard.as_ref().is_none_or(|(prev_tid, _)| tid < *prev_tid) {
-                            *guard = Some((tid, err));
-                        }
-                        break;
-                    }
+    let drain_visit = || {
+        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            let tid = next_tid.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if tid >= n_tiles {
+                break;
+            }
+            let res: Result<(), SubchunkVisitError<E>> = (|| {
+                let meta = dir.tile_meta(tid).map_err(SubchunkVisitError::Codec)?;
+                let tile_slice = encoded
+                    .get(meta.byte_offset..meta.byte_offset + meta.byte_len)
+                    .ok_or(SubchunkVisitError::Codec(
+                        lpcodec::LpcodecError::TruncatedInput,
+                    ))?;
+                let tile_bytes = dir
+                    .decode_tile_as_le(tile_slice, tid, out_spec)
+                    .map_err(SubchunkVisitError::Codec)?;
+                f(tid, &meta.origin, &meta.shape, &tile_bytes)
+                    .map_err(SubchunkVisitError::Callback)
+            })();
+            if let Err(err) = res {
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                let mut guard = first_err.lock().unwrap();
+                if guard.as_ref().is_none_or(|(prev_tid, _)| tid < *prev_tid) {
+                    *guard = Some((tid, err));
                 }
-            });
+                break;
+            }
         }
+    };
+    let workers = eff_threads.min(256);
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            let drain_ref = &drain_visit;
+            if std::thread::Builder::new()
+                .spawn_scoped(s, drain_ref)
+                .is_err()
+            {
+                break;
+            }
+        }
+        drain_visit();
     });
 
     if let Some((_, err)) = first_err.into_inner().unwrap() {

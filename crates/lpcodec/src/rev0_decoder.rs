@@ -906,7 +906,7 @@ fn parse_subchunk_dir_loop_exec(
     Ok((slices, cur))
 }
 
-fn parse_subchunk_directory_rev0(
+pub(crate) fn parse_subchunk_directory_rev0(
     encoded: &[u8],
     payload_offset: usize,
     dir_width: DirWidth,

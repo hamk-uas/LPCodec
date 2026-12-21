@@ -47,11 +47,12 @@ use crate::rev0_categorical::{
 };
 use crate::rev0_dither_cond::{
     decode_dither_cond_rev0, decode_dither_cond_uniform_rev0, int_dither_recon_rev0,
-    Rev0DitherScale,
+    int_dither_recon_wide_rev0, Rev0DitherScale,
 };
 #[cfg(verus_only)]
 use crate::rev0_dither_cond::{
-    decode_dither_cond_rev0_spec, int_dither_recon_rev0_spec, Rev0DitherScaleSpec,
+    decode_dither_cond_rev0_spec, int_dither_recon_rev0_spec, int_dither_recon_wide_rev0_spec,
+    Rev0DitherScaleSpec,
 };
 use crate::rev0_lp_cascade::{
     checked_shape_product_rev0, decode_lp_cascade_rev0, invert_int_gcd_scale_rev0,
@@ -7101,7 +7102,87 @@ pub open spec fn decode_lossy_int_uniform_fg_spec(
     }
 }
 
-fn decode_lossy_int_uniform_fg_exec(
+pub struct Rev0WideTripletSpec {
+    pub has_wide: Seq<u64>,
+    pub lo_wide: Seq<u64>,
+    pub hi_wide: Seq<u64>,
+}
+
+pub(crate) struct Rev0WideTriplet {
+    pub has_wide: Vec<u64>,
+    pub lo_wide: Vec<u64>,
+    pub hi_wide: Vec<u64>,
+}
+
+impl Rev0WideTriplet {
+    pub(crate) open spec fn spec_view(&self) -> Rev0WideTripletSpec {
+        Rev0WideTripletSpec {
+            has_wide: self.has_wide@,
+            lo_wide: self.lo_wide@,
+            hi_wide: self.hi_wide@,
+        }
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn decode_lossy_int_uniform_fg_wide_spec(
+    bb: Seq<nat>,
+    pos: int,
+    n: usize,
+    eff_shape: Seq<usize>,
+    eff_strides: Seq<usize>,
+    dt: Rev0Dtype,
+    step: u64,
+    fg_valid: Seq<bool>,
+    r64_perm_opt: Option<Seq<u64>>,
+    want_wide: bool,
+) -> Option<Rev0WideTripletSpec> {
+    if !want_wide || dt.is_float_spec() || step < 3 || r64_perm_opt.is_none() {
+        None
+    } else {
+        let d_vec = Seq::new(n as nat, |i: int| {
+            if fg_valid[i] {
+                match r64_perm_opt {
+                    Some(r64s) => dither_int_mulhi64_spec(r64s[i], step),
+                    None => 0i64,
+                }
+            } else {
+                0i64
+            }
+        });
+        let u_q8_perm = Seq::new(n as nat, |i: int| {
+            if fg_valid[i] && r64_perm_opt.is_some() {
+                d_to_u_q8_rev0_spec(d_vec[i], step)
+            } else {
+                0i64
+            }
+        });
+        match decode_q_adaptive_rev0_spec(
+            bb, pos, u_q8_perm, fg_valid, eff_shape, eff_strides, Rev0DitherScaleSpec::Uniform,
+        ) {
+            None => None,
+            Some((q_perm, _p1)) => Some(Rev0WideTripletSpec {
+                has_wide: Seq::new(n as nat, |i: int| if fg_valid[i] { 1u64 } else { 0u64 }),
+                lo_wide: Seq::new(n as nat, |i: int| {
+                    if fg_valid[i] {
+                        (int_dither_recon_wide_rev0_spec(dt, q_perm[i], step, d_vec[i]) as u128) as u64
+                    } else {
+                        0u64
+                    }
+                }),
+                hi_wide: Seq::new(n as nat, |i: int| {
+                    if fg_valid[i] {
+                        ((int_dither_recon_wide_rev0_spec(dt, q_perm[i], step, d_vec[i]) as u128) >> 64u32) as u64
+                    } else {
+                        0u64
+                    }
+                }),
+            }),
+        }
+    }
+}
+
+fn decode_lossy_int_uniform_fg_ext_exec(
     reader: &mut BitReader<'_>,
     n: usize,
     eff_shape: &[usize],
@@ -7110,7 +7191,8 @@ fn decode_lossy_int_uniform_fg_exec(
     step: u64,
     fg_valid: &[bool],
     r64_perm_opt: &Option<Vec<u64>>,
-) -> (res: Result<Vec<u64>, LpcodecError>)
+    want_wide: bool,
+) -> (res: Result<(Vec<u64>, Option<Rev0WideTriplet>), LpcodecError>)
     requires
         old(reader).wf(),
         dt.is_canonical_spec(),
@@ -7128,7 +7210,7 @@ fn decode_lossy_int_uniform_fg_exec(
         final(reader).wf(),
         final(reader).data_spec() == old(reader).data_spec(),
         match res {
-            Ok(out) => {
+            Ok((out, wide_opt)) => {
                 out@.len() == n
                 && decode_lossy_int_uniform_fg_spec(
                     bytes_bits(old(reader).data_spec()),
@@ -7144,6 +7226,44 @@ fn decode_lossy_int_uniform_fg_exec(
                         None => None,
                     },
                 ) == Some((out@, final(reader).pos() as int))
+                && (!want_wide ==> wide_opt.is_none())
+                && match wide_opt {
+                    Some(wt) => {
+                        wt.has_wide@.len() == n
+                        && wt.lo_wide@.len() == n
+                        && wt.hi_wide@.len() == n
+                        && decode_lossy_int_uniform_fg_wide_spec(
+                            bytes_bits(old(reader).data_spec()),
+                            old(reader).pos() as int,
+                            n,
+                            eff_shape@,
+                            eff_strides@,
+                            dt,
+                            step,
+                            fg_valid@,
+                            match r64_perm_opt {
+                                Some(rv) => Some(rv@),
+                                None => None,
+                            },
+                            want_wide,
+                        ) == Some(wt.spec_view())
+                    }
+                    None => decode_lossy_int_uniform_fg_wide_spec(
+                        bytes_bits(old(reader).data_spec()),
+                        old(reader).pos() as int,
+                        n,
+                        eff_shape@,
+                        eff_strides@,
+                        dt,
+                        step,
+                        fg_valid@,
+                        match r64_perm_opt {
+                            Some(rv) => Some(rv@),
+                            None => None,
+                        },
+                        want_wide,
+                    ).is_none(),
+                }
             }
             Err(_) => {
                 decode_lossy_int_uniform_fg_spec(
@@ -7163,7 +7283,10 @@ fn decode_lossy_int_uniform_fg_exec(
             }
         },
 {
-    proof { reveal(decode_lossy_int_uniform_fg_spec); }
+    proof {
+        reveal(decode_lossy_int_uniform_fg_spec);
+        reveal(decode_lossy_int_uniform_fg_wide_spec);
+    }
     if dt.is_float() || step < 3 {
         return Err(LpcodecError::InvalidHeader("invalid int_uniform spec"));
     }
@@ -7271,11 +7394,156 @@ fn decode_lossy_int_uniform_fg_exec(
         fg_recon_raw.push(int_dither_recon_rev0(dt, q_perm[i], step, d_vec[i]));
         i += 1;
     }
+    let wide_opt: Option<Rev0WideTriplet> = if want_wide && r64_perm_opt.is_some() {
+        let mut hw: Vec<u64> = Vec::with_capacity(n);
+        let mut lw: Vec<u64> = Vec::with_capacity(n);
+        let mut hiw: Vec<u64> = Vec::with_capacity(n);
+        let mut wi: usize = 0;
+        while wi < n
+            invariant
+                0 <= wi <= n,
+                dt.is_canonical_spec(),
+                !dt.is_float_spec(),
+                step >= 3,
+                fg_valid@.len() == n,
+                q_perm@.len() == n,
+                d_vec@.len() == n,
+                hw@.len() == wi,
+                lw@.len() == wi,
+                hiw@.len() == wi,
+                forall|k: int| 0 <= k < wi ==> #[trigger] hw@[k] == (if fg_valid@[k] { 1u64 } else { 0u64 }),
+                forall|k: int| 0 <= k < wi ==> #[trigger] lw@[k] == (
+                    if fg_valid@[k] {
+                        (int_dither_recon_wide_rev0_spec(dt, q_perm@[k], step, d_vec@[k]) as u128) as u64
+                    } else {
+                        0u64
+                    }
+                ),
+                forall|k: int| 0 <= k < wi ==> #[trigger] hiw@[k] == (
+                    if fg_valid@[k] {
+                        ((int_dither_recon_wide_rev0_spec(dt, q_perm@[k], step, d_vec@[k]) as u128) >> 64u32) as u64
+                    } else {
+                        0u64
+                    }
+                ),
+            decreases n - wi,
+        {
+            if fg_valid[wi] {
+                let wv = int_dither_recon_wide_rev0(dt, q_perm[wi], step, d_vec[wi]);
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let wu: u128 = wv as u128;
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let lo_u: u64 = wu as u64;
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let hi_u: u64 = (wu >> 64) as u64;
+                hw.push(1);
+                lw.push(lo_u);
+                hiw.push(hi_u);
+            } else {
+                hw.push(0);
+                lw.push(0);
+                hiw.push(0);
+            }
+            wi += 1;
+        }
+        proof {
+            assert(hw@ =~= Seq::new(n as nat, |k: int| if fg_valid@[k] { 1u64 } else { 0u64 }));
+            assert(lw@ =~= Seq::new(n as nat, |k: int| {
+                if fg_valid@[k] {
+                    (int_dither_recon_wide_rev0_spec(dt, q_perm@[k], step, d_vec@[k]) as u128) as u64
+                } else {
+                    0u64
+                }
+            }));
+            assert(hiw@ =~= Seq::new(n as nat, |k: int| {
+                if fg_valid@[k] {
+                    ((int_dither_recon_wide_rev0_spec(dt, q_perm@[k], step, d_vec@[k]) as u128) >> 64u32) as u64
+                } else {
+                    0u64
+                }
+            }));
+        }
+        Some(Rev0WideTriplet {
+            has_wide: hw,
+            lo_wide: lw,
+            hi_wide: hiw,
+        })
+    } else {
+        None
+    };
     proof {
         assert(fg_recon_raw@ =~= Seq::new(n as nat, |k: int| {
             int_dither_recon_rev0_spec(dt, q_perm@[k], step, d_vec@[k])
         }));
     }
+    Ok((fg_recon_raw, wide_opt))
+}
+
+fn decode_lossy_int_uniform_fg_exec(
+    reader: &mut BitReader<'_>,
+    n: usize,
+    eff_shape: &[usize],
+    eff_strides: &[usize],
+    dt: Rev0Dtype,
+    step: u64,
+    fg_valid: &[bool],
+    r64_perm_opt: &Option<Vec<u64>>,
+) -> (res: Result<Vec<u64>, LpcodecError>)
+    requires
+        old(reader).wf(),
+        dt.is_canonical_spec(),
+        eff_shape@.len() == eff_strides@.len(),
+        eff_shape@.len() <= 15,
+        fg_valid@.len() == n,
+        n as nat == shape_prod_spec(eff_shape@, eff_shape@.len() as int),
+        forall|a: int| #![trigger eff_strides@[a]] 0 <= a < eff_strides@.len() ==>
+            1 <= (eff_strides@[a] as nat) <= (n as nat) + 1,
+        match r64_perm_opt {
+            Some(rv) => rv@.len() == n,
+            None => true,
+        },
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(out) => {
+                out@.len() == n
+                && decode_lossy_int_uniform_fg_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    n,
+                    eff_shape@,
+                    eff_strides@,
+                    dt,
+                    step,
+                    fg_valid@,
+                    match r64_perm_opt {
+                        Some(rv) => Some(rv@),
+                        None => None,
+                    },
+                ) == Some((out@, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_lossy_int_uniform_fg_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    n,
+                    eff_shape@,
+                    eff_strides@,
+                    dt,
+                    step,
+                    fg_valid@,
+                    match r64_perm_opt {
+                        Some(rv) => Some(rv@),
+                        None => None,
+                    },
+                ).is_none()
+            }
+        },
+{
+    let (fg_recon_raw, _) = decode_lossy_int_uniform_fg_ext_exec(
+        reader, n, eff_shape, eff_strides, dt, step, fg_valid, r64_perm_opt, false,
+    )?;
     Ok(fg_recon_raw)
 }
 
@@ -7926,9 +8194,200 @@ pub open spec fn decode_lossy_exact_slices_int_fg_spec(
     }
 }
 
+pub open spec fn build_wide_triplet_var_steps_spec(
+    n: usize,
+    dt: Rev0Dtype,
+    fg_valid: Seq<bool>,
+    elem_steps: Seq<u64>,
+    q_perm: Seq<i64>,
+    d_vec: Seq<i64>,
+) -> Rev0WideTripletSpec {
+    Rev0WideTripletSpec {
+        has_wide: Seq::new(n as nat, |i: int| {
+            if fg_valid[i] && elem_steps[i] >= 3 { 1u64 } else { 0u64 }
+        }),
+        lo_wide: Seq::new(n as nat, |i: int| {
+            if fg_valid[i] && elem_steps[i] >= 3 {
+                (int_dither_recon_wide_rev0_spec(dt, q_perm[i], elem_steps[i], d_vec[i]) as u128) as u64
+            } else {
+                0u64
+            }
+        }),
+        hi_wide: Seq::new(n as nat, |i: int| {
+            if fg_valid[i] && elem_steps[i] >= 3 {
+                ((int_dither_recon_wide_rev0_spec(dt, q_perm[i], elem_steps[i], d_vec[i]) as u128) >> 64u32) as u64
+            } else {
+                0u64
+            }
+        }),
+    }
+}
+
+fn build_wide_triplet_var_steps_exec(
+    n: usize,
+    dt: Rev0Dtype,
+    fg_valid: &[bool],
+    elem_steps: &[u64],
+    q_perm: &[i64],
+    d_vec: &[i64],
+) -> (wt: Rev0WideTriplet)
+    requires
+        dt.is_canonical_spec(),
+        !dt.is_float_spec(),
+        fg_valid@.len() == n,
+        elem_steps@.len() == n,
+        q_perm@.len() == n,
+        d_vec@.len() == n,
+    ensures
+        wt.has_wide@.len() == n,
+        wt.lo_wide@.len() == n,
+        wt.hi_wide@.len() == n,
+        wt.spec_view()
+            == build_wide_triplet_var_steps_spec(
+                n, dt, fg_valid@, elem_steps@, q_perm@, d_vec@,
+            ),
+{
+    let mut hw: Vec<u64> = Vec::with_capacity(n);
+    let mut lw: Vec<u64> = Vec::with_capacity(n);
+    let mut hiw: Vec<u64> = Vec::with_capacity(n);
+    let mut wi: usize = 0;
+    while wi < n
+        invariant
+            0 <= wi <= n,
+            dt.is_canonical_spec(),
+            !dt.is_float_spec(),
+            fg_valid@.len() == n,
+            elem_steps@.len() == n,
+            q_perm@.len() == n,
+            d_vec@.len() == n,
+            hw@.len() == wi,
+            lw@.len() == wi,
+            hiw@.len() == wi,
+            forall|k: int| 0 <= k < wi ==> #[trigger] hw@[k] == (
+                if fg_valid@[k] && elem_steps@[k] >= 3 { 1u64 } else { 0u64 }
+            ),
+            forall|k: int| 0 <= k < wi ==> #[trigger] lw@[k] == (
+                if fg_valid@[k] && elem_steps@[k] >= 3 {
+                    (int_dither_recon_wide_rev0_spec(dt, q_perm@[k], elem_steps@[k], d_vec@[k]) as u128) as u64
+                } else {
+                    0u64
+                }
+            ),
+            forall|k: int| 0 <= k < wi ==> #[trigger] hiw@[k] == (
+                if fg_valid@[k] && elem_steps@[k] >= 3 {
+                    ((int_dither_recon_wide_rev0_spec(dt, q_perm@[k], elem_steps@[k], d_vec@[k]) as u128) >> 64u32) as u64
+                } else {
+                    0u64
+                }
+            ),
+        decreases n - wi,
+    {
+        let st = elem_steps[wi];
+        if fg_valid[wi] && st >= 3 {
+            let wv = int_dither_recon_wide_rev0(dt, q_perm[wi], st, d_vec[wi]);
+            #[cfg_attr(verus_only, verifier::truncate)]
+            let wu: u128 = wv as u128;
+            #[cfg_attr(verus_only, verifier::truncate)]
+            let lo_u: u64 = wu as u64;
+            #[cfg_attr(verus_only, verifier::truncate)]
+            let hi_u: u64 = (wu >> 64) as u64;
+            hw.push(1);
+            lw.push(lo_u);
+            hiw.push(hi_u);
+        } else {
+            hw.push(0);
+            lw.push(0);
+            hiw.push(0);
+        }
+        wi += 1;
+    }
+    proof {
+        assert(hw@ =~= Seq::new(n as nat, |k: int| {
+            if fg_valid@[k] && elem_steps@[k] >= 3 { 1u64 } else { 0u64 }
+        }));
+        assert(lw@ =~= Seq::new(n as nat, |k: int| {
+            if fg_valid@[k] && elem_steps@[k] >= 3 {
+                (int_dither_recon_wide_rev0_spec(dt, q_perm@[k], elem_steps@[k], d_vec@[k]) as u128) as u64
+            } else {
+                0u64
+            }
+        }));
+        assert(hiw@ =~= Seq::new(n as nat, |k: int| {
+            if fg_valid@[k] && elem_steps@[k] >= 3 {
+                ((int_dither_recon_wide_rev0_spec(dt, q_perm@[k], elem_steps@[k], d_vec@[k]) as u128) >> 64u32) as u64
+            } else {
+                0u64
+            }
+        }));
+    }
+    Rev0WideTriplet {
+        has_wide: hw,
+        lo_wide: lw,
+        hi_wide: hiw,
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn decode_lossy_exact_slices_int_fg_wide_spec(
+    bb: Seq<nat>,
+    pos: int,
+    n: usize,
+    origin: Seq<usize>,
+    clipped: Seq<usize>,
+    perm: Seq<usize>,
+    eff_shape: Seq<usize>,
+    eff_strides: Seq<usize>,
+    dt: Rev0Dtype,
+    axis: usize,
+    steps: Seq<u64>,
+    fg_valid: Seq<bool>,
+    r64_perm_opt: Option<Seq<u64>>,
+    want_wide: bool,
+) -> Option<Rev0WideTripletSpec> {
+    if !want_wide || dt.is_float_spec() || (axis as int) >= origin.len() || r64_perm_opt.is_none() {
+        None
+    } else {
+        match gather_perm_slice_gidx_rev0_spec(origin, clipped, perm, axis, steps.len() as usize, n) {
+            None => None,
+            Some(perm_gidx) => match map_gidx_to_steps_loop_spec(perm_gidx, steps, 0, n, Seq::empty()) {
+                None => None,
+                Some(elem_steps) => {
+                    let d_vec = Seq::new(n as nat, |i: int| {
+                        let st = elem_steps[i];
+                        if fg_valid[i] && st >= 3 {
+                            match r64_perm_opt {
+                                Some(r64s) => dither_int_mulhi64_spec(r64s[i], st),
+                                None => 0i64,
+                            }
+                        } else {
+                            0i64
+                        }
+                    });
+                    let u_q8_perm = Seq::new(n as nat, |i: int| {
+                        let st = elem_steps[i];
+                        if fg_valid[i] && st >= 3 && r64_perm_opt.is_some() {
+                            d_to_u_q8_rev0_spec(d_vec[i], st)
+                        } else {
+                            0i64
+                        }
+                    });
+                    match decode_q_adaptive_rev0_spec(
+                        bb, pos, u_q8_perm, fg_valid, eff_shape, eff_strides, Rev0DitherScaleSpec::Uniform,
+                    ) {
+                        None => None,
+                        Some((q_perm, _p1)) => Some(build_wide_triplet_var_steps_spec(
+                            n, dt, fg_valid, elem_steps, q_perm, d_vec,
+                        )),
+                    }
+                }
+            },
+        }
+    }
+}
+
 #[cfg_attr(verus_only, verifier::spinoff_prover)]
 #[cfg_attr(verus_only, verifier::rlimit(80))]
-fn decode_lossy_exact_slices_int_fg_exec(
+fn decode_lossy_exact_slices_int_fg_ext_exec(
     reader: &mut BitReader<'_>,
     n: usize,
     origin: &[usize],
@@ -7941,7 +8400,8 @@ fn decode_lossy_exact_slices_int_fg_exec(
     steps: &[u64],
     fg_valid: &[bool],
     r64_perm_opt: &Option<Vec<u64>>,
-) -> (res: Result<Vec<u64>, LpcodecError>)
+    want_wide: bool,
+) -> (res: Result<(Vec<u64>, Option<Rev0WideTriplet>), LpcodecError>)
     requires
         old(reader).wf(),
         dt.is_canonical_spec(),
@@ -7963,7 +8423,7 @@ fn decode_lossy_exact_slices_int_fg_exec(
         final(reader).wf(),
         final(reader).data_spec() == old(reader).data_spec(),
         match res {
-            Ok(out) => {
+            Ok((out, wide_opt)) => {
                 out@.len() == n
                 && decode_lossy_exact_slices_int_fg_spec(
                     bytes_bits(old(reader).data_spec()),
@@ -7983,6 +8443,52 @@ fn decode_lossy_exact_slices_int_fg_exec(
                         None => None,
                     },
                 ) == Some((out@, final(reader).pos() as int))
+                && (!want_wide ==> wide_opt.is_none())
+                && match wide_opt {
+                    Some(wt) => {
+                        wt.has_wide@.len() == n
+                        && wt.lo_wide@.len() == n
+                        && wt.hi_wide@.len() == n
+                        && decode_lossy_exact_slices_int_fg_wide_spec(
+                            bytes_bits(old(reader).data_spec()),
+                            old(reader).pos() as int,
+                            n,
+                            origin@,
+                            clipped@,
+                            perm@,
+                            eff_shape@,
+                            eff_strides@,
+                            dt,
+                            axis,
+                            steps@,
+                            fg_valid@,
+                            match r64_perm_opt {
+                                Some(rv) => Some(rv@),
+                                None => None,
+                            },
+                            want_wide,
+                        ) == Some(wt.spec_view())
+                    }
+                    None => decode_lossy_exact_slices_int_fg_wide_spec(
+                        bytes_bits(old(reader).data_spec()),
+                        old(reader).pos() as int,
+                        n,
+                        origin@,
+                        clipped@,
+                        perm@,
+                        eff_shape@,
+                        eff_strides@,
+                        dt,
+                        axis,
+                        steps@,
+                        fg_valid@,
+                        match r64_perm_opt {
+                            Some(rv) => Some(rv@),
+                            None => None,
+                        },
+                        want_wide,
+                    ).is_none(),
+                }
             }
             Err(_) => {
                 decode_lossy_exact_slices_int_fg_spec(
@@ -8006,7 +8512,10 @@ fn decode_lossy_exact_slices_int_fg_exec(
             }
         },
 {
-    proof { reveal(decode_lossy_exact_slices_int_fg_spec); }
+    proof {
+        reveal(decode_lossy_exact_slices_int_fg_spec);
+        reveal(decode_lossy_exact_slices_int_fg_wide_spec);
+    }
     if dt.is_float() || axis >= origin.len() {
         return Err(LpcodecError::InvalidHeader("invalid exact_slices_int spec"));
     }
@@ -8129,6 +8638,18 @@ fn decode_lossy_exact_slices_int_fg_exec(
         }
         i += 1;
     }
+    let wide_opt: Option<Rev0WideTriplet> = if want_wide && r64_perm_opt.is_some() {
+        Some(build_wide_triplet_var_steps_exec(
+            n,
+            dt,
+            fg_valid,
+            elem_steps.as_slice(),
+            q_perm.as_slice(),
+            d_vec.as_slice(),
+        ))
+    } else {
+        None
+    };
     proof {
         assert(fg_recon_raw@ =~= Seq::new(n as nat, |k: int| {
             let st = elem_steps@[k];
@@ -8139,6 +8660,93 @@ fn decode_lossy_exact_slices_int_fg_exec(
             }
         }));
     }
+    Ok((fg_recon_raw, wide_opt))
+}
+
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(80))]
+fn decode_lossy_exact_slices_int_fg_exec(
+    reader: &mut BitReader<'_>,
+    n: usize,
+    origin: &[usize],
+    clipped: &[usize],
+    perm: &[usize],
+    eff_shape: &[usize],
+    eff_strides: &[usize],
+    dt: Rev0Dtype,
+    axis: usize,
+    steps: &[u64],
+    fg_valid: &[bool],
+    r64_perm_opt: &Option<Vec<u64>>,
+) -> (res: Result<Vec<u64>, LpcodecError>)
+    requires
+        old(reader).wf(),
+        dt.is_canonical_spec(),
+        clipped@.len() == origin@.len(),
+        perm@.len() == origin@.len(),
+        crate::order::is_valid_perm(perm@, clipped@.len()),
+        n as nat == shape_prod_spec(clipped@, clipped@.len() as int),
+        eff_shape@.len() == eff_strides@.len(),
+        eff_shape@.len() <= 15,
+        fg_valid@.len() == n,
+        n as nat == shape_prod_spec(eff_shape@, eff_shape@.len() as int),
+        forall|a: int| #![trigger eff_strides@[a]] 0 <= a < eff_strides@.len() ==>
+            1 <= (eff_strides@[a] as nat) <= (n as nat) + 1,
+        match r64_perm_opt {
+            Some(rv) => rv@.len() == n,
+            None => true,
+        },
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(out) => {
+                out@.len() == n
+                && decode_lossy_exact_slices_int_fg_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    n,
+                    origin@,
+                    clipped@,
+                    perm@,
+                    eff_shape@,
+                    eff_strides@,
+                    dt,
+                    axis,
+                    steps@,
+                    fg_valid@,
+                    match r64_perm_opt {
+                        Some(rv) => Some(rv@),
+                        None => None,
+                    },
+                ) == Some((out@, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_lossy_exact_slices_int_fg_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    n,
+                    origin@,
+                    clipped@,
+                    perm@,
+                    eff_shape@,
+                    eff_strides@,
+                    dt,
+                    axis,
+                    steps@,
+                    fg_valid@,
+                    match r64_perm_opt {
+                        Some(rv) => Some(rv@),
+                        None => None,
+                    },
+                ).is_none()
+            }
+        },
+{
+    let (fg_recon_raw, _) = decode_lossy_exact_slices_int_fg_ext_exec(
+        reader, n, origin, clipped, perm, eff_shape, eff_strides, dt, axis, steps, fg_valid,
+        r64_perm_opt, false,
+    )?;
     Ok(fg_recon_raw)
 }
 
@@ -8785,9 +9393,81 @@ pub open spec fn decode_lossy_smooth_knot_int_fg_spec(
     }
 }
 
+#[verifier::opaque]
+pub open spec fn decode_lossy_smooth_knot_int_fg_wide_spec(
+    bb: Seq<nat>,
+    pos: int,
+    n: usize,
+    origin: Seq<usize>,
+    clipped: Seq<usize>,
+    perm: Seq<usize>,
+    eff_shape: Seq<usize>,
+    eff_strides: Seq<usize>,
+    dt: Rev0Dtype,
+    axis_modes: Seq<AxisKnotMode>,
+    knot_shape: Seq<usize>,
+    knots: Seq<u8>,
+    base_half: u64,
+    fg_valid: Seq<bool>,
+    r64_perm_opt: Option<Seq<u64>>,
+    want_wide: bool,
+) -> Option<Rev0WideTripletSpec> {
+    if !want_wide || dt.is_float_spec() || base_half == 0 || r64_perm_opt.is_none() {
+        None
+    } else {
+        match eval_subchunk_knot_levels_perm_rev0_spec(
+            axis_modes, knot_shape, knots, origin, clipped, perm, n,
+        ) {
+            None => None,
+            Some(q4_levels) => {
+                let elem_steps = Seq::new(n as nat, |i: int| {
+                    int_q4_step_spec(dt, base_half, q4_levels[i])
+                });
+                let is_unif = is_uniform_u64_fg_loop_spec(elem_steps, fg_valid, None, 0);
+                let d_vec = Seq::new(n as nat, |i: int| {
+                    let st = elem_steps[i];
+                    if fg_valid[i] && st >= 3 {
+                        match r64_perm_opt {
+                            Some(r64s) => dither_int_mulhi64_spec(r64s[i], st),
+                            None => 0i64,
+                        }
+                    } else {
+                        0i64
+                    }
+                });
+                let u_q8_perm = Seq::new(n as nat, |i: int| {
+                    let st = elem_steps[i];
+                    if fg_valid[i] && st >= 3 && r64_perm_opt.is_some() {
+                        d_to_u_q8_rev0_spec(d_vec[i], st)
+                    } else {
+                        0i64
+                    }
+                });
+                let scale = if is_unif {
+                    Rev0DitherScaleSpec::Uniform
+                } else {
+                    Rev0DitherScaleSpec::IntStep {
+                        dt,
+                        steps: elem_steps,
+                        d_vec,
+                    }
+                };
+                match decode_q_adaptive_rev0_spec(
+                    bb, pos, u_q8_perm, fg_valid, eff_shape, eff_strides, scale,
+                ) {
+                    None => None,
+                    Some((q_perm, _p1)) => Some(build_wide_triplet_var_steps_spec(
+                        n, dt, fg_valid, elem_steps, q_perm, d_vec,
+                    )),
+                }
+            }
+        }
+    }
+}
+
 #[cfg_attr(verus_only, verifier::spinoff_prover)]
 #[cfg_attr(verus_only, verifier::rlimit(80))]
-fn decode_lossy_smooth_knot_int_fg_exec(
+fn decode_lossy_smooth_knot_int_fg_ext_exec(
     reader: &mut BitReader<'_>,
     n: usize,
     origin: &[usize],
@@ -8802,7 +9482,8 @@ fn decode_lossy_smooth_knot_int_fg_exec(
     base_half: u64,
     fg_valid: &[bool],
     r64_perm_opt: &Option<Vec<u64>>,
-) -> (res: Result<Vec<u64>, LpcodecError>)
+    want_wide: bool,
+) -> (res: Result<(Vec<u64>, Option<Rev0WideTriplet>), LpcodecError>)
     requires
         old(reader).wf(),
         dt.is_canonical_spec(),
@@ -8824,7 +9505,7 @@ fn decode_lossy_smooth_knot_int_fg_exec(
         final(reader).wf(),
         final(reader).data_spec() == old(reader).data_spec(),
         match res {
-            Ok(out) => {
+            Ok((out, wide_opt)) => {
                 out@.len() == n
                 && decode_lossy_smooth_knot_int_fg_spec(
                     bytes_bits(old(reader).data_spec()),
@@ -8846,6 +9527,56 @@ fn decode_lossy_smooth_knot_int_fg_exec(
                         None => None,
                     },
                 ) == Some((out@, final(reader).pos() as int))
+                && (!want_wide ==> wide_opt.is_none())
+                && match wide_opt {
+                    Some(wt) => {
+                        wt.has_wide@.len() == n
+                        && wt.lo_wide@.len() == n
+                        && wt.hi_wide@.len() == n
+                        && decode_lossy_smooth_knot_int_fg_wide_spec(
+                            bytes_bits(old(reader).data_spec()),
+                            old(reader).pos() as int,
+                            n,
+                            origin@,
+                            clipped@,
+                            perm@,
+                            eff_shape@,
+                            eff_strides@,
+                            dt,
+                            axis_modes@,
+                            knot_shape@,
+                            knots@,
+                            base_half,
+                            fg_valid@,
+                            match r64_perm_opt {
+                                Some(rv) => Some(rv@),
+                                None => None,
+                            },
+                            want_wide,
+                        ) == Some(wt.spec_view())
+                    }
+                    None => decode_lossy_smooth_knot_int_fg_wide_spec(
+                        bytes_bits(old(reader).data_spec()),
+                        old(reader).pos() as int,
+                        n,
+                        origin@,
+                        clipped@,
+                        perm@,
+                        eff_shape@,
+                        eff_strides@,
+                        dt,
+                        axis_modes@,
+                        knot_shape@,
+                        knots@,
+                        base_half,
+                        fg_valid@,
+                        match r64_perm_opt {
+                            Some(rv) => Some(rv@),
+                            None => None,
+                        },
+                        want_wide,
+                    ).is_none(),
+                }
             }
             Err(_) => {
                 decode_lossy_smooth_knot_int_fg_spec(
@@ -8871,7 +9602,10 @@ fn decode_lossy_smooth_knot_int_fg_exec(
             }
         },
 {
-    proof { reveal(decode_lossy_smooth_knot_int_fg_spec); }
+    proof {
+        reveal(decode_lossy_smooth_knot_int_fg_spec);
+        reveal(decode_lossy_smooth_knot_int_fg_wide_spec);
+    }
     if dt.is_float() || base_half == 0 {
         return Err(LpcodecError::InvalidHeader("invalid smooth_knot_int spec"));
     }
@@ -9014,6 +9748,18 @@ fn decode_lossy_smooth_knot_int_fg_exec(
         }
         i += 1;
     }
+    let wide_opt: Option<Rev0WideTriplet> = if want_wide && r64_perm_opt.is_some() {
+        Some(build_wide_triplet_var_steps_exec(
+            n,
+            dt,
+            fg_valid,
+            elem_steps.as_slice(),
+            q_perm.as_slice(),
+            d_vec.as_slice(),
+        ))
+    } else {
+        None
+    };
     proof {
         assert(fg_recon_raw@ =~= Seq::new(n as nat, |k: int| {
             let st = elem_steps@[k];
@@ -9024,6 +9770,99 @@ fn decode_lossy_smooth_knot_int_fg_exec(
             }
         }));
     }
+    Ok((fg_recon_raw, wide_opt))
+}
+
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(80))]
+fn decode_lossy_smooth_knot_int_fg_exec(
+    reader: &mut BitReader<'_>,
+    n: usize,
+    origin: &[usize],
+    clipped: &[usize],
+    perm: &[usize],
+    eff_shape: &[usize],
+    eff_strides: &[usize],
+    dt: Rev0Dtype,
+    axis_modes: &[AxisKnotMode],
+    knot_shape: &[usize],
+    knots: &[u8],
+    base_half: u64,
+    fg_valid: &[bool],
+    r64_perm_opt: &Option<Vec<u64>>,
+) -> (res: Result<Vec<u64>, LpcodecError>)
+    requires
+        old(reader).wf(),
+        dt.is_canonical_spec(),
+        clipped@.len() == origin@.len(),
+        perm@.len() == origin@.len(),
+        crate::order::is_valid_perm(perm@, clipped@.len()),
+        n as nat == shape_prod_spec(clipped@, clipped@.len() as int),
+        eff_shape@.len() == eff_strides@.len(),
+        eff_shape@.len() <= 15,
+        fg_valid@.len() == n,
+        n as nat == shape_prod_spec(eff_shape@, eff_shape@.len() as int),
+        forall|a: int| #![trigger eff_strides@[a]] 0 <= a < eff_strides@.len() ==>
+            1 <= (eff_strides@[a] as nat) <= (n as nat) + 1,
+        match r64_perm_opt {
+            Some(rv) => rv@.len() == n,
+            None => true,
+        },
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(out) => {
+                out@.len() == n
+                && decode_lossy_smooth_knot_int_fg_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    n,
+                    origin@,
+                    clipped@,
+                    perm@,
+                    eff_shape@,
+                    eff_strides@,
+                    dt,
+                    axis_modes@,
+                    knot_shape@,
+                    knots@,
+                    base_half,
+                    fg_valid@,
+                    match r64_perm_opt {
+                        Some(rv) => Some(rv@),
+                        None => None,
+                    },
+                ) == Some((out@, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_lossy_smooth_knot_int_fg_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    n,
+                    origin@,
+                    clipped@,
+                    perm@,
+                    eff_shape@,
+                    eff_strides@,
+                    dt,
+                    axis_modes@,
+                    knot_shape@,
+                    knots@,
+                    base_half,
+                    fg_valid@,
+                    match r64_perm_opt {
+                        Some(rv) => Some(rv@),
+                        None => None,
+                    },
+                ).is_none()
+            }
+        },
+{
+    let (fg_recon_raw, _) = decode_lossy_smooth_knot_int_fg_ext_exec(
+        reader, n, origin, clipped, perm, eff_shape, eff_strides, dt, axis_modes, knot_shape,
+        knots, base_half, fg_valid, r64_perm_opt, false,
+    )?;
     Ok(fg_recon_raw)
 }
 
@@ -9528,6 +10367,377 @@ pub open spec fn decode_lossy_lp_subchunk_rev0_spec(
     }
 }
 
+#[verifier::opaque]
+pub open spec fn decode_lossy_lp_subchunk_wide_rev0_spec(
+    bb: Seq<nat>,
+    pos: int,
+    n: usize,
+    origin: Seq<usize>,
+    clipped: Seq<usize>,
+    perm: Seq<usize>,
+    eff_shape: Seq<usize>,
+    dt: Rev0Dtype,
+    nodata: NodataValue,
+    spec: Rev0LossySpecView,
+    allow_lossy_bg: bool,
+    cat_dict: Option<Rev0CategoricalDictView>,
+    r64_perm_opt: Option<Seq<u64>>,
+    want_wide: bool,
+) -> Option<Rev0WideTripletSpec> {
+    if !want_wide || n == 0 {
+        None
+    } else {
+        match compute_positive_strides_rev0_spec(eff_shape, n) {
+            None => None,
+            Some(eff_strides) => match decode_lossy_masks_and_pt_rev0_spec(
+                bb, pos, n, eff_shape, dt, nodata, allow_lossy_bg, cat_dict,
+            ) {
+                None => None,
+                Some((masks, p1)) => match spec {
+                    Rev0LossySpecView::IntUniform { step } => decode_lossy_int_uniform_fg_wide_spec(
+                        bb, p1, n, eff_shape, eff_strides, dt, step, masks.fg_valid, r64_perm_opt, want_wide,
+                    ),
+                    Rev0LossySpecView::ExactSlicesInt { axis, steps } => {
+                        decode_lossy_exact_slices_int_fg_wide_spec(
+                            bb, p1, n, origin, clipped, perm, eff_shape, eff_strides, dt, axis, steps,
+                            masks.fg_valid, r64_perm_opt, want_wide,
+                        )
+                    }
+                    Rev0LossySpecView::SmoothKnotInt {
+                        axis_modes,
+                        knot_shape,
+                        knots,
+                        base_half,
+                    } => decode_lossy_smooth_knot_int_fg_wide_spec(
+                        bb, p1, n, origin, clipped, perm, eff_shape, eff_strides, dt, axis_modes,
+                        knot_shape, knots, base_half, masks.fg_valid, r64_perm_opt, want_wide,
+                    ),
+                    _ => None,
+                },
+            },
+        }
+    }
+}
+
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(80))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn decode_lossy_lp_subchunk_ext_rev0(
+    reader: &mut BitReader<'_>,
+    n: usize,
+    origin: &[usize],
+    clipped: &[usize],
+    perm: &[usize],
+    eff_shape: &[usize],
+    dt: Rev0Dtype,
+    nodata: NodataValue,
+    spec: &Rev0LossySpec,
+    valid_range: ResolvedValidRange,
+    allow_lossy_bg: bool,
+    cat_dict: &Option<Rev0CategoricalDict>,
+    r64_perm_opt: &Option<Vec<u64>>,
+    want_wide: bool,
+) -> (res: Result<(Vec<u64>, Option<Rev0WideTriplet>), LpcodecError>)
+    requires
+        old(reader).wf(),
+        dt.is_canonical_spec(),
+        valid_range.wf(dt),
+        match cat_dict {
+            Some(cd) => cd.wf(dt),
+            None => true,
+        },
+        clipped@.len() == origin@.len(),
+        perm@.len() == origin@.len(),
+        crate::order::is_valid_perm(perm@, clipped@.len()),
+        n as nat == shape_prod_spec(clipped@, clipped@.len() as int),
+        eff_shape@.len() <= 15,
+        n as nat == shape_prod_spec(eff_shape@, eff_shape@.len() as int),
+        match r64_perm_opt {
+            Some(rv) => rv@.len() == n,
+            None => true,
+        },
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok((out, wide_opt)) => {
+                out@.len() == n
+                && (forall|k: int| 0 <= k < n ==> (#[trigger] out@[k] & dt.width_mask_spec()) == out@[k])
+                && decode_lossy_lp_subchunk_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    n,
+                    origin@,
+                    clipped@,
+                    perm@,
+                    eff_shape@,
+                    dt,
+                    nodata,
+                    spec.spec_view(),
+                    valid_range,
+                    allow_lossy_bg,
+                    match cat_dict {
+                        Some(cd) => Some(cd.spec_view()),
+                        None => None,
+                    },
+                    match r64_perm_opt {
+                        Some(rv) => Some(rv@),
+                        None => None,
+                    },
+                ) == Some((out@, final(reader).pos() as int))
+                && (!want_wide ==> wide_opt.is_none())
+                && match wide_opt {
+                    Some(wt) => {
+                        wt.has_wide@.len() == n
+                        && wt.lo_wide@.len() == n
+                        && wt.hi_wide@.len() == n
+                        && decode_lossy_lp_subchunk_wide_rev0_spec(
+                            bytes_bits(old(reader).data_spec()),
+                            old(reader).pos() as int,
+                            n,
+                            origin@,
+                            clipped@,
+                            perm@,
+                            eff_shape@,
+                            dt,
+                            nodata,
+                            spec.spec_view(),
+                            allow_lossy_bg,
+                            match cat_dict {
+                                Some(cd) => Some(cd.spec_view()),
+                                None => None,
+                            },
+                            match r64_perm_opt {
+                                Some(rv) => Some(rv@),
+                                None => None,
+                            },
+                            want_wide,
+                        ) == Some(wt.spec_view())
+                    }
+                    None => decode_lossy_lp_subchunk_wide_rev0_spec(
+                        bytes_bits(old(reader).data_spec()),
+                        old(reader).pos() as int,
+                        n,
+                        origin@,
+                        clipped@,
+                        perm@,
+                        eff_shape@,
+                        dt,
+                        nodata,
+                        spec.spec_view(),
+                        allow_lossy_bg,
+                        match cat_dict {
+                            Some(cd) => Some(cd.spec_view()),
+                            None => None,
+                        },
+                        match r64_perm_opt {
+                            Some(rv) => Some(rv@),
+                            None => None,
+                        },
+                        want_wide,
+                    ).is_none(),
+                }
+            }
+            Err(_) => {
+                decode_lossy_lp_subchunk_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    n,
+                    origin@,
+                    clipped@,
+                    perm@,
+                    eff_shape@,
+                    dt,
+                    nodata,
+                    spec.spec_view(),
+                    valid_range,
+                    allow_lossy_bg,
+                    match cat_dict {
+                        Some(cd) => Some(cd.spec_view()),
+                        None => None,
+                    },
+                    match r64_perm_opt {
+                        Some(rv) => Some(rv@),
+                        None => None,
+                    },
+                ).is_none()
+            }
+        },
+{
+    proof {
+        reveal(decode_lossy_lp_subchunk_rev0_spec);
+        reveal(decode_lossy_lp_subchunk_wide_rev0_spec);
+    }
+    if n == 0 {
+        let v: Vec<u64> = Vec::new();
+        proof { assert(v@ =~= Seq::empty()); }
+        return Ok((v, None));
+    }
+    let eff_strides = compute_positive_strides_rev0(eff_shape, n)?;
+    let masks = read_lossy_masks_and_pt_rev0(
+        reader,
+        n,
+        eff_shape,
+        dt,
+        nodata,
+        allow_lossy_bg,
+        cat_dict,
+    )?;
+    let (fg_recon_raw, wide_opt): (Vec<u64>, Option<Rev0WideTriplet>) = match spec {
+        Rev0LossySpec::FloatRel { keepbits, .. } => (
+            decode_lossy_float_rel_fg_exec(
+                reader,
+                n,
+                eff_shape,
+                dt,
+                nodata,
+                *keepbits,
+                masks.fg_valid.as_slice(),
+                r64_perm_opt,
+            )?,
+            None,
+        ),
+        Rev0LossySpec::FloatShotCompand {
+            scale_sub_bits,
+            b_bits,
+            keepbits,
+            q_knee,
+        } => (
+            decode_lossy_shot_compand_fg_exec(
+                reader,
+                n,
+                eff_shape,
+                eff_strides.as_slice(),
+                dt,
+                *scale_sub_bits,
+                *b_bits,
+                *keepbits,
+                *q_knee,
+                masks.fg_valid.as_slice(),
+                r64_perm_opt,
+            )?,
+            None,
+        ),
+        Rev0LossySpec::IntUniform { step } => decode_lossy_int_uniform_fg_ext_exec(
+            reader,
+            n,
+            eff_shape,
+            eff_strides.as_slice(),
+            dt,
+            *step,
+            masks.fg_valid.as_slice(),
+            r64_perm_opt,
+            want_wide,
+        )?,
+        Rev0LossySpec::FloatAbsUniform {
+            scale_sub_bits,
+            b_bits,
+        } => (
+            decode_lossy_float_abs_fg_exec(
+                reader,
+                n,
+                eff_shape,
+                eff_strides.as_slice(),
+                dt,
+                *scale_sub_bits,
+                *b_bits,
+                masks.fg_valid.as_slice(),
+                r64_perm_opt,
+            )?,
+            None,
+        ),
+        Rev0LossySpec::ExactSlicesInt { axis, steps } => decode_lossy_exact_slices_int_fg_ext_exec(
+            reader,
+            n,
+            origin,
+            clipped,
+            perm,
+            eff_shape,
+            eff_strides.as_slice(),
+            dt,
+            *axis,
+            steps.as_slice(),
+            masks.fg_valid.as_slice(),
+            r64_perm_opt,
+            want_wide,
+        )?,
+        Rev0LossySpec::ExactSlicesFloat { axis, scales } => (
+            decode_lossy_exact_slices_float_fg_exec(
+                reader,
+                n,
+                origin,
+                clipped,
+                perm,
+                eff_shape,
+                eff_strides.as_slice(),
+                dt,
+                *axis,
+                scales.as_slice(),
+                masks.fg_valid.as_slice(),
+                r64_perm_opt,
+            )?,
+            None,
+        ),
+        Rev0LossySpec::SmoothKnotInt {
+            axis_modes,
+            knot_shape,
+            knots,
+            base_half,
+        } => decode_lossy_smooth_knot_int_fg_ext_exec(
+            reader,
+            n,
+            origin,
+            clipped,
+            perm,
+            eff_shape,
+            eff_strides.as_slice(),
+            dt,
+            axis_modes.as_slice(),
+            knot_shape.as_slice(),
+            knots.as_slice(),
+            *base_half,
+            masks.fg_valid.as_slice(),
+            r64_perm_opt,
+            want_wide,
+        )?,
+        Rev0LossySpec::SmoothKnotFloat {
+            axis_modes,
+            knot_shape,
+            knots,
+            base_sbits,
+            b_bits,
+        } => (
+            decode_lossy_smooth_knot_float_fg_exec(
+                reader,
+                n,
+                origin,
+                clipped,
+                perm,
+                eff_shape,
+                eff_strides.as_slice(),
+                dt,
+                axis_modes.as_slice(),
+                knot_shape.as_slice(),
+                knots.as_slice(),
+                *base_sbits,
+                *b_bits,
+                masks.fg_valid.as_slice(),
+                r64_perm_opt,
+            )?,
+            None,
+        ),
+    };
+    let out = assemble_lossy_output_rev0(
+        n,
+        dt,
+        nodata,
+        valid_range,
+        &masks,
+        fg_recon_raw.as_slice(),
+    )?;
+    Ok((out, wide_opt))
+}
+
 #[cfg_attr(verus_only, verifier::spinoff_prover)]
 #[cfg_attr(verus_only, verifier::rlimit(80))]
 pub(crate) fn decode_lossy_lp_subchunk_rev0(
@@ -9619,156 +10829,11 @@ pub(crate) fn decode_lossy_lp_subchunk_rev0(
             }
         },
 {
-    proof { reveal(decode_lossy_lp_subchunk_rev0_spec); }
-    if n == 0 {
-        let v: Vec<u64> = Vec::new();
-        proof { assert(v@ =~= Seq::empty()); }
-        return Ok(v);
-    }
-    let eff_strides = compute_positive_strides_rev0(eff_shape, n)?;
-    let masks = read_lossy_masks_and_pt_rev0(
-        reader,
-        n,
-        eff_shape,
-        dt,
-        nodata,
-        allow_lossy_bg,
-        cat_dict,
+    let (out, _) = decode_lossy_lp_subchunk_ext_rev0(
+        reader, n, origin, clipped, perm, eff_shape, dt, nodata, spec, valid_range,
+        allow_lossy_bg, cat_dict, r64_perm_opt, false,
     )?;
-    let fg_recon_raw: Vec<u64> = match spec {
-        Rev0LossySpec::FloatRel { keepbits, .. } => decode_lossy_float_rel_fg_exec(
-            reader,
-            n,
-            eff_shape,
-            dt,
-            nodata,
-            *keepbits,
-            masks.fg_valid.as_slice(),
-            r64_perm_opt,
-        )?,
-        Rev0LossySpec::FloatShotCompand {
-            scale_sub_bits,
-            b_bits,
-            keepbits,
-            q_knee,
-        } => decode_lossy_shot_compand_fg_exec(
-            reader,
-            n,
-            eff_shape,
-            eff_strides.as_slice(),
-            dt,
-            *scale_sub_bits,
-            *b_bits,
-            *keepbits,
-            *q_knee,
-            masks.fg_valid.as_slice(),
-            r64_perm_opt,
-        )?,
-        Rev0LossySpec::IntUniform { step } => decode_lossy_int_uniform_fg_exec(
-            reader,
-            n,
-            eff_shape,
-            eff_strides.as_slice(),
-            dt,
-            *step,
-            masks.fg_valid.as_slice(),
-            r64_perm_opt,
-        )?,
-        Rev0LossySpec::FloatAbsUniform {
-            scale_sub_bits,
-            b_bits,
-        } => decode_lossy_float_abs_fg_exec(
-            reader,
-            n,
-            eff_shape,
-            eff_strides.as_slice(),
-            dt,
-            *scale_sub_bits,
-            *b_bits,
-            masks.fg_valid.as_slice(),
-            r64_perm_opt,
-        )?,
-        Rev0LossySpec::ExactSlicesInt { axis, steps } => decode_lossy_exact_slices_int_fg_exec(
-            reader,
-            n,
-            origin,
-            clipped,
-            perm,
-            eff_shape,
-            eff_strides.as_slice(),
-            dt,
-            *axis,
-            steps.as_slice(),
-            masks.fg_valid.as_slice(),
-            r64_perm_opt,
-        )?,
-        Rev0LossySpec::ExactSlicesFloat { axis, scales } => decode_lossy_exact_slices_float_fg_exec(
-            reader,
-            n,
-            origin,
-            clipped,
-            perm,
-            eff_shape,
-            eff_strides.as_slice(),
-            dt,
-            *axis,
-            scales.as_slice(),
-            masks.fg_valid.as_slice(),
-            r64_perm_opt,
-        )?,
-        Rev0LossySpec::SmoothKnotInt {
-            axis_modes,
-            knot_shape,
-            knots,
-            base_half,
-        } => decode_lossy_smooth_knot_int_fg_exec(
-            reader,
-            n,
-            origin,
-            clipped,
-            perm,
-            eff_shape,
-            eff_strides.as_slice(),
-            dt,
-            axis_modes.as_slice(),
-            knot_shape.as_slice(),
-            knots.as_slice(),
-            *base_half,
-            masks.fg_valid.as_slice(),
-            r64_perm_opt,
-        )?,
-        Rev0LossySpec::SmoothKnotFloat {
-            axis_modes,
-            knot_shape,
-            knots,
-            base_sbits,
-            b_bits,
-        } => decode_lossy_smooth_knot_float_fg_exec(
-            reader,
-            n,
-            origin,
-            clipped,
-            perm,
-            eff_shape,
-            eff_strides.as_slice(),
-            dt,
-            axis_modes.as_slice(),
-            knot_shape.as_slice(),
-            knots.as_slice(),
-            *base_sbits,
-            *b_bits,
-            masks.fg_valid.as_slice(),
-            r64_perm_opt,
-        )?,
-    };
-    assemble_lossy_output_rev0(
-        n,
-        dt,
-        nodata,
-        valid_range,
-        &masks,
-        fg_recon_raw.as_slice(),
-    )
+    Ok(out)
 }
 
 pub open spec fn chunk_lp_uses_lossy_subchunk_rev0_spec(
@@ -10687,6 +11752,314 @@ pub open spec fn spec_decode_one_subchunk_rev0(
     }
 }
 
+#[verifier::opaque]
+pub open spec fn spec_decode_one_subchunk_wide_rev0(
+    sc_bytes: Seq<u8>,
+    origin: Seq<usize>,
+    clipped: Seq<usize>,
+    full_strides: Seq<usize>,
+    hdr: Rev0TileHdrSpec,
+) -> Option<Rev0WideTripletSpec> {
+    let n_nat = shape_prod_spec(clipped, clipped.len() as int);
+    if n_nat > usize::MAX as nat
+        || n_nat > ((isize::MAX as usize) / 8) as nat
+        || sc_bytes.len() > (usize::MAX / 8) as nat
+    {
+        None
+    } else {
+        let n = n_nat as usize;
+        let dt = hdr.dtype;
+        let nodata = hdr.nodata;
+        let chunk_has_nd = !matches!(nodata, NodataValue::None);
+        let bb = bytes_bits(sc_bytes);
+        match decode_sc_mode_rev0_spec(bb, 0, chunk_has_nd) {
+            None => None,
+            Some((sc_mode, p1)) => {
+                if sc_mode != Rev0ScMode::Lp {
+                    None
+                } else {
+                    match effective_shape_from_seqs_spec(hdr.perm, hdr.groups, clipped) {
+                        None => None,
+                        Some(eff_shape) => {
+                            if eff_shape.len() > 15
+                                || shape_prod_spec(eff_shape, eff_shape.len() as int) != n_nat
+                            {
+                                None
+                            } else {
+                                let perm = hdr.perm;
+                                let is_lossy = chunk_lp_uses_lossy_subchunk_rev0_spec(
+                                    hdr.lossy_spec,
+                                    dt,
+                                    hdr.chunk_key,
+                                );
+                                if !is_lossy {
+                                    None
+                                } else {
+                                    match hdr.lossy_spec {
+                                        None => None,
+                                        Some(lspec) => {
+                                            let r64_opt_res: Option<Option<Seq<u64>>> =
+                                                match hdr.chunk_key {
+                                                    Some(ck) => match fill_subchunk_global_r64_perm_rev0_spec(
+                                                        ck, full_strides, origin, clipped, perm, n,
+                                                    ) {
+                                                        Some(rv) => Some(Some(rv)),
+                                                        None => None,
+                                                    },
+                                                    None => Some(None),
+                                                };
+                                            match r64_opt_res {
+                                                None => None,
+                                                Some(r64_perm_opt) => match decode_lossy_lp_subchunk_wide_rev0_spec(
+                                                    bb, p1, n, origin, clipped, perm, eff_shape, dt,
+                                                    nodata, lspec, hdr.allow_lossy_bg, hdr.cat_dict,
+                                                    r64_perm_opt, true,
+                                                ) {
+                                                    None => None,
+                                                    Some(wt) => Some(Rev0WideTripletSpec {
+                                                        has_wide: unpermute_tile_u64_rev0_spec(
+                                                            wt.has_wide, clipped, perm,
+                                                        ),
+                                                        lo_wide: unpermute_tile_u64_rev0_spec(
+                                                            wt.lo_wide, clipped, perm,
+                                                        ),
+                                                        hi_wide: unpermute_tile_u64_rev0_spec(
+                                                            wt.hi_wide, clipped, perm,
+                                                        ),
+                                                    }),
+                                                },
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(80))]
+pub(crate) fn decode_one_subchunk_ext_rev0(
+    sc_bytes: &[u8],
+    origin: &[usize],
+    clipped: &[usize],
+    full_strides: &[usize],
+    hdr: &Rev0TileHdr,
+    want_wide: bool,
+) -> (res: Result<(Vec<u64>, Option<Rev0WideTriplet>), LpcodecError>)
+    requires
+        hdr.wf(),
+        origin@.len() == hdr.ndim,
+        clipped@.len() == hdr.ndim,
+        full_strides@.len() == hdr.ndim,
+    ensures
+        match res {
+            Ok((out, wide_opt)) => {
+                out@.len() as nat == shape_prod_spec(clipped@, clipped@.len() as int)
+                && out@.len() <= (isize::MAX as usize) / 8
+                && (forall|k: int| 0 <= k < out@.len() ==> (#[trigger] out@[k] & hdr.dtype.width_mask_spec()) == out@[k])
+                && spec_decode_one_subchunk_rev0(
+                    sc_bytes@,
+                    origin@,
+                    clipped@,
+                    full_strides@,
+                    hdr.spec_view(),
+                ) == Some(out@)
+                && (!want_wide ==> wide_opt.is_none())
+                && (want_wide ==> match wide_opt {
+                    Some(wt) => {
+                        wt.has_wide@.len() == out@.len()
+                        && wt.lo_wide@.len() == out@.len()
+                        && wt.hi_wide@.len() == out@.len()
+                        && spec_decode_one_subchunk_wide_rev0(
+                            sc_bytes@,
+                            origin@,
+                            clipped@,
+                            full_strides@,
+                            hdr.spec_view(),
+                        ) == Some(wt.spec_view())
+                    }
+                    None => spec_decode_one_subchunk_wide_rev0(
+                        sc_bytes@,
+                        origin@,
+                        clipped@,
+                        full_strides@,
+                        hdr.spec_view(),
+                    ).is_none(),
+                })
+            }
+            Err(_) => {
+                spec_decode_one_subchunk_rev0(
+                    sc_bytes@,
+                    origin@,
+                    clipped@,
+                    full_strides@,
+                    hdr.spec_view(),
+                ).is_none()
+            }
+        },
+{
+    proof {
+        reveal(spec_decode_one_subchunk_rev0);
+        reveal(spec_decode_one_subchunk_wide_rev0);
+    }
+    let n = checked_shape_product_rev0(clipped)?;
+    if n > (isize::MAX as usize) / 8 {
+        return Err(LpcodecError::InvalidHeader("subchunk exceeds allocation limit"));
+    }
+    if sc_bytes.len() > (usize::MAX / 8) {
+        return Err(LpcodecError::InvalidHeader("subchunk exceeds bit-index limit"));
+    }
+    let dt = hdr.dtype;
+    let nodata = hdr.nodata;
+    let chunk_has_nd = !matches!(nodata, NodataValue::None);
+    let mut reader = BitReader::new(sc_bytes);
+    let sc_mode = read_sc_mode_rev0(&mut reader, chunk_has_nd)?;
+
+    if matches!(sc_mode, Rev0ScMode::Raw) {
+        let off = reader.align_to_byte_offset()?;
+        let raw_slice = &sc_bytes[off..];
+        proof { assert(raw_slice@ =~= sc_bytes@.subrange(off as int, sc_bytes@.len() as int)); }
+        let out = decode_raw_packed_slice_rev0(
+            raw_slice,
+            dt,
+            nodata,
+            &hdr.cat_dict,
+            hdr.valid_range,
+            n,
+        )?;
+        return Ok((out, None));
+    }
+
+    let eff_shape = hdr.plan.effective_shape_checked_wf(clipped)?;
+    if eff_shape.len() > 15 {
+        return Err(LpcodecError::InvalidHeader("effective shape exceeds 15D"));
+    }
+    let n_eff = checked_shape_product_rev0(eff_shape.as_slice())?;
+    if n_eff != n {
+        return Err(LpcodecError::InvalidHeader("effective shape product mismatch"));
+    }
+
+    let perm_slice = hdr.plan.perm();
+    let (perm_raw, perm_wide_opt): (Vec<u64>, Option<Rev0WideTriplet>) = match sc_mode {
+        Rev0ScMode::AllNodata => (decode_all_nodata_subchunk_rev0(&mut reader, n, dt, nodata)?, None),
+        Rev0ScMode::Palette => (
+            decode_palette_subchunk_rev0(
+                &mut reader,
+                n,
+                eff_shape.as_slice(),
+                dt,
+                nodata,
+                &hdr.cat_dict,
+            )?,
+            None,
+        ),
+        Rev0ScMode::Constant => (
+            decode_constant_subchunk_rev0(&mut reader, n, eff_shape.as_slice(), dt, nodata)?,
+            None,
+        ),
+        Rev0ScMode::Lp => {
+            let is_lossy =
+                chunk_lp_uses_lossy_subchunk_rev0(&hdr.lossy_spec, dt, hdr.chunk_key);
+            if is_lossy {
+                let lspec = match &hdr.lossy_spec {
+                    Some(s) => s,
+                    None => return Err(LpcodecError::InvalidHeader("missing ChunkLossySpec")),
+                };
+                let r64_perm_opt: Option<Vec<u64>> = match hdr.chunk_key {
+                    Some(ck) => {
+                        let rv = fill_subchunk_global_r64_perm_rev0(
+                            ck,
+                            full_strides,
+                            origin,
+                            clipped,
+                            perm_slice,
+                            n,
+                        )?;
+                        Some(rv)
+                    }
+                    None => None,
+                };
+                decode_lossy_lp_subchunk_ext_rev0(
+                    &mut reader,
+                    n,
+                    origin,
+                    clipped,
+                    perm_slice,
+                    eff_shape.as_slice(),
+                    dt,
+                    nodata,
+                    lspec,
+                    hdr.valid_range,
+                    hdr.allow_lossy_bg,
+                    &hdr.cat_dict,
+                    &r64_perm_opt,
+                    want_wide,
+                )?
+            } else {
+                (
+                    decode_lossless_lp_subchunk_rev0(
+                        &mut reader,
+                        n,
+                        eff_shape.as_slice(),
+                        dt,
+                        nodata,
+                        &hdr.cat_dict,
+                        hdr.chunk_int_mult,
+                    )?,
+                    None,
+                )
+            }
+        }
+        Rev0ScMode::Raw => {
+            return Err(LpcodecError::InvalidHeader("unreachable raw mode"));
+        }
+    };
+
+    reader.finish_exact()?;
+    proof {
+        assert forall|k: int| 0 <= k < perm_raw@.len() implies (#[trigger] perm_raw@[k] & u64::MAX) == perm_raw@[k] by {
+            let v = perm_raw@[k];
+            assert((v & u64::MAX) == v) by (bit_vector);
+        };
+    }
+    let out_orig = unpermute_tile_u64_rev0(perm_raw.as_slice(), clipped, perm_slice);
+    let out_clamped =
+        apply_post_clamp_vec_rev0(out_orig.as_slice(), dt, nodata, &hdr.cat_dict, hdr.valid_range);
+    let wide_orig_opt: Option<Rev0WideTriplet> = match perm_wide_opt {
+        None => None,
+        Some(wt) => {
+            proof {
+                assert forall|k: int| 0 <= k < wt.has_wide@.len() implies (#[trigger] wt.has_wide@[k] & u64::MAX) == wt.has_wide@[k] by {
+                    let v = wt.has_wide@[k];
+                    assert((v & u64::MAX) == v) by (bit_vector);
+                };
+                assert forall|k: int| 0 <= k < wt.lo_wide@.len() implies (#[trigger] wt.lo_wide@[k] & u64::MAX) == wt.lo_wide@[k] by {
+                    let v = wt.lo_wide@[k];
+                    assert((v & u64::MAX) == v) by (bit_vector);
+                };
+                assert forall|k: int| 0 <= k < wt.hi_wide@.len() implies (#[trigger] wt.hi_wide@[k] & u64::MAX) == wt.hi_wide@[k] by {
+                    let v = wt.hi_wide@[k];
+                    assert((v & u64::MAX) == v) by (bit_vector);
+                };
+            }
+            let hw = unpermute_tile_u64_rev0(wt.has_wide.as_slice(), clipped, perm_slice);
+            let lw = unpermute_tile_u64_rev0(wt.lo_wide.as_slice(), clipped, perm_slice);
+            let hiw = unpermute_tile_u64_rev0(wt.hi_wide.as_slice(), clipped, perm_slice);
+            Some(Rev0WideTriplet {
+                has_wide: hw,
+                lo_wide: lw,
+                hi_wide: hiw,
+            })
+        }
+    };
+    Ok((out_clamped, wide_orig_opt))
+}
+
 /// Verified Revision-0 sub-chunk decoder, proved both sound and complete (`Ok <=> Some`, `Err <=> None`)
 /// against `spec_decode_one_subchunk_rev0`!
 #[cfg_attr(verus_only, verifier::spinoff_prover)]
@@ -10728,122 +12101,8 @@ pub(crate) fn decode_one_subchunk_rev0(
             }
         },
 {
-    proof { reveal(spec_decode_one_subchunk_rev0); }
-    let n = checked_shape_product_rev0(clipped)?;
-    if n > (isize::MAX as usize) / 8 {
-        return Err(LpcodecError::InvalidHeader("subchunk exceeds allocation limit"));
-    }
-    if sc_bytes.len() > (usize::MAX / 8) {
-        return Err(LpcodecError::InvalidHeader("subchunk exceeds bit-index limit"));
-    }
-    let dt = hdr.dtype;
-    let nodata = hdr.nodata;
-    let chunk_has_nd = !matches!(nodata, NodataValue::None);
-    let mut reader = BitReader::new(sc_bytes);
-    let sc_mode = read_sc_mode_rev0(&mut reader, chunk_has_nd)?;
-
-    if matches!(sc_mode, Rev0ScMode::Raw) {
-        let off = reader.align_to_byte_offset()?;
-        let raw_slice = &sc_bytes[off..];
-        proof { assert(raw_slice@ =~= sc_bytes@.subrange(off as int, sc_bytes@.len() as int)); }
-        return decode_raw_packed_slice_rev0(
-            raw_slice,
-            dt,
-            nodata,
-            &hdr.cat_dict,
-            hdr.valid_range,
-            n,
-        );
-    }
-
-    let eff_shape = hdr.plan.effective_shape_checked_wf(clipped)?;
-    if eff_shape.len() > 15 {
-        return Err(LpcodecError::InvalidHeader("effective shape exceeds 15D"));
-    }
-    let n_eff = checked_shape_product_rev0(eff_shape.as_slice())?;
-    if n_eff != n {
-        return Err(LpcodecError::InvalidHeader("effective shape product mismatch"));
-    }
-
-    let perm_slice = hdr.plan.perm();
-    let perm_raw: Vec<u64> = match sc_mode {
-        Rev0ScMode::AllNodata => decode_all_nodata_subchunk_rev0(&mut reader, n, dt, nodata)?,
-        Rev0ScMode::Palette => decode_palette_subchunk_rev0(
-            &mut reader,
-            n,
-            eff_shape.as_slice(),
-            dt,
-            nodata,
-            &hdr.cat_dict,
-        )?,
-        Rev0ScMode::Constant => {
-            decode_constant_subchunk_rev0(&mut reader, n, eff_shape.as_slice(), dt, nodata)?
-        }
-        Rev0ScMode::Lp => {
-            let is_lossy =
-                chunk_lp_uses_lossy_subchunk_rev0(&hdr.lossy_spec, dt, hdr.chunk_key);
-            if is_lossy {
-                let lspec = match &hdr.lossy_spec {
-                    Some(s) => s,
-                    None => return Err(LpcodecError::InvalidHeader("missing ChunkLossySpec")),
-                };
-                let r64_perm_opt: Option<Vec<u64>> = match hdr.chunk_key {
-                    Some(ck) => {
-                        let rv = fill_subchunk_global_r64_perm_rev0(
-                            ck,
-                            full_strides,
-                            origin,
-                            clipped,
-                            perm_slice,
-                            n,
-                        )?;
-                        Some(rv)
-                    }
-                    None => None,
-                };
-                decode_lossy_lp_subchunk_rev0(
-                    &mut reader,
-                    n,
-                    origin,
-                    clipped,
-                    perm_slice,
-                    eff_shape.as_slice(),
-                    dt,
-                    nodata,
-                    lspec,
-                    hdr.valid_range,
-                    hdr.allow_lossy_bg,
-                    &hdr.cat_dict,
-                    &r64_perm_opt,
-                )?
-            } else {
-                decode_lossless_lp_subchunk_rev0(
-                    &mut reader,
-                    n,
-                    eff_shape.as_slice(),
-                    dt,
-                    nodata,
-                    &hdr.cat_dict,
-                    hdr.chunk_int_mult,
-                )?
-            }
-        }
-        Rev0ScMode::Raw => {
-            return Err(LpcodecError::InvalidHeader("unreachable raw mode"));
-        }
-    };
-
-    reader.finish_exact()?;
-    proof {
-        assert forall|k: int| 0 <= k < perm_raw@.len() implies (#[trigger] perm_raw@[k] & u64::MAX) == perm_raw@[k] by {
-            let v = perm_raw@[k];
-            assert((v & u64::MAX) == v) by (bit_vector);
-        };
-    }
-    let out_orig = unpermute_tile_u64_rev0(perm_raw.as_slice(), clipped, perm_slice);
-    let out_clamped =
-        apply_post_clamp_vec_rev0(out_orig.as_slice(), dt, nodata, &hdr.cat_dict, hdr.valid_range);
-    Ok(out_clamped)
+    let (out, _) = decode_one_subchunk_ext_rev0(sc_bytes, origin, clipped, full_strides, hdr, false)?;
+    Ok(out)
 }
 
 /// Unified tile specification covering both `CHUNK_MODE_RAW` single-tile chunks (`hdr.chunk_is_raw`)
@@ -10937,6 +12196,261 @@ pub(crate) fn decode_dir_tile_rev0(
         )
     } else {
         decode_one_subchunk_rev0(sc_bytes, origin, clipped, full_strides, hdr)
+    }
+}
+
+/// Pure, total tile-level reader-side `out_dtype` conversion specification:
+/// - Preserves unclipped `i128` signed subtractive-dither foreground values (`int_dither_recon_wide_rev0`)
+///   when `!src_dtype.is_float_spec() && src_dtype != out_spec.out_dtype && hdr.valid_range` is unset
+///   and `hdr.chunk_key` is active (avoiding `[T_min, T_max]` rail-clamping bias on `U8`/`I16 -> F32/I32`);
+/// - Reduces identically to `crate::cast::spec_cast_tile_elems` whenever `src_dtype == out_spec.out_dtype`,
+///   `src_dtype.is_float_spec()`, `hdr.chunk_is_raw`, `hdr.chunk_key.is_none()`, or `hdr.valid_range` is active.
+#[verifier::opaque]
+pub open spec fn spec_cast_dir_tile_rev0(
+    sc_bytes: Seq<u8>,
+    origin: Seq<usize>,
+    clipped: Seq<usize>,
+    full_strides: Seq<usize>,
+    hdr: Rev0TileHdrSpec,
+    src_dtype: crate::dtype::Dtype,
+    tid: usize,
+    out_spec: crate::dtype::DecodeOutputSpec,
+    tile_raw: Seq<u64>,
+) -> Seq<u64> {
+    if src_dtype.is_float_spec()
+        || src_dtype == out_spec.out_dtype
+        || !(hdr.valid_range.min_raw.is_none() && hdr.valid_range.max_raw.is_none())
+        || hdr.chunk_is_raw
+        || hdr.chunk_key.is_none()
+    {
+        crate::cast::spec_cast_tile_elems(src_dtype, out_spec, hdr.nodata, tid as u64, tile_raw)
+    } else {
+        match spec_decode_one_subchunk_wide_rev0(sc_bytes, origin, clipped, full_strides, hdr) {
+            None => crate::cast::spec_cast_tile_elems(
+                src_dtype, out_spec, hdr.nodata, tid as u64, tile_raw,
+            ),
+            Some(wt) => {
+                if wt.has_wide.len() != tile_raw.len()
+                    || wt.lo_wide.len() != tile_raw.len()
+                    || wt.hi_wide.len() != tile_raw.len()
+                {
+                    crate::cast::spec_cast_tile_elems(
+                        src_dtype, out_spec, hdr.nodata, tid as u64, tile_raw,
+                    )
+                } else {
+                    Seq::new(tile_raw.len(), |k: int| {
+                        let rk = crate::cast::rounding_rand_u64_spec(
+                            out_spec.rounding, tid as u64, k as nat,
+                        );
+                        if wt.has_wide[k] != 0u64 {
+                            let wu: u128 = ((wt.hi_wide[k] as u128) << 64u32) | (wt.lo_wide[k] as u128);
+                            crate::cast::spec_cast_wide_int_elem(wu as i128, out_spec, rk)
+                        } else {
+                            crate::cast::spec_cast_elem(
+                                src_dtype, out_spec, hdr.nodata, tile_raw[k], rk,
+                            )
+                        }
+                    })
+                }
+            }
+        }
+    }
+}
+
+pub(crate) proof fn lemma_spec_cast_dir_tile_rev0_props(
+    sc_bytes: Seq<u8>,
+    origin: Seq<usize>,
+    clipped: Seq<usize>,
+    full_strides: Seq<usize>,
+    hdr: Rev0TileHdrSpec,
+    src_dtype: crate::dtype::Dtype,
+    tid: usize,
+    out_spec: crate::dtype::DecodeOutputSpec,
+    tile_raw: Seq<u64>,
+)
+    requires
+        out_spec.is_supported_from_spec(src_dtype),
+    ensures
+        ({
+            let cast_s = spec_cast_dir_tile_rev0(
+                sc_bytes, origin, clipped, full_strides, hdr, src_dtype, tid, out_spec, tile_raw,
+            );
+            cast_s.len() == tile_raw.len()
+            && (forall|k: int| 0 <= k < cast_s.len() ==>
+                (#[trigger] cast_s[k] & out_spec.out_dtype.width_mask_spec()) == cast_s[k])
+            && ((src_dtype.is_float_spec()
+                || src_dtype == out_spec.out_dtype
+                || !(hdr.valid_range.min_raw.is_none() && hdr.valid_range.max_raw.is_none())
+                || hdr.chunk_is_raw
+                || hdr.chunk_key.is_none())
+                ==> cast_s
+                    == crate::cast::spec_cast_tile_elems(
+                        src_dtype, out_spec, hdr.nodata, tid as u64, tile_raw,
+                    ))
+        }),
+{
+    reveal(spec_cast_dir_tile_rev0);
+    reveal(crate::cast::spec_cast_tile_elems);
+    let cast_s = spec_cast_dir_tile_rev0(
+        sc_bytes, origin, clipped, full_strides, hdr, src_dtype, tid, out_spec, tile_raw,
+    );
+    assert forall|k: int| 0 <= k < cast_s.len() implies
+        (#[trigger] cast_s[k] & out_spec.out_dtype.width_mask_spec()) == cast_s[k]
+    by {
+        let rk = crate::cast::rounding_rand_u64_spec(out_spec.rounding, tid as u64, k as nat);
+        crate::cast::lemma_cast_elem_width_and_identity(
+            src_dtype, out_spec, hdr.nodata, tile_raw[k], rk,
+        );
+        if !(src_dtype.is_float_spec()
+            || src_dtype == out_spec.out_dtype
+            || !(hdr.valid_range.min_raw.is_none() && hdr.valid_range.max_raw.is_none())
+            || hdr.chunk_is_raw
+            || hdr.chunk_key.is_none())
+        {
+            if let Some(wt) = spec_decode_one_subchunk_wide_rev0(
+                sc_bytes, origin, clipped, full_strides, hdr,
+            ) {
+                if wt.has_wide.len() == tile_raw.len()
+                    && wt.lo_wide.len() == tile_raw.len()
+                    && wt.hi_wide.len() == tile_raw.len()
+                    && wt.has_wide[k] != 0u64
+                {
+                    let wu: u128 = ((wt.hi_wide[k] as u128) << 64u32) | (wt.lo_wide[k] as u128);
+                    crate::cast::lemma_spec_cast_wide_int_elem_masked(wu as i128, out_spec, rk);
+                }
+            }
+        }
+    };
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn decode_dir_tile_cast_rev0(
+    sc_bytes: &[u8],
+    origin: &[usize],
+    clipped: &[usize],
+    full_strides: &[usize],
+    hdr: &Rev0TileHdr,
+    src_dtype: crate::dtype::Dtype,
+    tid: usize,
+    out_spec: crate::dtype::DecodeOutputSpec,
+) -> (res: Result<Vec<u64>, LpcodecError>)
+    requires
+        hdr.wf(),
+        origin@.len() == hdr.ndim,
+        clipped@.len() == hdr.ndim,
+        full_strides@.len() == hdr.ndim,
+        out_spec.is_supported_from_spec(src_dtype),
+    ensures
+        match res {
+            Ok(cast_out) => {
+                match spec_decode_dir_tile_rev0(
+                    sc_bytes@, origin@, clipped@, full_strides@, hdr.spec_view(),
+                ) {
+                    Some(raw_seq) => {
+                        cast_out@.len() == raw_seq.len()
+                        && raw_seq.len() as nat == shape_prod_spec(clipped@, clipped@.len() as int)
+                        && raw_seq.len() <= (isize::MAX as usize) / 8
+                        && (forall|k: int| 0 <= k < cast_out@.len() ==>
+                            (#[trigger] cast_out@[k] & out_spec.out_dtype.width_mask_spec()) == cast_out@[k])
+                        && cast_out@ == spec_cast_dir_tile_rev0(
+                            sc_bytes@, origin@, clipped@, full_strides@, hdr.spec_view(),
+                            src_dtype, tid, out_spec, raw_seq,
+                        )
+                    }
+                    None => false,
+                }
+            }
+            Err(_) => {
+                spec_decode_dir_tile_rev0(
+                    sc_bytes@, origin@, clipped@, full_strides@, hdr.spec_view(),
+                ).is_none()
+            }
+        },
+{
+    proof {
+        reveal(spec_decode_dir_tile_rev0);
+        reveal(spec_cast_dir_tile_rev0);
+        reveal(crate::cast::spec_cast_tile_elems);
+    }
+    if src_dtype.is_float()
+        || src_dtype.eq_dtype(out_spec.out_dtype)
+        || !hdr.valid_range.is_none()
+        || hdr.chunk_is_raw
+        || hdr.chunk_key.is_none()
+    {
+        let mut raw = decode_dir_tile_rev0(sc_bytes, origin, clipped, full_strides, hdr)?;
+        crate::cast::cast_tile_elems_in_place(src_dtype, out_spec, hdr.nodata, tid as u64, &mut raw);
+        return Ok(raw);
+    }
+
+    let (mut raw, wide_opt) =
+        decode_one_subchunk_ext_rev0(sc_bytes, origin, clipped, full_strides, hdr, true)?;
+    let ghost raw_orig = raw@;
+    let len = raw.len();
+    match wide_opt {
+        None => {
+            crate::cast::cast_tile_elems_in_place(src_dtype, out_spec, hdr.nodata, tid as u64, &mut raw);
+            Ok(raw)
+        }
+        Some(wt) => {
+            let mut k: usize = 0;
+            while k < len
+                invariant
+                    0 <= k <= len,
+                    len == raw_orig.len(),
+                    raw@.len() == len,
+                    wt.has_wide@.len() == len,
+                    wt.lo_wide@.len() == len,
+                    wt.hi_wide@.len() == len,
+                    out_spec.is_supported_from_spec(src_dtype),
+                    forall|j: int| k as int <= j < len as int ==> raw@[j] == raw_orig[j],
+                    forall|j: int| 0 <= j < k as int ==> (
+                        (#[trigger] raw@[j] & out_spec.out_dtype.width_mask_spec()) == raw@[j]
+                        && raw@[j] == ({
+                            let rj = crate::cast::rounding_rand_u64_spec(
+                                out_spec.rounding, tid as u64, j as nat,
+                            );
+                            if wt.has_wide@[j] != 0u64 {
+                                let wu: u128 = ((wt.hi_wide@[j] as u128) << 64u32) | (wt.lo_wide@[j] as u128);
+                                crate::cast::spec_cast_wide_int_elem(wu as i128, out_spec, rj)
+                            } else {
+                                crate::cast::spec_cast_elem(
+                                    src_dtype, out_spec, hdr.nodata, raw_orig[j], rj,
+                                )
+                            }
+                        })
+                    ),
+                decreases len - k,
+            {
+                let rk = crate::cast::rounding_rand_u64(out_spec.rounding, tid as u64, k);
+                let v_out = if wt.has_wide[k] != 0 {
+                    let wu: u128 = ((wt.hi_wide[k] as u128) << 64) | (wt.lo_wide[k] as u128);
+                    #[cfg_attr(verus_only, verifier::truncate)]
+                    let wi: i128 = wu as i128;
+                    crate::cast::cast_wide_int_elem(wi, out_spec, rk)
+                } else {
+                    crate::cast::cast_elem(src_dtype, out_spec, hdr.nodata, raw[k], rk)
+                };
+                raw.set(k, v_out);
+                k += 1;
+            }
+            proof {
+                assert(raw@ =~= Seq::new(len as nat, |j: int| {
+                    let rj = crate::cast::rounding_rand_u64_spec(
+                        out_spec.rounding, tid as u64, j as nat,
+                    );
+                    if wt.has_wide@[j] != 0u64 {
+                        let wu: u128 = ((wt.hi_wide@[j] as u128) << 64u32) | (wt.lo_wide@[j] as u128);
+                        crate::cast::spec_cast_wide_int_elem(wu as i128, out_spec, rj)
+                    } else {
+                        crate::cast::spec_cast_elem(
+                            src_dtype, out_spec, hdr.nodata, raw_orig[j], rj,
+                        )
+                    }
+                }));
+            }
+            Ok(raw)
+        }
     }
 }
 

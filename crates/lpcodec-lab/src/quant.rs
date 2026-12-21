@@ -130,16 +130,10 @@ impl ValidRange {
         let dt = dtype.canonicalize()?;
         match self {
             Self::None => Ok(ResolvedValidRange::default()),
-            Self::NonNegative => {
-                if dt.is_unsigned_int() {
-                    Ok(ResolvedValidRange::default())
-                } else {
-                    Ok(ResolvedValidRange {
-                        min_raw: Some(0),
-                        max_raw: None,
-                    })
-                }
-            }
+            Self::NonNegative => Ok(ResolvedValidRange {
+                min_raw: Some(0),
+                max_raw: None,
+            }),
             Self::StrictlyPositive => {
                 if dt == Dtype::I1 {
                     return Err(LpcodecError::InvalidConfig(

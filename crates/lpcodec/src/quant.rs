@@ -2986,6 +2986,9 @@ pub(crate) fn int_abs_elem_check_exec(
     if nodata.is_nodata_raw(dtype, raw) {
         return recon == raw;
     }
+    if nodata.is_nodata_raw(dtype, recon) {
+        return false;
+    }
     let half: i128 = (int_step / 2) as i128;
     let v0: i128 = if dtype.is_unsigned_int() {
         raw as i128
@@ -3122,7 +3125,8 @@ pub open spec fn int_abs_elem_ok(
     (recon & dtype.width_mask_spec()) == recon
     && (nodata.is_nodata_raw_spec(dtype, raw) ==> recon == raw)
     && (!nodata.is_nodata_raw_spec(dtype, raw) ==> (
-        -((int_step / 2) as int) <= int_raw_math_val_spec(dtype, recon) - int_raw_math_val_spec(dtype, raw)
+        !nodata.is_nodata_raw_spec(dtype, recon)
+        && -((int_step / 2) as int) <= int_raw_math_val_spec(dtype, recon) - int_raw_math_val_spec(dtype, raw)
         && int_raw_math_val_spec(dtype, recon) - int_raw_math_val_spec(dtype, raw) <= ((int_step / 2) as int)
     ))
 }
@@ -3148,6 +3152,9 @@ pub(crate) fn float_abs_elem_check_exec(
     if nodata.is_nodata_raw(dtype, raw) {
         return recon == raw;
     }
+    if nodata.is_nodata_raw(dtype, recon) {
+        return false;
+    }
     float_abs_error_check_exec(dtype, raw, recon, max_err_f64_bits)
 }
 
@@ -3170,6 +3177,9 @@ pub(crate) fn float_rel_elem_check_exec(
     if nodata.is_nodata_raw(dtype, raw) {
         return recon == raw;
     }
+    if nodata.is_nodata_raw(dtype, recon) {
+        return false;
+    }
     float_rel_bound_check_exec(dtype, raw, recon, keepbits)
 }
 
@@ -3183,6 +3193,7 @@ pub open spec fn float_abs_elem_ok(
 ) -> bool {
     (recon & dtype.width_mask_spec()) == recon
     && (nodata.is_nodata_raw_spec(dtype, raw) ==> recon == raw)
+    && (!nodata.is_nodata_raw_spec(dtype, raw) ==> !nodata.is_nodata_raw_spec(dtype, recon))
     && float_abs_error_ok(dtype, raw, recon, max_err_f64_bits)
 }
 
@@ -3196,7 +3207,10 @@ pub open spec fn float_rel_elem_ok(
 ) -> bool {
     (recon & dtype.width_mask_spec()) == recon
     && (nodata.is_nodata_raw_spec(dtype, raw) ==> recon == raw)
-    && (!nodata.is_nodata_raw_spec(dtype, raw) ==> bitround_rel_bound_ok(dtype, raw, recon, keepbits))
+    && (!nodata.is_nodata_raw_spec(dtype, raw) ==> (
+        !nodata.is_nodata_raw_spec(dtype, recon)
+        && bitround_rel_bound_ok(dtype, raw, recon, keepbits)
+    ))
 }
 
 pub(crate) proof fn lemma_float_rel_elem_ok_refl(
@@ -3298,7 +3312,13 @@ pub(crate) fn bitround_buffer_with_nodata(
         let r = if nodata.is_nodata_raw(dtype, raw) {
             raw
         } else {
-            bitround_raw(dtype, raw, keepbits)
+            let cand = bitround_raw(dtype, raw, keepbits);
+            if nodata.is_nodata_raw(dtype, cand) {
+                proof { lemma_float_rel_elem_ok_refl(dtype, nodata, raw, keepbits); }
+                raw
+            } else {
+                cand
+            }
         };
         let ghost pre_out = out@;
         write_raw_element(&mut out, dtype, i, r);
@@ -5088,6 +5108,9 @@ pub(crate) fn hetero_abs_elem_check_exec(
         }
     };
     if dtype.is_float() {
+        if nodata.is_nodata_raw(dtype, recon) {
+            return false;
+        }
         let m = mantissa_bits(dtype);
         let exp_mask: u64 = match dtype {
             Dtype::F16 => 0x1Fu64,
@@ -5163,6 +5186,542 @@ pub(crate) proof fn lemma_int_abs_elem_ok_monotone(
 {
     assert((s_lo / 2u64) <= (s_hi / 2u64)) by (nonlinear_arith)
         requires s_lo <= s_hi;
+}
+
+/// Pure membership predicate over a `u64` raw-bits list (`categorical_values`).
+pub open spec fn seq_contains_u64_spec(xs: Seq<u64>, v: u64) -> bool {
+    exists|j: int| 0 <= j < xs.len() && #[trigger] xs[j] == v
+}
+
+#[inline]
+pub(crate) fn slice_contains_u64_exec(xs: &[u64], v: u64) -> (found: bool)
+    ensures
+        found == seq_contains_u64_spec(xs@, v),
+{
+    let n = xs.len();
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            0 <= i <= n,
+            n == xs@.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] xs@[j] != v,
+        decreases n - i,
+    {
+        if xs[i] == v {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Exact FPU-free comparison `(-1)^neg_a * sig_a * 2^sh_a <= (-1)^neg_b * sig_b * 2^sh_b`.
+fn dyadic_signed_le_exec(
+    neg_a: bool,
+    sig_a: u64,
+    sh_a: u32,
+    neg_b: bool,
+    sig_b: u64,
+    sh_b: u32,
+) -> (le: bool)
+    requires
+        sh_a <= 2100,
+        sh_b <= 2100,
+    ensures
+        le == ({
+            let ma: int = ((sig_a as nat) * vstd::arithmetic::power2::pow2(sh_a as nat)) as int;
+            let mb: int = ((sig_b as nat) * vstd::arithmetic::power2::pow2(sh_b as nat)) as int;
+            let va: int = if neg_a { -ma } else { ma };
+            let vb: int = if neg_b { -mb } else { mb };
+            va <= vb
+        }),
+{
+    proof {
+        vstd::arithmetic::power2::lemma_pow2_pos(sh_a as nat);
+        vstd::arithmetic::power2::lemma_pow2_pos(sh_b as nat);
+    }
+    if sig_a == 0 && sig_b == 0 {
+        proof {
+            assert(0nat * vstd::arithmetic::power2::pow2(sh_a as nat) == 0nat) by (nonlinear_arith);
+            assert(0nat * vstd::arithmetic::power2::pow2(sh_b as nat) == 0nat) by (nonlinear_arith);
+        }
+        return true;
+    }
+    if sig_a == 0 {
+        proof {
+            assert(0nat * vstd::arithmetic::power2::pow2(sh_a as nat) == 0nat) by (nonlinear_arith);
+            let pb = vstd::arithmetic::power2::pow2(sh_b as nat);
+            assert((sig_b as nat) * pb >= 1nat) by (nonlinear_arith)
+                requires sig_b >= 1, pb >= 1;
+        }
+        return !neg_b;
+    }
+    if sig_b == 0 {
+        proof {
+            assert(0nat * vstd::arithmetic::power2::pow2(sh_b as nat) == 0nat) by (nonlinear_arith);
+            let pa = vstd::arithmetic::power2::pow2(sh_a as nat);
+            assert((sig_a as nat) * pa >= 1nat) by (nonlinear_arith)
+                requires sig_a >= 1, pa >= 1;
+        }
+        return neg_a;
+    }
+    if neg_a != neg_b {
+        proof {
+            let pa = vstd::arithmetic::power2::pow2(sh_a as nat);
+            let pb = vstd::arithmetic::power2::pow2(sh_b as nat);
+            assert((sig_a as nat) * pa >= 1nat && (sig_b as nat) * pb >= 1nat) by (nonlinear_arith)
+                requires sig_a >= 1, sig_b >= 1, pa >= 1, pb >= 1;
+        }
+        return neg_a;
+    }
+
+    // Both non-zero and same sign: compare magnitudes `(sig_x * 2^sh_x) <= (sig_y * 2^sh_y)`
+    // where `(x, y) = (a, b)` if `!neg_a`, else `(b, a)`.
+    let (sx, shx, sy, shy): (u64, u32, u64, u32) = if !neg_a {
+        (sig_a, sh_a, sig_b, sh_b)
+    } else {
+        (sig_b, sh_b, sig_a, sh_a)
+    };
+    let mag_le: bool = if shx == shy {
+        let cmp = sx <= sy;
+        proof {
+            let p = vstd::arithmetic::power2::pow2(shx as nat);
+            assert((((sx as nat) * p) <= ((sy as nat) * p)) == (sx <= sy)) by (nonlinear_arith)
+                requires p >= 1;
+        }
+        cmp
+    } else if shx < shy {
+        let d: u32 = shy - shx;
+        if d >= 64 {
+            proof {
+                vstd::arithmetic::power2::lemma2_to64();
+                vstd::arithmetic::power2::lemma_pow2_adds(shx as nat, d as nat);
+                if d > 64 {
+                    vstd::arithmetic::power2::lemma_pow2_strictly_increases(64nat, d as nat);
+                }
+                let pd = vstd::arithmetic::power2::pow2(d as nat);
+                let px = vstd::arithmetic::power2::pow2(shx as nat);
+                assert(pd >= 0x1_0000_0000_0000_0000nat);
+                assert((sx as nat) < pd);
+                assert((sx as nat) * px < ((sy as nat) * pd) * px
+                    && ((sy as nat) * pd) * px == (sy as nat) * (px * pd))
+                    by (nonlinear_arith)
+                    requires (sx as nat) < pd, sy >= 1, px >= 1;
+            }
+            true
+        } else {
+            let lhs: u128 = sx as u128;
+            let rhs: u128 = (sy as u128) << d;
+            let cmp = lhs <= rhs;
+            proof {
+                vstd::arithmetic::power2::lemma2_to64();
+                vstd::arithmetic::power2::lemma_pow2_strictly_increases(64nat, (128 - d) as nat);
+                assert((sy as u128 as nat) < vstd::arithmetic::power2::pow2((128 - d) as nat));
+                vstd::arithmetic::power2::lemma_pow2_adds(shx as nat, d as nat);
+                lemma_u128_shift_left_mul_pow2(sy as u128, d);
+                let pd = vstd::arithmetic::power2::pow2(d as nat);
+                let px = vstd::arithmetic::power2::pow2(shx as nat);
+                assert((rhs as nat) == (sy as nat) * pd);
+                assert((((sx as nat) * px) <= (((sy as nat) * pd) * px)) == ((lhs as nat) <= (rhs as nat))
+                    && ((sy as nat) * pd) * px == (sy as nat) * (px * pd))
+                    by (nonlinear_arith)
+                    requires px >= 1, (lhs as nat) == (sx as nat), (rhs as nat) == (sy as nat) * pd;
+            }
+            cmp
+        }
+    } else {
+        let d: u32 = shx - shy;
+        if d >= 64 {
+            proof {
+                vstd::arithmetic::power2::lemma2_to64();
+                vstd::arithmetic::power2::lemma_pow2_adds(shy as nat, d as nat);
+                if d > 64 {
+                    vstd::arithmetic::power2::lemma_pow2_strictly_increases(64nat, d as nat);
+                }
+                let pd = vstd::arithmetic::power2::pow2(d as nat);
+                let py = vstd::arithmetic::power2::pow2(shy as nat);
+                assert(pd >= 0x1_0000_0000_0000_0000nat);
+                assert((sy as nat) < pd);
+                assert(((sx as nat) * pd) * py > (sy as nat) * py
+                    && ((sx as nat) * pd) * py == (sx as nat) * (py * pd))
+                    by (nonlinear_arith)
+                    requires (sy as nat) < pd, sx >= 1, py >= 1;
+            }
+            false
+        } else {
+            let lhs: u128 = (sx as u128) << d;
+            let rhs: u128 = sy as u128;
+            let cmp = lhs <= rhs;
+            proof {
+                vstd::arithmetic::power2::lemma2_to64();
+                vstd::arithmetic::power2::lemma_pow2_strictly_increases(64nat, (128 - d) as nat);
+                assert((sx as u128 as nat) < vstd::arithmetic::power2::pow2((128 - d) as nat));
+                vstd::arithmetic::power2::lemma_pow2_adds(shy as nat, d as nat);
+                lemma_u128_shift_left_mul_pow2(sx as u128, d);
+                let pd = vstd::arithmetic::power2::pow2(d as nat);
+                let py = vstd::arithmetic::power2::pow2(shy as nat);
+                assert((lhs as nat) == (sx as nat) * pd);
+                assert(((((sx as nat) * pd) * py) <= ((sy as nat) * py)) == ((lhs as nat) <= (rhs as nat))
+                    && ((sx as nat) * pd) * py == (sx as nat) * (py * pd))
+                    by (nonlinear_arith)
+                    requires py >= 1, (lhs as nat) == (sx as nat) * pd, (rhs as nat) == (sy as nat);
+            }
+            cmp
+        }
+    };
+    proof {
+        let ma: int = ((sig_a as nat) * vstd::arithmetic::power2::pow2(sh_a as nat)) as int;
+        let mb: int = ((sig_b as nat) * vstd::arithmetic::power2::pow2(sh_b as nat)) as int;
+        if neg_a {
+            assert((-ma <= -mb) == (mb <= ma)) by (nonlinear_arith);
+        }
+    }
+    mag_le
+}
+
+/// Exact mathematical `ValidRange` membership predicate on reconstructed output elements `r`
+/// (scaled by `2^1074` on real/integer `BoundsBits`, `NonNegative` forbidding `-0.0`, `StrictlyPositive`, and `Raw`).
+pub open spec fn elem_in_valid_range_output_spec(
+    dtype: Dtype,
+    vr: crate::rev0_prim::ValidRange,
+    r: u64,
+) -> bool {
+    let p1074: int = vstd::arithmetic::power2::pow2(1074nat) as int;
+    let rdt = crate::rev0_prim::Rev0Dtype::from_base_dtype_spec(dtype);
+    let wm = dtype.width_mask_spec();
+    match vr {
+        crate::rev0_prim::ValidRange::None => true,
+        crate::rev0_prim::ValidRange::NonNegative => {
+            (r & wm) == r
+            && (!dtype.is_float_spec() || float_is_finite_spec(dtype, r))
+            && if dtype.is_float_spec() {
+                !float_sign_bit_spec(dtype, r) && float_scaled_int_spec(dtype, r) >= 0
+            } else {
+                int_raw_math_val_spec(dtype, r) >= 0
+            }
+        }
+        crate::rev0_prim::ValidRange::StrictlyPositive => {
+            (r & wm) == r
+            && (!dtype.is_float_spec() || float_is_finite_spec(dtype, r))
+            && if dtype.is_float_spec() {
+                float_scaled_int_spec(dtype, r) > 0
+            } else {
+                int_raw_math_val_spec(dtype, r) >= 1
+            }
+        }
+        crate::rev0_prim::ValidRange::BoundsBits { min_f64_bits, max_f64_bits } => {
+            let v1074: int = if dtype.is_float_spec() {
+                float_scaled_int_spec(dtype, r)
+            } else {
+                int_raw_math_val_spec(dtype, r) * p1074
+            };
+            (r & wm) == r
+            && (!dtype.is_float_spec() || float_is_finite_spec(dtype, r))
+            && (min_f64_bits.is_some() || max_f64_bits.is_some())
+            && (match min_f64_bits {
+                None => true,
+                Some(lo_b) => {
+                    float_is_finite_spec(Dtype::F64, lo_b)
+                    && float_scaled_int_spec(Dtype::F64, lo_b) <= v1074
+                }
+            })
+            && (match max_f64_bits {
+                None => true,
+                Some(hi_b) => {
+                    float_is_finite_spec(Dtype::F64, hi_b)
+                    && v1074 <= float_scaled_int_spec(Dtype::F64, hi_b)
+                }
+            })
+        }
+        crate::rev0_prim::ValidRange::Raw { min_raw, max_raw } => {
+            (r & wm) == r
+            && (!dtype.is_float_spec() || float_is_finite_spec(dtype, r))
+            && (match min_raw {
+                None => true,
+                Some(lo) => {
+                    let lc = lo & wm;
+                    (!dtype.is_float_spec() || float_is_finite_spec(dtype, lc))
+                    && crate::rev0_prim::raw_total_order_key_spec(rdt, lc)
+                        <= crate::rev0_prim::raw_total_order_key_spec(rdt, r)
+                }
+            })
+            && (match max_raw {
+                None => true,
+                Some(hi) => {
+                    let hc = hi & wm;
+                    (!dtype.is_float_spec() || float_is_finite_spec(dtype, hc))
+                    && crate::rev0_prim::raw_total_order_key_spec(rdt, r)
+                        <= crate::rev0_prim::raw_total_order_key_spec(rdt, hc)
+                }
+            })
+        }
+    }
+}
+
+/// Whether `vr` clamps negative zero (`-0.0 -> +0.0`) on floating-point `dtype`.
+pub open spec fn valid_range_forbids_neg_zero_spec(
+    dtype: Dtype,
+    vr: crate::rev0_prim::ValidRange,
+) -> bool {
+    !matches!(vr, crate::rev0_prim::ValidRange::None)
+    && dtype.is_float_spec()
+    && !elem_in_valid_range_output_spec(
+        dtype,
+        vr,
+        1u64 << sub(dtype.bit_width_spec(), 1u32),
+    )
+}
+
+/// Combined per-element `categorical_values` bidirectionality + `ValidRange` output predicate.
+pub open spec fn cat_and_valid_range_elem_ok(
+    dtype: Dtype,
+    nd: NodataValue,
+    vr: crate::rev0_prim::ValidRange,
+    cats: Seq<u64>,
+    r0: u64,
+    r1: u64,
+) -> bool {
+    let in_cat0 = seq_contains_u64_spec(cats, r0);
+    let in_cat1 = seq_contains_u64_spec(cats, r1);
+    !nd.is_nodata_raw_spec(dtype, r0) ==> (
+        (in_cat0 ==> r1 == r0)
+        && (!in_cat0 ==> !in_cat1)
+        && ((!in_cat0 && (!dtype.is_float_spec() || float_is_finite_spec(dtype, r0)))
+            ==> elem_in_valid_range_output_spec(dtype, vr, r1))
+    )
+}
+
+#[inline]
+fn float_is_finite_raw_exec(dtype: Dtype, raw: u64) -> (fin: bool)
+    requires
+        dtype.is_float_spec(),
+    ensures
+        fin == float_is_finite_spec(dtype, raw),
+{
+    let m = mantissa_bits(dtype);
+    let exp_mask: u64 = match dtype {
+        Dtype::F16 => 0x1Fu64,
+        Dtype::BF16 | Dtype::F32 => 0xFFu64,
+        _ => 0x7FFu64,
+    };
+    let exp = (raw >> m) & exp_mask;
+    proof {
+        assert(exp <= exp_mask) by (bit_vector) requires exp == ((raw >> m) & exp_mask);
+    }
+    exp < exp_mask
+}
+
+pub(crate) fn elem_in_valid_range_output_exec(
+    dtype: Dtype,
+    vr: crate::rev0_prim::ValidRange,
+    r: u64,
+) -> (ok: bool)
+    requires
+        (r & dtype.width_mask_spec()) == r,
+    ensures
+        ok == elem_in_valid_range_output_spec(dtype, vr, r),
+{
+    if matches!(vr, crate::rev0_prim::ValidRange::None) {
+        return true;
+    }
+    if dtype.is_float() && !float_is_finite_raw_exec(dtype, r) {
+        return false;
+    }
+    match vr {
+        crate::rev0_prim::ValidRange::None => true,
+        crate::rev0_prim::ValidRange::NonNegative => {
+            if dtype.is_float() {
+                let w = dtype.bit_width();
+                let sign_neg = (r & (1u64 << (w - 1))) != 0;
+                if sign_neg {
+                    false
+                } else {
+                    proof {
+                        let (_, sig, sh) = float_dyadic_shifted_spec(dtype, r);
+                        assert((sig * vstd::arithmetic::power2::pow2(sh)) as int >= 0);
+                    }
+                    true
+                }
+            } else if dtype.is_unsigned_int() {
+                true
+            } else {
+                crate::dtype::int_raw_to_signed(dtype, r) >= 0
+            }
+        }
+        crate::rev0_prim::ValidRange::StrictlyPositive => {
+            if dtype.is_float() {
+                let (neg, sig, sh) = decode_float_dyadic_exec(dtype, r);
+                if neg || sig == 0 {
+                    proof {
+                        if sig == 0 {
+                            assert(0nat * vstd::arithmetic::power2::pow2(sh as nat) == 0nat) by (nonlinear_arith);
+                        } else {
+                            vstd::arithmetic::power2::lemma_pow2_pos(sh as nat);
+                            assert(((sig as nat) * vstd::arithmetic::power2::pow2(sh as nat)) >= 1nat)
+                                by (nonlinear_arith)
+                                requires sig >= 1, vstd::arithmetic::power2::pow2(sh as nat) >= 1;
+                        }
+                    }
+                    false
+                } else {
+                    proof {
+                        vstd::arithmetic::power2::lemma_pow2_pos(sh as nat);
+                        assert(((sig as nat) * vstd::arithmetic::power2::pow2(sh as nat)) >= 1nat)
+                            by (nonlinear_arith)
+                            requires sig >= 1, vstd::arithmetic::power2::pow2(sh as nat) >= 1;
+                    }
+                    true
+                }
+            } else if dtype.is_unsigned_int() {
+                r >= 1
+            } else {
+                crate::dtype::int_raw_to_signed(dtype, r) >= 1
+            }
+        }
+        crate::rev0_prim::ValidRange::BoundsBits { min_f64_bits, max_f64_bits } => {
+            if min_f64_bits.is_none() && max_f64_bits.is_none() {
+                return false;
+            }
+            let (neg_r, sig_r, sh_r): (bool, u64, u32) = if dtype.is_float() {
+                decode_float_dyadic_exec(dtype, r)
+            } else if dtype.is_unsigned_int() {
+                (false, r, 1074u32)
+            } else {
+                let sv: i64 = crate::dtype::int_raw_to_signed(dtype, r);
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let su: u64 = sv as u64;
+                if sv < 0 {
+                    let m = (0u64).wrapping_sub(su);
+                    proof {
+                        assert((0u64).wrapping_sub(su) == sub(0u64, su)
+                            && (m as int) == -(sv as int))
+                            by (bit_vector)
+                            requires sv < 0i64, su == (sv as u64), m == (0u64).wrapping_sub(su);
+                        let p1074_n = vstd::arithmetic::power2::pow2(1074nat);
+                        assert(-(((m as nat) * p1074_n) as int) == (sv as int) * (p1074_n as int))
+                            by (nonlinear_arith)
+                            requires (m as int) == -(sv as int);
+                    }
+                    (true, m, 1074u32)
+                } else {
+                    proof {
+                        assert((su as int) == (sv as int)) by (bit_vector)
+                            requires sv >= 0i64, su == (sv as u64);
+                    }
+                    (false, su, 1074u32)
+                }
+            };
+            if let Some(lo_b) = min_f64_bits {
+                if !float_is_finite_raw_exec(Dtype::F64, lo_b) {
+                    return false;
+                }
+                let (neg_lo, sig_lo, sh_lo) = decode_float_dyadic_exec(Dtype::F64, lo_b);
+                if !dyadic_signed_le_exec(neg_lo, sig_lo, sh_lo, neg_r, sig_r, sh_r) {
+                    return false;
+                }
+            }
+            if let Some(hi_b) = max_f64_bits {
+                if !float_is_finite_raw_exec(Dtype::F64, hi_b) {
+                    return false;
+                }
+                let (neg_hi, sig_hi, sh_hi) = decode_float_dyadic_exec(Dtype::F64, hi_b);
+                if !dyadic_signed_le_exec(neg_r, sig_r, sh_r, neg_hi, sig_hi, sh_hi) {
+                    return false;
+                }
+            }
+            true
+        }
+        crate::rev0_prim::ValidRange::Raw { min_raw, max_raw } => {
+            let rdt = crate::rev0_prim::Rev0Dtype::from_base_dtype(dtype);
+            let wm = dtype.width_mask();
+            if let Some(lo) = min_raw {
+                let lc = lo & wm;
+                if dtype.is_float() && !float_is_finite_raw_exec(dtype, lc) {
+                    return false;
+                }
+                if crate::rev0_prim::raw_total_order_key(rdt, lc)
+                    > crate::rev0_prim::raw_total_order_key(rdt, r)
+                {
+                    return false;
+                }
+            }
+            if let Some(hi) = max_raw {
+                let hc = hi & wm;
+                if dtype.is_float() && !float_is_finite_raw_exec(dtype, hc) {
+                    return false;
+                }
+                if crate::rev0_prim::raw_total_order_key(rdt, r)
+                    > crate::rev0_prim::raw_total_order_key(rdt, hc)
+                {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn valid_range_forbids_neg_zero_exec(
+    dtype: Dtype,
+    vr: crate::rev0_prim::ValidRange,
+) -> (forbids: bool)
+    ensures
+        forbids == valid_range_forbids_neg_zero_spec(dtype, vr),
+{
+    if matches!(vr, crate::rev0_prim::ValidRange::None) || !dtype.is_float() {
+        return false;
+    }
+    let w = dtype.bit_width();
+    let wm = dtype.width_mask();
+    let neg_z: u64 = 1u64 << (w - 1);
+    proof {
+        assert(((w == 16u32 && wm == 0xFFFFu64)
+            || (w == 32u32 && wm == 0xFFFF_FFFFu64)
+            || (w == 64u32 && wm == 0xFFFF_FFFF_FFFF_FFFFu64))
+            && neg_z == (1u64 << sub(w, 1u32))
+            ==> (neg_z & wm) == neg_z)
+            by (bit_vector);
+    }
+    !elem_in_valid_range_output_exec(dtype, vr, neg_z)
+}
+
+#[inline]
+pub(crate) fn cat_and_valid_range_elem_check_exec(
+    dtype: Dtype,
+    nd: NodataValue,
+    vr: crate::rev0_prim::ValidRange,
+    cats: &[u64],
+    r0: u64,
+    r1: u64,
+) -> (ok: bool)
+    requires
+        (r0 & dtype.width_mask_spec()) == r0,
+        (r1 & dtype.width_mask_spec()) == r1,
+    ensures
+        ok == cat_and_valid_range_elem_ok(dtype, nd, vr, cats@, r0, r1),
+{
+    if nd.is_nodata_raw(dtype, r0) {
+        return true;
+    }
+    if cats.is_empty() && matches!(vr, crate::rev0_prim::ValidRange::None) {
+        proof {
+            assert(!seq_contains_u64_spec(cats@, r0) && !seq_contains_u64_spec(cats@, r1));
+            assert(elem_in_valid_range_output_spec(dtype, vr, r1));
+        }
+        return true;
+    }
+    let in_cat0 = slice_contains_u64_exec(cats, r0);
+    if in_cat0 {
+        return r1 == r0;
+    }
+    if slice_contains_u64_exec(cats, r1) {
+        return false;
+    }
+    if dtype.is_float() && !float_is_finite_raw_exec(dtype, r0) {
+        return true;
+    }
+    elem_in_valid_range_output_exec(dtype, vr, r1)
 }
 
 #[inline]

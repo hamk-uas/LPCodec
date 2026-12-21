@@ -502,3 +502,203 @@ fn partial_decode_as_and_single_tile_streaming_match_full_decode_as() {
     assert_eq!(reassembled_orig, full_orig.data);
     assert_eq!(reassembled_as, full_as.data);
 }
+
+#[test]
+fn redteam_unclipped_dither_rails_in_decode_as_and_partial_reads() {
+    use lpcodec::{DitherMode, Tolerance, ValidRange};
+
+    let n = 4096usize;
+    let raw_zeros = vec![0u8; n];
+    let mut cfg = EncodeConfig::with_effort(Effort::Default);
+    cfg.tolerance = Tolerance::Absolute { max_error: 4.0 };
+    cfg.dither = DitherMode::Seeded([0x1122_3344, 0x5566_7788, 0x99AA_BBCC, 0xDDEE_FF00]);
+    cfg.subchunk_shape = Some(vec![512]);
+    let (encoded, _) = encode_array(&raw_zeros, Dtype::U8, &[n], &cfg).unwrap();
+
+    // 1. Native U8 decode clips to [0, 255] (`>= 0`), whereas `decode_array_as(F32)` preserves
+    //    unclipped negative dithered values (`< 0.0`) so rail expectations stay unbiased (`~0.0`)!
+    let out_spec = DecodeOutputSpec::new(Dtype::F32);
+    let dec_f32_1t = decode_array_as_with_threads(&encoded, n, 1, out_spec).unwrap();
+    let dec_f32_4t = decode_array_as_with_threads(&encoded, n, 4, out_spec).unwrap();
+    assert_eq!(dec_f32_1t.data, dec_f32_4t.data);
+
+    let vals: Vec<f32> = dec_f32_1t
+        .data
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect();
+    let min_v = vals.iter().copied().fold(f32::INFINITY, f32::min);
+    let max_v = vals.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mean_v: f64 = vals.iter().map(|&x| x as f64).sum::<f64>() / (n as f64);
+    assert!(min_v <= -3.0, "expected unclipped negative dither values down to -4, got min={min_v}");
+    assert!((-4.0..=4.0).contains(&min_v) && (-4.0..=4.0).contains(&max_v), "unexpected range [{min_v}, {max_v}]");
+    assert!(
+        mean_v.abs() < 0.12,
+        "expected unbiased ~0.0 mean on zero rail, got mean={mean_v}"
+    );
+
+    // 2. Partial box, point, and single-tile `*_as` decodes match unclipped `dec_f32_1t` bit-for-bit:
+    let dir = parse_chunk_directory(&encoded, n).unwrap();
+    let bplan = plan_box_partial_decode(&dir, &[250], &[600]).unwrap();
+    let fetched_box: Vec<&[u8]> = bplan
+        .tile_byte_ranges()
+        .iter()
+        .map(|&(off, len_opt)| {
+            let s = off as usize;
+            &encoded[s..s + (len_opt.unwrap() as usize)]
+        })
+        .collect();
+    let box_bytes =
+        gather_box_partial_decode_as_with_threads(&dir, &bplan, &fetched_box, 2, out_spec).unwrap();
+    assert_eq!(&box_bytes[..], &dec_f32_1t.data[250 * 4..850 * 4]);
+
+    let pplan = plan_partial_decode(&dir, 3, &[0, 513, 4095]).unwrap();
+    let fetched_pts: Vec<&[u8]> = pplan
+        .tile_byte_ranges()
+        .iter()
+        .map(|&(off, len_opt)| {
+            let s = off as usize;
+            &encoded[s..s + (len_opt.unwrap() as usize)]
+        })
+        .collect();
+    let pt_bytes =
+        gather_partial_decode_as_with_threads(&dir, &pplan, &fetched_pts, 2, out_spec).unwrap();
+    for (r, &g) in [0usize, 513, 4095].iter().enumerate() {
+        assert_eq!(&pt_bytes[r * 4..r * 4 + 4], &dec_f32_1t.data[g * 4..g * 4 + 4]);
+    }
+
+    // 3. Explicit physical `ValidRange::NonNegative` DOES clamp `decode_array_as(F32)` to `>= 0.0`:
+    let mut cfg_vr = cfg.clone();
+    cfg_vr.valid_range = ValidRange::NonNegative;
+    let (enc_vr, _) = encode_array(&raw_zeros, Dtype::U8, &[n], &cfg_vr).unwrap();
+    let dec_vr = decode_array_as(&enc_vr, n, out_spec).unwrap();
+    for b in dec_vr.data.chunks_exact(4) {
+        let x = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        assert!(x >= 0.0 && !x.is_sign_negative(), "ValidRange::NonNegative violated: {x}");
+    }
+}
+
+#[test]
+fn redteam_valid_range_categorical_floatrel_nodata_mux_and_thread_cap() {
+    use lpcodec::{
+        DitherMode, Rev0Dtype, Tolerance, ValidRange, decode_array_with_threads,
+        encode_array_heteroscedastic, encode_subchunk_frame_at_index, mux_subchunk_frames,
+    };
+
+    // 1. Out-of-range inputs or inverted bounds under `ValidRange` MUST return `Err(InvalidConfig)`,
+    //    never silently falling back to an unclamped raw chunk!
+    let neg_f32: Vec<u8> = [-50.0_f32, -10.0, 5.0, 12.0]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    for tol in [
+        Tolerance::Lossless,
+        Tolerance::LosslessUnsignedZero,
+        Tolerance::Relative { keepbits: 8 },
+        Tolerance::Absolute { max_error: 0.5 },
+    ] {
+        let mut cfg = EncodeConfig::with_effort(Effort::Default);
+        cfg.tolerance = tol;
+        cfg.valid_range = ValidRange::NonNegative;
+        assert!(
+            encode_array(&neg_f32, Dtype::F32, &[4], &cfg).is_err(),
+            "expected Err on negative input with ValidRange::NonNegative under {tol:?}"
+        );
+    }
+
+    let pos_f32: Vec<u8> = [1.0_f32, 2.0, 3.0, 4.0]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let mut bad_bounds_cfg = EncodeConfig::with_effort(Effort::Fast);
+    bad_bounds_cfg.valid_range = ValidRange::BoundsBits {
+        min_f64_bits: Some(100.0_f64.to_bits()),
+        max_f64_bits: Some((-100.0_f64).to_bits()),
+    };
+    assert!(encode_array(&pos_f32, Dtype::F32, &[4], &bad_bounds_cfg).is_err());
+
+    // 2. `ValidRange::NonNegative` + `categorical_values` (`-9999.0`) preserves `-9999.0` bit-exact
+    //    while clamping `-0.0 -> +0.0` and keeping continuous outputs >= +0.0:
+    let cat_sentinel = (-9999.0_f32).to_bits() as u64;
+    let mixed_f32: Vec<u8> = [-9999.0_f32, -0.0, 0.05, 1.25, -9999.0, 0.0]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    for tol in [
+        Tolerance::Relative { keepbits: 6 },
+        Tolerance::Absolute { max_error: 0.2 },
+    ] {
+        let mut cfg = EncodeConfig::with_effort(Effort::Default);
+        cfg.tolerance = tol;
+        cfg.valid_range = ValidRange::NonNegative;
+        cfg.categorical_values = vec![cat_sentinel];
+        cfg.dither = DitherMode::Seeded([7, 8, 9, 10]);
+        let (enc, _) = encode_array(&mixed_f32, Dtype::F32, &[6], &cfg).unwrap();
+        let dec = decode_array(&enc, 6).unwrap();
+        let got: Vec<u32> = dec
+            .data
+            .chunks_exact(4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect();
+        assert_eq!(got[0] as u64, cat_sentinel);
+        assert_eq!(got[4] as u64, cat_sentinel);
+        for & idx in &[1usize, 2, 3, 5] {
+            let x = f32::from_bits(got[idx]);
+            assert_ne!(got[idx] as u64, cat_sentinel);
+            assert!(x.is_finite() && x >= 0.0 && !x.is_sign_negative());
+        }
+    }
+
+    // 3. `FloatRel` with in-band finite `nodata = 2.0` on `[1.9999999, 2.0, 3.5]` never rounds
+    //    valid `1.9999999` into false `nodata = 2.0`:
+    let nd_bits = 2.0_f32.to_bits() as u64;
+    let rel_in: Vec<u8> = [1.9999999_f32, 2.0_f32, 3.5_f32, 1.9999999_f32]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    for dither in [DitherMode::None, DitherMode::Seeded([1, 2, 3, 4])] {
+        let mut cfg = EncodeConfig::with_effort(Effort::Default);
+        cfg.tolerance = Tolerance::Relative { keepbits: 4 };
+        cfg.nodata = NodataValue::Bits(nd_bits);
+        cfg.dither = dither;
+        let (enc, _) = encode_array(&rel_in, Dtype::F32, &[4], &cfg).unwrap();
+        let dec = decode_array(&enc, 4).unwrap();
+        let w: Vec<u32> = dec
+            .data
+            .chunks_exact(4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect();
+        assert_ne!(w[0] as u64, nd_bits, "valid 1.9999999 collided with nodata=2.0!");
+        assert_eq!(w[1] as u64, nd_bits);
+        assert_ne!(w[3] as u64, nd_bits);
+    }
+
+    // 4. Heteroscedastic subnormal `min_e` (`1e-320` alongside `0.0` exact slice) keeps `0.0` channel bit-exact:
+    let het_vals = [1.234567_f32, 9.876543_f32, 2.345678_f32, -4.567891_f32];
+    let het_bytes: Vec<u8> = het_vals.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let err_map_le: Vec<u8> = [1e-320_f64, 0.0_f64]
+        .iter()
+        .flat_map(|e| e.to_bits().to_le_bytes())
+        .collect();
+    let het_cfg = EncodeConfig::with_effort(Effort::Default);
+    let (het_enc, _) =
+        encode_array_heteroscedastic(&het_bytes, Dtype::F32, &[2, 2], &het_cfg, &err_map_le, &[1, 2])
+            .unwrap();
+    let het_dec = decode_array(&het_enc, 4).unwrap();
+    assert_eq!(&het_dec.data[4..8], &het_bytes[4..8]);
+    assert_eq!(&het_dec.data[12..16], &het_bytes[12..16]);
+
+    // 5. Zero-decode `mux_subchunk_frames` + `num_threads = 100_000` worker cap:
+    let mut fcfg = EncodeConfig::with_effort(Effort::Fast);
+    fcfg.num_threads = 100_000;
+    let f0_raw: Vec<u8> = (0..32i16).flat_map(|v| v.to_le_bytes()).collect();
+    let f1_raw: Vec<u8> = (32..64i16).flat_map(|v| v.to_le_bytes()).collect();
+    let f0 = encode_subchunk_frame_at_index(&f0_raw, Rev0Dtype::I16, &[8, 4], 0, &fcfg).unwrap();
+    let f1 = encode_subchunk_frame_at_index(&f1_raw, Rev0Dtype::I16, &[8, 4], 1, &fcfg).unwrap();
+    let muxed = mux_subchunk_frames(&[f0.as_slice(), f1.as_slice()]).unwrap();
+    let mdec = decode_array_with_threads(&muxed, 64, 100_000).unwrap();
+    assert_eq!(mdec.shape, vec![2, 8, 4]);
+    assert_eq!(&mdec.data[..64], &f0_raw[..]);
+    assert_eq!(&mdec.data[64..], &f1_raw[..]);
+}
+

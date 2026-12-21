@@ -1082,6 +1082,163 @@ def resolve_exact_special_bits(
     return bits
 
 
+def validate_categorical_bits(value: Any) -> tuple[int, ...]:
+    """Validate raw `u64` categorical bit patterns (`0..=2^64-1`, up to 4096 entries)."""
+    if value is None:
+        return ()
+    if isinstance(value, (str, bytes, bytearray)):
+        raise TypeError(f"categorical_values must be a sequence, got {type(value).__name__}")
+    out: list[int] = []
+    for x in value:
+        if isinstance(x, bool) or not isinstance(x, (int, np.integer)):
+            raise ValueError(
+                f"categorical_values raw bit entries must be integers in 0..=2^64-1, got {x!r}"
+            )
+        iv = int(x)
+        if iv < 0 or iv > 0xFFFF_FFFF_FFFF_FFFF:
+            raise ValueError(
+                f"categorical_values raw bit entries must be in 0..=2^64-1, got {x!r}"
+            )
+        out.append(iv)
+    if len(out) > 4096:
+        raise ValueError(f"categorical_values supports at most 4096 entries, got {len(out)}")
+    return tuple(out)
+
+
+def resolve_categorical_values(
+    lp_dtype: str,
+    categorical_values: Any,
+    categorical_bits: Any = None,
+) -> list[int] | None:
+    """Resolve scalar `categorical_values` (or raw `u64` `categorical_bits`) into raw bit patterns."""
+    if categorical_values is not None and categorical_bits is not None:
+        raise ValueError("Specify at most one of 'categorical_values' or 'categorical_bits'")
+    if categorical_bits is not None:
+        bits_t = validate_categorical_bits(categorical_bits)
+        return list(bits_t) if bits_t else None
+    if categorical_values is None:
+        return None
+    if isinstance(categorical_values, (str, bytes, bytearray)):
+        raise TypeError(
+            f"categorical_values must be a sequence of scalar values, got {type(categorical_values).__name__}"
+        )
+    out: list[int] = []
+    for v in categorical_values:
+        if v is None:
+            raise ValueError("categorical_values entries cannot be None")
+        kind, bits = scalar_to_nodata_args(lp_dtype, v)
+        if kind == "float_nan":
+            raise ValueError(
+                "categorical_values cannot contain NaN; pass nodata='nan' or raw integer categorical_bits"
+            )
+        out.append(bits)
+    if len(out) > 4096:
+        raise ValueError(f"categorical_values supports at most 4096 entries, got {len(out)}")
+    return out if out else None
+
+
+VALID_RANGE_MODES: frozenset[str] = frozenset(
+    {"none", "non_negative", "strictly_positive", "bounds"}
+)
+
+
+@dataclass(frozen=True)
+class ValidRange:
+    """Immutable physical/domain clamping specification matching `LpcodecValidRangeConfig`."""
+
+    mode: str = "none"
+    min: float | None = None
+    max: float | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.mode, str) or self.mode not in VALID_RANGE_MODES:
+            raise ValueError(
+                f"Invalid valid_range mode {self.mode!r}; expected one of {sorted(VALID_RANGE_MODES)}"
+            )
+        if self.mode == "bounds":
+            if self.min is None and self.max is None:
+                raise ValueError("ValidRange.bounds requires at least 'min' or 'max'")
+            lo: float | None = None
+            hi: float | None = None
+            if self.min is not None:
+                if isinstance(self.min, bool) or not isinstance(self.min, (int, float, np.number)):
+                    raise TypeError(f"valid_range min must be a real number, got {self.min!r}")
+                lo = float(self.min)
+                if not np.isfinite(lo):
+                    raise ValueError(f"valid_range min must be finite, got {self.min!r}")
+            if self.max is not None:
+                if isinstance(self.max, bool) or not isinstance(self.max, (int, float, np.number)):
+                    raise TypeError(f"valid_range max must be a real number, got {self.max!r}")
+                hi = float(self.max)
+                if not np.isfinite(hi):
+                    raise ValueError(f"valid_range max must be finite, got {self.max!r}")
+            if lo is not None and hi is not None and lo > hi:
+                raise ValueError(f"valid_range min ({lo}) must be <= max ({hi})")
+            object.__setattr__(self, "min", lo)
+            object.__setattr__(self, "max", hi)
+        else:
+            if self.min is not None or self.max is not None:
+                raise ValueError(f"valid_range mode {self.mode!r} does not accept min/max")
+
+    @classmethod
+    def none(cls) -> ValidRange:
+        return cls(mode="none")
+
+    @classmethod
+    def non_negative(cls) -> ValidRange:
+        return cls(mode="non_negative")
+
+    @classmethod
+    def strictly_positive(cls) -> ValidRange:
+        return cls(mode="strictly_positive")
+
+    @classmethod
+    def bounds(cls, min: float | None = None, max: float | None = None) -> ValidRange:
+        return cls(mode="bounds", min=min, max=max)
+
+    @classmethod
+    def coerce(cls, value: Any) -> ValidRange:
+        if value is None:
+            return cls.none()
+        if isinstance(value, ValidRange):
+            return value
+        if isinstance(value, str):
+            norm = value.replace("-", "_")
+            return cls(mode=norm)
+        if isinstance(value, tuple) and len(value) == 2:
+            return cls.bounds(min=value[0], max=value[1])
+        if isinstance(value, dict):
+            if "mode" not in value:
+                raise ValueError("valid_range dict must include 'mode'")
+            m = value["mode"]
+            if m == "bounds":
+                extra = set(value.keys()) - {"mode", "min", "max"}
+                if extra:
+                    raise ValueError(f"Unexpected keys for valid_range bounds: {sorted(extra)}")
+                return cls(mode="bounds", min=value.get("min"), max=value.get("max"))
+            extra = set(value.keys()) - {"mode"}
+            if extra:
+                raise ValueError(f"Unexpected keys for valid_range {m!r}: {sorted(extra)}")
+            return cls(mode=m)
+        raise TypeError(f"Invalid valid_range specification: {value!r}")
+
+    def is_none(self) -> bool:
+        return self.mode == "none"
+
+    def to_dict(self) -> dict[str, Any]:
+        if self.mode == "bounds":
+            out: dict[str, Any] = {"mode": "bounds"}
+            if self.min is not None:
+                out["min"] = self.min
+            if self.max is not None:
+                out["max"] = self.max
+            return out
+        return {"mode": self.mode}
+
+    def to_rust_args(self) -> tuple[str, float | None, float | None]:
+        return (self.mode, self.min, self.max)
+
+
 def validate_dim_order(value: Any) -> tuple[int, ...] | None:
     if value is None:
         return None

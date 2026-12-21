@@ -21,10 +21,14 @@ const AUTO_ELEMS_PER_THREAD: usize = 16_384;
 /// `num_elems >= MIN_AUTO_PAR_ELEMS`, `1` on smaller chunks to avoid OS thread-spawn overhead;
 /// explicit `> 0` honored as-is).
 /// Postcondition-free hint: Verus soundness holds for any returned `usize`.
+/// Maximum OS worker threads spawned by `effective_threads` so arbitrary caller `num_threads`
+/// values (e.g. `usize::MAX`) never attempt unbounded thread/handle allocations.
+const MAX_WORKER_THREADS: usize = 256;
+
 #[cfg_attr(verus_only, verifier::external_body)]
 pub(crate) fn effective_threads(num_threads: usize, num_elems: usize) -> usize {
     if num_threads > 0 {
-        num_threads
+        num_threads.min(MAX_WORKER_THREADS)
     } else if num_elems < MIN_AUTO_PAR_ELEMS {
         1
     } else {
@@ -32,7 +36,7 @@ pub(crate) fn effective_threads(num_threads: usize, num_elems: usize) -> usize {
             .map(|n| n.get())
             .unwrap_or(1);
         let want = (num_elems / AUTO_ELEMS_PER_THREAD).max(1);
-        avail.min(want)
+        avail.min(want).min(MAX_WORKER_THREADS)
     }
 }
 

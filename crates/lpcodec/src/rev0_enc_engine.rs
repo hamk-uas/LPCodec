@@ -2537,16 +2537,25 @@ pub(crate) mod categorical {
                         if b0 >= b1 {
                             break;
                         }
-                        handles.push(s.spawn(move || {
+                        let h_res = std::thread::Builder::new().spawn_scoped(s, move || {
                             ranges_ref[b0..b1]
                                 .iter()
                                 .map(|&(i0, i1)| scan_ref(i0, i1))
                                 .collect::<Vec<_>>()
-                        }));
+                        });
+                        handles.push((b0, b1, h_res));
                     }
                     let mut merged = Vec::with_capacity(nb);
-                    for h in handles {
-                        merged.extend(h.join().expect("categorical scan worker panicked"));
+                    for (b0, b1, h_res) in handles {
+                        if let Ok(h) = h_res
+                            && let Ok(part) = h.join()
+                        {
+                            merged.extend(part);
+                        } else {
+                            for &(i0, i1) in &ranges[b0..b1] {
+                                merged.push(scan_block(i0, i1));
+                            }
+                        }
                     }
                     merged
                 })
@@ -19310,7 +19319,13 @@ pub(crate) mod nd {
                         } else {
                             *r & dtype.width_mask()
                         };
-                        *r = clamp_raw_to_valid_range(dtype, bitround_raw(dtype, rc, *keepbits), valid_range);
+                        let cand = clamp_raw_to_valid_range(dtype, bitround_raw(dtype, rc, *keepbits), valid_range)
+                            & dtype.width_mask();
+                        *r = if !exact_policy.is_forbidden_recon(dtype, config.nodata, cand) {
+                            cand
+                        } else {
+                            clamp_raw_to_valid_range(dtype, rc, valid_range) & dtype.width_mask()
+                        };
                     }
                 }
             } else if matches!(config.tolerance, Tolerance::LosslessUnsignedZero) || canon_neg_zero_for_vr
@@ -20981,7 +20996,7 @@ pub(crate) mod nd {
             }
             out_tiles
         } else {
-            let n_workers = config.num_threads.min(num_tiles);
+            let n_workers = config.num_threads.min(num_tiles).min(256);
             let chunk_sz = num_tiles.div_ceil(n_workers);
             std::thread::scope(|s| {
                 let mut handles = Vec::with_capacity(n_workers);
@@ -20996,7 +21011,7 @@ pub(crate) mod nd {
                     let plan_ref = &chosen_plan;
                     let lspec_ref = lossy_spec.as_ref();
                     let cdict_ref = cat_dict.as_ref();
-                    handles.push(s.spawn(move || {
+                    let h_res = std::thread::Builder::new().spawn_scoped(s, move || {
                         let mut part = Vec::with_capacity(t1 - t0);
                         for ti in t0..t1 {
                             let (origin, clipped) = grid_ref.tile_at(ti);
@@ -21028,11 +21043,46 @@ pub(crate) mod nd {
                             ));
                         }
                         part
-                    }));
+                    });
+                    handles.push((t0, t1, h_res));
                 }
                 let mut merged = Vec::with_capacity(num_tiles);
-                for h in handles {
-                    merged.extend(h.join().expect("LPCodecD worker thread panicked"));
+                for (t0, t1, h_res) in handles {
+                    if let Ok(h) = h_res
+                        && let Ok(part) = h.join()
+                    {
+                        merged.extend(part);
+                    } else {
+                        for ti in t0..t1 {
+                            let (origin, clipped) = grid.tile_at(ti);
+                            let raw = extract_subchunk_raw(
+                                data,
+                                dtype,
+                                shape,
+                                &full_strides,
+                                &origin,
+                                &clipped,
+                            );
+                            merged.push(encode_one_subchunk(
+                                &raw,
+                                &origin,
+                                &clipped,
+                                shape,
+                                &full_strides,
+                                &chosen_plan,
+                                dtype,
+                                config,
+                                chunk_key,
+                                chunk_int_mult,
+                                lossy_spec.as_ref(),
+                                cat_dict.as_ref(),
+                                reencode_exact,
+                                resolved_valid_range,
+                                err_map,
+                                None,
+                            ));
+                        }
+                    }
                 }
                 merged
             })
@@ -22274,10 +22324,11 @@ pub(crate) mod nd {
                 );
             }
         } else {
-            let n_workers = num_threads.min(num_tiles);
+            let n_workers = num_threads.min(num_tiles).min(256);
             let chunk_sz = num_tiles.div_ceil(n_workers);
             let decoded_tiles: Result<Vec<Vec<u64>>, LpcodecError> = std::thread::scope(|s| {
                 let mut handles = Vec::with_capacity(n_workers);
+                let mut serial_from: Option<usize> = None;
                 for w_idx in 0..n_workers {
                     let t0 = w_idx * chunk_sz;
                     let t1 = ((w_idx + 1) * chunk_sz).min(num_tiles);
@@ -22288,25 +22339,50 @@ pub(crate) mod nd {
                     let grid_ref = &grid;
                     let strides_ref = &full_strides;
                     let hdr_ref = &hdr;
-                    handles.push(s.spawn(move || -> Result<Vec<Vec<u64>>, LpcodecError> {
-                        let mut part = Vec::with_capacity(t1 - t0);
-                        for ti in t0..t1 {
-                            let (off, len) = dir_ref[ti];
-                            let (origin, clipped) = grid_ref.tile_at(ti);
-                            part.push(decode_one_subchunk_slice(
-                                &encoded[off..off + len],
-                                &origin,
-                                &clipped,
-                                strides_ref,
-                                hdr_ref,
-                            )?);
+                    match std::thread::Builder::new().spawn_scoped(
+                        s,
+                        move || -> Result<Vec<Vec<u64>>, LpcodecError> {
+                            let mut part = Vec::with_capacity(t1 - t0);
+                            for ti in t0..t1 {
+                                let (off, len) = dir_ref[ti];
+                                let (origin, clipped) = grid_ref.tile_at(ti);
+                                part.push(decode_one_subchunk_slice(
+                                    &encoded[off..off + len],
+                                    &origin,
+                                    &clipped,
+                                    strides_ref,
+                                    hdr_ref,
+                                )?);
+                            }
+                            Ok(part)
+                        },
+                    ) {
+                        Ok(h) => handles.push(h),
+                        Err(_) => {
+                            serial_from = Some(t0);
+                            break;
                         }
-                        Ok(part)
-                    }));
+                    }
                 }
                 let mut all = Vec::with_capacity(num_tiles);
                 for h in handles {
-                    all.extend(h.join().expect("LPCodecD decode worker panicked")?);
+                    let part = h.join().map_err(|_| {
+                        LpcodecError::InvalidHeader("LPCodecD decode worker panicked")
+                    })??;
+                    all.extend(part);
+                }
+                if let Some(start_ti) = serial_from {
+                    for ti in start_ti..num_tiles {
+                        let (off, len) = dir[ti];
+                        let (origin, clipped) = grid.tile_at(ti);
+                        all.push(decode_one_subchunk_slice(
+                            &encoded[off..off + len],
+                            &origin,
+                            &clipped,
+                            &full_strides,
+                            &hdr,
+                        )?);
+                    }
                 }
                 Ok(all)
             });
@@ -22962,10 +23038,11 @@ pub(crate) mod nd {
             }
             vecs
         } else {
-            let n_workers = num_threads.min(n_tiles);
+            let n_workers = num_threads.min(n_tiles).min(256);
             let chunk_sz = n_tiles.div_ceil(n_workers);
             let res: Result<Vec<Vec<u64>>, LpcodecError> = std::thread::scope(|s| {
                 let mut handles = Vec::with_capacity(n_workers);
+                let mut serial_from: Option<usize> = None;
                 for w_idx in 0..n_workers {
                     let i0 = w_idx * chunk_sz;
                     let i1 = ((w_idx + 1) * chunk_sz).min(n_tiles);
@@ -22975,34 +23052,68 @@ pub(crate) mod nd {
                     let tiles_slice = &plan.tiles[i0..i1];
                     let strides_ref = &full_strides;
                     let hdr_ref = &dir.hdr;
-                    handles.push(s.spawn(move || -> Result<Vec<Vec<u64>>, LpcodecError> {
-                        let mut part = Vec::with_capacity(tiles_slice.len());
-                        for t in tiles_slice {
-                            let slice = &range_slices[t.range_idx]
-                                [t.offset_in_range..t.offset_in_range + t.byte_len];
-                            let (raw_orig, wide_orig) = decode_one_subchunk_slice_ext(
-                                slice,
-                                &t.origin,
-                                &t.clipped,
-                                strides_ref,
-                                hdr_ref,
-                                want_wide,
-                            )?;
-                            part.push(cast_tile_elements(
-                                hdr_ref.dtype,
-                                hdr_ref.nodata,
-                                dst_spec,
-                                t.tile_id,
-                                &raw_orig,
-                                wide_orig.as_deref(),
-                            )?);
+                    match std::thread::Builder::new().spawn_scoped(
+                        s,
+                        move || -> Result<Vec<Vec<u64>>, LpcodecError> {
+                            let mut part = Vec::with_capacity(tiles_slice.len());
+                            for t in tiles_slice {
+                                let slice = &range_slices[t.range_idx]
+                                    [t.offset_in_range..t.offset_in_range + t.byte_len];
+                                let (raw_orig, wide_orig) = decode_one_subchunk_slice_ext(
+                                    slice,
+                                    &t.origin,
+                                    &t.clipped,
+                                    strides_ref,
+                                    hdr_ref,
+                                    want_wide,
+                                )?;
+                                part.push(cast_tile_elements(
+                                    hdr_ref.dtype,
+                                    hdr_ref.nodata,
+                                    dst_spec,
+                                    t.tile_id,
+                                    &raw_orig,
+                                    wide_orig.as_deref(),
+                                )?);
+                            }
+                            Ok(part)
+                        },
+                    ) {
+                        Ok(h) => handles.push(h),
+                        Err(_) => {
+                            serial_from = Some(i0);
+                            break;
                         }
-                        Ok(part)
-                    }));
+                    }
                 }
                 let mut merged = Vec::with_capacity(n_tiles);
                 for h in handles {
-                    merged.extend(h.join().expect("LPCodecD partial decode worker panicked")?);
+                    let part = h.join().map_err(|_| {
+                        LpcodecError::InvalidHeader("LPCodecD partial decode worker panicked")
+                    })??;
+                    merged.extend(part);
+                }
+                if let Some(start_i) = serial_from {
+                    for t in &plan.tiles[start_i..] {
+                        let slice = &range_slices[t.range_idx]
+                            [t.offset_in_range..t.offset_in_range + t.byte_len];
+                        let (raw_orig, wide_orig) = decode_one_subchunk_slice_ext(
+                            slice,
+                            &t.origin,
+                            &t.clipped,
+                            &full_strides,
+                            &dir.hdr,
+                            want_wide,
+                        )?;
+                        merged.push(cast_tile_elements(
+                            dir.hdr.dtype,
+                            dir.hdr.nodata,
+                            dst_spec,
+                            t.tile_id,
+                            &raw_orig,
+                            wide_orig.as_deref(),
+                        )?);
+                    }
                 }
                 Ok(merged)
             });
@@ -23143,10 +23254,11 @@ pub(crate) mod nd {
                 );
             }
         } else {
-            let n_workers = num_threads.min(dir.num_tiles);
+            let n_workers = num_threads.min(dir.num_tiles).min(256);
             let chunk_sz = dir.num_tiles.div_ceil(n_workers);
             let decoded_tiles: Result<Vec<Vec<u64>>, LpcodecError> = std::thread::scope(|s| {
                 let mut handles = Vec::with_capacity(n_workers);
+                let mut serial_from: Option<usize> = None;
                 for w_idx in 0..n_workers {
                     let t0 = w_idx * chunk_sz;
                     let t1 = ((w_idx + 1) * chunk_sz).min(dir.num_tiles);
@@ -23157,34 +23269,68 @@ pub(crate) mod nd {
                     let grid_ref = &grid;
                     let strides_ref = &full_strides;
                     let hdr_ref = &dir.hdr;
-                    handles.push(s.spawn(move || -> Result<Vec<Vec<u64>>, LpcodecError> {
-                        let mut part = Vec::with_capacity(t1 - t0);
-                        for ti in t0..t1 {
-                            let (off, len) = ranges_ref[ti];
-                            let (origin, clipped) = grid_ref.tile_at(ti);
-                            let (raw_orig, wide_orig) = decode_one_subchunk_slice_ext(
-                                &encoded[off..off + len],
-                                &origin,
-                                &clipped,
-                                strides_ref,
-                                hdr_ref,
-                                want_wide,
-                            )?;
-                            part.push(cast_tile_elements(
-                                hdr_ref.dtype,
-                                hdr_ref.nodata,
-                                dst_spec,
-                                ti,
-                                &raw_orig,
-                                wide_orig.as_deref(),
-                            )?);
+                    match std::thread::Builder::new().spawn_scoped(
+                        s,
+                        move || -> Result<Vec<Vec<u64>>, LpcodecError> {
+                            let mut part = Vec::with_capacity(t1 - t0);
+                            for ti in t0..t1 {
+                                let (off, len) = ranges_ref[ti];
+                                let (origin, clipped) = grid_ref.tile_at(ti);
+                                let (raw_orig, wide_orig) = decode_one_subchunk_slice_ext(
+                                    &encoded[off..off + len],
+                                    &origin,
+                                    &clipped,
+                                    strides_ref,
+                                    hdr_ref,
+                                    want_wide,
+                                )?;
+                                part.push(cast_tile_elements(
+                                    hdr_ref.dtype,
+                                    hdr_ref.nodata,
+                                    dst_spec,
+                                    ti,
+                                    &raw_orig,
+                                    wide_orig.as_deref(),
+                                )?);
+                            }
+                            Ok(part)
+                        },
+                    ) {
+                        Ok(h) => handles.push(h),
+                        Err(_) => {
+                            serial_from = Some(t0);
+                            break;
                         }
-                        Ok(part)
-                    }));
+                    }
                 }
                 let mut all = Vec::with_capacity(dir.num_tiles);
                 for h in handles {
-                    all.extend(h.join().expect("LPCodecD decode_as worker panicked")?);
+                    let part = h.join().map_err(|_| {
+                        LpcodecError::InvalidHeader("LPCodecD decode_as worker panicked")
+                    })??;
+                    all.extend(part);
+                }
+                if let Some(start_ti) = serial_from {
+                    for ti in start_ti..dir.num_tiles {
+                        let (off, len) = dir.tile_ranges[ti];
+                        let (origin, clipped) = grid.tile_at(ti);
+                        let (raw_orig, wide_orig) = decode_one_subchunk_slice_ext(
+                            &encoded[off..off + len],
+                            &origin,
+                            &clipped,
+                            &full_strides,
+                            &dir.hdr,
+                            want_wide,
+                        )?;
+                        all.push(cast_tile_elements(
+                            dir.hdr.dtype,
+                            dir.hdr.nodata,
+                            dst_spec,
+                            ti,
+                            &raw_orig,
+                            wide_orig.as_deref(),
+                        )?);
+                    }
                 }
                 Ok(all)
             });
@@ -26055,16 +26201,10 @@ pub(crate) mod quant {
             let dt = dtype.canonicalize()?;
             match self {
                 Self::None => Ok(ResolvedValidRange::default()),
-                Self::NonNegative => {
-                    if dt.is_unsigned_int() {
-                        Ok(ResolvedValidRange::default())
-                    } else {
-                        Ok(ResolvedValidRange {
-                            min_raw: Some(0),
-                            max_raw: None,
-                        })
-                    }
-                }
+                Self::NonNegative => Ok(ResolvedValidRange {
+                    min_raw: Some(0),
+                    max_raw: None,
+                }),
                 Self::StrictlyPositive => {
                     if dt == Dtype::I1 {
                         return Err(LpcodecError::InvalidConfig(
@@ -28256,17 +28396,26 @@ pub(crate) mod step_map {
                     if b0 >= b1 {
                         break;
                     }
-                    handles.push(s.spawn(move || {
+                    let h_res = std::thread::Builder::new().spawn_scoped(s, move || {
                         let mut part = Vec::with_capacity(b1 - b0);
                         for &(r0, r1) in &ranges_ref[b0..b1] {
-                                part.push(f_ref(r0, r1));
+                            part.push(f_ref(r0, r1));
                         }
                         part
-                    }));
+                    });
+                    handles.push((b0, b1, h_res));
                 }
                 let mut out = Vec::with_capacity(nb);
-                for h in handles {
-                    out.extend(h.join().expect("step_map worker panicked"));
+                for (b0, b1, h_res) in handles {
+                    if let Ok(h) = h_res
+                        && let Ok(part) = h.join()
+                    {
+                        out.extend(part);
+                    } else {
+                        for &(r0, r1) in &ranges[b0..b1] {
+                            out.push(f(r0, r1));
+                        }
+                    }
                 }
                 out
             })
@@ -28509,8 +28658,23 @@ pub(crate) mod step_map {
             return Ok(None);
         }
 
+        if dtype.is_float() && select_float_dither_scale(dtype, max_e).is_none() {
+            return Ok(None);
+        }
+
+        let first_repr_flt = if dtype.is_float() {
+            select_float_dither_scale(dtype, min_e).or_else(|| {
+                pos_samples
+                    .iter()
+                    .copied()
+                    .find_map(|e| select_float_dither_scale(dtype, e))
+            })
+        } else {
+            None
+        };
+
         let ref_step = if dtype.is_float() {
-            let Some((_, _, st)) = select_float_dither_scale(dtype, min_e) else {
+            let Some((_, _, st)) = first_repr_flt else {
                 return Ok(None);
             };
             st
@@ -28519,8 +28683,17 @@ pub(crate) mod step_map {
         };
 
         // Baseline Candidate 0: `FlatChunk` at `min_e` (`net_saved_bits = 0.0`) or `p01` (with `pt_words` on `<1%` outliers).
+        let n_sub_flt_u = if dtype.is_float() && select_float_dither_scale(dtype, min_e).is_none() {
+            (pos_samples
+                .iter()
+                .filter(|&&e| select_float_dither_scale(dtype, e).is_none())
+                .count() as f64)
+                * sample_scale
+        } else {
+            0.0
+        };
         let mut best_spec = if dtype.is_float() {
-            let (sb, bb, _) = select_float_dither_scale(dtype, min_e).unwrap();
+            let (sb, bb, _) = first_repr_flt.unwrap();
             ChunkLossySpec::FloatAbsUniform {
                 scale_sub_bits: sb,
                 b_bits: bb,
@@ -28543,6 +28716,8 @@ pub(crate) mod step_map {
             };
             let n_sub1 = n_sub1_u as f64;
             (n_pos - n_sub1) * (st0 / ref_step).log2() - n_sub1 * ((dtype.bit_width() + 2) as f64)
+        } else if n_sub_flt_u > 0.0 {
+            -n_sub_flt_u * ((dtype.bit_width() + 2) as f64)
         } else {
             0.0f64
         };
@@ -30174,8 +30349,9 @@ pub(crate) mod bridge {
             std::thread::available_parallelism()
                 .map(|n| n.get())
                 .unwrap_or(1)
+                .min(256)
         } else {
-            c.num_threads
+            c.num_threads.min(256)
         };
         LabConfig {
             nodata: conv_nodata(c.nodata),
@@ -30248,6 +30424,17 @@ pub(crate) mod bridge {
         }
     }
 
+    fn guard_hint<T, F: FnOnce() -> Result<T, crate::error::LpcodecError>>(
+        f: F,
+    ) -> Result<T, crate::error::LpcodecError> {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+            Ok(res) => res,
+            Err(_) => Err(crate::error::LpcodecError::InvalidConfig(
+                "unexpected encoder hint panic caught",
+            )),
+        }
+    }
+
     pub(crate) fn encode_chunk_rev0_outside(
         data: &[u8],
         dt: crate::rev0_prim::Rev0Dtype,
@@ -30255,10 +30442,12 @@ pub(crate) mod bridge {
         config: &crate::nd::EncodeConfig,
         subchunk_dither: Option<&[crate::dither::SubchunkDither]>,
     ) -> Result<(Vec<u8>, crate::nd::EncodeStats), crate::error::LpcodecError> {
-        let cfg = conv_config(config, subchunk_dither);
-        super::nd::encode_array(data, conv_rev0_dtype(dt), shape, &cfg)
-            .map(|(b, s)| (b, conv_stats(s)))
-            .map_err(conv_err)
+        guard_hint(|| {
+            let cfg = conv_config(config, subchunk_dither);
+            super::nd::encode_array(data, conv_rev0_dtype(dt), shape, &cfg)
+                .map(|(b, s)| (b, conv_stats(s)))
+                .map_err(conv_err)
+        })
     }
 
     pub(crate) fn encode_hetero_rev0_outside(
@@ -30270,18 +30459,20 @@ pub(crate) mod bridge {
         map_shape: &[usize],
         policy: crate::quant::InvalidMapEntryPolicy,
     ) -> Result<(Vec<u8>, crate::nd::EncodeStats), crate::error::LpcodecError> {
-        let cfg = conv_config(config, None);
-        super::nd::encode_array_max_error_map_with_policy(
-            data,
-            conv_base_dtype(dtype),
-            shape,
-            &cfg,
-            map_f64_le,
-            map_shape,
-            conv_policy(policy),
-        )
-        .map(|(b, s)| (b, conv_stats(s)))
-        .map_err(conv_err)
+        guard_hint(|| {
+            let cfg = conv_config(config, None);
+            super::nd::encode_array_max_error_map_with_policy(
+                data,
+                conv_base_dtype(dtype),
+                shape,
+                &cfg,
+                map_f64_le,
+                map_shape,
+                conv_policy(policy),
+            )
+            .map(|(b, s)| (b, conv_stats(s)))
+            .map_err(conv_err)
+        })
     }
 
     pub(crate) fn reencode_rev0_outside(
@@ -30289,16 +30480,18 @@ pub(crate) mod bridge {
         max_elements: usize,
         config: &crate::nd::EncodeConfig,
     ) -> Result<(Vec<u8>, crate::nd::EncodeStats), crate::error::LpcodecError> {
-        let cfg = conv_config(config, None);
-        super::nd::reencode_preserving_dither(encoded, &cfg, max_elements)
-            .map(|(b, s)| (b, conv_stats(s)))
-            .map_err(conv_err)
+        guard_hint(|| {
+            let cfg = conv_config(config, None);
+            super::nd::reencode_preserving_dither(encoded, &cfg, max_elements)
+                .map(|(b, s)| (b, conv_stats(s)))
+                .map_err(conv_err)
+        })
     }
 
     pub(crate) fn mux_subchunk_frames_outside(
         frames: &[&[u8]],
     ) -> Result<Vec<u8>, crate::error::LpcodecError> {
-        super::nd::mux_subchunk_frames(frames).map_err(conv_err)
+        guard_hint(|| super::nd::mux_subchunk_frames(frames).map_err(conv_err))
     }
 
     pub(crate) fn encode_subchunk_frame_rev0_outside(
@@ -30308,15 +30501,17 @@ pub(crate) mod bridge {
         frame_idx: usize,
         config: &crate::nd::EncodeConfig,
     ) -> Result<Vec<u8>, crate::error::LpcodecError> {
-        let cfg = conv_config(config, None);
-        super::nd::encode_subchunk_frame_at_index(
-            frame_data,
-            conv_rev0_dtype(dt),
-            frame_tail_shape,
-            frame_idx,
-            &cfg,
-        )
-        .map_err(conv_err)
+        guard_hint(|| {
+            let cfg = conv_config(config, None);
+            super::nd::encode_subchunk_frame_at_index(
+                frame_data,
+                conv_rev0_dtype(dt),
+                frame_tail_shape,
+                frame_idx,
+                &cfg,
+            )
+            .map_err(conv_err)
+        })
     }
 
     fn conv_knot_mode(m: crate::rev0_step_map::AxisKnotMode) -> LabAxisKnotMode {
@@ -30340,6 +30535,35 @@ pub(crate) mod bridge {
     }
 
     pub(crate) fn dither_witness_for_elem_outside(
+        dir: &crate::decoder::ChunkDirectory,
+        dtype: crate::dtype::Dtype,
+        raw: u64,
+        recon: u64,
+        chunk_key: [u32; 4],
+        global_idx: usize,
+    ) -> crate::rev0_encode::DitherElemWitness {
+        let default_w = crate::rev0_encode::DitherElemWitness {
+            int_step: 3,
+            q: 0,
+            sbits: 0,
+            b_bits: 1,
+            is_compand: false,
+            compand: crate::dither::CompandDitherParams {
+                scale_sub_bits: 0,
+                b_bits: 1,
+                drop_b: 0,
+                q_knee: 1,
+                x_knee_raw: 0,
+            },
+            rel_wire: 0,
+        };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            dither_witness_for_elem_inner(dir, dtype, raw, recon, chunk_key, global_idx)
+        }))
+        .unwrap_or(default_w)
+    }
+
+    fn dither_witness_for_elem_inner(
         dir: &crate::decoder::ChunkDirectory,
         dtype: crate::dtype::Dtype,
         raw: u64,

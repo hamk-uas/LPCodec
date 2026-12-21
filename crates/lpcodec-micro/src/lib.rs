@@ -506,7 +506,29 @@ pub fn sanitize_int_step_32(dtype: MicroDtype, raw_step: u32) -> u32 {
         return 1;
     }
     let capped = if raw_step > max_step { max_step } else { raw_step };
-    ((capped >> 1) << 1) | 1
+    let mut step = ((capped >> 1) << 1) | 1;
+    if dtype.is_unsigned() && step > 1 {
+        let q0 = div_plus_half_u32(max_step, step);
+        if q0 < u32::MAX && ((q0 + 1) & q0) == 0 {
+            let mp1 = q0 + 1;
+            if mp1 > max_step {
+                return 1;
+            }
+            let denom = (2u64 * (mp1 as u64)) - 1;
+            let k0 = step >> 1;
+            let k1_raw = (((max_step - mp1) as u64) / denom) as u32;
+            let k1 = if k1_raw > k0 { k0 } else { k1_raw };
+            step = (k1 << 1) | 1;
+            if step <= 1 {
+                return 1;
+            }
+            let q1 = div_plus_half_u32(max_step, step);
+            if q1 < u32::MAX && ((q1 + 1) & q1) == 0 {
+                step = if step >= 5 { step - 2 } else { 1 };
+            }
+        }
+    }
+    step
 }
 
 /// Deterministic effective bit width `eff_width in 1..=W` matching `LPCodec1`'s `int_quant_eff_width`.
@@ -522,7 +544,8 @@ pub fn int_quant_eff_width_32(dtype: MicroDtype, int_step: u32) -> u32 {
         if max_qu == 0 {
             1
         } else {
-            unsigned_bit_depth_32(max_qu)
+            let max_pos = max_qu - (max_qu >> 1);
+            unsigned_bit_depth_32(max_pos) + 1
         }
     } else {
         let half: u32 = 1u32 << (w - 1);
@@ -619,11 +642,10 @@ fn recon_raw_u32(q: i32, dtype: MicroDtype, step: u32) -> u32 {
 fn sample_i32_to_raw_checked(v: i32, dtype: MicroDtype) -> Result<u32, MicroError> {
     let w = dtype.bit_width();
     if dtype.is_unsigned() {
-        if w >= 32 {
-            return Err(MicroError::UnsupportedDtype);
+        if v < 0 {
+            return Err(MicroError::SampleOutOfRange);
         }
-        let max_u = dtype.width_mask() as i32;
-        if v < 0 || v > max_u {
+        if w < 32 && (v as u32) > dtype.width_mask() {
             return Err(MicroError::SampleOutOfRange);
         }
         Ok(v as u32)
@@ -1561,7 +1583,9 @@ pub fn encode_chunk(
     scratch: &mut [i32],
     out: &mut [u8],
 ) -> Result<usize, MicroError> {
-    let shape_buf = [steps as u32, channels as u32];
+    let st32 = u32::try_from(steps).map_err(|_| MicroError::InvalidShape)?;
+    let ch32 = u32::try_from(channels).map_err(|_| MicroError::InvalidShape)?;
+    let shape_buf = [st32, ch32];
     let ndim = if channels == 1 { 1 } else { 2 };
     let dummy_len = [1u32];
     let data_off = write_chunk_header(
@@ -1589,7 +1613,9 @@ pub fn encode_chunk_i32(
     out: &mut [u8],
 ) -> Result<usize, MicroError> {
     let dt = dtype.canonicalize()?;
-    let shape_buf = [steps as u32, channels as u32];
+    let st32 = u32::try_from(steps).map_err(|_| MicroError::InvalidShape)?;
+    let ch32 = u32::try_from(channels).map_err(|_| MicroError::InvalidShape)?;
+    let shape_buf = [st32, ch32];
     let ndim = if channels == 1 { 1 } else { 2 };
     let dummy_len = [1u32];
     let data_off = write_chunk_header(
@@ -1632,7 +1658,7 @@ pub fn mux_subchunks_to_chunk(
         if packets[i].is_empty() {
             return Err(MicroError::EmptyPacket);
         }
-        sc_lens_scratch[i] = packets[i].len() as u32;
+        sc_lens_scratch[i] = u32::try_from(packets[i].len()).map_err(|_| MicroError::InvalidShape)?;
         payload_bytes = payload_bytes
             .checked_add(packets[i].len())
             .ok_or(MicroError::InvalidShape)?;

@@ -249,7 +249,25 @@ static inline uint32_t lpc_micro_sanitize_step(lpc_micro_dtype_t dt, uint32_t ra
     uint32_t max_u = lpc_micro_low_mask(lpc_micro_bit_width(dt));
     if (raw_step <= 1u || max_u < 3u) return 1u;
     uint32_t capped = raw_step > max_u ? max_u : raw_step;
-    return ((capped >> 1) << 1) | 1u;
+    uint32_t step = ((capped >> 1) << 1) | 1u;
+    if (lpc_micro_is_unsigned(dt) && step > 1u) {
+        uint32_t q0 = lpc_micro_div_plus_half(max_u, step);
+        if (q0 < 0xFFFFFFFFu && ((q0 + 1u) & q0) == 0u) {
+            uint32_t mp1 = q0 + 1u;
+            if (mp1 > max_u) return 1u;
+            uint64_t denom = (2ULL * (uint64_t)mp1) - 1ULL;
+            uint32_t k0 = step >> 1;
+            uint32_t k1_raw = (uint32_t)((uint64_t)(max_u - mp1) / denom);
+            uint32_t k1 = (k1_raw > k0) ? k0 : k1_raw;
+            step = (k1 << 1) | 1u;
+            if (step <= 1u) return 1u;
+            uint32_t q1 = lpc_micro_div_plus_half(max_u, step);
+            if (q1 < 0xFFFFFFFFu && ((q1 + 1u) & q1) == 0u) {
+                step = (step >= 5u) ? (step - 2u) : 1u;
+            }
+        }
+    }
+    return step;
 }
 
 static inline int32_t lpc_micro_predict_gain(int32_t prev, int32_t a1, uint32_t w) {
@@ -460,9 +478,8 @@ static inline void lpc_micro_write_layer(
 
 static inline int lpc_micro_check_sample_i32(int32_t v, uint32_t w, int is_u, uint32_t *out_raw) {
     if (is_u) {
-        if (w >= 32u) return -1;
-        int32_t max_u = (int32_t)lpc_micro_low_mask(w);
-        if (v < 0 || v > max_u) return -1;
+        if (v < 0) return -1;
+        if (w < 32u && (uint32_t)v > lpc_micro_low_mask(w)) return -1;
         *out_raw = (uint32_t)v;
         return 0;
     }
@@ -781,6 +798,7 @@ static inline int lpc_micro_encode_chunk(
     int sc = lpc_micro_encode_subchunk_core(
         raw_le, NULL, cdt, w, is_u, steps, channels, cfg, scratch, out + hdr, out_cap - (size_t)hdr);
     if (sc < 0) return sc;
+    if ((uint64_t)hdr + (uint64_t)sc > 0x7FFFFFFFULL) return -2;
     return hdr + sc;
 }
 
@@ -805,6 +823,7 @@ static inline int lpc_micro_encode_chunk_i32(
     int sc = lpc_micro_encode_subchunk_core(
         NULL, samples, cdt, w, is_u, steps, channels, cfg, scratch, out + hdr, out_cap - (size_t)hdr);
     if (sc < 0) return sc;
+    if ((uint64_t)hdr + (uint64_t)sc > 0x7FFFFFFFULL) return -2;
     return hdr + sc;
 }
 

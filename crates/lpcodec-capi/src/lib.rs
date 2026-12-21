@@ -817,15 +817,15 @@ pub unsafe extern "C" fn lpcodec_encode(
             Err(e) => return map_err(e),
         };
 
+        if !out_stats.is_null() && !out_stats.is_aligned() {
+            return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
+        }
         // SAFETY: `out_encoded` was checked non-null and aligned above.
         unsafe {
             ptr::write(out_encoded, buffer_from_vec(encoded));
         }
 
         if !out_stats.is_null() {
-            if !out_stats.is_aligned() {
-                return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
-            }
             let mut sc = [0usize; LPCODEC_MAX_NDIM];
             let n = stats.subchunk_shape.len().min(LPCODEC_MAX_NDIM);
             sc[..n].copy_from_slice(&stats.subchunk_shape[..n]);
@@ -944,13 +944,13 @@ pub unsafe extern "C" fn lpcodec_encode_heteroscedastic(
             Ok(res) => res,
             Err(e) => return map_err(e),
         };
+        if !out_stats.is_null() && !out_stats.is_aligned() {
+            return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
+        }
         unsafe {
             ptr::write(out_encoded, buffer_from_vec(encoded));
         }
         if !out_stats.is_null() {
-            if !out_stats.is_aligned() {
-                return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
-            }
             let mut sc = [0usize; LPCODEC_MAX_NDIM];
             let n = stats.subchunk_shape.len().min(LPCODEC_MAX_NDIM);
             sc[..n].copy_from_slice(&stats.subchunk_shape[..n]);
@@ -1068,13 +1068,13 @@ pub unsafe extern "C" fn lpcodec_encode_noise_sigma_map(
             Ok(res) => res,
             Err(e) => return map_err(e),
         };
+        if !out_stats.is_null() && !out_stats.is_aligned() {
+            return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
+        }
         unsafe {
             ptr::write(out_encoded, buffer_from_vec(encoded));
         }
         if !out_stats.is_null() {
-            if !out_stats.is_aligned() {
-                return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
-            }
             let mut sc = [0usize; LPCODEC_MAX_NDIM];
             let n = stats.subchunk_shape.len().min(LPCODEC_MAX_NDIM);
             sc[..n].copy_from_slice(&stats.subchunk_shape[..n]);
@@ -1818,36 +1818,46 @@ unsafe fn run_subchunks_cb_inner(
             type DecodedTileItem = Result<(lpcodec_core::SubchunkTileMeta, Vec<u8>), LpcodecError>;
             let mut slots: Vec<Option<DecodedTileItem>> = (0..batch_len).map(|_| None).collect();
             let next_i = std::sync::atomic::AtomicUsize::new(0);
-            let workers = eff_threads.min(batch_len);
+            let workers = eff_threads.min(batch_len).min(256);
+            let drain_worker = |next_ref: &std::sync::atomic::AtomicUsize| {
+                let mut local = Vec::new();
+                loop {
+                    let bi = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if bi >= batch_len {
+                        break;
+                    }
+                    let tid = base + bi;
+                    let item = dir.tile_meta(tid).and_then(|meta| {
+                        let tslice = bytes
+                            .get(meta.byte_offset..meta.byte_offset + meta.byte_len)
+                            .ok_or(LpcodecError::TruncatedInput)?;
+                        let tile_le = dir.decode_tile_as_le(tslice, tid, out_spec)?;
+                        Ok((meta, tile_le))
+                    });
+                    local.push((bi, item));
+                }
+                local
+            };
             let parts: Vec<Vec<(usize, DecodedTileItem)>> =
                 std::thread::scope(|s| {
                     let mut handles = Vec::with_capacity(workers);
                     for _ in 0..workers {
                         let next_ref = &next_i;
-                        handles.push(s.spawn(move || {
-                            let mut local = Vec::new();
-                            loop {
-                                let bi = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                if bi >= batch_len {
-                                    break;
-                                }
-                                let tid = base + bi;
-                                let item = dir.tile_meta(tid).and_then(|meta| {
-                                    let tslice = bytes
-                                        .get(meta.byte_offset..meta.byte_offset + meta.byte_len)
-                                        .ok_or(LpcodecError::TruncatedInput)?;
-                                    let tile_le = dir.decode_tile_as_le(tslice, tid, out_spec)?;
-                                    Ok((meta, tile_le))
-                                });
-                                local.push((bi, item));
-                            }
-                            local
-                        }));
+                        match std::thread::Builder::new().spawn_scoped(s, move || {
+                            drain_worker(next_ref)
+                        }) {
+                            Ok(h) => handles.push(h),
+                            Err(_) => break,
+                        }
                     }
-                    handles
+                    let mut out_parts: Vec<Vec<(usize, DecodedTileItem)>> = handles
                         .into_iter()
                         .filter_map(|h| h.join().ok())
-                        .collect()
+                        .collect();
+                    if next_i.load(std::sync::atomic::Ordering::Relaxed) < batch_len {
+                        out_parts.push(drain_worker(&next_i));
+                    }
+                    out_parts
                 });
             for part in parts {
                 for (bi, item) in part {
@@ -2201,6 +2211,80 @@ mod tests {
             // Double-free on zeroed buffer must be a safe no-op
             lpcodec_buffer_free(&mut box_buf);
             lpcodec_buffer_free(&mut encoded);
+        }
+    }
+
+    #[test]
+    fn unaligned_out_stats_returns_error_without_dangling_out_encoded() {
+        let vals = [1.0f32, 2.0, 3.0, 4.0];
+        let shape = [4usize];
+        let map = [0.1f64, 0.1, 0.1, 0.1];
+        let mut scratch = [0u64; 32];
+        let unaligned_stats = unsafe {
+            scratch
+                .as_mut_ptr()
+                .cast::<u8>()
+                .add(1)
+                .cast::<lpcodec_encode_stats_t>()
+        };
+
+        unsafe {
+            let mut out = lpcodec_buffer_t {
+                data: ptr::null_mut(),
+                len: 0,
+                cap: 0,
+            };
+            assert_eq!(
+                lpcodec_encode(
+                    vals.as_ptr().cast(),
+                    16,
+                    lpcodec_dtype_t::LPCODEC_DTYPE_F32,
+                    shape.as_ptr(),
+                    1,
+                    ptr::null(),
+                    &mut out,
+                    unaligned_stats,
+                ),
+                lpcodec_status_t::LPCODEC_ERR_NULL_POINTER
+            );
+            assert!(out.data.is_null() && out.len == 0 && out.cap == 0);
+
+            assert_eq!(
+                lpcodec_encode_heteroscedastic(
+                    vals.as_ptr().cast(),
+                    16,
+                    lpcodec_dtype_t::LPCODEC_DTYPE_F32,
+                    shape.as_ptr(),
+                    1,
+                    ptr::null(),
+                    map.as_ptr(),
+                    shape.as_ptr(),
+                    1,
+                    &mut out,
+                    unaligned_stats,
+                ),
+                lpcodec_status_t::LPCODEC_ERR_NULL_POINTER
+            );
+            assert!(out.data.is_null() && out.len == 0 && out.cap == 0);
+
+            assert_eq!(
+                lpcodec_encode_noise_sigma_map(
+                    vals.as_ptr().cast(),
+                    16,
+                    lpcodec_dtype_t::LPCODEC_DTYPE_F32,
+                    shape.as_ptr(),
+                    1,
+                    ptr::null(),
+                    map.as_ptr(),
+                    shape.as_ptr(),
+                    1,
+                    1.0,
+                    &mut out,
+                    unaligned_stats,
+                ),
+                lpcodec_status_t::LPCODEC_ERR_NULL_POINTER
+            );
+            assert!(out.data.is_null() && out.len == 0 && out.cap == 0);
         }
     }
 }
