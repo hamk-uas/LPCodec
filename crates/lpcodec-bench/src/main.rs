@@ -4574,29 +4574,50 @@ fn run_tolerance_benchmark(datasets: &[LoadedDataset], json_out: Option<&Path>) 
     }
 }
 
-fn compute_empirical_rmse_bytes(
+fn compute_empirical_distortion_bytes(
     orig_bytes: &[u8],
     dec_bytes: &[u8],
     dt: Dtype,
     nd: NodataValue,
+    data_shape: &[usize],
+    sigma_map: Option<&LoadedSigmaMap>,
     n_elems: usize,
     is_mult: bool,
-) -> f64 {
+) -> (f64, Option<f64>) {
     let mut sum_sq = 0.0f64;
     let mut n_val = 0u64;
+    let mut sum_zsq = 0.0f64;
+    let mut n_zval = 0u64;
+
+    let (same_shape, d_rank, offset_rank, data_strides, map_strides) = if let Some(map) = sigma_map {
+        let d_r = data_shape.len();
+        let m_r = map.shape.len();
+        let mut d_st = vec![1usize; d_r];
+        for ax in (0..d_r.saturating_sub(1)).rev() {
+            d_st[ax] = d_st[ax + 1] * data_shape[ax + 1];
+        }
+        let mut m_st = vec![1usize; m_r];
+        for ax in (0..m_r.saturating_sub(1)).rev() {
+            m_st[ax] = m_st[ax + 1] * map.shape[ax + 1];
+        }
+        (map.shape == data_shape, d_r, d_r.saturating_sub(m_r), d_st, m_st)
+    } else {
+        (false, 0, 0, Vec::new(), Vec::new())
+    };
+
     for i in 0..n_elems {
         let r0 = lpcodec_lab::read_raw_element_checked(orig_bytes, dt, i).unwrap();
         let r1 = lpcodec_lab::read_raw_element_checked(dec_bytes, dt, i).unwrap();
         if nd.is_nodata_raw(dt, r0) {
             continue;
         }
-        if dt.is_float() {
+        let raw_diff = if dt.is_float() {
             let v0 = lpcodec_lab::raw_float_to_f64(dt, r0);
             let v1 = lpcodec_lab::raw_float_to_f64(dt, r1);
             if !v0.is_finite() || !v1.is_finite() {
                 continue;
             }
-            let err = if is_mult {
+            if is_mult {
                 if v0.abs() > 1e-30 {
                     (v1 - v0) / v0.abs()
                 } else {
@@ -4604,25 +4625,56 @@ fn compute_empirical_rmse_bytes(
                 }
             } else {
                 v1 - v0
-            };
-            sum_sq += err * err;
-            n_val += 1;
+            }
+        } else if dt.is_unsigned_int() {
+            (r1 as f64) - (r0 as f64)
         } else {
-            let err = if dt.is_unsigned_int() {
-                (r1 as f64) - (r0 as f64)
+            (lpcodec_lab::int_raw_to_signed(dt, r1) as f64)
+                - (lpcodec_lab::int_raw_to_signed(dt, r0) as f64)
+        };
+        sum_sq += raw_diff * raw_diff;
+        n_val += 1;
+
+        if let Some(map) = sigma_map {
+            let sig_i = if same_shape {
+                map.values[i]
             } else {
-                (lpcodec_lab::int_raw_to_signed(dt, r1) as f64)
-                    - (lpcodec_lab::int_raw_to_signed(dt, r0) as f64)
+                let mut rem = i;
+                let mut m_idx = 0usize;
+                for ax in 0..d_rank {
+                    let coord = rem / data_strides[ax];
+                    rem %= data_strides[ax];
+                    if ax >= offset_rank {
+                        let m_ax = ax - offset_rank;
+                        if map.shape[m_ax] > 1 {
+                            m_idx += coord * map_strides[m_ax];
+                        }
+                    }
+                }
+                map.values[m_idx]
             };
-            sum_sq += err * err;
-            n_val += 1;
+            if sig_i.is_finite() && sig_i > 0.0 {
+                let z = raw_diff / sig_i;
+                sum_zsq += z * z;
+                n_zval += 1;
+            }
         }
     }
-    if n_val > 0 {
+    let rmse = if n_val > 0 {
         (sum_sq / (n_val as f64)).sqrt()
     } else {
         0.0
-    }
+    };
+    let z_rmse = if sigma_map.is_some() {
+        Some(if n_zval > 0 {
+            (sum_zsq / (n_zval as f64)).sqrt()
+        } else {
+            0.0
+        })
+    } else {
+        None
+    };
+    (rmse, z_rmse)
 }
 
 /// Evaluate neutral `(bits_per_element, empirical_rmse)` curves across all 77 datasets for
@@ -4662,34 +4714,57 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
         let vq_emax = se_opt.and_then(|s| s.vq_crossover_max_error).unwrap_or(0.0);
         let has_lossy = sig_scalar > 0.0 || vq_emax > 0.0;
 
-        // Build neutral uniform scalar error budget sequence `taus` (shared identically with external codecs!)
+        let vq_mult = se_opt.and_then(|s| s.vq_crossover_sigma_mult).unwrap_or(0.0);
+        let base_scale = if sig_scalar > 0.0 { sig_scalar } else { vq_emax };
+
+        // Build dense scalar error budget sequence `taus` bridging smoothly from lossless
+        // (`1 ULP` / `1 LSB`) through the high-rate knee into `0.125..4.0 * sigma` and `VQ-Xovr`!
         let mut taus: Vec<f64> = Vec::new();
-        if sig_scalar > 0.0 {
-            for &m in &[0.125f64, 0.25, 0.50, 1.00, 2.00, 4.00] {
-                let t = m * sig_scalar;
-                if dt.is_float() || t >= 1.0 {
-                    taus.push(t);
+        if has_lossy && base_scale > 0.0 {
+            if is_mult {
+                for &rt in &[2e-7, 1e-6, 5e-6, 2.5e-5, 1.25e-4, 6e-4, 2.5e-3, 0.01] {
+                    taus.push(rt);
+                }
+                for &m in &[0.125f64, 0.25, 0.50, 1.00, 2.00, 4.00] {
+                    taus.push(m * base_scale);
+                }
+            } else if dt.is_float() {
+                if dt.byte_width() == 8 {
+                    for &m in &[1e-11, 1e-9, 1e-7, 1e-5, 2e-4, 2e-3, 0.015625, 0.05] {
+                        taus.push(m * base_scale);
+                    }
+                } else {
+                    for &m in &[2e-6, 1.5e-5, 1e-4, 6e-4, 3e-3, 0.015, 0.05] {
+                        taus.push(m * base_scale);
+                    }
+                }
+                for &m in &[0.125f64, 0.25, 0.50, 1.00, 2.00, 4.00] {
+                    taus.push(m * base_scale);
+                }
+            } else {
+                // Integer arrays: start right at +/-1 LSB (`tau = 1.0`) and step up geometrically
+                let hi_cap = (4.0 * base_scale).max(vq_emax).max(16.0);
+                let mut cur = 1.0f64;
+                while cur <= hi_cap {
+                    taus.push(cur.floor().max(1.0));
+                    let nxt = (cur * 1.75).floor();
+                    cur = if nxt <= cur { cur + 1.0 } else { nxt };
+                }
+                for &m in &[0.125f64, 0.25, 0.50, 1.00, 2.00, 4.00] {
+                    let t = (m * base_scale).floor();
+                    if t >= 1.0 {
+                        taus.push(t);
+                    }
                 }
             }
             if vq_emax > 0.0 && (dt.is_float() || vq_emax >= 1.0) {
-                taus.push(vq_emax);
-            }
-        } else if vq_emax > 0.0 {
-            for &m in &[0.125f64, 0.25, 0.50, 1.00, 2.00] {
-                let t = m * vq_emax;
-                if dt.is_float() || t >= 1.0 {
-                    taus.push(t);
-                }
-            }
-        }
-        if !dt.is_float() && has_lossy && taus.len() < 5 {
-            for &it in &[1.0f64, 2.0, 4.0, 8.0, 16.0] {
-                taus.push(it);
+                taus.push(if dt.is_float() { vq_emax } else { vq_emax.floor() });
             }
         }
         taus.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        taus.dedup_by(|a, b| (*a - *b).abs() <= 0.12 * a.abs().max(b.abs()).max(1e-300));
+        taus.dedup_by(|a, b| (*a - *b).abs() <= 0.18 * a.abs().max(b.abs()).max(1e-300));
 
+        let mut valid_taus = Vec::new();
         let mut d_rd = Vec::new();
         let mut v1_rd = Vec::new();
         for &tau in &taus {
@@ -4712,12 +4787,26 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
             };
             let (enc_d, _) = lpcodec::encode_array(&ds.arr.data, pd, &ds.arr.shape, &cfg_d).unwrap();
             let dec_d = lpcodec::decode_array_with_threads(&enc_d, n_el, 0).unwrap();
-            let rmse_d = compute_empirical_rmse_bytes(&ds.arr.data, &dec_d.data, dt, nd, n_el, is_mult);
+            let (rmse_d, z_rmse_d) = compute_empirical_distortion_bytes(
+                &ds.arr.data,
+                &dec_d.data,
+                dt,
+                nd,
+                &ds.arr.shape,
+                ds.sigma_map.as_ref(),
+                n_el,
+                is_mult,
+            );
+            if rmse_d <= 0.0 {
+                continue;
+            }
+            valid_taus.push(tau);
             d_rd.push(serde_json::json!({
                 "tau": tau,
                 "bytes": enc_d.len(),
                 "bpe": (enc_d.len() as f64 * 8.0) / bpe_denom,
                 "rmse": rmse_d,
+                "z_rmse": z_rmse_d,
             }));
 
             let tol_1 = if is_mult {
@@ -4739,19 +4828,62 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
             };
             let (enc_1, _) = lpcodec_v1::encode_array(&ds.arr.data, vd, &ds.arr.shape, &cfg_1).unwrap();
             let dec_1 = lpcodec_v1::decode_array_with_threads(&enc_1, n_el, 0).unwrap();
-            let rmse_1 = compute_empirical_rmse_bytes(&ds.arr.data, &dec_1.data, dt, nd, n_el, is_mult);
-            v1_rd.push(serde_json::json!({
-                "tau": tau,
-                "bytes": enc_1.len(),
-                "bpe": (enc_1.len() as f64 * 8.0) / bpe_denom,
-                "rmse": rmse_1,
-            }));
+            let (rmse_1, z_rmse_1) = compute_empirical_distortion_bytes(
+                &ds.arr.data,
+                &dec_1.data,
+                dt,
+                nd,
+                &ds.arr.shape,
+                ds.sigma_map.as_ref(),
+                n_el,
+                is_mult,
+            );
+            if rmse_1 > 0.0 {
+                v1_rd.push(serde_json::json!({
+                    "tau": tau,
+                    "bytes": enc_1.len(),
+                    "bpe": (enc_1.len() as f64 * 8.0) / bpe_denom,
+                    "rmse": rmse_1,
+                    "z_rmse": z_rmse_1,
+                }));
+            }
         }
+        let taus = valid_taus;
 
-        // Also record sigma-map native curve on companion/Matryoshka datasets when `sigma_map` is present
+        // Also record dense sigma-map native curve on companion/Matryoshka datasets when `sigma_map` is present
         let mut d_sigmap_rd = Vec::new();
         if let Some(map) = ds.sigma_map.as_ref() {
-            for &mult in &[0.125f64, 0.25, 0.50, 1.00, 2.00, 4.00] {
+            let mut mults: Vec<f64> = Vec::new();
+            if dt.is_float() {
+                if dt.byte_width() == 8 {
+                    mults.extend_from_slice(&[1e-11, 1e-9, 1e-7, 1e-5, 2e-4, 2e-3, 0.015625, 0.05]);
+                } else {
+                    mults.extend_from_slice(&[2e-6, 1.5e-5, 1e-4, 6e-4, 3e-3, 0.015, 0.05]);
+                }
+            } else {
+                let max_sig = map
+                    .values
+                    .iter()
+                    .copied()
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .fold(0.0f64, f64::max);
+                if max_sig > 0.0 {
+                    let mut m = (1.01 / max_sig).max(1e-6);
+                    let m_hi = vq_mult.max(8.0);
+                    while m <= m_hi {
+                        mults.push(m);
+                        m *= 1.65;
+                    }
+                }
+            }
+            mults.extend_from_slice(&[0.125f64, 0.25, 0.50, 1.00, 2.00, 4.00]);
+            if vq_mult > 0.0 {
+                mults.push(vq_mult);
+            }
+            mults.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            mults.dedup_by(|a, b| (*a - *b).abs() <= 0.18 * a.abs().max(b.abs()).max(1e-300));
+
+            for &mult in &mults {
                 let cfg_dm = lpcodec::EncodeConfig {
                     nodata: pnd,
                     dither: lpcodec::DitherMode::Seeded(SEED),
@@ -4769,13 +4901,25 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
                     lpcodec::InvalidMapEntryPolicy::Lossless,
                 ) {
                     let dec_dm = lpcodec::decode_array_with_threads(&enc_dm, n_el, 0).unwrap();
-                    let rmse_dm = compute_empirical_rmse_bytes(&ds.arr.data, &dec_dm.data, dt, nd, n_el, false);
-                    d_sigmap_rd.push(serde_json::json!({
-                        "sigma_mult": mult,
-                        "bytes": enc_dm.len(),
-                        "bpe": (enc_dm.len() as f64 * 8.0) / bpe_denom,
-                        "rmse": rmse_dm,
-                    }));
+                    let (rmse_dm, z_rmse_dm) = compute_empirical_distortion_bytes(
+                        &ds.arr.data,
+                        &dec_dm.data,
+                        dt,
+                        nd,
+                        &ds.arr.shape,
+                        Some(map),
+                        n_el,
+                        false,
+                    );
+                    if rmse_dm > 0.0 {
+                        d_sigmap_rd.push(serde_json::json!({
+                            "sigma_mult": mult,
+                            "bytes": enc_dm.len(),
+                            "bpe": (enc_dm.len() as f64 * 8.0) / bpe_denom,
+                            "rmse": rmse_dm,
+                            "z_rmse": z_rmse_dm,
+                        }));
+                    }
                 }
             }
         }

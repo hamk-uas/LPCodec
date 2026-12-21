@@ -41,43 +41,42 @@ PAPER_SAMPLES_LINK = ROOT / "paper" / "samples"
 CURVE_STYLES: list[tuple[str, str, str, str, str, float, int]] = [
     # (key, label, color, linestyle, marker, lw, zorder)
     ("lpcodecd", "LPCodecD (dither)", "#1f77b4", "-", "o", 1.90, 8),
-    ("lpcodecd_sigmap", "LPCodecD (σ-map)", "#009e73", "--", "P", 1.65, 9),
-    ("lpcodec1", "LPCodec1 v0.5", "#6baed6", "--", "o", 1.25, 5),
+    ("lpcodecd_sigmap", "LPCodecD (σ-map)", "#009e73", "--", "P", 1.70, 9),
+    ("rvq", "Residual Vector Quantization", "#e11d48", "--", "H", 1.55, 7),
     ("geozl_linear", "GeoZL", "#ff7f0e", "-", "s", 1.30, 4),
-    ("quant_pco", "Pcodec-8 / Quant", "#9467bd", "-.", "^", 1.25, 4),
+    ("quant_pco", "Quant + Pcodec", "#9467bd", "-.", "^", 1.25, 4),
     ("jpeg2k", "JPEG 2000", "#0f766e", "-", "h", 1.35, 6),
     ("jpegls", "JPEG-LS", "#e377c2", ":", "v", 1.25, 4),
-    ("lerc", "LERC 4.0", "#d62728", ":", "D", 1.20, 4),
+    ("lerc", "LERC 4.0", "#b45309", ":", "D", 1.20, 4),
     ("sperr", "SPERR (wavelet)", "#8c564b", "-", "*", 1.40, 6),
     ("zfp", "ZFP 1.0", "#2ca02c", "-.", "X", 1.20, 4),
 ]
 
-# Lossless-only codecs plotted at RMSE = 0 (Lossless) when not already represented by a dual curve
+# Lossless-only codecs plotted at RMSE = 0 (lossless) when not already represented by a dual curve
 LL_POINT_STYLES: list[tuple[str, str, str, str, float, str | None]] = [
     # (ll_key, label, color, marker, size, skip_if_rd_present)
-    ("flac", "FLAC-8 (LL)", "#be123c", "*", 7.5, None),
-    ("openzl", "OpenZL (LL)", "#d97706", "p", 5.6, None),
-    ("geozl", "GeoZL (LL)", "#ff7f0e", "s", 5.0, "geozl_linear"),
-    ("pco8", "Pcodec-8 (LL)", "#9467bd", "^", 5.2, "quant_pco"),
-    ("jpeg2k", "JPEG 2000 (LL)", "#0f766e", "h", 5.4, "jpeg2k"),
-    ("jpegls", "JPEG-LS (LL)", "#e377c2", "v", 5.2, "jpegls"),
-    ("png", "PNG-9 (LL)", "#4d7c0f", "d", 5.0, None),
-    ("bshuf_zstd3", "BShf+Zstd (LL)", "#6b7280", "D", 4.6, None),
+    ("flac", "FLAC (lossless)", "#be123c", "*", 7.5, None),
+    ("openzl", "OpenZL (lossless)", "#d97706", "p", 5.6, None),
+    ("geozl", "GeoZL (lossless)", "#ff7f0e", "s", 5.0, "geozl_linear"),
+    ("pco8", "Pcodec (lossless)", "#9467bd", "^", 5.2, "quant_pco"),
+    ("jpeg2k", "JPEG 2000 (lossless)", "#0f766e", "h", 5.4, "jpeg2k"),
+    ("jpegls", "JPEG-LS (lossless)", "#e377c2", "v", 5.2, "jpegls"),
+    ("png", "PNG (lossless)", "#4d7c0f", "d", 5.0, None),
+    ("bshuf_zstd3", "Blosc+Zstd (lossless)", "#6b7280", "D", 4.6, None),
 ]
 
 LL_DISPLAY_NAMES: list[tuple[str, str]] = [
-    ("lpcodecd", "LPC-D"),
-    ("flac", "FLAC-8"),
+    ("lpcodecd", "LPCodecD"),
+    ("flac", "FLAC"),
     ("openzl", "OpenZL"),
     ("geozl", "GeoZL"),
-    ("pco8", "Pco-8"),
-    ("jpeg2k", "JP2"),
+    ("pco8", "Pcodec"),
+    ("jpeg2k", "JPEG 2000"),
     ("jpegls", "JPEG-LS"),
     ("png", "PNG"),
     ("lerc", "LERC"),
     ("zfp", "ZFP"),
-    ("lpcodec1", "LPC-1"),
-    ("bshuf_zstd3", "BShf"),
+    ("bshuf_zstd3", "Blosc+Zstd"),
 ]
 
 LL_BAR_COLORS: dict[str, str] = {
@@ -91,7 +90,6 @@ LL_BAR_COLORS: dict[str, str] = {
     "png": "#4d7c0f",
     "lerc": "#d62728",
     "zfp": "#2ca02c",
-    "lpcodec1": "#6baed6",
     "bshuf_zstd3": "#6b7280",
 }
 
@@ -145,21 +143,15 @@ def fmt_bpe(val: float | None) -> str:
     return f"{val:.1f}"
 
 
-def fmt_ratio_pair(d_val: float | None, v1_val: float | None) -> str:
+def fmt_ratio(d_val: float | None) -> str:
     if d_val is None or d_val <= 0.0:
         return "---"
-    if v1_val is None or v1_val <= 0.0:
-        return f"{d_val:.2f}"
-    d_str = f"{d_val:.2f}" if d_val < 100.0 else f"{d_val:.1f}"
-    v1_str = f"{v1_val:.2f}" if v1_val < 100.0 else f"{v1_val:.1f}"
-    if d_val >= v1_val * 1.005:
-        return f"\\textbf{{{d_str}}} ({v1_str})"
-    return f"{d_str} ({v1_str})"
+    return f"{d_val:.2f}$\\times$" if d_val < 100.0 else f"{d_val:.1f}$\\times$"
 
 
 def format_pow10_tick(val: float) -> str:
     if val == 0.0:
-        return "0 (LL)"
+        return "0 (lossless)"
     exp = int(round(math.log10(val)))
     if abs(val - (10.0**exp)) <= 1e-6 * val:
         if exp == 0:
@@ -172,15 +164,29 @@ def format_pow10_tick(val: float) -> str:
     return f"{val:.2g}"
 
 
+def is_fullwidth_vq_dataset(ds: dict[str, Any]) -> bool:
+    rvq_pts = (ds.get("rd_curves") or {}).get("rvq") or []
+    return bool(rvq_pts) and any(p.get("bpe", 99.0) < 1.0 for p in rvq_pts)
+
+
 def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path) -> None:
-    fig, ax = plt.subplots(figsize=(4.55, 2.55))
-    fig.subplots_adjust(left=0.165, right=0.985, top=0.905, bottom=0.175)
+    full_w = is_fullwidth_vq_dataset(ds)
+    if full_w:
+        fig, ax = plt.subplots(figsize=(9.25, 2.50))
+        fig.subplots_adjust(left=0.088, right=0.992, top=0.900, bottom=0.180)
+    else:
+        fig, ax = plt.subplots(figsize=(4.55, 2.55))
+        fig.subplots_adjust(left=0.165, right=0.985, top=0.905, bottom=0.175)
 
     has_lossy = ds["has_lossy"] and bool(ds["rd_curves"].get("lpcodecd"))
     ll_map = ds["lossless"]
 
     if has_lossy:
         curves = ds["rd_curves"]
+        has_sigmap = bool(curves.get("lpcodecd_sigmap")) and any(
+            p.get("z_rmse") is not None for p in (curves.get("lpcodecd_sigmap") or [])
+        )
+        dist_field = "z_rmse" if has_sigmap else "rmse"
         pos_rmses: list[float] = []
         all_bpe: list[float] = []
         plotted_rd_keys: set[str] = set()
@@ -189,7 +195,7 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path) -> None:
             pts = curves.get(key) or []
             for p in pts:
                 bpe = p.get("bpe", 0.0)
-                rm = p.get("rmse")
+                rm = p.get(dist_field) if p.get(dist_field) is not None else p.get("rmse")
                 if bpe > 0.0 and rm is not None and math.isfinite(rm) and rm >= 0.0:
                     all_bpe.append(bpe)
                     if rm > 0.0:
@@ -210,28 +216,26 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path) -> None:
         # Plot dual/lossy RD curves in STRICT parameter (`tau`) order (no sorting by bpe!)
         for key, lbl, color, ls, marker, lw, zord in CURVE_STYLES:
             pts = curves.get(key) or []
-            valid_pts = [
-                p
-                for p in pts
-                if p.get("bpe", 0.0) > 0.0
-                and p.get("rmse") is not None
-                and math.isfinite(p["rmse"])
-                and p["rmse"] >= 0.0
-            ]
+            valid_pts = []
+            for p in pts:
+                bpe = p.get("bpe", 0.0)
+                rm = p.get(dist_field) if p.get(dist_field) is not None else p.get("rmse")
+                if bpe > 0.0 and rm is not None and math.isfinite(rm) and rm >= 0.0:
+                    valid_pts.append((bpe, rm))
             if not valid_pts:
                 continue
             plotted_rd_keys.add(key)
-            xs = [p["bpe"] for p in valid_pts]
-            ys = [p["rmse"] for p in valid_pts]
+            xs = [pt[0] for pt in valid_pts]
+            ys = [pt[1] for pt in valid_pts]
             mfc = "none" if key == "lpcodec1" else color
             ax.plot(
                 xs,
                 ys,
                 linestyle=ls,
                 marker=marker,
-                markersize=4.1,
+                markersize=3.6,
                 markerfacecolor=mfc,
-                markeredgewidth=0.95,
+                markeredgewidth=0.9,
                 color=color,
                 linewidth=lw,
                 zorder=zord,
@@ -259,10 +263,10 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path) -> None:
                     label=lbl,
                 )
 
-        sigma = ds.get("sigma_scalar", 0.0)
-        if sigma and sigma > 0.0 and min_pos * 0.12 <= sigma <= max_pos * 6.0:
+        sigma_ref = 1.0 if has_sigmap else ds.get("sigma_scalar", 0.0)
+        if sigma_ref and sigma_ref > 0.0 and min_pos * 0.12 <= sigma_ref <= max_pos * 6.0:
             ax.axhline(
-                sigma,
+                sigma_ref,
                 color="#1d4ed8",
                 linestyle=":",
                 linewidth=1.05,
@@ -292,21 +296,28 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path) -> None:
             xmin, xmax = min(all_bpe), max(all_bpe)
             span = max(xmax - xmin, 0.25)
             ax.set_xlim(max(0.0, xmin - 0.06 * span), xmax + 0.06 * span)
-        ax.set_xlabel("Average bits / element (extending to Lossless)", fontsize=7.6, labelpad=2.0)
-        ylab = "Empirical Rel. RMSE" if ds.get("is_multiplicative") else "Empirical RMSE"
+        ax.set_xlabel("Average bits / element", fontsize=7.6, labelpad=2.0)
+        if has_sigmap:
+            ylab = "Empirical RMSE / σ"
+            mode_s = "Rate–RMSE / σ"
+        elif ds.get("is_multiplicative"):
+            ylab = "Empirical Rel. RMSE"
+            mode_s = "Rate–Rel-RMSE"
+        else:
+            ylab = "Empirical RMSE"
+            mode_s = "Rate–RMSE"
         ax.set_ylabel(ylab, fontsize=7.6, labelpad=2.0)
-        mode_s = "Rate–Rel-RMSE to Lossless" if ds.get("is_multiplicative") else "Rate–RMSE Extended to Lossless"
         ax.set_title(mode_s, fontsize=8.1, fontweight="bold", pad=3.5)
         ax.legend(
             loc="best",
-            fontsize=5.8,
-            ncol=2,
+            fontsize=6.5 if full_w else 5.8,
+            ncol=4 if full_w else 2,
             frameon=True,
             framealpha=0.88,
             facecolor="#ffffff",
             edgecolor="#d1d5db",
             handlelength=1.8,
-            columnspacing=0.7,
+            columnspacing=0.85 if full_w else 0.7,
             labelspacing=0.25,
             borderpad=0.3,
         )
@@ -341,9 +352,9 @@ def pick_domain_ll_column(dom_ds: list[dict[str, Any]]) -> tuple[str, str] | Non
     """Choose the primary domain-specific lossless codec column for a domain summary table if applicable."""
     counts = {k: sum(1 for d in dom_ds if k in d["lossless"]) for k in ("flac", "jpeg2k", "jpegls", "png")}
     if counts["flac"] > 0:
-        return ("flac", "FLAC-8")
+        return ("flac", "FLAC")
     if counts["jpeg2k"] >= max(1, len(dom_ds) // 3):
-        return ("jpeg2k", "JP2")
+        return ("jpeg2k", "JPEG 2000")
     return None
 
 
@@ -384,15 +395,14 @@ def main() -> None:
         dom_list.sort(key=lambda x: (len(x["shape"]), x["name"]))
 
     gv_d = data.get("global_vol_lpcodecd_ratios", [0, 0, 0, 0, 0])
-    gv_1 = data.get("global_vol_lpcodec1_ratios", [0, 0, 0, 0, 0])
 
     lines: list[str] = [
         "% AUTOGENERATED BY scripts/render_paper_appendix.py -- DO NOT EDIT NUMERICAL VALUES MANUALLY.",
         "% Regenerate from docs/experiments/corpus_appendix_rd.json + scripts/producer_guidance.py.",
         "\\appendix",
-        "\\section{Per-Dataset Visual Profiles, Extended Rate--RMSE Curves, and Producer Guidance}\\label{sec:appendix-corpus}",
+        "\\section{Per-Dataset Visual Profiles, Rate--Distortion Curves, and Producer Guidance}\\label{sec:appendix-corpus}",
         "",
-        f"This appendix documents all {data['num_datasets']} arrays in the ten-domain open development corpus (Sections~\\ref{{sec:app-dom-eo}}--\\allowbreak\\ref{{sec:app-dom-embeddings}}). Each domain section opens with an autogenerated numerical summary table and then interleaves a dedicated, self-contained profile for every dataset combining: (1)~its three-panel visual diagnostic banner (representative spatial/spectral/waveform views, uncertainty or zoom slice, value histogram, and per-axis lag-1 neighbor correlations), (2)~its neutral multi-codec Rate--RMSE curve extended continuously down to lossless ($\\mathrm{{RMSE}} = 0$, marked \\texttt{{0 (LL)}} on a symmetric-logarithmic vertical axis) alongside domain-specific codecs such as \\texttt{{FLAC-8}} (audio, bioacoustics, and ocean hydrophones), \\texttt{{JPEG~2000}} (\\texttt{{OpenJPEG}}, medical radiology and Earth-observation imagery), \\texttt{{JPEG-LS}}, and \\texttt{{PNG}}, and (3)~dataset-specific archive configuration guidance for data producers. Across all $77$ arrays weighted by thirteen worldwide scientific archive strata, formally verified \\texttt{{LPCodecD}} improves aggregate storage compression over \\texttt{{LPCodec1}}~\\cite{{lpcodec1v17}} from ${gv_1[0]:.2f}\\times$ to ${gv_d[0]:.2f}\\times$ losslessly, from ${gv_1[1]:.2f}\\times$ to ${gv_d[1]:.2f}\\times$ at $\\pm 0.25\\sigma$, from ${gv_1[2]:.2f}\\times$ to ${gv_d[2]:.2f}\\times$ at $\\pm 0.50\\sigma$, from ${gv_1[3]:.2f}\\times$ to ${gv_d[3]:.2f}\\times$ at $\\pm 1.00\\sigma$, and from ${gv_1[4]:.2f}\\times$ to ${gv_d[4]:.2f}\\times$ at \\texttt{{VQ-Xovr}}.",
+        f"This appendix documents all {data['num_datasets']} arrays in the ten-domain open development corpus (Sections~\\ref{{sec:app-dom-eo}}--\\allowbreak\\ref{{sec:app-dom-embeddings}}). Each domain section opens with an autogenerated numerical summary table and then interleaves a dedicated, self-contained profile for every dataset combining: (1)~its three-panel visual diagnostic banner (representative spatial/spectral/waveform views, uncertainty or zoom slice, value histogram, and per-axis lag-1 neighbor correlations), (2)~its neutral multi-codec Rate--RMSE curve (reporting noise-normalized $\\mathrm{{RMSE}}/\\sigma$ on datasets carrying a spatial or per-channel companion uncertainty map, relative $\\mathrm{{RMSE}}$ on multiplicative multi-decade fields, and lossless bits per element at $\\mathrm{{RMSE}} = 0$, marked \\texttt{{0 (lossless)}} on a symmetric-logarithmic vertical axis) alongside domain-specific codecs such as \\texttt{{FLAC}} (audio, bioacoustics, and ocean hydrophones), \\texttt{{JPEG~2000}} (\\texttt{{OpenJPEG}}, medical radiology and Earth-observation imagery), \\texttt{{JPEG-LS}}, \\texttt{{PNG}}, and multi-stage residual vector quantization on high-dimensional spectral and embedding cubes, and (3)~dataset-specific archive configuration guidance for data producers. Across all $77$ arrays weighted by thirteen worldwide scientific archive strata, formally verified \\texttt{{LPCodecD}} achieves ${gv_d[0]:.2f}\\times$ lossless storage compression, ${gv_d[1]:.2f}\\times$ at $\\pm 0.25\\sigma$, ${gv_d[2]:.2f}\\times$ at $\\pm 0.50\\sigma$, ${gv_d[3]:.2f}\\times$ at $\\pm 1.00\\sigma$, and ${gv_d[4]:.2f}\\times$ at the vector-quantization cross-over (\\texttt{{VQ-Xovr}}).",
         "",
     ]
 
@@ -400,28 +410,28 @@ def main() -> None:
         dom_ds = by_domain[dom_key]
         dom_col = pick_domain_ll_column(dom_ds)
         has_dom_col = dom_col is not None
-        col_spec = "@{}llrrrrrrccc@{}" if has_dom_col else "@{}llrrrrrccc@{}"
-        ll_span = 6 if has_dom_col else 5
+        col_spec = "@{}llrrrrrcccc@{}" if has_dom_col else "@{}llrrrrcccc@{}"
+        ll_span = 5 if has_dom_col else 4
         lossy_start = 3 + ll_span
-        lossy_end = lossy_start + 2
+        lossy_end = lossy_start + 3
         dom_hdr = f" & \\textbf{{{dom_col[1]}}}" if dom_col else ""
 
         lines.extend([
             f"\\subsection{{{tex_escape(dom_title)} ({len(dom_ds)} Datasets)}}\\label{{sec:app-dom-{dom_key}}}",
             "",
-            f"{tex_escape(dom_intro)} Table~\\ref{{tab:app-dom-{dom_key}}} summarizes lossless bits per element and calibrated bounded-error compression ratios across the domain, followed by per-dataset visual profiles, Rate--RMSE-to-lossless curves, and producer configuration guidance.",
+            f"{tex_escape(dom_intro)} Table~\\ref{{tab:app-dom-{dom_key}}} summarizes lossless bits per element across \\texttt{{LPCodecD}} and external codecs alongside \\texttt{{LPCodecD}}'s calibrated bounded-error compression ratios across the domain, followed by per-dataset visual profiles, Rate--RMSE curves, and producer configuration guidance.",
             "",
             "\\begin{table}[htbp]",
             "\\centering",
-            f"\\caption{{Autogenerated lossless bits per element and calibrated lossy compression ratios for {tex_escape(dom_title)} ({len(dom_ds)} datasets). Bold lossy entries highlight where \\texttt{{LPCodecD}} improves upon \\texttt{{LPCodec1}} at matched error tolerances.}}\\label{{tab:app-dom-{dom_key}}}",
+            f"\\caption{{Autogenerated lossless bits per element and calibrated \\texttt{{LPCodecD}} lossy compression ratios for {tex_escape(dom_title)} ({len(dom_ds)} datasets).}}\\label{{tab:app-dom-{dom_key}}}",
             "\\scriptsize",
-            "\\setlength{\\tabcolsep}{2.1pt}",
+            "\\setlength{\\tabcolsep}{2.4pt}",
             "\\renewcommand{\\arraystretch}{1.07}",
             f"\\sbox0{{\\begin{{tabular}}{{{col_spec}}}",
             "\\toprule",
-            f" & & \\multicolumn{{{ll_span}}}{{c}}{{\\textbf{{Lossless (bits / element)}}}} & \\multicolumn{{3}}{{c}}{{\\textbf{{Lossy Ratio ($\\times$): LPC-D (LPC-1)}}}} \\\\",
+            f" & & \\multicolumn{{{ll_span}}}{{c}}{{\\textbf{{Lossless (bits / element)}}}} & \\multicolumn{{4}}{{c}}{{\\textbf{{LPCodecD Lossy Compression Ratio}}}} \\\\",
             f"\\cmidrule(lr){{3-{2 + ll_span}}}\\cmidrule(l){{{lossy_start}-{lossy_end}}}",
-            f"\\textbf{{Dataset}} & \\textbf{{Type \\& Shape}} & \\textbf{{LPC-D}} & \\textbf{{LPC-1}}{dom_hdr} & \\textbf{{OZL/GZL}} & \\textbf{{Pco-8}} & \\textbf{{BShf}} & \\textbf{{$\\pm 0.25\\sigma$}} & \\textbf{{$\\pm 1.00\\sigma$}} & \\textbf{{VQ-Xovr}} \\\\",
+            f"\\textbf{{Dataset}} & \\textbf{{Type \\& Shape}} & \\textbf{{LPCodecD}}{dom_hdr} & \\textbf{{OpenZL/GeoZL}} & \\textbf{{Pcodec}} & \\textbf{{Blosc+Zstd}} & \\textbf{{$\\pm 0.25\\sigma$}} & \\textbf{{$\\pm 0.50\\sigma$}} & \\textbf{{$\\pm 1.00\\sigma$}} & \\textbf{{VQ Cross-Over}} \\\\",
             "\\midrule",
         ])
 
@@ -429,7 +439,6 @@ def main() -> None:
             nm = ds["name"]
             ll = ds["lossless"]
             d_bpe = ll.get("lpcodecd", {}).get("bpe")
-            v1_bpe = ll.get("lpcodec1", {}).get("bpe")
             ozl_candidates = [ll[k]["bpe"] for k in ("openzl", "geozl") if k in ll and ll[k]["bpe"] > 0.0]
             ozl_bpe = min(ozl_candidates) if ozl_candidates else None
             pco_bpe = ll.get("pco8", {}).get("bpe")
@@ -437,20 +446,20 @@ def main() -> None:
             dom_cell = f" & {fmt_bpe(ll.get(dom_col[0], {}).get('bpe'))}" if dom_col else ""
 
             d_rat = ds["tolerance_tiers"].get("lpcodecd_ratios") or []
-            v1_rat = ds["tolerance_tiers"].get("lpcodec1_ratios") or []
-            if not ds["has_lossy"] or len(d_rat) < 5 or len(v1_rat) < 5:
-                r025, r100, rvq = "\\emph{lossless}", "\\emph{only}", "---"
+            if not ds["has_lossy"] or len(d_rat) < 5:
+                r025, r050, r100, rvq = "\\emph{lossless}", "\\emph{only}", "---", "---"
             else:
-                r025 = fmt_ratio_pair(d_rat[1], v1_rat[1])
-                r100 = fmt_ratio_pair(d_rat[3], v1_rat[3])
-                rvq = fmt_ratio_pair(d_rat[4], v1_rat[4])
+                r025 = fmt_ratio(d_rat[1])
+                r050 = fmt_ratio(d_rat[2])
+                r100 = fmt_ratio(d_rat[3])
+                rvq = fmt_ratio(d_rat[4])
 
             dtype_tex = SHORT_DTYPE.get(ds["dtype"], tex_escape(ds["dtype"]))
             shape_tex = fmt_shape(ds["shape"])
             lines.append(
                 f"\\codeid{{{tex_codeid_arg(nm)}}} & \\texttt{{{dtype_tex}}} {shape_tex} & "
-                f"{fmt_bpe(d_bpe)} & {fmt_bpe(v1_bpe)}{dom_cell} & {fmt_bpe(ozl_bpe)} & {fmt_bpe(pco_bpe)} & {fmt_bpe(bsh_bpe)} & "
-                f"{r025} & {r100} & {rvq} \\\\"
+                f"\\textbf{{{fmt_bpe(d_bpe)}}}{dom_cell} & {fmt_bpe(ozl_bpe)} & {fmt_bpe(pco_bpe)} & {fmt_bpe(bsh_bpe)} & "
+                f"{r025} & {r050} & {r100} & {rvq} \\\\"
             )
 
         lines.extend([
@@ -472,7 +481,8 @@ def main() -> None:
             axes_part = f" ({axes_str})" if axes_str else ""
 
             ll_parts: list[str] = []
-            best_ll = min((v["bpe"] for v in ll.values() if v.get("bpe", 0.0) > 0.0), default=0.0)
+            shown_ll = [ll[k]["bpe"] for k, _ in LL_DISPLAY_NAMES if k in ll and ll[k].get("bpe", 0.0) > 0.0]
+            best_ll = min(shown_ll, default=0.0)
             for lkey, ldisp in LL_DISPLAY_NAMES:
                 if lkey in ll and ll[lkey]["bpe"] > 0.0:
                     bv = ll[lkey]["bpe"]
@@ -483,41 +493,61 @@ def main() -> None:
                         ll_parts.append(f"{ldisp}~{b_s}")
 
             d_rat = ds["tolerance_tiers"].get("lpcodecd_ratios") or []
-            v1_rat = ds["tolerance_tiers"].get("lpcodec1_ratios") or []
-            if ds["has_lossy"] and len(d_rat) >= 5 and len(v1_rat) >= 5:
+            if ds["has_lossy"] and len(d_rat) >= 5:
                 tier_line = (
-                    f"\\textbf{{Calibrated lossy CR ($\\times$, LPC-D vs.\\ LPC-1):}} "
-                    f"$\\pm 0.25\\sigma$: {fmt_ratio_pair(d_rat[1], v1_rat[1])}; "
-                    f"$\\pm 0.50\\sigma$: {fmt_ratio_pair(d_rat[2], v1_rat[2])}; "
-                    f"$\\pm 1.00\\sigma$: {fmt_ratio_pair(d_rat[3], v1_rat[3])}; "
-                    f"\\texttt{{VQ-Xovr}}: {fmt_ratio_pair(d_rat[4], v1_rat[4])}."
+                    f"\\textbf{{LPCodecD calibrated lossy compression ratio:}} "
+                    f"$\\pm 0.25\\sigma$: \\textbf{{{fmt_ratio(d_rat[1])}}}; "
+                    f"$\\pm 0.50\\sigma$: \\textbf{{{fmt_ratio(d_rat[2])}}}; "
+                    f"$\\pm 1.00\\sigma$: \\textbf{{{fmt_ratio(d_rat[3])}}}; "
+                    f"VQ cross-over: \\textbf{{{fmt_ratio(d_rat[4])}}}."
                 )
             else:
                 tier_line = "\\textbf{Operating regime:} Strictly lossless discrete classification, segmentation, or clock series."
 
-            lines.extend([
-                "\\noindent\\begin{minipage}{\\textwidth}",
-                "\\vspace{3pt}",
-                f"\\phantomsection\\label{{app:ds:{nm}}}\\textbf{{\\small \\codeid{{{tex_codeid_arg(nm)}}}}} "
-                f"\\hfill {{\\scriptsize \\texttt{{{tex_escape(ds['dtype'])}}} {fmt_shape(ds['shape'])}{axes_part} $\\cdot$ ${mb_str}$}}\\par",
-                "\\vspace{1.5pt}\\hrule height 0.4pt\\vspace{3pt}",
-                f"{{\\centering\\includegraphics[width=0.99\\textwidth]{{samples/{nm}.png}}\\par}}",
-                "\\vspace{2pt}",
-                "\\begin{minipage}[t]{0.475\\textwidth}",
-                "\\vspace{0pt}",
-                f"\\includegraphics[width=\\linewidth]{{appendix_rd/{nm}.pdf}}",
-                "\\end{minipage}\\hfill",
-                "\\begin{minipage}[t]{0.505\\textwidth}",
-                "\\vspace{1pt}\\scriptsize\\raggedright\\setlength{\\parskip}{2.5pt}",
-                f"\\emph{{{tex_escape(g['summary'])}}}\\par",
-                f"\\textbf{{Lossless (bits/el):}} {', '.join(ll_parts)}.\\par",
-                f"{tier_line}\\par",
-                f"\\textbf{{Producer guidance:}} {tex_escape(g['guidance'])}\\par",
-                "\\end{minipage}",
-                "\\vspace{4pt}",
-                "\\end{minipage}\\par\\medskip",
-                "",
-            ])
+            if is_fullwidth_vq_dataset(ds):
+                lines.extend([
+                    "\\noindent\\begin{minipage}{\\textwidth}",
+                    "\\vspace{3pt}",
+                    f"\\phantomsection\\label{{app:ds:{nm}}}\\textbf{{\\small \\codeid{{{tex_codeid_arg(nm)}}}}} "
+                    f"\\hfill {{\\scriptsize \\texttt{{{tex_escape(ds['dtype'])}}} {fmt_shape(ds['shape'])}{axes_part} $\\cdot$ ${mb_str}$}}\\par",
+                    "\\vspace{1.5pt}\\hrule height 0.4pt\\vspace{3pt}",
+                    f"{{\\centering\\includegraphics[width=0.99\\textwidth]{{samples/{nm}.png}}\\par}}",
+                    "\\vspace{2pt}",
+                    f"{{\\centering\\includegraphics[width=0.99\\textwidth]{{appendix_rd/{nm}.pdf}}\\par}}",
+                    "\\vspace{2pt}",
+                    "{\\scriptsize\\setlength{\\parskip}{2pt}",
+                    f"\\emph{{{tex_escape(g['summary'])}}} ",
+                    f"\\textbf{{Lossless (bits/el):}} {', '.join(ll_parts)}. ",
+                    f"{tier_line}\\par",
+                    f"\\textbf{{Producer guidance:}} {tex_escape(g['guidance'])}\\par}}",
+                    "\\vspace{4pt}",
+                    "\\end{minipage}\\par\\medskip",
+                    "",
+                ])
+            else:
+                lines.extend([
+                    "\\noindent\\begin{minipage}{\\textwidth}",
+                    "\\vspace{3pt}",
+                    f"\\phantomsection\\label{{app:ds:{nm}}}\\textbf{{\\small \\codeid{{{tex_codeid_arg(nm)}}}}} "
+                    f"\\hfill {{\\scriptsize \\texttt{{{tex_escape(ds['dtype'])}}} {fmt_shape(ds['shape'])}{axes_part} $\\cdot$ ${mb_str}$}}\\par",
+                    "\\vspace{1.5pt}\\hrule height 0.4pt\\vspace{3pt}",
+                    f"{{\\centering\\includegraphics[width=0.99\\textwidth]{{samples/{nm}.png}}\\par}}",
+                    "\\vspace{2pt}",
+                    "\\begin{minipage}[t]{0.475\\textwidth}",
+                    "\\vspace{0pt}",
+                    f"\\includegraphics[width=\\linewidth]{{appendix_rd/{nm}.pdf}}",
+                    "\\end{minipage}\\hfill",
+                    "\\begin{minipage}[t]{0.505\\textwidth}",
+                    "\\vspace{1pt}\\scriptsize\\raggedright\\setlength{\\parskip}{2.5pt}",
+                    f"\\emph{{{tex_escape(g['summary'])}}}\\par",
+                    f"\\textbf{{Lossless (bits/el):}} {', '.join(ll_parts)}.\\par",
+                    f"{tier_line}\\par",
+                    f"\\textbf{{Producer guidance:}} {tex_escape(g['guidance'])}\\par",
+                    "\\end{minipage}",
+                    "\\vspace{4pt}",
+                    "\\end{minipage}\\par\\medskip",
+                    "",
+                ])
 
     OUT_TEX.write_text("\n".join(lines), encoding="utf-8")
     print(f"Wrote autogenerated appendix LaTeX ({len(lines)} lines) to {OUT_TEX}")
