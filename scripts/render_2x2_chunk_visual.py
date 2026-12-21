@@ -174,6 +174,25 @@ def main() -> None:
         rgb_f = np.einsum("cd,chw->dhw", q_col, bl)
         return np.clip(np.rint(rgb_f), 0, 65535).astype(np.uint16)
 
+    w_csf = 1.0 / np.sqrt(p_5d)
+    srgb_scale = 8000.0
+
+    def srgb_fwd_f64(u16: np.ndarray) -> np.ndarray:
+        x = u16.astype(np.float64) / srgb_scale
+        return (
+            np.where(
+                x <= 0.0031308,
+                12.92 * x,
+                1.055 * np.power(np.maximum(x, 1e-12), 1.0 / 2.4) - 0.055,
+            )
+            * srgb_scale
+        )
+
+    def srgb_inv_u16(y: np.ndarray) -> np.ndarray:
+        v = np.maximum(y / srgb_scale, 0.0)
+        x = np.where(v <= 0.0031308 * 12.92, v / 12.92, np.power((v + 0.055) / 1.055, 2.4))
+        return np.clip(np.rint(x * srgb_scale), 0, 65535).astype(np.uint16)
+
     dct_diag_stats: list[dict[str, float]] = []
 
     def codec_dct5d_lpcodecd(log10_lam: float):
@@ -184,6 +203,17 @@ def main() -> None:
             eb = lpcodec.encode(cf, max_error_map=emap, dither=lpcodec.Dither.seeded(ck), num_threads=1)
             cf_hat = lpcodec.decode(eb, num_threads=1)
             return eb, dct5d_inv(cf_hat)
+        return encode_decode_2x2_chunks(rgb, one)
+
+    def codec_srgb_dct5d_undith(log10_tau: float):
+        emap = (10.0**log10_tau) * w_csf
+        def one(sub: np.ndarray, _cy: int, _cx: int):
+            yc = np.einsum("cd,dhw->chw", q_col, srgb_fwd_f64(sub))
+            cf = np.einsum("uy,vx,cbykx->cuvbk", d8_mat, d8_mat, yc.reshape(3, 16, 8, 16, 8)).astype(np.float32)
+            eb = lpcodec.encode(cf, max_error_map=emap, dither="none", num_threads=1)
+            cf_hat = lpcodec.decode(eb, num_threads=1).astype(np.float64)
+            bl = np.einsum("uy,vx,cuvbk->cbykx", d8_mat, d8_mat, cf_hat).reshape(3, 128, 128)
+            return eb, srgb_inv_u16(np.einsum("cd,chw->dhw", q_col, bl))
         return encode_decode_2x2_chunks(rgb, one)
 
     def codec_geozl_linear(param: float):
@@ -225,7 +255,8 @@ def main() -> None:
 
     codec_specs = [
         ("LPCodecD\n(Direct Pixel)", "lpcodecd", 1.0, 6500.0, True, codec_lpcodecd),
-        ("DCT + LPCodecD\n(5D Chained + e_map)", "dct5d_lpcodecd", 1.2, 7.0, True, codec_dct5d_lpcodecd),
+        ("DCT + LPCodecD\n(5D Dithered)", "dct5d_lpcodecd", 1.2, 7.0, True, codec_dct5d_lpcodecd),
+        ("sRGB+DCT+LPCodecD\n(5D Undith AC→0)", "srgb_dct5d_undith", 0.4, 3.8, True, codec_srgb_dct5d_undith),
         ("GeoZL-Linear\n(Undithered Quant)", "geozl_linear", 1.0, 4500.0, True, codec_geozl_linear),
         ("SPERR 3D\n(Wavelet)", "sperr", 0.08, 6.0, False, codec_sperr),
         ("ZFP 3D\n(4x4x4 Transform)", "zfp", 0.20, 3.50, False, codec_zfp),
@@ -250,12 +281,15 @@ def main() -> None:
             int_x = np.mean(np.abs((rec[:, :, 126].astype(np.float64) - rec[:, :, 125].astype(np.float64)) - (rgb[:, :, 126].astype(np.float64) - rgb[:, :, 125].astype(np.float64))))
             seam_ratio = float(seam_x / max(int_x, 1e-9))
             px_ac1 = float(np.corrcoef(diff[:, :, :-1].ravel(), diff[:, :, 1:].ravel())[0, 1])
+            srgb_diff = (srgb_fwd_f64(rec) - srgb_fwd_f64(rgb)) / srgb_scale * 255.0
+            srgb_rmse = float(np.sqrt(np.mean(srgb_diff * srgb_diff)))
             entry: dict[str, Any] = {
                 "target_bpe": tbpe,
                 "achieved_bpe": round(got_bpe, 3),
                 "compression_ratio": round(16.0 / got_bpe, 2),
                 "param": round(param, 4),
                 "rmse": round(rmse, 2),
+                "srgb_rmse_255": round(srgb_rmse, 2),
                 "psnr_db": round(psnr, 2),
                 "chunk_seam_jump_ratio": round(seam_ratio, 3),
                 "pixel_ac1": round(px_ac1, 4),
@@ -283,10 +317,10 @@ def main() -> None:
                 f"RMSE={rmse:6.1f} DN (PSNR={psnr:5.1f} dB) | SeamRatio={seam_ratio:.2f}x | px_AC1={px_ac1:+.3f}"
             )
 
-    # Render figure: Rows = 4 shared bitrates (`0.70`, `1.00`, `2.00`, `3.50` b/el), Cols = Original + 6 codecs!
+    # Render figure: Rows = 4 shared bitrates (`0.70`, `1.00`, `2.00`, `3.50` b/el), Cols = Original + 7 codecs!
     ncols = 1 + len(codec_specs)
     nrows = len(targets_bpe)
-    fig, axes = plt.subplots(nrows, ncols, figsize=(18.2, 10.6), dpi=220)
+    fig, axes = plt.subplots(nrows, ncols, figsize=(20.4, 10.6), dpi=220)
     fig.suptitle(
         "Visual Reconstruction Across a 2×2 Independent Chunk Grid at Shared Average Bits / Element\n"
         "(1.3 m Urban Aerial True-Color RGB from hsi_paviau_3d; Outer Ticks Mark the 4-Chunk Seam Intersection)",

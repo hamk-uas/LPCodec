@@ -4682,8 +4682,13 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
                 }
             }
         }
+        if !dt.is_float() && has_lossy && taus.len() < 5 {
+            for &it in &[1.0f64, 2.0, 4.0, 8.0, 16.0] {
+                taus.push(it);
+            }
+        }
         taus.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        taus.dedup_by(|a, b| (*a - *b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1e-300));
+        taus.dedup_by(|a, b| (*a - *b).abs() <= 0.12 * a.abs().max(b.abs()).max(1e-300));
 
         let mut d_rd = Vec::new();
         let mut v1_rd = Vec::new();
