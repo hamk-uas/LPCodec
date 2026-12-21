@@ -9816,6 +9816,8 @@ pub(crate) mod float_map {
         /// Fast-gated per-subchunk adaptive selection: O(N) zero-crossing screen runs a single pass on
         /// single-sign and high-zero-crossing blocks, and evaluates both only on mixed blocks (bit-exact).
         AdaptiveSignMagFast,
+        /// Same as `AdaptiveSignMagFast` but with `DecimalScale` disabled (for LOO feature ablation).
+        AdaptiveSignMagFastNoDecimal,
         /// Relative bounded-error: round mantissa to `keepbits` significant bits (nearest-even),
         /// then encode bit-exactly with `TotalOrderTzSqueeze`.
         BitRound { keepbits: u32 },
@@ -9835,6 +9837,7 @@ pub(crate) mod float_map {
                     | Self::SignSplitCenteredMag
                     | Self::AdaptiveSignMag
                     | Self::AdaptiveSignMagFast
+                    | Self::AdaptiveSignMagFastNoDecimal
             )
         }
     }
@@ -10573,8 +10576,10 @@ pub(crate) mod float_map {
         }
 
         if matches!(mode, FloatMode::SignSplitCenteredMag)
-            || (matches!(mode, FloatMode::AdaptiveSignMagFast)
-                && screen_sign_mag_gate(raw_vals, valid, dtype) == SignMagGate::OnlySignMag)
+            || (matches!(
+                mode,
+                FloatMode::AdaptiveSignMagFast | FloatMode::AdaptiveSignMagFastNoDecimal
+            ) && screen_sign_mag_gate(raw_vals, valid, dtype) == SignMagGate::OnlySignMag)
         {
             let (meta, mapped, signs) =
                 float_forward_sign_mag(raw_vals, valid, dtype, all_nans_canonical);
@@ -10638,6 +10643,7 @@ pub(crate) mod float_map {
                 | FloatMode::TotalOrderDecimal
                 | FloatMode::AdaptiveSignMag
                 | FloatMode::AdaptiveSignMagFast
+                | FloatMode::AdaptiveSignMagFastNoDecimal
                 | FloatMode::BitRound { .. }
                 | FloatMode::UniformQuant { .. }
         );
@@ -16769,19 +16775,19 @@ pub(crate) mod nd {
         }
         let has_nodata_or_cat = has_nodata || has_any_cat_overlay;
 
-        if config.dominant_bg {
-            let bbg = writer.bit_len();
-            if let Some(bg) = bg_raw {
-                writer.write_bit(true);
-                writer.write_bits(bg, dtype.bit_width());
-                bd.bg_meta_bits += writer.bit_len() - bbg;
-                let bm = writer.bit_len();
-                encode_mask(writer, &eff_valid, eff_shape, config.mask_coding);
-                bd.mask_bits += writer.bit_len() - bm;
-            } else {
-                writer.write_bit(false);
-                bd.bg_meta_bits += writer.bit_len() - bbg;
-            }
+        let bbg = writer.bit_len();
+        if config.dominant_bg
+            && let Some(bg) = bg_raw
+        {
+            writer.write_bit(true);
+            writer.write_bits(bg, dtype.bit_width());
+            bd.bg_meta_bits += writer.bit_len() - bbg;
+            let bm = writer.bit_len();
+            encode_mask(writer, &eff_valid, eff_shape, config.mask_coding);
+            bd.mask_bits += writer.bit_len() - bm;
+        } else {
+            writer.write_bit(false);
+            bd.bg_meta_bits += writer.bit_len() - bbg;
         }
 
         if let Some(fmeta) = float_meta {
@@ -17546,9 +17552,8 @@ pub(crate) mod nd {
             let layer_shape = &eff_shape[layer.start_axis..];
             let first_len = layer_shape.first().copied().unwrap_or(1);
             let last_len = layer_shape.last().copied().unwrap_or(1);
-            let can_last = allow_per_slice_k && last_len >= 2 && last_len <= MAX_PER_SLICE_K;
-            let can_first = allow_per_slice_k
-                && layer_shape.len() >= 2
+            let can_last = last_len >= 2 && last_len <= MAX_PER_SLICE_K;
+            let can_first = layer_shape.len() >= 2
                 && first_len >= 2
                 && first_len <= MAX_PER_SLICE_K;
 
@@ -17646,6 +17651,9 @@ pub(crate) mod nd {
                         continue;
                     }
                 }
+                writer.write_bit(false);
+                bd.k_hdr_bits += 1;
+            } else {
                 writer.write_bit(false);
                 bd.k_hdr_bits += 1;
             }
@@ -17839,10 +17847,8 @@ pub(crate) mod nd {
                 writer.write_bit(slice_mode != SliceKMode::Single);
                 bd.k_hdr_bits += 1;
             }
-            if config.enable_rice {
-                writer.write_bit(use_rice);
-                bd.k_hdr_bits += 1;
-            }
+            writer.write_bit(use_rice);
+            bd.k_hdr_bits += 1;
 
             let write_sym = |w: &mut BitWriter, val: i64, k: u32| {
                 if use_rice {
@@ -19135,7 +19141,9 @@ pub(crate) mod nd {
         if dtype.is_float()
             && matches!(
                 float_mode,
-                FloatMode::AdaptiveSignMag | FloatMode::AdaptiveSignMagFast
+                FloatMode::AdaptiveSignMag
+                    | FloatMode::AdaptiveSignMagFast
+                    | FloatMode::AdaptiveSignMagFastNoDecimal
             )
         {
             let valid: Vec<bool> = raw
@@ -19645,7 +19653,7 @@ pub(crate) mod nd {
             && float_meta.is_some_and(|m| m.kind == FloatEncodingKind::TotalOrderTzSqueeze)
             && match config.float_mode {
                 FloatMode::AdaptiveSignMag => true,
-                FloatMode::AdaptiveSignMagFast => {
+                FloatMode::AdaptiveSignMagFast | FloatMode::AdaptiveSignMagFastNoDecimal => {
                     screen_sign_mag_gate(&raw_perm, &cont_valid, dtype) == SignMagGate::TryBoth
                 }
                 _ => false,
@@ -19759,7 +19767,7 @@ pub(crate) mod nd {
                 && fg_fmeta.is_some_and(|m| m.kind == FloatEncodingKind::TotalOrderTzSqueeze)
                 && match config.float_mode {
                     FloatMode::AdaptiveSignMag => true,
-                    FloatMode::AdaptiveSignMagFast => {
+                    FloatMode::AdaptiveSignMagFast | FloatMode::AdaptiveSignMagFastNoDecimal => {
                         screen_sign_mag_gate(&raw_perm, &fg_valid, dtype) == SignMagGate::TryBoth
                     }
                     _ => false,
@@ -21114,23 +21122,8 @@ pub(crate) mod nd {
     }
 
     impl LabResearchOverrides {
-        fn from_config(c: &EncodeConfig) -> Option<Self> {
-            let cand = Self {
-                coef_shift: c.coef_shift,
-                k_min: c.k_min.min(63),
-                shadow_mode: c.shadow_mode,
-                kalman_ma: c.kalman_ma,
-                startup_mode: c.startup_mode,
-                allow_warmup_margin_k: c.warmup_margin_k,
-                allow_adaptive_short_gap: c.adaptive_short_gap,
-                allow_palette: c.palette_subchunk,
-                allow_int_gcd_scale: c.int_gcd_scale,
-                allow_per_slice_k: !matches!(c.channel_mode, ChannelMode::Off),
-                allow_sparse_zero: c.sparse_zero,
-                allow_dominant_bg: c.dominant_bg,
-                allow_rice: c.enable_rice,
-            };
-            (cand != Self::default()).then_some(cand)
+        fn from_config(_c: &EncodeConfig) -> Option<Self> {
+            None
         }
 
         fn to_bytes(self) -> [u8; 4] {
@@ -29705,12 +29698,11 @@ pub(crate) mod bridge {
         c: &crate::nd::EncodeConfig,
         subchunk_dither: Option<&[crate::dither::SubchunkDither]>,
     ) -> LabConfig {
-        let float_mode = if c.enable_sign_mag_float {
-            super::float_map::FloatMode::AdaptiveSignMagFast
-        } else if c.enable_decimal_float {
-            super::float_map::FloatMode::TotalOrderDecimal
-        } else {
-            super::float_map::FloatMode::TotalOrderTzSqueeze
+        let float_mode = match (c.enable_sign_mag_float, c.enable_decimal_float) {
+            (true, true) => super::float_map::FloatMode::AdaptiveSignMagFast,
+            (true, false) => super::float_map::FloatMode::AdaptiveSignMagFastNoDecimal,
+            (false, true) => super::float_map::FloatMode::TotalOrderDecimal,
+            (false, false) => super::float_map::FloatMode::TotalOrderTzSqueeze,
         };
         let order_strategy = match &c.order_strategy {
             crate::order::OrderStrategy::Fixed(p) => LabOrder::Fixed(conv_plan(p)),
@@ -29983,12 +29975,16 @@ pub(crate) mod bridge {
                 let st = *step;
                 w.int_step = st;
                 let u = super::dither::dither_int_mulhi64(r64, st);
-                let q0 = super::dither::quantize_int_odd_step(ldt, raw, st, u);
                 let q1 = super::dither::quantize_int_odd_step(ldt, recon, st, u);
-                for cand_q in [q0, q1, q0.saturating_sub(1), q0.saturating_add(1), q1.saturating_sub(1), q1.saturating_add(1)] {
-                    if super::dither::int_dither_recon(ldt, cand_q, st, u) == recon {
-                        w.q = cand_q;
-                        break;
+                if super::dither::int_dither_recon(ldt, q1, st, u) == recon {
+                    w.q = q1;
+                } else {
+                    let q0 = super::dither::quantize_int_odd_step(ldt, raw, st, u);
+                    for cand_q in [q0, q1.saturating_sub(1), q1.saturating_add(1), q0.saturating_sub(1), q0.saturating_add(1)] {
+                        if super::dither::int_dither_recon(ldt, cand_q, st, u) == recon {
+                            w.q = cand_q;
+                            break;
+                        }
                     }
                 }
             }
@@ -29998,12 +29994,16 @@ pub(crate) mod bridge {
                 let st = steps.get(coord[ax]).copied().unwrap_or(3);
                 w.int_step = st;
                 let u = super::dither::dither_int_mulhi64(r64, st);
-                let q0 = super::dither::quantize_int_odd_step(ldt, raw, st, u);
                 let q1 = super::dither::quantize_int_odd_step(ldt, recon, st, u);
-                for cand_q in [q0, q1, q0.saturating_sub(1), q0.saturating_add(1), q1.saturating_sub(1), q1.saturating_add(1)] {
-                    if super::dither::int_dither_recon(ldt, cand_q, st, u) == recon {
-                        w.q = cand_q;
-                        break;
+                if super::dither::int_dither_recon(ldt, q1, st, u) == recon {
+                    w.q = q1;
+                } else {
+                    let q0 = super::dither::quantize_int_odd_step(ldt, raw, st, u);
+                    for cand_q in [q0, q1.saturating_sub(1), q1.saturating_add(1), q0.saturating_sub(1), q0.saturating_add(1)] {
+                        if super::dither::int_dither_recon(ldt, cand_q, st, u) == recon {
+                            w.q = cand_q;
+                            break;
+                        }
                     }
                 }
             }
@@ -30013,19 +30013,32 @@ pub(crate) mod bridge {
                 knots,
                 base_half,
             } => {
+                let ndim = shape.len().min(15);
                 let coord = global_idx_to_coord(shape, global_idx);
-                let modes: Vec<LabAxisKnotMode> = axis_modes.iter().copied().map(conv_knot_mode).collect();
-                let k_strides = compute_strides(knot_shape);
-                let lv = eval_smooth_knot_level_at(&modes, knot_shape, &k_strides, knots, &coord[..shape.len()]);
+                let mut modes = [LabAxisKnotMode::Broadcast; 15];
+                for d in 0..ndim.min(axis_modes.len()) {
+                    modes[d] = conv_knot_mode(axis_modes[d]);
+                }
+                let mut k_strides = [1usize; 15];
+                if ndim >= 2 {
+                    for d in (0..ndim - 1).rev() {
+                        k_strides[d] = k_strides[d + 1].saturating_mul(knot_shape.get(d + 1).copied().unwrap_or(1));
+                    }
+                }
+                let lv = eval_smooth_knot_level_at(&modes[..ndim], knot_shape, &k_strides[..ndim], knots, &coord[..ndim]);
                 let st = int_q4_step(ldt, *base_half, lv);
                 w.int_step = st;
                 let u = super::dither::dither_int_mulhi64(r64, st);
-                let q0 = super::dither::quantize_int_odd_step(ldt, raw, st, u);
                 let q1 = super::dither::quantize_int_odd_step(ldt, recon, st, u);
-                for cand_q in [q0, q1, q0.saturating_sub(1), q0.saturating_add(1), q1.saturating_sub(1), q1.saturating_add(1)] {
-                    if super::dither::int_dither_recon(ldt, cand_q, st, u) == recon {
-                        w.q = cand_q;
-                        break;
+                if super::dither::int_dither_recon(ldt, q1, st, u) == recon {
+                    w.q = q1;
+                } else {
+                    let q0 = super::dither::quantize_int_odd_step(ldt, raw, st, u);
+                    for cand_q in [q0, q1.saturating_sub(1), q1.saturating_add(1), q0.saturating_sub(1), q0.saturating_add(1)] {
+                        if super::dither::int_dither_recon(ldt, cand_q, st, u) == recon {
+                            w.q = cand_q;
+                            break;
+                        }
                     }
                 }
             }
@@ -30040,12 +30053,16 @@ pub(crate) mod bridge {
                 let step = raw_float_to_f64(ldt, sb) * ((1u64 << (bb + 1)) as f64);
                 let u_odd = super::dither::dither_dyadic_odd(r64, bb);
                 let u_unit = (u_odd as f64) / ((1u64 << (bb + 1)) as f64);
-                let q0 = (raw_float_to_f64(ldt, raw) / step + u_unit).round() as i64;
                 let q1 = (raw_float_to_f64(ldt, recon) / step + u_unit).round() as i64;
-                for cand_q in [q0, q1, q0.saturating_sub(1), q0.saturating_add(1), q1.saturating_sub(1), q1.saturating_add(1)] {
-                    if super::dither::float_abs_dither_recon(ldt, cand_q, sb, bb, r64) == recon {
-                        w.q = cand_q;
-                        break;
+                if super::dither::float_abs_dither_recon(ldt, q1, sb, bb, r64) == recon {
+                    w.q = q1;
+                } else {
+                    let q0 = (raw_float_to_f64(ldt, raw) / step + u_unit).round() as i64;
+                    for cand_q in [q0, q1.saturating_sub(1), q1.saturating_add(1), q0.saturating_sub(1), q0.saturating_add(1)] {
+                        if super::dither::float_abs_dither_recon(ldt, cand_q, sb, bb, r64) == recon {
+                            w.q = cand_q;
+                            break;
+                        }
                     }
                 }
             }
@@ -30061,12 +30078,16 @@ pub(crate) mod bridge {
                 let step = raw_float_to_f64(ldt, sb) * ((1u64 << (bb + 1)) as f64);
                 let u_odd = super::dither::dither_dyadic_odd(r64, bb);
                 let u_unit = (u_odd as f64) / ((1u64 << (bb + 1)) as f64);
-                let q0 = (raw_float_to_f64(ldt, raw) / step + u_unit).round() as i64;
                 let q1 = (raw_float_to_f64(ldt, recon) / step + u_unit).round() as i64;
-                for cand_q in [q0, q1, q0.saturating_sub(1), q0.saturating_add(1), q1.saturating_sub(1), q1.saturating_add(1)] {
-                    if super::dither::float_abs_dither_recon(ldt, cand_q, sb, bb, r64) == recon {
-                        w.q = cand_q;
-                        break;
+                if super::dither::float_abs_dither_recon(ldt, q1, sb, bb, r64) == recon {
+                    w.q = q1;
+                } else {
+                    let q0 = (raw_float_to_f64(ldt, raw) / step + u_unit).round() as i64;
+                    for cand_q in [q0, q1.saturating_sub(1), q1.saturating_add(1), q0.saturating_sub(1), q0.saturating_add(1)] {
+                        if super::dither::float_abs_dither_recon(ldt, cand_q, sb, bb, r64) == recon {
+                            w.q = cand_q;
+                            break;
+                        }
                     }
                 }
             }
@@ -30077,10 +30098,19 @@ pub(crate) mod bridge {
                 base_sbits,
                 b_bits,
             } => {
+                let ndim = shape.len().min(15);
                 let coord = global_idx_to_coord(shape, global_idx);
-                let modes: Vec<LabAxisKnotMode> = axis_modes.iter().copied().map(conv_knot_mode).collect();
-                let k_strides = compute_strides(knot_shape);
-                let lv = eval_smooth_knot_level_at(&modes, knot_shape, &k_strides, knots, &coord[..shape.len()]);
+                let mut modes = [LabAxisKnotMode::Broadcast; 15];
+                for d in 0..ndim.min(axis_modes.len()) {
+                    modes[d] = conv_knot_mode(axis_modes[d]);
+                }
+                let mut k_strides = [1usize; 15];
+                if ndim >= 2 {
+                    for d in (0..ndim - 1).rev() {
+                        k_strides[d] = k_strides[d + 1].saturating_mul(knot_shape.get(d + 1).copied().unwrap_or(1));
+                    }
+                }
+                let lv = eval_smooth_knot_level_at(&modes[..ndim], knot_shape, &k_strides[..ndim], knots, &coord[..ndim]);
                 let sb = float_q4_sbits(ldt, *base_sbits, lv);
                 let bb = *b_bits;
                 w.sbits = sb;
@@ -30088,12 +30118,16 @@ pub(crate) mod bridge {
                 let step = raw_float_to_f64(ldt, sb) * ((1u64 << (bb + 1)) as f64);
                 let u_odd = super::dither::dither_dyadic_odd(r64, bb);
                 let u_unit = (u_odd as f64) / ((1u64 << (bb + 1)) as f64);
-                let q0 = (raw_float_to_f64(ldt, raw) / step + u_unit).round() as i64;
                 let q1 = (raw_float_to_f64(ldt, recon) / step + u_unit).round() as i64;
-                for cand_q in [q0, q1, q0.saturating_sub(1), q0.saturating_add(1), q1.saturating_sub(1), q1.saturating_add(1)] {
-                    if super::dither::float_abs_dither_recon(ldt, cand_q, sb, bb, r64) == recon {
-                        w.q = cand_q;
-                        break;
+                if super::dither::float_abs_dither_recon(ldt, q1, sb, bb, r64) == recon {
+                    w.q = q1;
+                } else {
+                    let q0 = (raw_float_to_f64(ldt, raw) / step + u_unit).round() as i64;
+                    for cand_q in [q0, q1.saturating_sub(1), q1.saturating_add(1), q0.saturating_sub(1), q0.saturating_add(1)] {
+                        if super::dither::float_abs_dither_recon(ldt, cand_q, sb, bb, r64) == recon {
+                            w.q = cand_q;
+                            break;
+                        }
                     }
                 }
             }
@@ -30139,9 +30173,16 @@ pub(crate) mod bridge {
                         qe as i64
                     }
                 };
-                let q0 = estimate_q(raw);
                 let q1 = estimate_q(recon);
-                for base in [q0, q1] {
+                if super::step_map::compand_dither_recon_raw(
+                    ldt, q1, sb, bb, drop_b, qk as i64, x_knee_raw, true, r64,
+                ) == recon
+                {
+                    w.q = q1;
+                    return w;
+                }
+                let q0 = estimate_q(raw);
+                for base in [q1, q0] {
                     for dlt in [0i64, -1, 1, -2, 2] {
                         let cq = base.saturating_add(dlt);
                         if super::step_map::compand_dither_recon_raw(

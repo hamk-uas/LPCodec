@@ -534,7 +534,9 @@ pub open spec fn int_dither_recon_wide_rev0_spec(dt: Rev0Dtype, q: i64, step: u6
 }
 
 /// Unclipped `i128` signed reconstruction for arbitrary `1..=64`-bit integer odd-step dither.
-#[cfg_attr(verus_only, verifier::rlimit(40))]
+/// Guards `u128` software divisions behind native `u64` fast paths (`<= 62`-bit unsigned and all `1..=64`-bit signed).
+#[inline]
+#[cfg_attr(verus_only, verifier::rlimit(50))]
 pub(crate) fn int_dither_recon_wide_rev0(dt: Rev0Dtype, q: i64, step: u64, d: i64) -> (res: i128)
     requires
         dt.is_canonical_spec(),
@@ -547,18 +549,36 @@ pub(crate) fn int_dither_recon_wide_rev0(dt: Rev0Dtype, q: i64, step: u64, d: i6
     let w = dt.bit_width();
     let s128: i128 = step as i128;
     if dt.is_unsigned_int() {
-        let max_u: u128 = dt.width_mask() as u128;
+        let wm = dt.width_mask();
         let step_u: u128 = step as u128;
-        proof {
-            assert(max_u <= (u64::MAX as u128));
-            assert(step_u >= 1 && step_u <= (u64::MAX as u128));
-        }
-        let num_u: u128 = max_u + (step_u / 2);
-        let max_qu: u128 = num_u / step_u;
+        let num_u: u128 = (wm as u128) + (step_u / 2);
+        let max_qu: u128 = if w <= 62 {
+            proof {
+                assert(
+                    wm <= 0x3FFF_FFFF_FFFF_FFFFu64
+                    && (step >> 1u64) <= 0x7FFF_FFFF_FFFF_FFFFu64
+                ) by (bit_vector)
+                    requires
+                        1u32 <= w && w <= 62u32,
+                        wm == if w == 64u32 { u64::MAX } else { sub(1u64 << w, 1u64) };
+                assert((wm as nat) + ((step >> 1u64) as nat) <= u64::MAX as nat);
+                assert(((step >> 1u64) as int) == (step as int) / 2) by (bit_vector);
+            }
+            let num64: u64 = wm + (step >> 1);
+            let mq64: u64 = num64 / step;
+            proof {
+                assert((num64 as int) == (num_u as int));
+                assert((mq64 as int) == (num_u as int) / (step_u as int));
+            }
+            mq64 as u128
+        } else {
+            num_u / step_u
+        };
         proof {
             vstd::arithmetic::div_mod::lemma_fundamental_div_mod(num_u as int, step_u as int);
             assert((max_qu as int) * (step_u as int) <= (num_u as int)) by (nonlinear_arith)
                 requires
+                    max_qu as int == (num_u as int) / (step_u as int),
                     num_u as int == (step_u as int) * (max_qu as int) + ((num_u as int) % (step_u as int)),
                     ((num_u as int) % (step_u as int)) >= 0;
             vstd::arithmetic::div_mod::lemma_div_is_ordered(
@@ -572,7 +592,10 @@ pub(crate) fn int_dither_recon_wide_rev0(dt: Rev0Dtype, q: i64, step: u64, d: i6
             );
             assert(max_qu <= 0x1_8000_0000_0000_0000u128);
         }
-        let mid: i128 = (max_qu / 2) as i128;
+        let mid: i128 = (max_qu >> 1u32) as i128;
+        proof {
+            assert((max_qu >> 1u32) == max_qu / 2u128) by (bit_vector);
+        }
         let hi_q: i128 = (max_qu as i128) + 2;
         let raw_qu: i128 = (q as i128) + mid;
         let qu: i128 = if raw_qu < -2 {
@@ -595,18 +618,23 @@ pub(crate) fn int_dither_recon_wide_rev0(dt: Rev0Dtype, q: i64, step: u64, d: i6
         (qu * s128) - (d as i128)
     } else {
         let w1: u32 = w - 1;
+        let half64: u64 = 1u64 << w1;
         proof {
-            assert((1u128 << w1) <= 0x8000_0000_0000_0000u128) by (bit_vector)
-                requires w1 <= 63u32;
+            assert((1u64 << w1) as u128 == (1u128 << w1) && half64 <= 0x8000_0000_0000_0000u64)
+                by (bit_vector)
+                requires w1 <= 63u32, half64 == (1u64 << w1);
         }
-        let half_u: u128 = 1u128 << w1;
-        let step_u: u128 = step as u128;
-        let hq_u: u128 = half_u / step_u;
+        let hq64: u64 = half64 / step;
+        let hq_u: u128 = hq64 as u128;
         let q_cap_u: u128 = hq_u + 2;
         proof {
+            let half_u: u128 = half64 as u128;
+            let step_u: u128 = step as u128;
+            assert((hq_u as int) == (half_u as int) / (step_u as int));
             vstd::arithmetic::div_mod::lemma_fundamental_div_mod(half_u as int, step_u as int);
             assert((hq_u as int) * (step_u as int) <= (half_u as int)) by (nonlinear_arith)
                 requires
+                    hq_u as int == (half_u as int) / (step_u as int),
                     half_u as int == (step_u as int) * (hq_u as int) + ((half_u as int) % (step_u as int)),
                     ((half_u as int) % (step_u as int)) >= 0;
             vstd::arithmetic::div_mod::lemma_div_nonincreasing(half_u as int, step_u as int);
@@ -668,6 +696,7 @@ pub open spec fn int_dither_recon_rev0_spec(dt: Rev0Dtype, q: i64, step: u64, d:
 }
 
 /// Clamped native-`Rev0Dtype` (`1..=64`-bit) integer odd-step subtractive dither reconstruction.
+#[inline]
 pub(crate) fn int_dither_recon_rev0(dt: Rev0Dtype, q: i64, step: u64, d: i64) -> (res: u64)
     requires
         dt.is_canonical_spec(),
@@ -744,20 +773,43 @@ fn round_div_odd_i128_rev0(num: i128, odd_step: i128) -> (q: i128)
         -0x5_0000_0000_0000_0000i128 <= q <= 0x5_0000_0000_0000_0000i128,
         q as int == round_div_odd_i128_rev0_spec(num as int, odd_step as int),
 {
-    let half = odd_step / 2;
+    let step64: u64 = odd_step as u64;
+    let half = (step64 >> 1) as i128;
+    proof {
+        assert(((step64 >> 1u64) as int) == (odd_step as int) / 2) by (bit_vector)
+            requires step64 as int == odd_step as int;
+    }
     if num >= 0 {
         let sum = num + half;
         proof {
             vstd::arithmetic::div_mod::lemma_div_nonincreasing(sum as int, odd_step as int);
         }
-        sum / odd_step
+        if sum <= (u64::MAX as i128) {
+            let sum64: u64 = sum as u64;
+            let q64: u64 = sum64 / step64;
+            proof {
+                assert((q64 as int) == (sum as int) / (odd_step as int));
+            }
+            q64 as i128
+        } else {
+            sum / odd_step
+        }
     } else {
         let neg_num = 0i128 - num;
         let sum = neg_num + half;
         proof {
             vstd::arithmetic::div_mod::lemma_div_nonincreasing(sum as int, odd_step as int);
         }
-        0i128 - (sum / odd_step)
+        if sum <= (u64::MAX as i128) {
+            let sum64: u64 = sum as u64;
+            let q64: u64 = sum64 / step64;
+            proof {
+                assert((q64 as int) == (sum as int) / (odd_step as int));
+            }
+            0i128 - (q64 as i128)
+        } else {
+            0i128 - (sum / odd_step)
+        }
     }
 }
 
@@ -783,6 +835,7 @@ pub open spec fn quantize_int_odd_step_rev0_spec(dt: Rev0Dtype, raw: u64, step: 
     }
 }
 
+#[inline]
 pub(crate) fn quantize_int_odd_step_rev0(dt: Rev0Dtype, raw: u64, step: u64, d: i64) -> (res: i64)
     requires
         dt.is_canonical_spec(),
@@ -796,14 +849,36 @@ pub(crate) fn quantize_int_odd_step_rev0(dt: Rev0Dtype, raw: u64, step: u64, d: 
     }
     let s128: i128 = step as i128;
     if dt.is_unsigned_int() {
+        let w = dt.bit_width();
         let wm = dt.width_mask();
         let max_u: u128 = wm as u128;
         let step_u: u128 = step as u128;
-        let max_qu: u128 = (max_u + (step_u / 2)) / step_u;
+        let max_qu: u128 = if w <= 62 {
+            proof {
+                assert(
+                    wm <= 0x3FFF_FFFF_FFFF_FFFFu64
+                    && (step >> 1u64) <= 0x7FFF_FFFF_FFFF_FFFFu64
+                ) by (bit_vector)
+                    requires
+                        1u32 <= w && w <= 62u32,
+                        wm == if w == 64u32 { u64::MAX } else { sub(1u64 << w, 1u64) };
+                assert((wm as nat) + ((step >> 1u64) as nat) <= u64::MAX as nat);
+                assert(((step >> 1u64) as int) == (step as int) / 2) by (bit_vector);
+            }
+            let num64: u64 = wm + (step >> 1);
+            let mq64: u64 = num64 / step;
+            proof {
+                assert((mq64 as int) == ((max_u + (step_u / 2)) as int) / (step_u as int));
+            }
+            mq64 as u128
+        } else {
+            (max_u + (step_u / 2)) / step_u
+        };
         proof {
             vstd::arithmetic::div_mod::lemma_div_nonincreasing((max_u + (step_u / 2)) as int, step_u as int);
+            assert((max_qu >> 1u32) == max_qu / 2u128) by (bit_vector);
         }
-        let mid: i128 = (max_qu / 2) as i128;
+        let mid: i128 = (max_qu >> 1u32) as i128;
         let shifted: i128 = ((raw & wm) as i128) + (d as i128);
         let qu = round_div_odd_i128_rev0(shifted, s128);
         let diff = qu - mid;
@@ -955,7 +1030,16 @@ pub(crate) fn int_step_elem_predict_q(
     let diff_q8: i128 = x_cont_q8 - (cm_safe * 256i128);
     let step_u128: u128 = step as u128;
     let fq_raw: i128 = if diff_q8 >= 0 {
-        let q_pos: u128 = (diff_q8 as u128) / step_u128;
+        let q_pos: u128 = if diff_q8 <= (u64::MAX as i128) {
+            let d64: u64 = diff_q8 as u64;
+            let q64: u64 = d64 / step;
+            proof {
+                assert((q64 as int) == (diff_q8 as int) / (step_u128 as int));
+            }
+            q64 as u128
+        } else {
+            (diff_q8 as u128) / step_u128
+        };
         q_pos as i128
     } else {
         proof {
@@ -966,10 +1050,19 @@ pub(crate) fn int_step_elem_predict_q(
                          diff_q8 < 0;
         }
         let neg_d: u128 = (0i128 - diff_q8) as u128;
-        let q_mag: u128 = neg_d / step_u128;
+        let q_mag: u128 = if neg_d <= (u64::MAX as u128) {
+            let d64: u64 = neg_d as u64;
+            let q64: u64 = d64 / step;
+            proof {
+                assert((q64 as int) == (neg_d as int) / (step_u128 as int));
+            }
+            q64 as u128
+        } else {
+            neg_d / step_u128
+        };
         proof {
             assert(q_mag <= neg_d) by (nonlinear_arith)
-                requires step_u128 >= 2u128, q_mag == neg_d / step_u128;
+                requires step_u128 >= 2u128, q_mag as int == (neg_d as int) / (step_u128 as int);
         }
         0i128 - (q_mag as i128)
     };
@@ -1010,6 +1103,7 @@ pub open spec fn int_step_elem_recon_y_q8_spec(
     sat_mul_256_i64_spec(sat_sub_i64_spec(xm, x_dc))
 }
 
+#[inline]
 pub(crate) fn int_step_elem_recon_y_q8(
     dt: Rev0Dtype,
     qi: i64,
@@ -3090,6 +3184,7 @@ pub open spec fn eval_dither_stage_preds_spec(
     )
 }
 
+#[inline]
 fn eval_dither_stage_preds_exec(
     eff_shape: &[usize],
     strides: &[usize],
@@ -3346,6 +3441,7 @@ pub open spec fn update_dither_stages_spec(
     )
 }
 
+#[inline]
 fn update_dither_stages_exec(
     strides: &[usize],
     preds: &[DitherAxisPred],
@@ -3486,6 +3582,7 @@ pub open spec fn advance_dither_coord_spec(
     advance_dither_coord_loop_spec(eff_shape, coord, m as nat)
 }
 
+#[inline]
 fn advance_dither_coord_exec(eff_shape: &[usize], coord: &mut Vec<usize>, m: usize)
     requires
         eff_shape@.len() == m,

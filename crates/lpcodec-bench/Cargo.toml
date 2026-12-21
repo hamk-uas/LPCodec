@@ -9,6 +9,7 @@ default-run = "lpcodec-bench"
 
 [dependencies]
 lpcodec = { path = "../lpcodec" }
+lpcodec_v1 = { package = "lpcodec", version = "=0.5.0" }
 lpcodec-lab = { path = "../lpcodec-lab" }
 lpcodec-micro = { path = "../lpcodec-micro" }
 pco = "1"

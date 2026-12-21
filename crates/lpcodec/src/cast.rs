@@ -1389,7 +1389,7 @@ pub(crate) fn cast_tile_elems_in_place(
             {
                 proof {
                     let b_u = base;
-                    assert(b_u % 16usize == 0usize ==> (b_u & 15usize) == 0usize) by (bit_vector);
+                    assert(b_u % 16usize == 0usize ==> ((b_u & 15usize) == 0usize && (b_u & 1usize) == 0usize)) by (bit_vector);
                     assert((base as nat) + 16 <= n as nat) by (nonlinear_arith)
                         requires base < n_vec, n_vec == (n / 16) * 16, base % 16 == 0;
                 }

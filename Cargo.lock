@@ -577,15 +577,25 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 [[package]]
 name = "lpcodec"
 version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "872daec9d9dfdd9215fa5b708d4fc139e3ad8cb0304f9904865106fb9fcd2fa6"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "lpcodec"
+version = "0.6.0"
 dependencies = [
  "vstd",
 ]
 
 [[package]]
 name = "lpcodec-bench"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
- "lpcodec",
+ "lpcodec 0.5.0",
+ "lpcodec 0.6.0",
  "lpcodec-lab",
  "lpcodec-micro",
  "pco",
@@ -596,46 +606,46 @@ dependencies = [
 
 [[package]]
 name = "lpcodec-capi"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
- "lpcodec",
+ "lpcodec 0.6.0",
 ]
 
 [[package]]
 name = "lpcodec-cli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
- "lpcodec",
+ "lpcodec 0.6.0",
 ]
 
 [[package]]
 name = "lpcodec-lab"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
- "lpcodec",
+ "lpcodec 0.6.0",
  "lpcodec-micro",
 ]
 
 [[package]]
 name = "lpcodec-micro"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "lpcodec-lab",
 ]
 
 [[package]]
 name = "lpcodec-wasm"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
- "lpcodec",
+ "lpcodec 0.6.0",
 ]
 
 [[package]]
 name = "lpcodec-zarrs"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "inventory",
- "lpcodec",
+ "lpcodec 0.6.0",
  "serde",
  "serde_json",
  "zarrs",

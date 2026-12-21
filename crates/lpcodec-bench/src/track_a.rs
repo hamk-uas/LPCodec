@@ -13,7 +13,7 @@
 //! 5. Unclipped boundary dither stencil verification when widening via `decode_array_as` (`u8 -> f32`,
 //!    `int4 -> bf16`).
 
-use crate::{LoadedDataset, compute_global_volume_weights, to_prod_dtype, to_prod_nodata};
+use crate::{LoadedDataset, compute_global_volume_weights};
 use lpcodec_lab::bitstream::{BitReader, BitWriter};
 use lpcodec_lab::cast::DecodeOutputSpec;
 use lpcodec_lab::dither::{
@@ -2174,21 +2174,21 @@ pub fn run_track_a_study(
                 let (spec_lbl, spec_bytes) = spec_label_and_bytes(&chosen_spec_opt, dtype);
                 let spec_bpe = (spec_bytes as f64 * 8.0) / (n as f64);
 
-                // 2. `LPCodec1` per-subchunk `sigma_map` baseline (`crates/lpcodec`):
-                let mut cfg_1 = lpcodec::EncodeConfig::default();
+                // 2. `LPCodec1` per-subchunk `sigma_map` baseline (`lpcodec 0.5.0`):
+                let mut cfg_1 = lpcodec_v1::EncodeConfig::default();
                 cfg_1.num_threads = 18;
-                cfg_1.nodata = to_prod_nodata(ds.nodata);
-                cfg_1.dither = lpcodec::DitherMode::Seeded([0xA1, 0xB2, 0xC3, 0xD4]);
+                cfg_1.nodata = crate::to_v1_nodata(ds.nodata);
+                cfg_1.dither = lpcodec_v1::DitherMode::Seeded([0xA1, 0xB2, 0xC3, 0xD4]);
                 cfg_1.subchunk_shape = Some(sc_shape.clone());
-                let (enc_1, _) = lpcodec::encode_array_noise_sigma_map_with_policy(
+                let (enc_1, _) = lpcodec_v1::encode_array_noise_sigma_map_with_policy(
                     &ds.arr.data,
-                    to_prod_dtype(dtype),
+                    crate::to_v1_dtype(dtype),
                     shape,
                     &cfg_1,
                     &map.le_bytes,
                     &map.shape,
                     step_over_sigma,
-                    lpcodec::InvalidMapEntryPolicy::Lossless,
+                    lpcodec_v1::InvalidMapEntryPolicy::Lossless,
                 )
                 .unwrap();
 
@@ -2248,7 +2248,7 @@ pub fn run_track_a_study(
                             | "argo_socean_temp_2d"
                     )
                 {
-                    let dec_1 = lpcodec::decode_array(&enc_1, n).unwrap();
+                    let dec_1 = lpcodec_v1::decode_array(&enc_1, n).unwrap();
                     let dec_1_raw = unpack_raw_elements(&dec_1.data, dtype, n).unwrap();
                     let (mr_1, vc_1, ac_1, cx_1, rj_1, bg_1) = compute_hetero_integrity(
                         &raw_full,
@@ -2402,21 +2402,21 @@ pub fn run_track_a_study(
             (2048usize, vec![32usize, 64]),
             (512usize, vec![16usize, 32]),
         ] {
-            let mut cfg_1 = lpcodec::EncodeConfig::default();
+            let mut cfg_1 = lpcodec_v1::EncodeConfig::default();
             cfg_1.subchunk_shape = Some(sc_shape.clone());
-            cfg_1.dither = lpcodec::DitherMode::Seeded([7, 8, 9, 10]);
-            let (enc_1, _) = lpcodec::encode_array_noise_sigma_map_with_policy(
+            cfg_1.dither = lpcodec_v1::DitherMode::Seeded([7, 8, 9, 10]);
+            let (enc_1, _) = lpcodec_v1::encode_array_noise_sigma_map_with_policy(
                 &data_bytes,
-                lpcodec::Dtype::F32,
+                lpcodec_v1::Dtype::F32,
                 &shape,
                 &cfg_1,
                 &map_le,
                 &shape,
                 1.0,
-                lpcodec::InvalidMapEntryPolicy::Lossless,
+                lpcodec_v1::InvalidMapEntryPolicy::Lossless,
             )
             .unwrap();
-            let dec_1 = lpcodec::decode_array(&enc_1, n).unwrap();
+            let dec_1 = lpcodec_v1::decode_array(&enc_1, n).unwrap();
             let raw_1 = unpack_raw_elements(&dec_1.data, Dtype::F32, n).unwrap();
             let (mr1, v1, ac1_1, cx1, rj1, bg1) = compute_hetero_integrity(
                 &orig_raw,
