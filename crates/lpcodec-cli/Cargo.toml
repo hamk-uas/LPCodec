@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 documentation = "https://docs.rs/lpcodec-cli"
 readme = "README.md"
-description = "Command-line encoder, decoder, partial-slice extractor, and chunk inspector for LPCodec1"
+description = "Command-line encoder, decoder, partial-slice extractor, muxer, and chunk inspector for LPCodecD"
 keywords = ["compression", "codec", "cli", "scientific", "numpy"]
 categories = ["command-line-utilities", "compression", "science"]
 

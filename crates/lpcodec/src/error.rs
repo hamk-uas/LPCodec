@@ -12,6 +12,7 @@ pub enum LpcodecError {
     ShapeMismatch { expected: usize, actual: usize },
     ElementLimitExceeded { requested: usize, limit: usize },
     UnsupportedDtype,
+    UnsupportedExtension,
 }
 
 } // verus!
@@ -29,6 +30,10 @@ impl fmt::Display for LpcodecError {
                 write!(f, "decoded element count {requested} exceeds limit {limit}")
             }
             Self::UnsupportedDtype => write!(f, "unsupported dtype"),
+            Self::UnsupportedExtension => write!(
+                f,
+                "unsupported LPCodec format extension (`has_ext = 1`; upgrade lpcodec)"
+            ),
         }
     }
 }

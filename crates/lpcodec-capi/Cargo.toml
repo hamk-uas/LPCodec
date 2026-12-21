@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 documentation = "https://docs.rs/lpcodec-capi"
 readme = "README.md"
-description = "C99 / C++11 C-ABI library (liblpcodec + lpcodec.h) wrapping the formally verified LPCodec1 Rust core"
+description = "C99 / C++11 C-ABI library (liblpcodec + lpcodec.h) wrapping the formally verified LPCodecD Rust core"
 keywords = ["compression", "codec", "ffi", "c-api", "scientific"]
 categories = ["api-bindings", "compression", "science"]
 

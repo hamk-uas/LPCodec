@@ -177,14 +177,14 @@ export class LpcodecZarritaCodec {
       dimOrder: cfg.dim_order ?? null,
       dither: cfg.dither ?? "auto",
       preserveSignedZero: cfg.preserve_signed_zero ?? true,
-      preserveZeroInLossy: cfg.preserve_zero_in_lossy ?? true,
+      preserveZeroInLossy: cfg.preserve_zero_in_lossy ?? false,
       exactSpecialBits: cfg.exact_special_bits ?? null,
     });
   }
 }
 
 /**
- * Register `"lpcodec"` (plus its Zarr v3 URI alias and `"numcodecs.lpcodec"`) in `zarrita.registry`.
+ * Register `"lpcodec-dev"` (plus its Zarr v3 URI alias and `"numcodecs.lpcodec-dev"`) in `zarrita.registry`.
  *
  * ```ts
  * import * as zarr from "zarrita";
@@ -207,7 +207,7 @@ function normalizeZarrCodecConfig(rawCfg = {}) {
           ? { mode: rawCfg.dither }
           : rawCfg.dither,
     preserve_signed_zero: rawCfg.preserve_signed_zero ?? true,
-    preserve_zero_in_lossy: rawCfg.preserve_zero_in_lossy ?? true,
+    preserve_zero_in_lossy: rawCfg.preserve_zero_in_lossy ?? false,
   };
   if (rawCfg.subchunk_shape !== undefined && rawCfg.subchunk_shape !== null) {
     out.subchunk_shape = Array.from(rawCfg.subchunk_shape);
@@ -225,7 +225,7 @@ function normalizeZarrCodecConfig(rawCfg = {}) {
 }
 
 /**
- * Construct a complete, self-describing Zarr v3 `"lpcodec"` codec metadata entry `{ name, configuration }`
+ * Construct a complete, self-describing Zarr v3 `"lpcodec-dev"` codec metadata entry `{ name, configuration }`
  * for `zarrita.create(store, { codecs: [lpcodecCodecConfig(...)] })`.
  */
 export function lpcodecCodecConfig(configuration = {}) {
@@ -246,7 +246,7 @@ export function registerLpcodec(registry, options = {}) {
   };
   registry.set(LPCODEC_V3_NAME, loader);
   registry.set(LPCODEC_V3_URI, loader);
-  registry.set("numcodecs.lpcodec", loader);
+  registry.set("numcodecs.lpcodec-dev", loader);
   return registry;
 }
 

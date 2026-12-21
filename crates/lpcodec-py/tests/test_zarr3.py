@@ -107,8 +107,8 @@ ZARR_V3_NATIVE_DTYPES = [
 def test_zarr_v3_all_native_dtypes_roundtrip_and_reopen(
     tmp_path: Any, dtype_name: str, fill_value: Any
 ) -> None:
-    assert LPCODEC_V3_NAME == "lpcodec"
-    assert LPCODEC_V3_URI == "https://github.com/OlliNiemitalo/LPCodec#lpcodec-v1"
+    assert LPCODEC_V3_NAME == "lpcodec-dev"
+    assert LPCODEC_V3_URI == "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev"
     store = LocalStore(tmp_path / f"store_{dtype_name}")
     codec = LpcodecCodec(effort="fast")
     arr = zarr.create_array(
@@ -131,7 +131,7 @@ def test_zarr_v3_all_native_dtypes_roundtrip_and_reopen(
                 "subchunk_target_elems": 16384,
                 "dither": {"mode": "auto"},
                 "preserve_signed_zero": True,
-                "preserve_zero_in_lossy": True,
+                "preserve_zero_in_lossy": False,
             },
         }
     ]
@@ -326,6 +326,7 @@ def test_zarr_v3_tolerance_modes_and_config_validation() -> None:
         nodata_mode="nan_only",
         dither=Dither.seeded([11, 22, 33, 44]),
         preserve_signed_zero=False,
+        preserve_zero_in_lossy=True,
         exact_special_bits=special_bits,
     )
     assert LpcodecCodec.from_dict(codec_d.to_dict()) == codec_d
@@ -788,7 +789,7 @@ def test_v050_tropomi_feedback_fixes_dither_metadata_sharded_and_nan_sigma() -> 
     }
     assert inner_cfg["dither"]["mode"] == "dataset_seeded"
     assert inner_cfg["preserve_signed_zero"] is True
-    assert inner_cfg["preserve_zero_in_lossy"] is True
+    assert inner_cfg["preserve_zero_in_lossy"] is False
     assert inner_cfg["max_subchunk_shape"] == [2, None, None]
     assert lpcodec.zarr_codec_config(sz) == inner_cfg
 

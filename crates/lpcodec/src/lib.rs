@@ -14,10 +14,7 @@ pub(crate) mod dither;
 pub(crate) mod dtype;
 pub(crate) mod error;
 pub(crate) mod float_map;
-pub(crate) mod framing_proof;
 pub(crate) mod layer_entropy;
-pub(crate) mod lp_decode;
-pub(crate) mod lp_encode;
 pub(crate) mod mask;
 pub(crate) mod nd;
 pub(crate) mod ols;
@@ -25,6 +22,16 @@ pub(crate) mod order;
 pub(crate) mod par;
 pub(crate) mod predictor;
 pub(crate) mod quant;
+pub(crate) mod rev0_categorical;
+pub(crate) mod rev0_decoder;
+pub(crate) mod rev0_dither_cond;
+pub(crate) mod rev0_enc_engine;
+pub(crate) mod rev0_encode;
+pub(crate) mod rev0_framing;
+pub(crate) mod rev0_lp_cascade;
+pub(crate) mod rev0_prim;
+pub(crate) mod rev0_step_map;
+pub(crate) mod rev0_subchunk;
 pub(crate) mod subexp;
 pub(crate) mod theorem_audit;
 pub(crate) mod tile_proof;
@@ -66,7 +73,8 @@ pub use nd::{
     Effort, EncodeConfig, EncodeStats, encode_array, encode_array_heteroscedastic,
     encode_array_heteroscedastic_with_policy, encode_array_noise_sigma_map,
     encode_array_noise_sigma_map_with_policy, encode_array_with_subchunk_dither,
-    encode_then_decode_lossless_verified, reencode_preserving_dither,
+    encode_packed_array_rev0, encode_subchunk_frame_at_index,
+    encode_then_decode_lossless_verified, mux_subchunk_frames, reencode_preserving_dither,
 };
 #[cfg(verus_only)]
 pub use nd::{
@@ -79,6 +87,8 @@ pub use quant::{
     InvalidMapEntryPolicy, Tolerance, bitround_buffer, bitround_raw, canonicalize_float_zero_raw,
     canonicalize_float_zeros_buffer, rel_db_ceil_f64_bits,
 };
+pub use rev0_decoder::{REV0_MAGIC, Rev0DecodedArray, decode_array_rev0};
+pub use rev0_prim::{ResolvedValidRange, Rev0Dtype, ValidRange};
 #[cfg(verus_only)]
 pub use quant::{
     abs_tol_is_valid_f64_spec, bitround_raw_spec, bitround_rel_bound_ok,

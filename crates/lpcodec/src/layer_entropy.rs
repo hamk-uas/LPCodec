@@ -1,4 +1,4 @@
-//! Formally verified per-layer residual entropy encoder & decoder (`LPCodec1`).
+//! Formally verified per-layer residual entropy encoder & decoder (`"LPCodecD"` Revision 0).
 //!
 //! Covers all layer entropy modes:
 //! - Empty layer (`no valid elements`) -> 0 bits
@@ -246,6 +246,7 @@ pub open spec fn decode_first_axis_slice_into_spec(
 }
 
 /// Spec: decode a delta-coded slice `k` given `prev_k: Option<u32>`.
+#[verifier::opaque]
 pub open spec fn decode_slice_k_spec(
     bb: Seq<nat>,
     pos: int,
@@ -269,16 +270,31 @@ pub open spec fn decode_slice_k_spec(
             }
         }
         Some(pk) => {
-            match decode_signed_subexp_spec(bb, pos, k_delta_param, k_delta_w) {
-                Some((dk, next_pos)) => {
-                    let next_k: int = (pk as int) + (dk as int);
-                    if next_k < 0 || next_k >= eff_width as int {
-                        None
-                    } else {
-                        Some((next_k as u32, next_pos))
-                    }
+            if pos < 0 || pos + 1 > bb.len() {
+                None
+            } else if bb[pos] == 0 {
+                if (pk as nat) >= eff_width as nat {
+                    None
+                } else {
+                    Some((pk, pos + 1))
                 }
-                None => None,
+            } else {
+                match decode_signed_subexp_spec(bb, pos + 1, k_delta_param, k_delta_w) {
+                    Some((sv, next_pos)) => {
+                        if sv == i64::MAX {
+                            None
+                        } else {
+                            let dk: int = if sv >= 0 { (sv as int) + 1 } else { sv as int };
+                            let next_k: int = (pk as int) + dk;
+                            if next_k < 0 || next_k >= eff_width as int {
+                                None
+                            } else {
+                                Some((next_k as u32, next_pos))
+                            }
+                        }
+                    }
+                    None => None,
+                }
             }
         }
     }
@@ -406,7 +422,6 @@ pub open spec fn decode_layer_residuals_spec(
             }
         }
     } else {
-        let use_rice = bb[pos + 1] != 0;
         let first_len: usize = if layer_shape.len() > 0 { layer_shape[0] } else { 1 };
         let last_len: usize = if layer_shape.len() > 0 {
             layer_shape[layer_shape.len() - 1]
@@ -416,80 +431,90 @@ pub open spec fn decode_layer_residuals_spec(
         let can_last = last_len >= 2 && last_len <= MAX_PER_SLICE_K;
         let can_first = layer_shape.len() >= 2 && first_len >= 2 && first_len <= MAX_PER_SLICE_K;
         let mode_opt: Option<(SliceKMode, int)> = if can_last && can_first {
-            if pos + 4 > bb.len() {
+            if pos + 3 > bb.len() {
                 None
             } else {
-                let code = wbits(bb, pos + 2, 2);
+                let code = wbits(bb, pos + 1, 2);
                 if code == 0 {
-                    Some((SliceKMode::Single, pos + 4))
+                    Some((SliceKMode::Single, pos + 3))
                 } else if code == 1 {
-                    Some((SliceKMode::LastAxis, pos + 4))
+                    Some((SliceKMode::LastAxis, pos + 3))
                 } else if code == 2 {
-                    Some((SliceKMode::FirstAxis, pos + 4))
+                    Some((SliceKMode::FirstAxis, pos + 3))
                 } else {
                     None
                 }
             }
         } else if can_last {
-            if pos + 3 > bb.len() {
+            if pos + 2 > bb.len() {
                 None
-            } else if bb[pos + 2] != 0 {
-                Some((SliceKMode::LastAxis, pos + 3))
+            } else if bb[pos + 1] != 0 {
+                Some((SliceKMode::LastAxis, pos + 2))
             } else {
-                Some((SliceKMode::Single, pos + 3))
+                Some((SliceKMode::Single, pos + 2))
             }
         } else if can_first {
-            if pos + 3 > bb.len() {
+            if pos + 2 > bb.len() {
                 None
-            } else if bb[pos + 2] != 0 {
-                Some((SliceKMode::FirstAxis, pos + 3))
+            } else if bb[pos + 1] != 0 {
+                Some((SliceKMode::FirstAxis, pos + 2))
             } else {
-                Some((SliceKMode::Single, pos + 3))
+                Some((SliceKMode::Single, pos + 2))
             }
         } else {
-            Some((SliceKMode::Single, pos + 2))
+            Some((SliceKMode::Single, pos + 1))
         };
         match mode_opt {
             None => None,
-            Some((SliceKMode::Single, p_m)) => {
-                if p_m < 0 || p_m + (k_hdr_bits as int) > bb.len() {
+            Some((sm, p_m0)) => {
+                if p_m0 < 0 || p_m0 + 1 > bb.len() {
                     None
                 } else {
-                    let kv = wbits(bb, p_m, k_hdr_bits as nat);
-                    if kv >= eff_width as nat {
-                        None
-                    } else {
-                        decode_single_into_spec(
-                            bb,
-                            p_m + (k_hdr_bits as int),
-                            zeros,
-                            valid,
-                            kv as u32,
-                            eff_width,
-                            use_rice,
-                            0,
-                        )
+                    let use_rice = bb[p_m0] != 0;
+                    let p_m = p_m0 + 1;
+                    match sm {
+                        SliceKMode::Single => {
+                            if p_m < 0 || p_m + (k_hdr_bits as int) > bb.len() {
+                                None
+                            } else {
+                                let kv = wbits(bb, p_m, k_hdr_bits as nat);
+                                if kv >= eff_width as nat {
+                                    None
+                                } else {
+                                    decode_single_into_spec(
+                                        bb,
+                                        p_m + (k_hdr_bits as int),
+                                        zeros,
+                                        valid,
+                                        kv as u32,
+                                        eff_width,
+                                        use_rice,
+                                        0,
+                                    )
+                                }
+                            }
+                        }
+                        SliceKMode::LastAxis => {
+                            if last_len == 0 || l_len % (last_len as nat) != 0 {
+                                None
+                            } else {
+                                let outer: int = (l_len as int) / (last_len as int);
+                                decode_last_axis_all_spec(
+                                    bb, p_m, zeros, valid, last_len as int, outer, None, eff_width, k_hdr_bits, use_rice, 0,
+                                )
+                            }
+                        }
+                        SliceKMode::FirstAxis => {
+                            if first_len == 0 || l_len % (first_len as nat) != 0 {
+                                None
+                            } else {
+                                let inner: int = (l_len as int) / (first_len as int);
+                                decode_first_axis_all_spec(
+                                    bb, p_m, zeros, valid, first_len as int, inner, None, eff_width, k_hdr_bits, use_rice, 0,
+                                )
+                            }
+                        }
                     }
-                }
-            }
-            Some((SliceKMode::LastAxis, p_m)) => {
-                if last_len == 0 {
-                    None
-                } else {
-                    let outer: int = (l_len as int) / (last_len as int);
-                    decode_last_axis_all_spec(
-                        bb, p_m, zeros, valid, last_len as int, outer, None, eff_width, k_hdr_bits, use_rice, 0,
-                    )
-                }
-            }
-            Some((SliceKMode::FirstAxis, p_m)) => {
-                if first_len == 0 {
-                    None
-                } else {
-                    let inner: int = (l_len as int) / (first_len as int);
-                    decode_first_axis_all_spec(
-                        bb, p_m, zeros, valid, first_len as int, inner, None, eff_width, k_hdr_bits, use_rice, 0,
-                    )
                 }
             }
         }
@@ -546,6 +571,7 @@ pub open spec fn encode_sparse_resids_bits(
     }
 }
 
+#[verifier::opaque]
 pub open spec fn encode_slice_k_bits(
     prev_k: Option<u32>,
     kc: u32,
@@ -555,7 +581,15 @@ pub open spec fn encode_slice_k_bits(
     let k_delta_param: u32 = if k_delta_w - 1 < 1 { (k_delta_w - 1) as u32 } else { 1 };
     match prev_k {
         None => bits_of(kc as nat, k_hdr_bits as nat),
-        Some(pk) => signed_subexp_bits((kc as i64 - pk as i64) as i64, k_delta_param, k_delta_w),
+        Some(pk) => {
+            let dk: i64 = (kc as i64 - pk as i64) as i64;
+            if dk == 0 {
+                seq![0nat]
+            } else {
+                let sv: i64 = if dk > 0 { (dk - 1) as i64 } else { dk };
+                seq![1nat] + signed_subexp_bits(sv, k_delta_param, k_delta_w)
+            }
+        }
     }
 }
 
@@ -840,6 +874,8 @@ pub proof fn lemma_slice_k_prefix_roundtrip(
         decode_slice_k_spec(bb, pos, prev_k, eff_width, k_hdr_bits)
             == Some((kc, pos + encode_slice_k_bits(prev_k, kc, k_hdr_bits).len())),
 {
+    reveal(decode_slice_k_spec);
+    reveal(encode_slice_k_bits);
     let k_delta_w: u32 = if k_hdr_bits + 1 < 2 { 2 } else { (k_hdr_bits + 1) as u32 };
     let k_delta_param: u32 = if k_delta_w - 1 < 1 { (k_delta_w - 1) as u32 } else { 1 };
     match prev_k {
@@ -850,29 +886,40 @@ pub proof fn lemma_slice_k_prefix_roundtrip(
         }
         Some(pk) => {
             let dk: i64 = (kc as i64 - pk as i64) as i64;
-            vstd::arithmetic::power2::lemma2_to64();
-            assert(in_signed_width(dk, k_delta_w)) by {
-                let sh: u32 = (64 - k_delta_w) as u32;
-                assert(
-                    (k_hdr_bits == 0 ==> (kc == 0 && pk == 0))
-                    && (k_hdr_bits == 1 ==> (kc < 2 && pk < 2))
-                    && (k_hdr_bits == 2 ==> (kc < 4 && pk < 4))
-                    && (k_hdr_bits == 3 ==> (kc < 8 && pk < 8))
-                    && (k_hdr_bits == 4 ==> (kc < 16 && pk < 16))
-                    && (k_hdr_bits == 5 ==> (kc < 32 && pk < 32))
-                    && (k_hdr_bits == 6 ==> (kc < 64 && pk < 64))
-                );
-                assert((((dk as u64) << sh) as i64) >> sh == dk) by (bit_vector)
-                    requires
-                        (k_hdr_bits == 0 && k_delta_w == 2 && sh == 62 && -1i64 <= dk && dk <= 1i64)
-                        || (k_hdr_bits == 1 && k_delta_w == 2 && sh == 62 && -1i64 <= dk && dk <= 1i64)
-                        || (k_hdr_bits == 2 && k_delta_w == 3 && sh == 61 && -3i64 <= dk && dk <= 3i64)
-                        || (k_hdr_bits == 3 && k_delta_w == 4 && sh == 60 && -7i64 <= dk && dk <= 7i64)
-                        || (k_hdr_bits == 4 && k_delta_w == 5 && sh == 59 && -15i64 <= dk && dk <= 15i64)
-                        || (k_hdr_bits == 5 && k_delta_w == 6 && sh == 58 && -31i64 <= dk && dk <= 31i64)
-                        || (k_hdr_bits == 6 && k_delta_w == 7 && sh == 57 && -63i64 <= dk && dk <= 63i64);
-            };
-            lemma_signed_subexp_prefix_roundtrip(bb, pos, dk, k_delta_param, k_delta_w);
+            let cw = encode_slice_k_bits(prev_k, kc, k_hdr_bits);
+            if dk == 0 {
+                assert(kc == pk);
+                assert(bb[pos] == cw[0]);
+            } else {
+                let sv: i64 = if dk > 0 { (dk - 1) as i64 } else { dk };
+                let cw_sv = signed_subexp_bits(sv, k_delta_param, k_delta_w);
+                assert(cw =~= seq![1nat] + cw_sv);
+                assert(bb[pos] == cw[0]);
+                assert(cw.subrange(1, cw.len() as int) =~= cw_sv);
+                assert(bb.subrange(pos + 1, pos + 1 + cw_sv.len()) =~= cw_sv);
+                vstd::arithmetic::power2::lemma2_to64();
+                assert(in_signed_width(sv, k_delta_w) && sv != i64::MAX) by {
+                    let sh: u32 = (64 - k_delta_w) as u32;
+                    assert(
+                        (k_hdr_bits == 0 ==> (kc == 0 && pk == 0))
+                        && (k_hdr_bits == 1 ==> (kc < 2 && pk < 2))
+                        && (k_hdr_bits == 2 ==> (kc < 4 && pk < 4))
+                        && (k_hdr_bits == 3 ==> (kc < 8 && pk < 8))
+                        && (k_hdr_bits == 4 ==> (kc < 16 && pk < 16))
+                        && (k_hdr_bits == 5 ==> (kc < 32 && pk < 32))
+                        && (k_hdr_bits == 6 ==> (kc < 64 && pk < 64))
+                    );
+                    assert((((sv as u64) << sh) as i64) >> sh == sv && sv != 0x7FFF_FFFF_FFFF_FFFFi64) by (bit_vector)
+                        requires
+                            (k_hdr_bits == 1 && k_delta_w == 2 && sh == 62 && -1i64 <= sv && sv <= 0i64)
+                            || (k_hdr_bits == 2 && k_delta_w == 3 && sh == 61 && -3i64 <= sv && sv <= 2i64)
+                            || (k_hdr_bits == 3 && k_delta_w == 4 && sh == 60 && -7i64 <= sv && sv <= 6i64)
+                            || (k_hdr_bits == 4 && k_delta_w == 5 && sh == 59 && -15i64 <= sv && sv <= 14i64)
+                            || (k_hdr_bits == 5 && k_delta_w == 6 && sh == 58 && -31i64 <= sv && sv <= 30i64)
+                            || (k_hdr_bits == 6 && k_delta_w == 7 && sh == 57 && -63i64 <= sv && sv <= 62i64);
+                };
+                lemma_signed_subexp_prefix_roundtrip(bb, pos + 1, sv, k_delta_param, k_delta_w);
+            }
         }
     }
 }
@@ -1566,7 +1613,10 @@ fn read_slice_k_exec(
             }
         },
 {
-    proof { lemma_bytes_bits(reader.data_spec()); }
+    proof {
+        reveal(decode_slice_k_spec);
+        lemma_bytes_bits(reader.data_spec());
+    }
     let k_delta_w: u32 = if k_hdr_bits + 1 < 2 { 2 } else { k_hdr_bits + 1 };
     let k_delta_param: u32 = if k_delta_w - 1 < 1 { k_delta_w - 1 } else { 1 };
     match prev_k {
@@ -1579,13 +1629,25 @@ fn read_slice_k_exec(
             }
         }
         Some(pk) => {
-            let dk = read_signed_subexp(reader, k_delta_param, k_delta_w)?;
-            let pk128 = pk as i128;
-            let next_k = pk128 + (dk as i128);
-            if next_k < 0 || next_k >= eff_width as i128 {
-                Err(LpcodecError::InvalidHeader("delta slice k out of range"))
+            if !reader.read_bit()? {
+                if pk >= eff_width {
+                    Err(LpcodecError::InvalidHeader("delta slice k out of range"))
+                } else {
+                    Ok(pk)
+                }
             } else {
-                Ok(next_k as u32)
+                let sv = read_signed_subexp(reader, k_delta_param, k_delta_w)?;
+                if sv == i64::MAX {
+                    return Err(LpcodecError::InvalidHeader("slice k delta overflow"));
+                }
+                let dk = if sv >= 0 { sv + 1 } else { sv };
+                let pk128 = pk as i128;
+                let next_k = pk128 + (dk as i128);
+                if next_k < 0 || next_k >= eff_width as i128 {
+                    Err(LpcodecError::InvalidHeader("delta slice k out of range"))
+                } else {
+                    Ok(next_k as u32)
+                }
             }
         }
     }
@@ -2737,7 +2799,6 @@ pub(crate) fn read_layer_residuals(
             eff_width,
         )
     } else {
-        let use_rice = reader.read_bit()?;
         let slice_mode = if can_last && can_first {
             match reader.read_bits(2)? {
                 0 => SliceKMode::Single,
@@ -2760,6 +2821,7 @@ pub(crate) fn read_layer_residuals(
         } else {
             SliceKMode::Single
         };
+        let use_rice = reader.read_bit()?;
 
         match slice_mode {
             SliceKMode::Single => {
@@ -2778,6 +2840,9 @@ pub(crate) fn read_layer_residuals(
                 )
             }
             SliceKMode::LastAxis => {
+                if last_len == 0 || l_len % last_len != 0 {
+                    return Err(LpcodecError::InvalidHeader("last-axis slice shape mismatch"));
+                }
                 read_last_axis_all_into(
                     reader,
                     &mut layer.vals,
@@ -2789,6 +2854,9 @@ pub(crate) fn read_layer_residuals(
                 )
             }
             SliceKMode::FirstAxis => {
+                if first_len == 0 || l_len % first_len != 0 {
+                    return Err(LpcodecError::InvalidHeader("first-axis slice shape mismatch"));
+                }
                 read_first_axis_all_into(
                     reader,
                     &mut layer.vals,
@@ -2841,13 +2909,20 @@ fn write_slice_k_exec(writer: &mut BitWriter, prev_k: Option<u32>, kc: u32, k_hd
         final(writer).wf(),
         final(writer).bits() =~= old(writer).bits() + encode_slice_k_bits(prev_k, kc, k_hdr_bits),
 {
+    proof { reveal(encode_slice_k_bits); }
     let k_delta_w: u32 = if k_hdr_bits + 1 < 2 { 2 } else { k_hdr_bits + 1 };
     let k_delta_param: u32 = if k_delta_w - 1 < 1 { k_delta_w - 1 } else { 1 };
     match prev_k {
         None => writer.write_bits(kc as u64, k_hdr_bits),
         Some(pk) => {
             let dk = (kc as i64) - (pk as i64);
-            write_signed_subexp(writer, dk, k_delta_param, k_delta_w);
+            if dk == 0 {
+                writer.write_bit(false);
+            } else {
+                writer.write_bit(true);
+                let sv = if dk > 0 { dk - 1 } else { dk };
+                write_signed_subexp(writer, sv, k_delta_param, k_delta_w);
+            }
         }
     }
 }
@@ -3590,9 +3665,9 @@ proof fn lemma_layer_single_at(
             let can_first = lshape.len() >= 2 && first_len >= 2 && first_len <= MAX_PER_SLICE_K;
             let rb: nat = if use_rice { 1nat } else { 0nat };
             cw_hdr =~= if can_last && can_first {
-                seq![0nat, rb] + bits_of(0nat, 2)
+                seq![0nat] + bits_of(0nat, 2) + seq![rb]
             } else if can_last || can_first {
-                seq![0nat, rb, 0nat]
+                seq![0nat, 0nat, rb]
             } else {
                 seq![0nat, rb]
             }
@@ -3614,14 +3689,17 @@ proof fn lemma_layer_single_at(
     lemma_bits_of(0nat, 2);
     vstd::arithmetic::div_mod::lemma_small_mod(k as nat, vstd::arithmetic::power2::pow2(k_hdr_bits as nat));
     let zeros = Seq::new(vals.len(), |_i: int| 0i64);
-    assert(bb[p] == cw[0] && bb[p + 1] == cw[1]);
+    assert(bb[p] == cw[0]);
     if can_last && can_first {
-        assert(cw.subrange(2, 4) =~= bits_of(0nat, 2));
-        assert(bb.subrange(p + 2, p + 4) =~= bits_of(0nat, 2));
-        lemma_wbits_bits_of(bb, p + 2, 0u64, 2);
-        assert(wbits(bb, p + 2, 2) == 0);
+        assert(cw.subrange(1, 3) =~= bits_of(0nat, 2));
+        assert(bb.subrange(p + 1, p + 3) =~= bits_of(0nat, 2));
+        lemma_wbits_bits_of(bb, p + 1, 0u64, 2);
+        assert(wbits(bb, p + 1, 2) == 0);
+        assert(bb[p + 3] == cw[3]);
     } else if can_last || can_first {
-        assert(bb[p + 2] == cw[2]);
+        assert(bb[p + 1] == cw[1] && bb[p + 2] == cw[2]);
+    } else {
+        assert(bb[p + 1] == cw[1]);
     }
     let pm = p + cw_hdr.len();
     assert(cw.subrange(cw_hdr.len() as int, (cw_hdr.len() + cw_k.len()) as int) =~= cw_k);
@@ -3659,9 +3737,9 @@ proof fn lemma_prove_layer_cw_single(
             let can_first = lshape.len() >= 2 && first_len >= 2 && first_len <= MAX_PER_SLICE_K;
             let rb: nat = if use_rice { 1nat } else { 0nat };
             cw_hdr =~= if can_last && can_first {
-                seq![0nat, rb] + bits_of(0nat, 2)
+                seq![0nat] + bits_of(0nat, 2) + seq![rb]
             } else if can_last || can_first {
-                seq![0nat, rb, 0nat]
+                seq![0nat, 0nat, rb]
             } else {
                 seq![0nat, rb]
             }
@@ -3718,9 +3796,9 @@ proof fn lemma_layer_last_at(
             let can_first = lshape.len() >= 2 && first_len >= 2 && first_len <= MAX_PER_SLICE_K;
             let rb: nat = if use_rice { 1nat } else { 0nat };
             cw_hdr =~= if can_first {
-                seq![0nat, rb] + bits_of(1nat, 2)
+                seq![0nat] + bits_of(1nat, 2) + seq![rb]
             } else {
-                seq![0nat, rb, 1nat]
+                seq![0nat, 1nat, rb]
             }
         }),
         cw =~= cw_hdr + encode_last_axis_all_bits(
@@ -3744,14 +3822,15 @@ proof fn lemma_layer_last_at(
     );
     lemma_bits_of(1nat, 2);
     let zeros = Seq::new(vals.len(), |_i: int| 0i64);
-    assert(bb[p] == cw[0] && bb[p + 1] == cw[1]);
+    assert(bb[p] == cw[0]);
     if can_first {
-        assert(cw.subrange(2, 4) =~= bits_of(1nat, 2));
-        assert(bb.subrange(p + 2, p + 4) =~= bits_of(1nat, 2));
-        lemma_wbits_bits_of(bb, p + 2, 1u64, 2);
-        assert(wbits(bb, p + 2, 2) == 1);
+        assert(cw.subrange(1, 3) =~= bits_of(1nat, 2));
+        assert(bb.subrange(p + 1, p + 3) =~= bits_of(1nat, 2));
+        lemma_wbits_bits_of(bb, p + 1, 1u64, 2);
+        assert(wbits(bb, p + 1, 2) == 1);
+        assert(bb[p + 3] == cw[3]);
     } else {
-        assert(bb[p + 2] == cw[2]);
+        assert(bb[p + 1] == cw[1] && bb[p + 2] == cw[2]);
     }
     let pm = p + cw_hdr.len();
     assert(cw.subrange(cw_hdr.len() as int, cw.len() as int) =~= cw_body);
@@ -3800,9 +3879,9 @@ proof fn lemma_prove_layer_cw_last(
             let can_first = lshape.len() >= 2 && first_len >= 2 && first_len <= MAX_PER_SLICE_K;
             let rb: nat = if use_rice { 1nat } else { 0nat };
             cw_hdr =~= if can_first {
-                seq![0nat, rb] + bits_of(1nat, 2)
+                seq![0nat] + bits_of(1nat, 2) + seq![rb]
             } else {
-                seq![0nat, rb, 1nat]
+                seq![0nat, 1nat, rb]
             }
         }),
         cw =~= cw_hdr + encode_last_axis_all_bits(
@@ -3859,9 +3938,9 @@ proof fn lemma_layer_first_at(
             let can_last = last_len >= 2 && last_len <= MAX_PER_SLICE_K;
             let rb: nat = if use_rice { 1nat } else { 0nat };
             cw_hdr =~= if can_last {
-                seq![0nat, rb] + bits_of(2nat, 2)
+                seq![0nat] + bits_of(2nat, 2) + seq![rb]
             } else {
-                seq![0nat, rb, 1nat]
+                seq![0nat, 1nat, rb]
             }
         }),
         cw =~= cw_hdr + encode_first_axis_all_bits(
@@ -3885,14 +3964,15 @@ proof fn lemma_layer_first_at(
     );
     lemma_bits_of(2nat, 2);
     let zeros = Seq::new(vals.len(), |_i: int| 0i64);
-    assert(bb[p] == cw[0] && bb[p + 1] == cw[1]);
+    assert(bb[p] == cw[0]);
     if can_last {
-        assert(cw.subrange(2, 4) =~= bits_of(2nat, 2));
-        assert(bb.subrange(p + 2, p + 4) =~= bits_of(2nat, 2));
-        lemma_wbits_bits_of(bb, p + 2, 2u64, 2);
-        assert(wbits(bb, p + 2, 2) == 2);
+        assert(cw.subrange(1, 3) =~= bits_of(2nat, 2));
+        assert(bb.subrange(p + 1, p + 3) =~= bits_of(2nat, 2));
+        lemma_wbits_bits_of(bb, p + 1, 2u64, 2);
+        assert(wbits(bb, p + 1, 2) == 2);
+        assert(bb[p + 3] == cw[3]);
     } else {
-        assert(bb[p + 2] == cw[2]);
+        assert(bb[p + 1] == cw[1] && bb[p + 2] == cw[2]);
     }
     let pm = p + cw_hdr.len();
     assert(cw.subrange(cw_hdr.len() as int, cw.len() as int) =~= cw_body);
@@ -3932,9 +4012,9 @@ proof fn lemma_prove_layer_cw_first(
             let can_last = last_len >= 2 && last_len <= MAX_PER_SLICE_K;
             let rb: nat = if use_rice { 1nat } else { 0nat };
             cw_hdr =~= if can_last {
-                seq![0nat, rb] + bits_of(2nat, 2)
+                seq![0nat] + bits_of(2nat, 2) + seq![rb]
             } else {
-                seq![0nat, rb, 1nat]
+                seq![0nat, 1nat, rb]
             }
         }),
         cw =~= cw_hdr + encode_first_axis_all_bits(
@@ -4147,8 +4227,7 @@ fn write_layer_dense(
     };
 
     writer.write_bit(false);
-    writer.write_bit(use_rice);
-    let ghost w_rb = writer.bits();
+    let ghost w_z = writer.bits();
 
     if can_last && can_first {
         let code: u64 = match eff_mode {
@@ -4162,12 +4241,14 @@ fn write_layer_dense(
     } else if can_first {
         writer.write_bit(matches!(eff_mode, SliceKMode::FirstAxis));
     }
+    let ghost w_mb = writer.bits();
+    writer.write_bit(use_rice);
 
     let ghost w_hdr = writer.bits();
     let ghost cw_hdr = w_hdr.subrange(w0.len() as int, w_hdr.len() as int);
     proof {
         let rb: nat = if use_rice { 1nat } else { 0nat };
-        assert(w_rb =~= w0 + seq![0nat, rb]);
+        assert(w_z =~= w0 + seq![0nat]);
         assert(w_hdr =~= w0 + cw_hdr);
         if can_last && can_first {
             let code_nat: nat = match eff_mode {
@@ -4175,16 +4256,19 @@ fn write_layer_dense(
                 SliceKMode::LastAxis => 1nat,
                 SliceKMode::FirstAxis => 2nat,
             };
-            assert(w_hdr =~= w0 + (seq![0nat, rb] + bits_of(code_nat, 2)));
-            assert(cw_hdr =~= seq![0nat, rb] + bits_of(code_nat, 2));
+            assert(w_mb =~= w0 + (seq![0nat] + bits_of(code_nat, 2)));
+            assert(w_hdr =~= w0 + (seq![0nat] + bits_of(code_nat, 2) + seq![rb]));
+            assert(cw_hdr =~= seq![0nat] + bits_of(code_nat, 2) + seq![rb]);
         } else if can_last {
             let mb: nat = if matches!(eff_mode, SliceKMode::LastAxis) { 1nat } else { 0nat };
-            assert(w_hdr =~= w0 + seq![0nat, rb, mb]);
-            assert(cw_hdr =~= seq![0nat, rb, mb]);
+            assert(w_mb =~= w0 + seq![0nat, mb]);
+            assert(w_hdr =~= w0 + seq![0nat, mb, rb]);
+            assert(cw_hdr =~= seq![0nat, mb, rb]);
         } else if can_first {
             let mb: nat = if matches!(eff_mode, SliceKMode::FirstAxis) { 1nat } else { 0nat };
-            assert(w_hdr =~= w0 + seq![0nat, rb, mb]);
-            assert(cw_hdr =~= seq![0nat, rb, mb]);
+            assert(w_mb =~= w0 + seq![0nat, mb]);
+            assert(w_hdr =~= w0 + seq![0nat, mb, rb]);
+            assert(cw_hdr =~= seq![0nat, mb, rb]);
         } else {
             assert(cw_hdr =~= seq![0nat, rb]);
         }

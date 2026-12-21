@@ -9,7 +9,7 @@ use crate::dtype::{
     raw_float_is_finite, raw_float_to_f64,
 };
 use crate::error::LpcodecError;
-use crate::float_map::{bitround_raw, mantissa_bits, soft_ieee_mul_i64};
+use crate::float_map::{mantissa_bits, soft_ieee_mul_i64};
 use crate::mask::{MaskCoding, decode_mask, encode_mask};
 use crate::nd::{Effort, channel_hdr_bit_cost, read_channel_refs, write_channel_refs};
 use crate::ols::{Ar1Gram, Ar2Gram};
@@ -383,7 +383,7 @@ pub fn auto_chunk_key_independent() -> [u32; 4] {
         for (i, slot) in words.iter_mut().enumerate() {
             let rs = RandomState::new();
             let mut h = rs.build_hasher();
-            h.write_usize(i.wrapping_mul(0x9E37_79B9_7F4A_7C15usize as usize));
+            h.write_u64((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15u64));
             let v = h.finish();
             *slot = (v as u32) ^ ((v >> 32) as u32);
         }
@@ -897,77 +897,51 @@ pub fn float_rel_dither_recon(
     }
 }
 
-/// Quantize a normal float `raw` for `float_rel_dither_recon` so `|x_hat - x| <= 2^{-(keepbits + 1)} * |x|`.
+/// Quantize a normal float `raw` for `float_rel_dither_recon` (`k_wire = m - drop_dith`)
+/// matching `float_rel_dither_pure_elem_spec` & `lemma_float_rel_dither_step_ok` 100% bit-for-bit.
 #[inline]
 pub fn quantize_float_rel_dither(
     dtype: Dtype,
     nodata: NodataValue,
     raw0: u64,
-    keepbits: u32,
+    k_wire: u32,
     unsigned_zero: bool,
     r64: u64,
 ) -> u64 {
-    let raw = if unsigned_zero {
+    let raw = if !nodata.is_nodata_raw(dtype, raw0) && unsigned_zero {
         canonicalize_float_zero_raw(dtype, raw0)
     } else {
         raw0 & dtype.width_mask()
     };
     let m = mantissa_bits(dtype);
-    if nodata.is_nodata_raw(dtype, raw) || keepbits >= m {
+    if nodata.is_nodata_raw(dtype, raw) || k_wire < 2 || k_wire >= m {
         return raw;
     }
-    let drop = m - keepbits;
+    let drop = m - k_wire;
     let exp_mask = (1u64 << dtype.exp_bits()) - 1;
-    let exp = (raw >> m) & exp_mask;
-    if exp < 2 || exp + 1 >= exp_mask {
-        return bitround_raw(dtype, raw, keepbits);
+    let exp0 = (raw >> m) & exp_mask;
+    if exp0 < 2 || exp0 + 1 >= exp_mask {
+        return raw;
     }
-    let d = r64 & ((1u64 << drop) - 1);
-    let half = 1u64 << (drop - 1);
-    let tie_b = (r64 >> 56) & 1;
-    let mask = !((1u64 << drop) - 1);
-    // Pre-add `(d + tie_b) - half` before rounding to `keepbits` so decoder subtraction cancels quantization stair-steps.
     let w = dtype.bit_width();
-    let sign = raw & (1u64 << (w - 1));
     let mant_mask = (1u64 << m) - 1;
-    let s_in = ((1u64 << m) + (raw & mant_mask)) as i64;
-    let s_dith = s_in + ((d + tie_b) as i64) - (half as i64);
-    let round_bias = ((half - 1) as i64) + (((s_dith >> drop) & 1) as i64);
-    let s_rnd = ((s_dith + round_bias) as u64) & mask;
-    let wire_cand = if s_rnd >= (1u64 << (m + 1)) {
-        if exp + 2 >= exp_mask {
-            bitround_raw(dtype, raw, keepbits)
+    let d = r64 & ((1u64 << drop) - 1);
+    let sign = raw & (1u64 << (w - 1));
+    let mant0 = raw & mant_mask;
+    let q_raw_loc = (mant0 + d) >> drop;
+    let wire_r = if q_raw_loc >= (1u64 << k_wire) {
+        if exp0 + 2 < exp_mask {
+            sign | ((exp0 + 1) << m)
         } else {
-            sign | ((exp + 1) << m) | ((s_rnd >> 1) & mant_mask & mask)
+            sign | (exp0 << m) | (((1u64 << k_wire) - 1) << drop)
         }
-    } else if s_rnd < (1u64 << m) {
-        sign | (exp << m)
     } else {
-        sign | (exp << m) | (s_rnd & mant_mask)
+        sign | (exp0 << m) | (q_raw_loc << drop)
     };
-
-    // Verify strict relative error bound; fall back to deterministic `bitround_raw` on rare octave-boundary ULP edge.
-    let x0 = raw_float_to_f64(dtype, raw);
-    let x_hat = raw_float_to_f64(dtype, float_rel_dither_recon(dtype, nodata, wire_cand, drop, r64));
-    let max_rel = 1.0 / (2.0_f64.powi((keepbits as i32) + 1) + 1.0);
-    if (x_hat - x0).abs() <= max_rel * x0.abs() {
-        wire_cand
+    if nodata.is_nodata_raw(dtype, wire_r) {
+        raw
     } else {
-        // Store undithered bitround via outlier fallback if needed by caller, or test neighbor code.
-        let step_unit = 1u64 << drop;
-        for delta in [-(step_unit as i64), step_unit as i64] {
-            let cand2 = ((wire_cand as i64).wrapping_add(delta)) as u64 & dtype.width_mask();
-            if ((cand2 >> m) & exp_mask) >= 2 && ((cand2 >> m) & exp_mask) + 1 < exp_mask {
-                let xh2 = raw_float_to_f64(
-                    dtype,
-                    float_rel_dither_recon(dtype, nodata, cand2, drop, r64),
-                );
-                if (xh2 - x0).abs() <= max_rel * x0.abs() {
-                    return cand2;
-                }
-            }
-        }
-        wire_cand
+        wire_r
     }
 }
 
@@ -1125,7 +1099,8 @@ fn eval_q4_pair_fast(s1: i64, s2: i64, c1: i32, c2: i32) -> i64 {
     if s1.unsigned_abs() < (1u64 << 52) && s2.unsigned_abs() < (1u64 << 52) {
         ((c1 as i64) * s1 + (c2 as i64) * s2 + 8) >> 4
     } else {
-        (((c1 as i128) * (s1 as i128) + (c2 as i128) * (s2 as i128) + 8) >> 4) as i64
+        (((c1 as i128) * (s1 as i128) + (c2 as i128) * (s2 as i128) + 8) >> 4)
+            .clamp(i64::MIN as i128, i64::MAX as i128) as i64
     }
 }
 
@@ -1295,7 +1270,7 @@ fn eval_scale_predict_q(
 #[inline]
 fn eval_scale_recon_y_q8(scale: DitherScaleModel<'_>, idx: usize, qi: i64, u_q8_i: i64) -> i64 {
     match scale {
-        DitherScaleModel::UniformQ8 => (qi << 8).saturating_sub(u_q8_i),
+        DitherScaleModel::UniformQ8 => qi.saturating_mul(256).saturating_sub(u_q8_i),
         DitherScaleModel::FloatQ4PerElem {
             q4_levels,
             r0,
@@ -2208,7 +2183,7 @@ fn inverse_dither_cond_with_preds(
                     let f_q8 = (s_q8 - (q_hat << 8)).clamp(-128, 127);
                     let r_i = next_residual(idx, (128 - f_q8.abs()) as u8, f_q8 < 0)?;
                     let qi = q_hat.wrapping_add(r_i);
-                    (qi, (qi << 8).saturating_sub(u_q8[idx]))
+                    (qi, qi.saturating_mul(256).saturating_sub(u_q8[idx]))
                 } else {
                     let y_hat_q8 = out_s.saturating_add(p_last);
                     let (q_hat, d_b, fn_b) = eval_scale_predict_q(scale, idx, y_hat_q8, u_q8[idx]);

@@ -1,8 +1,8 @@
 # lpcodec
 
-Zero-`unsafe` Python, NumPy, `numcodecs`, and Zarr v3 bindings for **`LPCodec1`** — a formally verified, FPU-free multi-dimensional linear-predictive array chunk codec for scientific, remote-sensing, medical, and astronomical data.
+Zero-`unsafe` Python, NumPy, `numcodecs`, and Zarr v3 bindings for **`"LPCodecD"`** (`"lpcodec-dev"`) — a formally verified, FPU-free multi-dimensional linear-predictive array chunk codec for scientific, remote-sensing, medical, and astronomical data.
 
-> **Warning — Evaluation Only (Upcoming Format Deprecation):** The `LPCodec1` format (`b"LPCodec1"`) will be **deprecated in a future implementation version** due to projected significant lossy-mode improvements in a near-term **`LPCodec2`** format. `LPCodec1` can be used in **evaluation and benchmarking**, but **should not be used in production**.
+> **Development Format Notice (`"LPCodecD"` / `"lpcodec-dev"`):** On the `lpcodec2` branch, bitstreams carry the 8-byte development magic `b"LPCodecD"` and register in Zarr v3 / `numcodecs` under `"lpcodec-dev"`. For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f).
 
 ## Highlights
 
@@ -200,7 +200,7 @@ Whereas **encode-time `Tolerance`** shrinks on-disk/network size while keeping o
 ## Links
 
 - **Repository & benchmarks:** <https://github.com/OlliNiemitalo/LPCodec>
-- **Wire specification (`LPCodec1`):** <https://github.com/OlliNiemitalo/LPCodec/blob/main/docs/lpcodec1_spec.md>
+- **Wire specification (`"LPCodecD"`):** <https://github.com/OlliNiemitalo/LPCodec/blob/lpcodec2/docs/format_spec.md>
 - **Formal verification & TCB:** <https://github.com/OlliNiemitalo/LPCodec/blob/main/docs/verification.md>
 
 ## License

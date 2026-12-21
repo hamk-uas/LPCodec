@@ -151,6 +151,8 @@ pub open spec fn audit_encode_shape_domain(
         && data.len() <= (usize::MAX / 16) as nat
         && data.len() < u32::MAX as nat
         && 153 + 5 * num_elems + data.len() <= (usize::MAX / 8) as nat
+        && matches!(config.valid_range, crate::rev0_prim::ValidRange::None)
+        && config.categorical_values@.len() == 0
         && match config.subchunk_shape {
             None => true,
             Some(sc) => sc@.len() == ndim
@@ -695,7 +697,8 @@ proof fn lemma_bitround_rel_implies_audit_1074(
 
 /// 1. End-to-end total lossless round-trip + worst-case size sentinel:
 /// both `encode_array(...).unwrap()` and `decode_array(...).unwrap()` MUST succeed on the
-/// independently specified domain `audit_encode_shape_domain`!
+/// independently specified domain `audit_encode_shape_domain`, and `encoded.len()` is bounded
+/// by `"LPCodecD"` Revision-0's sub-chunk-independent `11 + 7 * ndim + data.len()` ceiling!
 pub(crate) fn audit_e2e_lossless(
     data: &[u8],
     dtype: Dtype,
@@ -708,9 +711,8 @@ pub(crate) fn audit_e2e_lossless(
         config.tolerance == Tolerance::Lossless,
         audit_shape_prod(shape@) <= max_elements as nat,
     ensures
-        res.0@.len() <= 153 + 5 * (res.1.num_subchunks as nat) + data@.len(),
-        res.1.num_subchunks == 1 ==> res.0@.len() <= 154 + data@.len(),
-        res.1.num_subchunks == 0 ==> res.0@.len() <= 153,
+        res.0@.len() <= 11 + 7 * shape@.len() + data@.len(),
+        res.1.num_subchunks == 0 ==> res.0@.len() <= 11 + 7 * shape@.len(),
         res.2.dtype == dtype,
         res.2.shape@ == shape@,
         res.2.data@ == data@,
@@ -878,7 +880,7 @@ pub(crate) fn audit_e2e_int_absolute(
                     && (!audit_is_nodata(dtype, config.nodata, r0) ==> (
                         -scaled_tol <= diff * p1074
                         && diff * p1074 <= scaled_tol
-                        && (r0 == 0u64 ==> r1 == 0u64)
+                        && ((config.preserve_zero_in_lossy && r0 == 0u64) ==> r1 == 0u64)
                     ))
                 })
         }),
@@ -917,7 +919,7 @@ pub(crate) fn audit_e2e_int_absolute(
             && (!audit_is_nodata(dtype, config.nodata, r0) ==> (
                 -scaled_tol <= diff * p1074
                 && diff * p1074 <= scaled_tol
-                && (r0 == 0u64 ==> r1 == 0u64)
+                && ((config.preserve_zero_in_lossy && r0 == 0u64) ==> r1 == 0u64)
             ))
         }) by {
             assert((i + 1) * bw <= num_elems * bw) by (nonlinear_arith)
@@ -1301,30 +1303,23 @@ proof fn lemma_audit_partial_gather_bridge(
         match gather_res {
             Ok(out) => {
                 let bw = dir.dtype_spec().byte_width_spec() as int;
-                let def_nd = crate::lp_encode::default_nodata_bits_spec(dir.dtype_spec(), dir.nodata_spec());
                 out@.len() == plan.num_reqs_spec() * dir.dtype_spec().byte_width_spec()
                 && fetched_slice.len() == plan.tile_ids_spec().len()
                 && (forall|slot: int| #![trigger fetched_slice[slot]] 0 <= slot < fetched_slice.len() ==>
-                    crate::lp_decode::spec_decode_one_subchunk_seq(
-                        fetched_slice[slot]@,
+                    crate::decoder::spec_decode_plan_tile(
+                        dir.to_spec(),
+                        plan.tile_ids_spec()[slot],
                         plan.tile_clipped_shapes_spec()[slot],
-                        dir.plan_spec().perm_spec(),
-                        dir.plan_spec().groups_spec(),
-                        dir.dtype_spec(),
-                        dir.nodata_spec(),
-                        def_nd,
+                        fetched_slice[slot]@,
                     ).is_some())
                 && (forall|r: int| #![trigger plan.req_tile_slots_spec()[r]] 0 <= r < plan.num_reqs_spec() ==> ({
                     let slot = plan.req_tile_slots_spec()[r] as int;
                     let loc = plan.req_local_flats_spec()[r] as int;
-                    let tile_raw = crate::lp_decode::spec_decode_one_subchunk_seq(
-                        fetched_slice[slot]@,
+                    let tile_raw = crate::decoder::spec_decode_plan_tile(
+                        dir.to_spec(),
+                        plan.tile_ids_spec()[slot],
                         plan.tile_clipped_shapes_spec()[slot],
-                        dir.plan_spec().perm_spec(),
-                        dir.plan_spec().groups_spec(),
-                        dir.dtype_spec(),
-                        dir.nodata_spec(),
-                        def_nd,
+                        fetched_slice[slot]@,
                     ).unwrap();
                     0 <= slot < fetched_slice.len()
                     && 0 <= loc < tile_raw.len()
@@ -1333,7 +1328,6 @@ proof fn lemma_audit_partial_gather_bridge(
                 }))
             }
             Err(_) => {
-                let def_nd = crate::lp_encode::default_nodata_bits_spec(dir.dtype_spec(), dir.nodata_spec());
                 let bw = dir.dtype_spec().byte_width_spec();
                 !dir.plan_spec().wf(dir.shape_spec().len())
                 || plan.num_reqs_spec() > (isize::MAX as usize) / bw
@@ -1343,26 +1337,20 @@ proof fn lemma_audit_partial_gather_bridge(
                 || plan.req_local_flats_spec().len() != plan.num_reqs_spec()
                 || (exists|slot: int| #![trigger fetched_slice[slot]] 0 <= slot < fetched_slice.len()
                     && (plan.tile_clipped_shapes_spec()[slot].len() != dir.shape_spec().len()
-                        || crate::lp_decode::spec_decode_one_subchunk_seq(
-                            fetched_slice[slot]@,
+                        || crate::decoder::spec_decode_plan_tile(
+                            dir.to_spec(),
+                            plan.tile_ids_spec()[slot],
                             plan.tile_clipped_shapes_spec()[slot],
-                            dir.plan_spec().perm_spec(),
-                            dir.plan_spec().groups_spec(),
-                            dir.dtype_spec(),
-                            dir.nodata_spec(),
-                            def_nd,
+                            fetched_slice[slot]@,
                         ).is_none()))
                 || (exists|r: int| #![trigger plan.req_tile_slots_spec()[r]] 0 <= r < plan.num_reqs_spec() && ({
                     let slot = plan.req_tile_slots_spec()[r] as int;
                     slot >= fetched_slice.len()
-                    || match crate::lp_decode::spec_decode_one_subchunk_seq(
-                        fetched_slice[slot]@,
+                    || match crate::decoder::spec_decode_plan_tile(
+                        dir.to_spec(),
+                        plan.tile_ids_spec()[slot],
                         plan.tile_clipped_shapes_spec()[slot],
-                        dir.plan_spec().perm_spec(),
-                        dir.plan_spec().groups_spec(),
-                        dir.dtype_spec(),
-                        dir.nodata_spec(),
-                        def_nd,
+                        fetched_slice[slot]@,
                     ) {
                         Some(tr) => (plan.req_local_flats_spec()[r] as int) >= tr.len(),
                         None => true,
@@ -1403,18 +1391,14 @@ proof fn lemma_audit_partial_gather_bridge(
     ) by {
         let _ = fetched_slice[slot];
     };
-    let def_nd = crate::lp_encode::default_nodata_bits_spec(dir.dtype_spec(), dir.nodata_spec());
     match gather_res {
         Ok(out_v) => {
             assert forall|slot: int| #![trigger fetched_seqs[slot]] 0 <= slot < fetched_seqs.len() implies
-                crate::lp_decode::spec_decode_one_subchunk_seq(
-                    fetched_seqs[slot],
+                crate::decoder::spec_decode_plan_tile(
+                    dir.to_spec(),
+                    plan.tile_ids_spec()[slot],
                     plan.tile_clipped_shapes_spec()[slot],
-                    dir.plan_spec().perm_spec(),
-                    dir.plan_spec().groups_spec(),
-                    dir.dtype_spec(),
-                    dir.nodata_spec(),
-                    def_nd,
+                    fetched_seqs[slot],
                 ).is_some()
             by {
                 let _ = fetched_slice[slot];
@@ -1423,14 +1407,11 @@ proof fn lemma_audit_partial_gather_bridge(
                 let slot = plan.req_tile_slots_spec()[r] as int;
                 let loc = plan.req_local_flats_spec()[r] as int;
                 let bw = dir.dtype_spec().byte_width_spec() as int;
-                let tile_raw = crate::lp_decode::spec_decode_one_subchunk_seq(
-                    fetched_seqs[slot],
+                let tile_raw = crate::decoder::spec_decode_plan_tile(
+                    dir.to_spec(),
+                    plan.tile_ids_spec()[slot],
                     plan.tile_clipped_shapes_spec()[slot],
-                    dir.plan_spec().perm_spec(),
-                    dir.plan_spec().groups_spec(),
-                    dir.dtype_spec(),
-                    dir.nodata_spec(),
-                    def_nd,
+                    fetched_seqs[slot],
                 ).unwrap();
                 0 <= slot < fetched_seqs.len()
                 && 0 <= loc < tile_raw.len()
@@ -1444,39 +1425,30 @@ proof fn lemma_audit_partial_gather_bridge(
         Err(_) => {
             if exists|slot: int| #![trigger fetched_slice[slot]] 0 <= slot < fetched_slice.len()
                 && (plan.tile_clipped_shapes_spec()[slot].len() != dir.shape_spec().len()
-                    || crate::lp_decode::spec_decode_one_subchunk_seq(
-                        fetched_slice[slot]@,
+                    || crate::decoder::spec_decode_plan_tile(
+                        dir.to_spec(),
+                        plan.tile_ids_spec()[slot],
                         plan.tile_clipped_shapes_spec()[slot],
-                        dir.plan_spec().perm_spec(),
-                        dir.plan_spec().groups_spec(),
-                        dir.dtype_spec(),
-                        dir.nodata_spec(),
-                        def_nd,
+                        fetched_slice[slot]@,
                     ).is_none())
             {
                 let slot = choose|slot: int| #![trigger fetched_slice[slot]] 0 <= slot < fetched_slice.len()
                     && (plan.tile_clipped_shapes_spec()[slot].len() != dir.shape_spec().len()
-                        || crate::lp_decode::spec_decode_one_subchunk_seq(
-                            fetched_slice[slot]@,
+                        || crate::decoder::spec_decode_plan_tile(
+                            dir.to_spec(),
+                            plan.tile_ids_spec()[slot],
                             plan.tile_clipped_shapes_spec()[slot],
-                            dir.plan_spec().perm_spec(),
-                            dir.plan_spec().groups_spec(),
-                            dir.dtype_spec(),
-                            dir.nodata_spec(),
-                            def_nd,
+                            fetched_slice[slot]@,
                         ).is_none());
                 let _ = fetched_seqs[slot];
             } else if exists|r: int| #![trigger plan.req_tile_slots_spec()[r]] 0 <= r < plan.num_reqs_spec() && ({
                 let slot = plan.req_tile_slots_spec()[r] as int;
                 slot >= fetched_slice.len()
-                || match crate::lp_decode::spec_decode_one_subchunk_seq(
-                    fetched_slice[slot]@,
+                || match crate::decoder::spec_decode_plan_tile(
+                    dir.to_spec(),
+                    plan.tile_ids_spec()[slot],
                     plan.tile_clipped_shapes_spec()[slot],
-                    dir.plan_spec().perm_spec(),
-                    dir.plan_spec().groups_spec(),
-                    dir.dtype_spec(),
-                    dir.nodata_spec(),
-                    def_nd,
+                    fetched_slice[slot]@,
                 ) {
                     Some(tr) => (plan.req_local_flats_spec()[r] as int) >= tr.len(),
                     None => true,
@@ -1485,14 +1457,11 @@ proof fn lemma_audit_partial_gather_bridge(
                 let r = choose|r: int| #![trigger plan.req_tile_slots_spec()[r]] 0 <= r < plan.num_reqs_spec() && ({
                     let slot = plan.req_tile_slots_spec()[r] as int;
                     slot >= fetched_slice.len()
-                    || match crate::lp_decode::spec_decode_one_subchunk_seq(
-                        fetched_slice[slot]@,
+                    || match crate::decoder::spec_decode_plan_tile(
+                        dir.to_spec(),
+                        plan.tile_ids_spec()[slot],
                         plan.tile_clipped_shapes_spec()[slot],
-                        dir.plan_spec().perm_spec(),
-                        dir.plan_spec().groups_spec(),
-                        dir.dtype_spec(),
-                        dir.nodata_spec(),
-                        def_nd,
+                        fetched_slice[slot]@,
                     ) {
                         Some(tr) => (plan.req_local_flats_spec()[r] as int) >= tr.len(),
                         None => true,
@@ -1819,6 +1788,9 @@ fn clone_config_with_tolerance(c: &EncodeConfig, tol: Tolerance) -> (res: Encode
     ensures
         res.nodata == c.nodata,
         res.tolerance == tol,
+        res.preserve_zero_in_lossy == c.preserve_zero_in_lossy,
+        res.valid_range == c.valid_range,
+        res.categorical_values@ == c.categorical_values@,
         forall|data: Seq<u8>, dtype: Dtype, shape: Seq<usize>|
             #![trigger audit_encode_shape_domain(data, dtype, shape, res)]
             audit_encode_shape_domain(data, dtype, shape, *c)
@@ -1870,6 +1842,21 @@ fn clone_config_with_tolerance(c: &EncodeConfig, tol: Tolerance) -> (res: Encode
             Some(out)
         }
     };
+    let n_cat = c.categorical_values.len();
+    let mut cat_vals: Vec<u64> = Vec::with_capacity(n_cat);
+    let mut ci: usize = 0;
+    while ci < n_cat
+        invariant
+            0 <= ci <= n_cat,
+            n_cat == c.categorical_values@.len(),
+            cat_vals@.len() == ci,
+            forall|k: int| #![trigger cat_vals@[k]] 0 <= k < ci ==> cat_vals@[k] == c.categorical_values@[k],
+        decreases n_cat - ci,
+    {
+        cat_vals.push(c.categorical_values[ci]);
+        ci += 1;
+    }
+    proof { assert(cat_vals@ =~= c.categorical_values@); }
     let order_strategy: OrderStrategy = match &c.order_strategy {
         OrderStrategy::Fixed(p) => OrderStrategy::Fixed(p.clone_verified()),
         OrderStrategy::GreedyCorr => OrderStrategy::GreedyCorr,
@@ -1891,9 +1878,13 @@ fn clone_config_with_tolerance(c: &EncodeConfig, tol: Tolerance) -> (res: Encode
         enable_slice_k: c.enable_slice_k,
         enable_sparse_bg: c.enable_sparse_bg,
         dither: c.dither,
+        dither_cond: c.dither_cond,
         preserve_signed_zero: c.preserve_signed_zero,
         preserve_zero_in_lossy: c.preserve_zero_in_lossy,
         exact_special_bits: c.exact_special_bits,
+        categorical_values: cat_vals,
+        valid_range: c.valid_range,
+        effort: c.effort,
         num_threads: c.num_threads,
     }
 }
@@ -1915,9 +1906,7 @@ pub(crate) fn audit_e2e_lossless_unsigned_zero(
         config.tolerance == Tolerance::LosslessUnsignedZero,
         audit_shape_prod(shape@) <= max_elements as nat,
     ensures
-        res.0@.len() <= 153 + 5 * (res.1.num_subchunks as nat) + data@.len(),
-        res.1.num_subchunks == 1 ==> res.0@.len() <= 154 + data@.len(),
-        res.1.num_subchunks == 0 ==> res.0@.len() <= 153,
+        res.0@.len() <= 11 + 7 * shape@.len() + data@.len(),
         res.2.dtype == dtype,
         res.2.shape@ == shape@,
         res.2.data@.len() == data@.len(),
@@ -2457,7 +2446,7 @@ pub(crate) fn audit_e2e_cf_physical_and_noise_sigma(
                         (audit_is_nodata(dtype, base_config.nodata, r0) ==> r1 == r0)
                         && (!audit_is_nodata(dtype, base_config.nodata, r0) ==> (
                             abs_diff * scale_1074 <= phys_1074
-                            && (r0 == 0u64 ==> r1 == 0u64)
+                            && ((base_config.preserve_zero_in_lossy && r0 == 0u64) ==> r1 == 0u64)
                         ))
                     } else {
                         let diff = audit_float_val_1074(dtype, r1) - audit_float_val_1074(dtype, r0);
@@ -2488,7 +2477,7 @@ pub(crate) fn audit_e2e_cf_physical_and_noise_sigma(
                         (audit_is_nodata(dtype, base_config.nodata, r0) ==> r1 == r0)
                         && (!audit_is_nodata(dtype, base_config.nodata, r0) ==> (
                             (2 * abs_diff * p1074) * p1074 <= sig_1074 * fac_1074
-                            && (r0 == 0u64 ==> r1 == 0u64)
+                            && ((base_config.preserve_zero_in_lossy && r0 == 0u64) ==> r1 == 0u64)
                         ))
                     } else {
                         let diff = audit_float_val_1074(dtype, r1) - audit_float_val_1074(dtype, r0);
@@ -2577,7 +2566,7 @@ pub(crate) fn audit_e2e_cf_physical_and_noise_sigma(
                 (audit_is_nodata(dtype, base_config.nodata, r0) ==> r1 == r0)
                 && (!audit_is_nodata(dtype, base_config.nodata, r0) ==> (
                     abs_diff * scale_1074 <= phys_1074
-                    && (r0 == 0u64 ==> r1 == 0u64)
+                    && ((base_config.preserve_zero_in_lossy && r0 == 0u64) ==> r1 == 0u64)
                 ))
             } else {
                 let diff = audit_float_val_1074(dtype, r1) - audit_float_val_1074(dtype, r0);
@@ -2659,7 +2648,7 @@ pub(crate) fn audit_e2e_cf_physical_and_noise_sigma(
                 (audit_is_nodata(dtype, base_config.nodata, r0) ==> r1 == r0)
                 && (!audit_is_nodata(dtype, base_config.nodata, r0) ==> (
                     (2 * abs_diff * p1074) * p1074 <= sig_1074 * fac_1074
-                    && (r0 == 0u64 ==> r1 == 0u64)
+                    && ((base_config.preserve_zero_in_lossy && r0 == 0u64) ==> r1 == 0u64)
                 ))
             } else {
                 let diff = audit_float_val_1074(dtype, r1) - audit_float_val_1074(dtype, r0);
@@ -2753,7 +2742,7 @@ pub(crate) fn audit_e2e_scale_offset(
                         (audit_is_nodata(dtype, base_config.nodata, r0) ==> r1 == r0)
                         && (!audit_is_nodata(dtype, base_config.nodata, r0) ==> (
                             (abs_diff * p1074) * p1074 <= phys_1074 * scale_1074
-                            && (r0 == 0u64 ==> r1 == 0u64)
+                            && ((base_config.preserve_zero_in_lossy && r0 == 0u64) ==> r1 == 0u64)
                         ))
                     } else {
                         let diff = audit_float_val_1074(dtype, r1) - audit_float_val_1074(dtype, r0);
@@ -2818,7 +2807,7 @@ pub(crate) fn audit_e2e_scale_offset(
                 (audit_is_nodata(dtype, base_config.nodata, r0) ==> r1 == r0)
                 && (!audit_is_nodata(dtype, base_config.nodata, r0) ==> (
                     (abs_diff * p1074) * p1074 <= phys_1074 * scale_1074
-                    && (r0 == 0u64 ==> r1 == 0u64)
+                    && ((base_config.preserve_zero_in_lossy && r0 == 0u64) ==> r1 == 0u64)
                 ))
             } else {
                 let diff = audit_float_val_1074(dtype, r1) - audit_float_val_1074(dtype, r0);
@@ -2969,7 +2958,6 @@ proof fn lemma_audit_box_partial_gather_bridge(
             ),
         match gather_res {
             Ok(out) => {
-                let def_nd = crate::lp_encode::default_nodata_bits_spec(dir.dtype_spec(), dir.nodata_spec());
                 crate::decoder::box_plan_geom_wf_spec(plan, dir)
                 && out@.len() == plan.num_elems_spec() * dir.dtype_spec().byte_width_spec()
                 && fetched_slice.len() == plan.tile_ids_spec().len()
@@ -2997,14 +2985,11 @@ proof fn lemma_audit_box_partial_gather_bridge(
                         );
                         (slot as int) < fetched_slice.len()
                         && ({
-                            let tile_raw = crate::lp_decode::spec_decode_one_subchunk_seq(
-                                fetched_slice[slot as int]@,
+                            let tile_raw = crate::decoder::spec_decode_plan_tile(
+                                dir.to_spec(),
+                                plan.tile_ids_spec()[slot as int],
                                 plan.tile_clipped_shapes_spec()[slot as int],
-                                dir.plan_spec().perm_spec(),
-                                dir.plan_spec().groups_spec(),
-                                dir.dtype_spec(),
-                                dir.nodata_spec(),
-                                def_nd,
+                                fetched_slice[slot as int]@,
                             ).unwrap();
                             (loc as int) < tile_raw.len()
                             && crate::decoder::elem_u64_at_spec(out@, dir.dtype_spec(), q)
@@ -3013,21 +2998,17 @@ proof fn lemma_audit_box_partial_gather_bridge(
                     }))
             }
             Err(_) => {
-                let def_nd = crate::lp_encode::default_nodata_bits_spec(dir.dtype_spec(), dir.nodata_spec());
                 !crate::decoder::box_plan_geom_wf_spec(plan, dir)
                 || fetched_slice.len() != plan.tile_ids_spec().len()
                 || plan.tile_clipped_shapes_spec().len() != plan.tile_ids_spec().len()
                 || (exists|slot: int| #![trigger fetched_slice[slot]]
                     0 <= slot < fetched_slice.len()
                     && slot < plan.tile_clipped_shapes_spec().len()
-                    && crate::lp_decode::spec_decode_one_subchunk_seq(
-                        fetched_slice[slot]@,
+                    && crate::decoder::spec_decode_plan_tile(
+                        dir.to_spec(),
+                        plan.tile_ids_spec()[slot],
                         plan.tile_clipped_shapes_spec()[slot],
-                        dir.plan_spec().perm_spec(),
-                        dir.plan_spec().groups_spec(),
-                        dir.dtype_spec(),
-                        dir.nodata_spec(),
-                        def_nd,
+                        fetched_slice[slot]@,
                     ).is_none())
             }
         },
@@ -3061,7 +3042,6 @@ proof fn lemma_audit_box_partial_gather_bridge(
     ) by {
         let _ = fetched_slice[slot];
     };
-    let def_nd = crate::lp_encode::default_nodata_bits_spec(dir.dtype_spec(), dir.nodata_spec());
     match gather_res {
         Ok(out_v) => {
             assert forall|q: int|
@@ -3088,14 +3068,11 @@ proof fn lemma_audit_box_partial_gather_bridge(
                 );
                 (slot as int) < fetched_seqs.len()
                 && ({
-                    let tile_raw = crate::lp_decode::spec_decode_one_subchunk_seq(
-                        fetched_seqs[slot as int],
+                    let tile_raw = crate::decoder::spec_decode_plan_tile(
+                        dir.to_spec(),
+                        plan.tile_ids_spec()[slot as int],
                         plan.tile_clipped_shapes_spec()[slot as int],
-                        dir.plan_spec().perm_spec(),
-                        dir.plan_spec().groups_spec(),
-                        dir.dtype_spec(),
-                        dir.nodata_spec(),
-                        def_nd,
+                        fetched_seqs[slot as int],
                     ).unwrap();
                     (loc as int) < tile_raw.len()
                     && crate::decoder::elem_u64_at_spec(out_v@, dir.dtype_spec(), q)
@@ -3119,27 +3096,21 @@ proof fn lemma_audit_box_partial_gather_bridge(
             if exists|slot: int| #![trigger fetched_slice[slot]]
                 0 <= slot < fetched_slice.len()
                 && slot < plan.tile_clipped_shapes_spec().len()
-                && crate::lp_decode::spec_decode_one_subchunk_seq(
-                    fetched_slice[slot]@,
+                && crate::decoder::spec_decode_plan_tile(
+                    dir.to_spec(),
+                    plan.tile_ids_spec()[slot],
                     plan.tile_clipped_shapes_spec()[slot],
-                    dir.plan_spec().perm_spec(),
-                    dir.plan_spec().groups_spec(),
-                    dir.dtype_spec(),
-                    dir.nodata_spec(),
-                    def_nd,
+                    fetched_slice[slot]@,
                 ).is_none()
             {
                 let slot = choose|slot: int| #![trigger fetched_slice[slot]]
                     0 <= slot < fetched_slice.len()
                     && slot < plan.tile_clipped_shapes_spec().len()
-                    && crate::lp_decode::spec_decode_one_subchunk_seq(
-                        fetched_slice[slot]@,
+                    && crate::decoder::spec_decode_plan_tile(
+                        dir.to_spec(),
+                        plan.tile_ids_spec()[slot],
                         plan.tile_clipped_shapes_spec()[slot],
-                        dir.plan_spec().perm_spec(),
-                        dir.plan_spec().groups_spec(),
-                        dir.dtype_spec(),
-                        dir.nodata_spec(),
-                        def_nd,
+                        fetched_slice[slot]@,
                     ).is_none();
                 let _ = fetched_seqs[slot];
             }
@@ -3293,12 +3264,7 @@ pub(crate) fn audit_e2e_box_partial_decode(
     proof {
         reveal(crate::decoder::spec_decode_array);
         reveal(crate::decoder::parse_chunk_header_spec);
-        reveal(crate::decoder::parse_chunk_meta_spec);
         crate::decoder::lemma_prefix_dir_agrees_with_full_chunk(prefix@, encoded@, max_elements);
-        let bb = crate::bitstream::bytes_bits(encoded@);
-        crate::bitstream::lemma_bytes_bits(encoded@);
-        crate::bitstream::lemma_wbits_bound(bb, 68, 4);
-        vstd::arithmetic::power2::lemma2_to64();
         assert(dir.shape_spec() =~= full.shape@);
         assert(dir.shape_spec().len() <= 15);
         assert(full.shape@.subrange(0, full.shape@.len() as int) =~= full.shape@);
@@ -3555,6 +3521,7 @@ proof fn lemma_audit_hetero_dec_elem_bridge(
     dtype: Dtype,
     shape: Seq<usize>,
     nodata: NodataValue,
+    preserve_zero: bool,
     max_error_f64_le: Seq<u8>,
     error_shape: Seq<usize>,
     i: int,
@@ -3577,6 +3544,15 @@ proof fn lemma_audit_hetero_dec_elem_bridge(
                 (crate::tile_proof::broadcast_flat_idx_spec(error_shape, shape, i as nat) as int) * 8,
             ),
         ),
+        ({
+            let bw = dtype.byte_width_spec() as int;
+            let r0 = crate::dtype::le_bytes_to_u64_spec(data, dtype, i * bw);
+            let r1 = crate::dtype::le_bytes_to_u64_spec(dec_bytes, dtype, i * bw);
+            (!dtype.is_float_spec()
+                && preserve_zero
+                && !nodata.normalize_for_dtype_spec(dtype).is_nodata_raw_spec(dtype, r0)
+                && r0 == 0u64) ==> r1 == 0u64
+        }),
     ensures
         ({
             let p1074 = vstd::arithmetic::power2::pow2(1074nat) as int;
@@ -3591,7 +3567,7 @@ proof fn lemma_audit_hetero_dec_elem_bridge(
                 (audit_is_nodata(dtype, nodata, r0) ==> r1 == r0)
                 && (!audit_is_nodata(dtype, nodata, r0) ==> (
                     abs_diff * p1074 <= err_1074
-                    && (r0 == 0u64 ==> r1 == 0u64)
+                    && ((preserve_zero && r0 == 0u64) ==> r1 == 0u64)
                 ))
             } else {
                 let diff = audit_float_val_1074(dtype, r1) - audit_float_val_1074(dtype, r0);
@@ -3652,6 +3628,7 @@ proof fn lemma_audit_sigma_dec_elem_bridge(
     dtype: Dtype,
     shape: Seq<usize>,
     nodata: NodataValue,
+    preserve_zero: bool,
     sigma_f64_le: Seq<u8>,
     sigma_shape: Seq<usize>,
     step_over_sigma: f64,
@@ -3696,7 +3673,7 @@ proof fn lemma_audit_sigma_dec_elem_bridge(
                     let diff = crate::quant::int_raw_math_val_spec(dtype, r1)
                         - crate::quant::int_raw_math_val_spec(dtype, r0);
                     crate::quant::f64_bits_nonneg_finite_spec(sb)
-                    && (r0 == 0u64 ==> r1 == 0u64)
+                    && ((preserve_zero && r0 == 0u64) ==> r1 == 0u64)
                     && -(sig_1074 * fac_1074) <= (2 * diff * p1074) * p1074
                     && (2 * diff * p1074) * p1074 <= sig_1074 * fac_1074
                 }))
@@ -3718,7 +3695,7 @@ proof fn lemma_audit_sigma_dec_elem_bridge(
                 (audit_is_nodata(dtype, nodata, r0) ==> r1 == r0)
                 && (!audit_is_nodata(dtype, nodata, r0) ==> (
                     (2 * abs_diff * p1074) * p1074 <= sig_1074 * fac_1074
-                    && (r0 == 0u64 ==> r1 == 0u64)
+                    && ((preserve_zero && r0 == 0u64) ==> r1 == 0u64)
                 ))
             } else {
                 let diff = audit_float_val_1074(dtype, r1) - audit_float_val_1074(dtype, r0);
@@ -3854,7 +3831,7 @@ pub(crate) fn audit_e2e_heteroscedastic_and_sigma_map(
                         (audit_is_nodata(dtype, config.nodata, r0) ==> r1 == r0)
                         && (!audit_is_nodata(dtype, config.nodata, r0) ==> (
                             abs_diff * p1074 <= err_1074
-                            && (r0 == 0u64 ==> r1 == 0u64)
+                            && ((config.preserve_zero_in_lossy && r0 == 0u64) ==> r1 == 0u64)
                         ))
                     } else {
                         let diff = audit_float_val_1074(dtype, r1) - audit_float_val_1074(dtype, r0);
@@ -3886,7 +3863,7 @@ pub(crate) fn audit_e2e_heteroscedastic_and_sigma_map(
                         (audit_is_nodata(dtype, config.nodata, r0) ==> r1 == r0)
                         && (!audit_is_nodata(dtype, config.nodata, r0) ==> (
                             (2 * abs_diff * p1074) * p1074 <= sig_1074 * fac_1074
-                            && (r0 == 0u64 ==> r1 == 0u64)
+                            && ((config.preserve_zero_in_lossy && r0 == 0u64) ==> r1 == 0u64)
                         ))
                     } else {
                         let diff = audit_float_val_1074(dtype, r1) - audit_float_val_1074(dtype, r0);
@@ -3964,7 +3941,7 @@ pub(crate) fn audit_e2e_heteroscedastic_and_sigma_map(
                 (audit_is_nodata(dtype, config.nodata, r0) ==> r1 == r0)
                 && (!audit_is_nodata(dtype, config.nodata, r0) ==> (
                     abs_diff * p1074 <= err_1074
-                    && (r0 == 0u64 ==> r1 == 0u64)
+                    && ((config.preserve_zero_in_lossy && r0 == 0u64) ==> r1 == 0u64)
                 ))
             } else {
                 let diff = audit_float_val_1074(dtype, r1) - audit_float_val_1074(dtype, r0);
@@ -3979,7 +3956,15 @@ pub(crate) fn audit_e2e_heteroscedastic_and_sigma_map(
         }) by {
             let _ = crate::dtype::le_bytes_to_u64_spec(dec_het.data@, dtype, i * bw);
             lemma_audit_hetero_dec_elem_bridge(
-                data@, dec_het.data@, dtype, shape@, config.nodata, max_error_f64_le@, error_shape@, i,
+                data@,
+                dec_het.data@,
+                dtype,
+                shape@,
+                config.nodata,
+                config.preserve_zero_in_lossy,
+                max_error_f64_le@,
+                error_shape@,
+                i,
             );
         };
 
@@ -3997,7 +3982,7 @@ pub(crate) fn audit_e2e_heteroscedastic_and_sigma_map(
                 (audit_is_nodata(dtype, config.nodata, r0) ==> r1 == r0)
                 && (!audit_is_nodata(dtype, config.nodata, r0) ==> (
                     (2 * abs_diff * p1074) * p1074 <= sig_1074 * fac_1074
-                    && (r0 == 0u64 ==> r1 == 0u64)
+                    && ((config.preserve_zero_in_lossy && r0 == 0u64) ==> r1 == 0u64)
                 ))
             } else {
                 let diff = audit_float_val_1074(dtype, r1) - audit_float_val_1074(dtype, r0);
@@ -4017,6 +4002,7 @@ pub(crate) fn audit_e2e_heteroscedastic_and_sigma_map(
                 dtype,
                 shape@,
                 config.nodata,
+                config.preserve_zero_in_lossy,
                 sigma_f64_le@,
                 sigma_shape@,
                 step_over_sigma,
@@ -4028,15 +4014,16 @@ pub(crate) fn audit_e2e_heteroscedastic_and_sigma_map(
     (dec_het, dec_sig)
 }
 
-/// 14. End-to-end zero-additional-error recompression sentinel (`reencode_preserving_dither`):
+/// 14. End-to-end zero-additional-error recompression & re-tiling sentinel (`reencode_preserving_dither`):
 /// proves using ONLY public APIs (`decode_array`, `EncodeConfig::with_effort`, and
 /// `reencode_preserving_dither`) with `.unwrap()` on EVERY call that:
-/// 1. For ANY valid `LPCodec1` chunk (lossless, `0xA6` dithered, or heteroscedastic) with
+/// 1. For ANY valid `"LPCodecD"` Revision-0 chunk (lossless, dithered, or heteroscedastic) with
 ///    `orig_bytes.len() < u32::MAX`, `reencode_preserving_dither` with `EncodeConfig::with_effort(effort)`
-///    succeeds unconditionally (`unwrap()`) and `decode_array` (`unwrap()`) recovers the EXACT
-///    original `(dtype, shape, data)` bit-for-bit (`re_dec.data@ == orig_dec.data@`, `0` additional error)!
-/// 2. For ANY caller `EncodeConfig` (`any_cfg`, including explicit `Tolerance` or `LPCodec-Micro`
-///    sub-chunk merging), whenever `reencode_preserving_dither` returns `Ok`, `decode_array` (`unwrap()`)
+///    (and arbitrary valid `subchunk_shape` re-tiling) succeeds unconditionally (`unwrap()`) and
+///    `decode_array` (`unwrap()`) recovers the EXACT original `(dtype, shape, data)` bit-for-bit
+///    (`re_dec.data@ == orig_dec.data@`, `0` additional error)!
+/// 2. For ANY caller `EncodeConfig` (`any_cfg`, including explicit `Tolerance` or sub-chunk re-tiling),
+///    whenever `reencode_preserving_dither` returns `Ok`, `decode_array` (`unwrap()`)
 ///    is guaranteed to succeed and recover `dec_any.data@ == orig_dec.data@` (`0` additional error)!
 pub(crate) fn audit_e2e_reencode_zero_additional_error(
     encoded: &[u8],
@@ -4186,39 +4173,38 @@ pub(crate) fn audit_e2e_decode_as_and_tile_decode(
         let len0 = meta0.byte_len;
         proof {
             reveal(crate::decoder::spec_decode_array);
+            reveal(crate::decoder::parse_chunk_header_spec);
             let hdr = crate::decoder::parse_chunk_header_spec(enc@, max_elements).unwrap();
             assert(shape@ == hdr.shape);
             assert(shape@.subrange(0, shape@.len() as int) =~= shape@);
             lemma_audit_shape_prod_eq(shape@, shape@.len() as int);
             assert(audit_shape_prod(shape@) > 0nat);
-            let def_nd = crate::lp_encode::default_nodata_bits_spec(hdr.dtype, hdr.nodata);
             let clamped_sc = crate::tile_proof::clamped_sc_spec(hdr.shape, hdr.sc_shape);
             let grid = crate::tile_proof::grid_dims_spec(hdr.shape, hdr.sc_shape);
             let tile_raws = crate::decoder::decode_all_subchunks_spec(
-                enc@, hdr.data_offset, hdr.sc_lens, hdr.shape, grid, clamped_sc,
-                hdr.perm, hdr.groups, hdr.dtype, hdr.nodata, def_nd,
-                Seq::empty(), 0,
+                enc@, hdr, grid, clamped_sc, Seq::empty(), 0,
             ).unwrap();
             crate::decoder::lemma_decode_all_subchunks_at(
-                enc@, hdr.data_offset, hdr.sc_lens, hdr.shape, grid, clamped_sc,
-                hdr.perm, hdr.groups, hdr.dtype, hdr.nodata, def_nd,
-                Seq::empty(), 0, tile_raws, 0,
+                enc@, hdr, grid, clamped_sc, Seq::empty(), 0, tile_raws, 0,
             );
             reveal(ChunkDirectory::sc_prefix_sums_wf_spec);
             assert(crate::decoder::seq_usize_prefix_sum(hdr.sc_lens, 0) == 0nat);
             if hdr.sc_lens.len() == 1 && hdr.sc_lens[0] == 0 {
-                assert(off0 == hdr.data_offset && len0 == 0);
+                assert(false);
             } else {
                 let _ = dir.sc_prefix_sums_spec()[0];
                 assert(off0 == hdr.data_offset && len0 == hdr.sc_lens[0]);
             }
             assert(off0 + len0 <= enc@.len());
-            assert(enc@.subrange(off0 as int, (off0 + len0) as int)
-                =~= enc@.subrange(hdr.data_offset as int, (hdr.data_offset + hdr.sc_lens[0]) as int));
         }
         let tslice = &enc.as_slice()[off0..off0 + len0];
         proof {
-            assert(tslice@ =~= enc@.subrange(off0 as int, (off0 + len0) as int));
+            let hdr = crate::decoder::parse_chunk_header_spec(enc@, max_elements).unwrap();
+            if hdr.sc_lens.len() == 1 && hdr.sc_lens[0] == 0 {
+                assert(tslice@ =~= enc@.subrange(hdr.data_offset as int, enc@.len() as int));
+            } else {
+                assert(tslice@ =~= enc@.subrange(hdr.data_offset as int, (hdr.data_offset + hdr.sc_lens[0]) as int));
+            }
         }
         let t0 = dir.decode_tile_le(tslice, 0).unwrap();
         let t0_as = dir.decode_tile_as_le(tslice, 0, out_spec).unwrap();
@@ -4252,11 +4238,8 @@ pub(crate) fn audit_e2e_decode_as_and_tile_decode(
         } else {
             let clamped_sc = crate::tile_proof::clamped_sc_spec(hdr.shape, hdr.sc_shape);
             let grid = crate::tile_proof::grid_dims_spec(hdr.shape, hdr.sc_shape);
-            let def_nd = crate::lp_encode::default_nodata_bits_spec(hdr.dtype, hdr.nodata);
             let tile_raws = crate::decoder::decode_all_subchunks_spec(
-                enc@, hdr.data_offset, hdr.sc_lens, hdr.shape, grid, clamped_sc,
-                hdr.perm, hdr.groups, hdr.dtype, hdr.nodata, def_nd,
-                Seq::empty(), 0,
+                enc@, hdr, grid, clamped_sc, Seq::empty(), 0,
             ).unwrap();
             let cast_tiles = Seq::new(tile_raws.len(), |si: int| {
                 crate::cast::spec_cast_tile_elems(
@@ -4273,9 +4256,7 @@ pub(crate) fn audit_e2e_decode_as_and_tile_decode(
             crate::decoder::lemma_parsed_header_nonempty_props(enc@, max_elements, hdr);
             crate::order::lemma_shape_prod_eq_suffix_prod(hdr.shape);
             crate::decoder::lemma_decode_all_subchunks_at(
-                enc@, hdr.data_offset, hdr.sc_lens, hdr.shape, grid, clamped_sc,
-                hdr.perm, hdr.groups, hdr.dtype, hdr.nodata, def_nd,
-                Seq::empty(), 0, tile_raws, 0,
+                enc@, hdr, grid, clamped_sc, Seq::empty(), 0, tile_raws, 0,
             );
             assert forall|d: int| #![trigger hdr.shape[d]] 0 <= d < hdr.shape.len() implies (
                 hdr.shape[d] >= 1
@@ -4329,17 +4310,22 @@ pub(crate) fn audit_e2e_decode_as_and_tile_decode(
                     crate::tile_proof::lemma_elem_in_tile_iff_id_eq(hdr.shape, grid, clamped_sc, g, tid);
                     crate::tile_proof::lemma_tile_local_global_bijection(hdr.shape, orig_c, clip_c, g);
                     crate::decoder::lemma_decode_all_subchunks_at(
-                        enc@, hdr.data_offset, hdr.sc_lens, hdr.shape, grid, clamped_sc,
-                        hdr.perm, hdr.groups, hdr.dtype, hdr.nodata, def_nd,
-                        Seq::empty(), 0, tile_raws, tid as int,
+                        enc@, hdr, grid, clamped_sc, Seq::empty(), 0, tile_raws, tid as int,
                     );
                     let tr = tile_raws[tid as int];
-                    crate::decoder::lemma_spec_decode_one_subchunk_len(
-                        enc@.subrange(
-                            ((hdr.data_offset as nat) + crate::decoder::seq_usize_prefix_sum(hdr.sc_lens, tid as int)) as int,
-                            ((hdr.data_offset as nat) + crate::decoder::seq_usize_prefix_sum(hdr.sc_lens, tid as int) + (hdr.sc_lens[tid as int] as nat)) as int,
-                        ),
-                        clip_c, hdr.perm, hdr.groups, hdr.dtype, hdr.nodata, def_nd, tr,
+                    crate::decoder::lemma_spec_decode_plan_tile_len(
+                        hdr,
+                        tid as usize,
+                        clip_c,
+                        if hdr.sc_lens.len() == 1 && hdr.sc_lens[0] == 0 {
+                            enc@.subrange(hdr.data_offset as int, enc@.len() as int)
+                        } else {
+                            enc@.subrange(
+                                ((hdr.data_offset as nat) + crate::decoder::seq_usize_prefix_sum(hdr.sc_lens, tid as int)) as int,
+                                ((hdr.data_offset as nat) + crate::decoder::seq_usize_prefix_sum(hdr.sc_lens, tid as int) + (hdr.sc_lens[tid as int] as nat)) as int,
+                            )
+                        },
+                        tr,
                     );
                     crate::order::lemma_shape_prod_eq_suffix_prod(clip_c);
                     assert((k as int) < tr.len());
@@ -4510,25 +4496,18 @@ pub(crate) fn audit_e2e_dither_no_undithered_fallback(
             let num_f = audit_shape_prod(f_shape@) as int;
             let m = audit_float_mant_bits(f_dtype);
             let exp_mask = audit_float_exp_mask(f_dtype);
-            let grid_f = crate::tile_proof::grid_dims_spec(f_shape@, res.0.subchunk_shape@);
-            let csc_f = crate::tile_proof::clamped_sc_spec(f_shape@, res.0.subchunk_shape@);
             let nd_f = f_cfg.nodata.normalize_for_dtype_spec(f_dtype);
             forall|i: int| #![trigger audit_le_elem_u64(res.1.data@, f_dtype, i)]
                 0 <= i < num_f ==> ({
                     let r0 = audit_le_elem_u64(f_data@, f_dtype, i);
                     let r1 = audit_le_elem_u64(res.1.data@, f_dtype, i);
-                    let tid = crate::tile_proof::elem_tile_id_spec(f_shape@, grid_f, csc_f, i as nat);
-                    let orig = crate::tile_proof::grid_tile_origin_spec(grid_f, csc_f, tid);
-                    let clip = crate::tile_proof::grid_tile_clipped_spec(f_shape@, grid_f, csc_f, tid);
-                    let loc = crate::tile_proof::tile_local_idx_spec(f_shape@, orig, clip, i as nat);
-                    let sc_key = crate::dither::derive_subchunk_key_spec(seed_key, tid as u64);
-                    let r64_i = crate::dither::dither_u64_at_spec(sc_key, loc);
+                    let r64_i = crate::dither::dither_u64_at_spec(seed_key, i as nat);
                     ((keepbits <= 50u32
                         && add(keepbits, 2u32) <= m
                         && matches!(f_cfg.nodata, NodataValue::None | NodataValue::FloatNaN)
                         && f_cfg.exact_special_bits.is_none())
                         ==> (
-                            // Proxy 2: Pure context-independent single-element realization (zero neighbor contagion!)
+                            // Proxy 2: Pure context-independent chunk-global realization (zero neighbor contagion & zero re-tiling drift!)
                             r1 == crate::dither::float_rel_dither_pure_elem_spec(
                                 f_dtype, nd_f, r0, keepbits, true, r64_i,
                             )
@@ -4538,7 +4517,7 @@ pub(crate) fn audit_e2e_dither_no_undithered_fallback(
                                 ==> (
                                     // Strict active dither with `w_exp <= exp_mask - 2` (even at `exp == exp_mask - 2`!)
                                     crate::dither::float_rel_elem_dither_active_spec(
-                                        f_dtype, nd_f, r1, keepbits, sc_key, loc,
+                                        f_dtype, nd_f, r1, keepbits, seed_key, i as nat,
                                     )
                                     // Proxy 1: Klein 4-group macro-phase orbit min-entropy (`H_inf >= 1 bit`, <= 2/4 multiplicity for ALL targets!)
                                     && forall|target: u64| #![trigger crate::dither::klein4_orbit_count_eq_spec(
@@ -4684,16 +4663,9 @@ pub(crate) fn audit_e2e_dither_no_undithered_fallback(
         implies ({
             let m = audit_float_mant_bits(f_dtype);
             let exp_mask = audit_float_exp_mask(f_dtype);
-            let grid_f = crate::tile_proof::grid_dims_spec(f_shape@, st_rel.subchunk_shape@);
-            let csc_f = crate::tile_proof::clamped_sc_spec(f_shape@, st_rel.subchunk_shape@);
             let r0 = audit_le_elem_u64(f_data@, f_dtype, i);
             let r1 = audit_le_elem_u64(dec_rel.data@, f_dtype, i);
-            let tid = crate::tile_proof::elem_tile_id_spec(f_shape@, grid_f, csc_f, i as nat);
-            let orig = crate::tile_proof::grid_tile_origin_spec(grid_f, csc_f, tid);
-            let clip = crate::tile_proof::grid_tile_clipped_spec(f_shape@, grid_f, csc_f, tid);
-            let loc = crate::tile_proof::tile_local_idx_spec(f_shape@, orig, clip, i as nat);
-            let sc_key = crate::dither::derive_subchunk_key_spec(seed_key, tid as u64);
-            let r64_i = crate::dither::dither_u64_at_spec(sc_key, loc);
+            let r64_i = crate::dither::dither_u64_at_spec(seed_key, i as nat);
             ((keepbits <= 50u32
                 && add(keepbits, 2u32) <= m
                 && matches!(f_cfg.nodata, NodataValue::None | NodataValue::FloatNaN)
@@ -4707,7 +4679,7 @@ pub(crate) fn audit_e2e_dither_no_undithered_fallback(
                         && add(audit_float_exp(f_dtype, r0), 1u64) < exp_mask)
                         ==> (
                             crate::dither::float_rel_elem_dither_active_spec(
-                                f_dtype, nd_f, r1, keepbits, sc_key, loc,
+                                f_dtype, nd_f, r1, keepbits, seed_key, i as nat,
                             )
                             && forall|target: u64| #![trigger crate::dither::klein4_orbit_count_eq_spec(
                                 r1,
@@ -4749,14 +4721,7 @@ pub(crate) fn audit_e2e_dither_no_undithered_fallback(
             if matches!(f_cfg.nodata, NodataValue::None | NodataValue::FloatNaN) {
                 assert(matches!(nd_f, NodataValue::None | NodataValue::FloatNaN));
             }
-            let grid_f = crate::tile_proof::grid_dims_spec(f_shape@, st_rel.subchunk_shape@);
-            let csc_f = crate::tile_proof::clamped_sc_spec(f_shape@, st_rel.subchunk_shape@);
-            let tid = crate::tile_proof::elem_tile_id_spec(f_shape@, grid_f, csc_f, i as nat);
-            let orig = crate::tile_proof::grid_tile_origin_spec(grid_f, csc_f, tid);
-            let clip = crate::tile_proof::grid_tile_clipped_spec(f_shape@, grid_f, csc_f, tid);
-            let loc = crate::tile_proof::tile_local_idx_spec(f_shape@, orig, clip, i as nat);
-            let sc_key = crate::dither::derive_subchunk_key_spec(seed_key, tid as u64);
-            let r64_i = crate::dither::dither_u64_at_spec(sc_key, loc);
+            let r64_i = crate::dither::dither_u64_at_spec(seed_key, i as nat);
             let m = audit_float_mant_bits(f_dtype);
             let exp_mask = audit_float_exp_mask(f_dtype);
             if keepbits <= 50u32

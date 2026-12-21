@@ -611,6 +611,10 @@ dependencies = [
 [[package]]
 name = "lpcodec-lab"
 version = "0.5.0"
+dependencies = [
+ "lpcodec",
+ "lpcodec-micro",
+]
 
 [[package]]
 name = "lpcodec-micro"

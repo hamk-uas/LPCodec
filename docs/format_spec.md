@@ -12,13 +12,13 @@ Just like modern video and image standards, **`LPCodecD` defines the compressed 
 - **Integer-only decoding:** Decoding uses only exact integer arithmetic (shifts, additions, multiplications, integer divisions on chunk-header constants, and small lookup tables). A conforming decoder never executes hardware floating-point instructions (`float` or `double`), so the decoded bytes are **100% bit-for-bit identical** across x86-64 servers, ARM laptops, WebAssembly browsers, and 32-bit `RV32IMAC` microcontrollers without floating-point units—even if the host application changes CPU floating-point rounding flags.
 - Encoders (from the full multi-threaded Rust workstation engine down to the `4–11 KiB` zero-heap C99/Rust [`LPCodec-Micro`](../crates/lpcodec-micro/src/lib.rs) microcontroller encoder) are free to choose faster or more thorough search heuristics (`Effort::Fast`, `Default`, `Best`) as long as they emit valid `LPCodecD` bitstreams satisfying the requested error bound.
 
-### 1.2 Archival Backward Compatibility & Monotonic Forward Extendability
+### 1.2 Archival Backward Compatibility & Future-Proofing (`1`-bit `has_ext` Gate)
 Once frozen as `"LPCodec2"`, the format carries a two-part evolution guarantee:
-1. **Permanent reader backward compatibility (`Revision 0` forever):** Every future software release of `lpcodec` will permanently decode every valid Revision-`0` bitstream ever written. No baseline field or meaning is ever retired or reinterpreted.
-2. **Forward extendability within the same format (`1`-bit `has_ext` envelope):** Rather than freezing innovation or inventing `"LPCodec3"` whenever a new optional capability or metadata tag is introduced, every chunk header carries a single **`has_ext` bit** (`0` on all standard Revision-`0` chunks, costing **`1` bit** total):
-   - **Ancillary metadata blocks (`must_understand = 0`):** Length-prefixed blocks carrying optional non-essential metadata—such as per-chunk integrity checksums, instrument/site provenance tags, or min/max spatial summaries for query skipping. Even an older Revision-`0` decoder deterministically skips unknown ancillary blocks by their byte length and decodes the exact mathematical array.
-   - **Critical capability blocks (`must_understand = 1`) & `min_reader_rev`:** When a future monotonic `lpcodec` release introduces an opt-in compression feature (and an encoder explicitly enables it), `min_reader_rev` or `must_understand = 1` causes older readers to fail fast with a structured, self-identifying diagnostic (`UnsupportedRevision { required, supported }` or `UnsupportedExtension { tag }`) instructing users or AI tooling to upgrade `lpcodec`, rather than mis-decoding bytes.
+1. **Permanent reader backward compatibility (`Revision 0` forever):** Every future software release of `lpcodec` will permanently decode every valid Revision-`0` bitstream ever written (`LPCodec1` was evaluation-only and carries zero legacy baggage into `LPCodec2`). No baseline field or meaning is ever retired or reinterpreted.
+2. **Future-proofing escape hatch (`has_ext` = `1` bit):** Every chunk header carries a single **`has_ext` bit** right after `chunk_is_raw`:
+   - **Normative Revision-`0` rule:** Revision-`0` encoders MUST write `has_ext = 0` (`1` bit total), and Revision-`0` decoders MUST reject `has_ext = 1` immediately with `UnsupportedExtension` (never attempting to guess or misdecode future bytes). Leaving the `has_ext = 1` interior unencumbered in Revision `0` keeps the formally verified decoder (`spec_decode_array`) to a single 1-line check and preserves 100% design freedom if a future format revision is ever needed.
    - **Zero-generation-loss migration (`reencode_preserving_dither`):** Because subtractive dithering is driven by a chunk-global counter-based random number generator (`Threefry-4x32-12`) whose 128-bit `chunk_key` is stored in the chunk header, re-encoding a chunk across different tile shapes, axis orders, or future revisions adds **zero additional rounding error (`0.000000` drift)**.
+   - **Non-normative design note (how a future revision could structure `has_ext = 1` if ever needed):** If a future `LPCodec2` revision eventually introduces opt-in extensions under `has_ext = 1`, one clean layout is a monotonic `min_reader_rev` (`unsigned_subexp(k = 2, W = 16)`) followed by length-prefixed tag-length-value (`TLV`) blocks carrying a 1-bit `must_understand` flag (`0` = optional metadata skippable by readers supporting that revision; `1` = critical capability rejected when unrecognized), while all chunks not using new features continue setting `has_ext = 0` so existing Revision-`0` readers read them without upgrading.
 
 ---
 
@@ -85,12 +85,9 @@ After the 8-byte magic `"LPCodecD"`, `dtype` is encoded as:
      - Read `extension_envelope` (§3.2.3),
      - Read $m$ dimensions `shape[0..m]` via `unsigned_subexp(D_d, k = 10, W = 32)`,
      - Zero-pad to byte boundary, followed by `ceil(num_elems * bit_width / 8)` LSB-packed raw element bytes (with unused high bits in the final byte of sub-byte arrays required to be `0`).
-3. **`extension_envelope` (`has_ext`, `1` bit):**
-   - `0`: No extension blocks (`Revision 0` baseline — **1 bit total**).
-   - `1`: Read `min_reader_rev = unsigned_subexp(k = 2, W = 16)`. If `min_reader_rev > FORMAT_REV` (`0`), abort with `UnsupportedRevision`. Otherwise read `num_blocks = unsigned_subexp(k = 2, W = 6) + 1` (`1..=64`), and for each block:
-     - `hdr_byte` (`8` bits): `must_understand = hdr_byte & 1`, `tag = hdr_byte >> 1` (`0..=127`).
-     - `byte_len = unsigned_subexp(k = 4, W = 32)`.
-     - Zero-pad to byte boundary and read `byte_len` payload bytes. Unknown blocks with `must_understand == 0` are ignored; unknown blocks with `must_understand == 1` abort with `UnsupportedExtension { tag }`.
+3. **`has_ext` (`1` bit, reserved future-proofing gate):**
+   - `0`: Standard Revision-`0` chunk (**1 bit total**).
+   - `1`: Reserved for future revisions. A Revision-`0` decoder MUST immediately reject the chunk with `UnsupportedExtension` (see §1.2 for a non-normative note on how future revisions could structure `has_ext = 1` if ever needed).
 
 ### 3.3 Missing Data (`nodata`), Lossy/Dither Header, Shapes & Directory
 When `chunk_is_raw == 0`:
@@ -173,10 +170,10 @@ Whether an `Lp` tile inside a lossy chunk uses the lossy lattice decoder is **10
 
 ---
 
-## 5. Minimal `LPCodec-Micro` Packet Example (`RV32IMAC` / C99)
+## 5. Minimal `LPCodec-Micro` Packet Example (`RV32IMAC` / C99, `1..=32`-Bit Sensors)
 
-A microcontroller sensor node without floating-point hardware or heap memory ([`crates/lpcodec-micro`](../crates/lpcodec-micro/src/lib.rs) and [`lpcodec_micro.h`](../crates/lpcodec-micro/include/lpcodec_micro.h), `4,068`–`11,344` bytes of `RV32IMAC` machine code) emits valid `LPCodecD` sub-chunks directly:
+A microcontroller sensor node without floating-point hardware or heap memory ([`crates/lpcodec-micro`](../crates/lpcodec-micro/src/lib.rs) and [`lpcodec_micro.h`](../crates/lpcodec-micro/include/lpcodec_micro.h), `4,946`–`12,685` bytes of `RV32IMAC` machine code) emits valid `LPCodecD` sub-chunks and chunks directly across **any `1..=32`-bit signed or unsigned sensor bit depth** (`I8/U8/I16/U16/I32/U32` plus `IntBits(W)` / `UintBits(W)`, e.g., `6`-bit vision/comparator sensors, `10`/`12`/`14`-bit SAR ADCs, and `24`-bit `I2S` acoustic streams, from either LSB-packed bytes or unpacked `i32` ADC buffers via `encode_chunk_i32` / `lpc_micro_encode_chunk_i32`):
 - **Constant packet (`all samples == v`):** `2`-bit `10` (`ScMode::Constant`) + `W`-bit `v`, zero-padded (`2`–`5` bytes total).
-- **Incompressible packet:** `1` byte `0x07` (`ScMode::Raw` `111` zero-padded) + `N * elem_bytes` raw bytes (strict `1 + raw_bytes` worst-case bound).
-- **Predicted `Lp` packet (`step == 1`):** `0` (`ScMode::Lp`) + `00` (`has_bg = 0, has_int_gcd = 0`) + Pass-0 `use_delta = 1` + `(c1, c2)` + corner `x[0]` + `is_sparse = 0` + `use_rice = 0` + `k` + `Subexp(k)` residuals.
+- **Incompressible packet:** `1` byte `0x07` (`ScMode::Raw` `111` zero-padded) + `ceil(N * W / 8)` LSB-packed raw bytes (`25%` smaller worst case for `6`-bit vs. `8`-bit or `12`-bit vs. `16`-bit).
+- **Predicted `Lp` packet (`step == 1`):** `0` (`ScMode::Lp`) + `00` (`has_bg = 0, has_int_gcd = 0`) + Pass-0 `use_delta = 1` + `(c1, c2)` + corner `x[0]` (`W` bits) + `is_sparse = 0` + `use_rice = 0` + `k` (`ceil(log2 W)` bits) + `Subexp(k)` $W$-bit residuals.
 - **Cloud gateway ingest (`mux_subchunks_to_chunk`):** Concatenates $K$ radio packets behind one `12`–`15`-byte `b"LPCodecD"` chunk header and a 1-byte-per-packet `U8` directory (`len <= 256` B) with **zero decompression or re-encoding**.

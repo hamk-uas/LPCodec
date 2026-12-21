@@ -179,7 +179,7 @@ fn measure_riscv_footprints() -> serde_json::Value {
         r#"#![no_std]
 #![no_main]
 use core::panic::PanicInfo;
-use lpcodec_micro::{MicroConfig, MicroDtype, encode_chunk, encode_subchunk, mux_subchunks_to_chunk};
+use lpcodec_micro::{MicroConfig, MicroDtype, encode_chunk, encode_chunk_i32, encode_subchunk, mux_subchunks_to_chunk};
 #[panic_handler] fn panic(_: &PanicInfo) -> ! { loop {} }
 #[unsafe(no_mangle)]
 pub extern "C" fn _start(
@@ -189,13 +189,23 @@ pub extern "C" fn _start(
     let raw_s = unsafe { core::slice::from_raw_parts(raw, raw_len) };
     let sc_s = unsafe { core::slice::from_raw_parts_mut(scratch, slen) };
     let out_s = unsafe { core::slice::from_raw_parts_mut(out, olen) };
-    let d = match dt { 0=>MicroDtype::I8, 1=>MicroDtype::U8, 2=>MicroDtype::I16, 3=>MicroDtype::U16, 4=>MicroDtype::I32, _=>MicroDtype::U32 };
+    let d = if (dt & 0x80) != 0 {
+        if (dt & 0x40) != 0 {
+            MicroDtype::uint_bits(dt & 0x3F).unwrap_or(MicroDtype::U8)
+        } else {
+            MicroDtype::int_bits(dt & 0x3F).unwrap_or(MicroDtype::I8)
+        }
+    } else {
+        match dt { 0=>MicroDtype::I8, 1=>MicroDtype::U8, 2=>MicroDtype::I16, 3=>MicroDtype::U16, 4=>MicroDtype::I32, _=>MicroDtype::U32 }
+    };
     let n1 = encode_subchunk(raw_s, d, steps, ch, unsafe { &*cfg }, sc_s, out_s).unwrap_or(0);
     let n2 = encode_chunk(raw_s, d, steps, ch, unsafe { &*cfg }, sc_s, out_s).unwrap_or(0);
+    let (s_in, s_work) = sc_s.split_at_mut(slen / 2);
+    let n4 = encode_chunk_i32(s_in, d, steps, ch, unsafe { &*cfg }, s_work, out_s).unwrap_or(0);
     let pkts = [raw_s];
     let mut lsc = [0u32; 1];
     let n3 = mux_subchunks_to_chunk(&pkts, d, steps as u32, steps as u32, ch as u32, 1, &mut lsc, out_s).unwrap_or(0);
-    (n1 + n2 + n3) as isize
+    (n1 + n2 + n3 + n4) as isize
 }
 "#,
     )

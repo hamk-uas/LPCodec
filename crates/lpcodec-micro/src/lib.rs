@@ -39,22 +39,86 @@ const STEPDOWN_RECIP_31B: [u8; 31] = [
     73, 85, 102, 128, 171, 255, 0,
 ];
 
-/// Integer data types supported by `LPCodec-Micro` (wire IDs match `LPCodec1` `dtype_id` `0..=5`).
+/// Integer data types supported by `LPCodec-Micro`: standard `8`/`16`/`32`-bit integers plus
+/// arbitrary `1..=31`-bit signed and unsigned sensor bit depths (such as `6`-bit vision/comparator
+/// sensors, `10`/`12`/`14`-bit SAR ADCs, `24`-bit `I2S` audio/hydrophone streams, and `1`–`4`-bit masks).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
 pub enum MicroDtype {
-    I8 = 0,
-    U8 = 1,
-    I16 = 2,
-    U16 = 3,
-    I32 = 4,
-    U32 = 5,
+    I8,
+    U8,
+    I16,
+    U16,
+    I32,
+    U32,
+    /// Arbitrary signed two's-complement sensor integer of bit width `1..=31` (`!= 8, 16`).
+    IntBits(u8),
+    /// Arbitrary unsigned sensor integer of bit width `1..=31` (`!= 8, 16`).
+    UintBits(u8),
 }
 
 impl MicroDtype {
+    pub const I1: Self = Self::IntBits(1);
+    pub const U1: Self = Self::UintBits(1);
+    pub const I2: Self = Self::IntBits(2);
+    pub const U2: Self = Self::UintBits(2);
+    pub const I4: Self = Self::IntBits(4);
+    pub const U4: Self = Self::UintBits(4);
+    pub const I6: Self = Self::IntBits(6);
+    pub const U6: Self = Self::UintBits(6);
+    pub const U10: Self = Self::UintBits(10);
+    pub const I12: Self = Self::IntBits(12);
+    pub const U12: Self = Self::UintBits(12);
+    pub const U14: Self = Self::UintBits(14);
+    pub const I24: Self = Self::IntBits(24);
+    pub const U24: Self = Self::UintBits(24);
+
+    /// Construct the canonical signed `w`-bit integer `MicroDtype` for `1 <= w <= 32`.
+    #[inline]
+    pub const fn int_bits(w: u8) -> Result<Self, MicroError> {
+        match w {
+            8 => Ok(Self::I8),
+            16 => Ok(Self::I16),
+            32 => Ok(Self::I32),
+            1..=31 => Ok(Self::IntBits(w)),
+            _ => Err(MicroError::UnsupportedDtype),
+        }
+    }
+
+    /// Construct the canonical unsigned `w`-bit integer `MicroDtype` for `1 <= w <= 32`.
+    #[inline]
+    pub const fn uint_bits(w: u8) -> Result<Self, MicroError> {
+        match w {
+            8 => Ok(Self::U8),
+            16 => Ok(Self::U16),
+            32 => Ok(Self::U32),
+            1..=31 => Ok(Self::UintBits(w)),
+            _ => Err(MicroError::UnsupportedDtype),
+        }
+    }
+
+    /// Normalize `IntBits(8|16|32)` / `UintBits(8|16|32)` to canonical byte/word variants
+    /// and reject invalid widths (`0` or `> 32`).
+    #[inline]
+    pub const fn canonicalize(self) -> Result<Self, MicroError> {
+        match self {
+            Self::IntBits(w) => Self::int_bits(w),
+            Self::UintBits(w) => Self::uint_bits(w),
+            other => Ok(other),
+        }
+    }
+
     #[inline]
     pub const fn to_id(self) -> u8 {
-        self as u8
+        match self {
+            Self::I8 | Self::IntBits(8) => 0,
+            Self::U8 | Self::UintBits(8) => 1,
+            Self::I16 | Self::IntBits(16) => 2,
+            Self::U16 | Self::UintBits(16) => 3,
+            Self::I32 | Self::IntBits(32) => 4,
+            Self::U32 | Self::UintBits(32) => 5,
+            Self::IntBits(_) => 12,
+            Self::UintBits(_) => 13,
+        }
     }
 
     #[inline]
@@ -63,26 +127,72 @@ impl MicroDtype {
             Self::I8 | Self::U8 => 8,
             Self::I16 | Self::U16 => 16,
             Self::I32 | Self::U32 => 32,
+            Self::IntBits(w) | Self::UintBits(w) => w as u32,
+        }
+    }
+
+    /// Minimum whole bytes for one element (`ceil(bit_width / 8)`).
+    /// For multi-element buffers, use [`MicroDtype::packed_byte_len`].
+    #[inline]
+    pub const fn byte_width(self) -> usize {
+        self.bit_width().div_ceil(8) as usize
+    }
+
+    /// Exact byte length `ceil(num_elems * bit_width / 8)` of an LSB-first packed `num_elems` buffer.
+    #[inline]
+    pub const fn packed_byte_len(self, num_elems: usize) -> Option<usize> {
+        let w = self.bit_width();
+        if w == 0 || w > 32 {
+            return None;
+        }
+        let total_bits = (num_elems as u64).checked_mul(w as u64);
+        match total_bits {
+            None => None,
+            Some(tb) => {
+                let bytes = (tb + 7) >> 3;
+                if bytes > (usize::MAX as u64) {
+                    None
+                } else {
+                    Some(bytes as usize)
+                }
+            }
         }
     }
 
     #[inline]
-    pub const fn byte_width(self) -> usize {
-        (self.bit_width() / 8) as usize
+    pub const fn is_byte_aligned(self) -> bool {
+        matches!(self.bit_width(), 8 | 16 | 32)
     }
 
     #[inline]
     pub const fn is_unsigned(self) -> bool {
-        matches!(self, Self::U8 | Self::U16 | Self::U32)
+        matches!(
+            self,
+            Self::U8 | Self::U16 | Self::U32 | Self::UintBits(_)
+        )
     }
 
     #[inline]
     pub const fn width_mask(self) -> u32 {
-        match self {
-            Self::I8 | Self::U8 => 0xFF,
-            Self::I16 | Self::U16 => 0xFFFF,
-            Self::I32 | Self::U32 => 0xFFFF_FFFF,
+        let w = self.bit_width();
+        if w >= 32 {
+            0xFFFF_FFFF
+        } else if w == 0 {
+            0
+        } else {
+            (1u32 << w) - 1
         }
+    }
+
+    #[inline]
+    fn write_header(self, w: &mut SliceBitWriter<'_>) -> Result<Self, MicroError> {
+        let canon = self.canonicalize()?;
+        let id = canon.to_id();
+        w.write_bits(id as u32, 4);
+        if id >= 12 {
+            w.write_bits(canon.bit_width() - 1, 6);
+        }
+        Ok(canon)
     }
 }
 
@@ -126,6 +236,8 @@ pub enum MicroError {
     InputLengthMismatch,
     OutputBufferTooSmall,
     EmptyPacket,
+    UnsupportedDtype,
+    SampleOutOfRange,
 }
 
 /// Bounded LSB-first bit writer backed by a caller-provided `&mut [u8]` slice.
@@ -389,10 +501,10 @@ fn round_div_u32(n: u32, step: u32) -> u32 {
 /// for `LPCodecD`'s `ChunkLossySpec::IntUniform`.
 #[inline]
 pub fn sanitize_int_step_32(dtype: MicroDtype, raw_step: u32) -> u32 {
-    if raw_step <= 1 {
+    let max_step = dtype.width_mask();
+    if raw_step <= 1 || max_step < 3 {
         return 1;
     }
-    let max_step = dtype.width_mask();
     let capped = if raw_step > max_step { max_step } else { raw_step };
     ((capped >> 1) << 1) | 1
 }
@@ -443,19 +555,33 @@ fn read_raw_u32(raw: &[u8], idx: usize, dtype: MicroDtype) -> u32 {
             let o = idx * 4;
             u32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]])
         }
+        MicroDtype::IntBits(w) | MicroDtype::UintBits(w) => {
+            let wu = w as usize;
+            let bit_off = idx * wu;
+            let byte_off = bit_off >> 3;
+            let bit_rem = (bit_off & 7) as u32;
+            let rem_bytes = raw.len() - byte_off;
+            let nbytes = if rem_bytes < 5 { rem_bytes } else { 5 };
+            let mut acc: u64 = 0;
+            let mut b = 0;
+            while b < nbytes {
+                acc |= (raw[byte_off + b] as u64) << (8 * b);
+                b += 1;
+            }
+            ((acc >> bit_rem) as u32) & low_mask_32(w as u32)
+        }
     }
 }
 
 #[inline]
 fn raw_to_mapped_i32(raw_u: u32, dtype: MicroDtype, int_step: u32) -> i32 {
+    let w = dtype.bit_width();
     if int_step <= 1 {
-        match dtype {
-            MicroDtype::I8 => (raw_u as u8) as i8 as i32,
-            MicroDtype::U8 => ((raw_u as u8) ^ 0x80) as i8 as i32,
-            MicroDtype::I16 => (raw_u as u16) as i16 as i32,
-            MicroDtype::U16 => ((raw_u as u16) ^ 0x8000) as i16 as i32,
-            MicroDtype::I32 => raw_u as i32,
-            MicroDtype::U32 => (raw_u ^ 0x8000_0000) as i32,
+        if dtype.is_unsigned() {
+            let sb = if w >= 32 { 0x8000_0000 } else { 1u32 << (w - 1) };
+            sign_extend_32(raw_u ^ sb, w)
+        } else {
+            sign_extend_32(raw_u, w)
         }
     } else if dtype.is_unsigned() {
         let max_qu = div_plus_half_u32(dtype.width_mask(), int_step);
@@ -463,17 +589,78 @@ fn raw_to_mapped_i32(raw_u: u32, dtype: MicroDtype, int_step: u32) -> i32 {
         let qu = round_div_u32(raw_u, int_step);
         (qu as i32).wrapping_sub(mid as i32)
     } else {
-        let v: i32 = match dtype {
-            MicroDtype::I8 => (raw_u as u8) as i8 as i32,
-            MicroDtype::I16 => (raw_u as u16) as i16 as i32,
-            _ => raw_u as i32,
-        };
+        let v = sign_extend_32(raw_u, w);
         if v >= 0 {
             round_div_u32(v as u32, int_step) as i32
         } else {
             -(round_div_u32(v.wrapping_neg() as u32, int_step) as i32)
         }
     }
+}
+
+#[inline]
+fn recon_raw_u32(q: i32, dtype: MicroDtype, step: u32) -> u32 {
+    if dtype.is_unsigned() {
+        let max_u = dtype.width_mask();
+        let max_qu = div_plus_half_u32(max_u, step);
+        let mid = max_qu >> 1;
+        let qu = (q + mid as i32).clamp(0, max_qu as i32) as u32;
+        let prod = (qu as u64) * (step as u64);
+        if prod > max_u as u64 { max_u } else { prod as u32 }
+    } else {
+        let w_bits = dtype.bit_width();
+        let half: i64 = 1i64 << (w_bits - 1);
+        let prod = ((q as i64) * (step as i64)).clamp(-half, half - 1);
+        (prod as u32) & dtype.width_mask()
+    }
+}
+
+#[inline]
+fn sample_i32_to_raw_checked(v: i32, dtype: MicroDtype) -> Result<u32, MicroError> {
+    let w = dtype.bit_width();
+    if dtype.is_unsigned() {
+        if w >= 32 {
+            return Err(MicroError::UnsupportedDtype);
+        }
+        let max_u = dtype.width_mask() as i32;
+        if v < 0 || v > max_u {
+            return Err(MicroError::SampleOutOfRange);
+        }
+        Ok(v as u32)
+    } else if w >= 32 {
+        Ok(v as u32)
+    } else {
+        let half = 1i32 << (w - 1);
+        if v < -half || v > half - 1 {
+            return Err(MicroError::SampleOutOfRange);
+        }
+        Ok((v as u32) & dtype.width_mask())
+    }
+}
+
+/// Pack `samples` (`[-2^(W-1), 2^(W-1)-1]` for signed `intW`, `[0, 2^W - 1]` for unsigned `uint1..uint31`)
+/// into a canonical LSB-first byte buffer (`ceil(samples.len() * W / 8)` bytes, with unused trailing bits zeroed).
+pub fn pack_samples_i32(
+    samples: &[i32],
+    dtype: MicroDtype,
+    out_packed: &mut [u8],
+) -> Result<usize, MicroError> {
+    let dt = dtype.canonicalize()?;
+    let n_bytes = dt
+        .packed_byte_len(samples.len())
+        .ok_or(MicroError::InvalidShape)?;
+    if out_packed.len() < n_bytes {
+        return Err(MicroError::OutputBufferTooSmall);
+    }
+    let w_bits = dt.bit_width();
+    let mut bw = SliceBitWriter::new(&mut out_packed[..n_bytes]);
+    let mut i = 0;
+    while i < samples.len() {
+        let raw_u = sample_i32_to_raw_checked(samples[i], dt)?;
+        bw.write_bits(raw_u, w_bits);
+        i += 1;
+    }
+    bw.align_zero().ok_or(MicroError::OutputBufferTooSmall)
 }
 
 #[inline]
@@ -699,12 +886,27 @@ fn select_ar2_coefs(
     best
 }
 
+enum RawInput<'a> {
+    Packed(&'a [u8]),
+    SamplesI32(&'a [i32]),
+}
+
+impl<'a> RawInput<'a> {
+    #[inline]
+    fn read_u32(&self, idx: usize, dtype: MicroDtype) -> u32 {
+        match *self {
+            Self::Packed(raw) => read_raw_u32(raw, idx, dtype),
+            Self::SamplesI32(s) => (s[idx] as u32) & dtype.width_mask(),
+        }
+    }
+}
+
 /// Encode a single 1D (`[steps]`, `channels == 1`) or 2D (`[steps, channels]`, `channels >= 2`)
-/// sensor sub-chunk into `out`, using `scratch` (`steps * channels` `i32`s) as in-place working RAM.
+/// sensor sub-chunk from an LSB-first packed byte buffer (`ceil(steps * channels * W / 8)` bytes)
+/// into `out`, using `scratch` (`steps * channels` `i32`s) as in-place working RAM.
 ///
-/// Guarantees `1 <= written <= 1 + steps * channels * dtype.byte_width()` whenever `out` has at
-/// least `1 + steps * channels * dtype.byte_width()` bytes. Every returned slice is a valid
-/// `LPCodec1` sub-chunk for `eff_shape = [steps]` (if `channels == 1`) or `[steps, channels]`.
+/// Guarantees `1 <= written <= 1 + dtype.packed_byte_len(steps * channels)` whenever `out` has at
+/// least `1 + dtype.packed_byte_len(steps * channels)` bytes.
 pub fn encode_subchunk(
     raw_le: &[u8],
     dtype: MicroDtype,
@@ -714,28 +916,74 @@ pub fn encode_subchunk(
     scratch: &mut [i32],
     out: &mut [u8],
 ) -> Result<usize, MicroError> {
+    let dt = dtype.canonicalize()?;
     if steps == 0 || channels == 0 {
         return Err(MicroError::InvalidShape);
     }
     let n = steps.checked_mul(channels).ok_or(MicroError::InvalidShape)?;
-    let raw_bytes = n.checked_mul(dtype.byte_width()).ok_or(MicroError::InvalidShape)?;
+    let raw_bytes = dt.packed_byte_len(n).ok_or(MicroError::InvalidShape)?;
     if raw_le.len() != raw_bytes || scratch.len() < n {
         return Err(MicroError::InputLengthMismatch);
     }
+    encode_subchunk_inner(RawInput::Packed(raw_le), dt, steps, channels, n, raw_bytes, cfg, scratch, out)
+}
+
+/// Encode a single 1D or 2D sensor sub-chunk directly from unpacked `i32` ADC samples
+/// (e.g., `6`-bit `0..=63`, `12`-bit `0..=4095`, or `24`-bit `-8388608..=8388607`) without
+/// requiring a separate bit-packing buffer in SRAM.
+pub fn encode_subchunk_i32(
+    samples: &[i32],
+    dtype: MicroDtype,
+    steps: usize,
+    channels: usize,
+    cfg: &MicroConfig,
+    scratch: &mut [i32],
+    out: &mut [u8],
+) -> Result<usize, MicroError> {
+    let dt = dtype.canonicalize()?;
+    if steps == 0 || channels == 0 {
+        return Err(MicroError::InvalidShape);
+    }
+    let n = steps.checked_mul(channels).ok_or(MicroError::InvalidShape)?;
+    if samples.len() != n || scratch.len() < n {
+        return Err(MicroError::InputLengthMismatch);
+    }
+    let mut i = 0;
+    while i < n {
+        let _ = sample_i32_to_raw_checked(samples[i], dt)?;
+        i += 1;
+    }
+    let raw_bytes = dt.packed_byte_len(n).ok_or(MicroError::InvalidShape)?;
+    encode_subchunk_inner(RawInput::SamplesI32(samples), dt, steps, channels, n, raw_bytes, cfg, scratch, out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_subchunk_inner(
+    input: RawInput<'_>,
+    dtype: MicroDtype,
+    steps: usize,
+    channels: usize,
+    n: usize,
+    raw_bytes: usize,
+    cfg: &MicroConfig,
+    scratch: &mut [i32],
+    out: &mut [u8],
+) -> Result<usize, MicroError> {
     let raw_cap = raw_bytes.checked_add(1).ok_or(MicroError::InvalidShape)?;
     if out.len() < raw_cap {
         return Err(MicroError::OutputBufferTooSmall);
     }
 
     let step = sanitize_int_step_32(dtype, cfg.int_step);
+    let w_bits = dtype.bit_width();
 
     // 1. Check constant sub-chunk (lossless `step == 1`).
     if step == 1 {
-        let first_raw = read_raw_u32(raw_le, 0, dtype);
+        let first_raw = input.read_u32(0, dtype);
         let mut all_eq = true;
         let mut i = 1;
         while i < n {
-            if read_raw_u32(raw_le, i, dtype) != first_raw {
+            if input.read_u32(i, dtype) != first_raw {
                 all_eq = false;
                 break;
             }
@@ -745,37 +993,32 @@ pub fn encode_subchunk(
             let mut w = SliceBitWriter::new(&mut out[..raw_cap]);
             w.write_bit(true); // ScMode::Constant = `10` (2 bits on dense chunks, 0 `has_nodata` bits)
             w.write_bit(false);
-            w.write_bits(first_raw, dtype.bit_width());
+            w.write_bits(first_raw, w_bits);
             if let Some(len) = w.align_zero().filter(|&l| l < raw_cap) {
                 return Ok(len);
             }
         }
     }
 
-    // Degenerate single-step `[1]` or `[1, 1]`: emit `ScMode::Raw` (`0x07`) if `steps == 1 && channels == 1`.
+    // Degenerate single-step `[1]` or `[1, 1]`: emit `ScMode::Raw` (`0x07`).
     if steps == 1 && channels == 1 {
-        if step == 1 {
-            out[0] = SC_MODE_RAW_DENSE;
+        out[0] = SC_MODE_RAW_DENSE;
+        if step == 1
+            && dtype.is_byte_aligned()
+            && let RawInput::Packed(raw_le) = input
+        {
             out[1..raw_cap].copy_from_slice(raw_le);
             return Ok(raw_cap);
         }
-        let q0 = raw_to_mapped_i32(read_raw_u32(raw_le, 0, dtype), dtype, step);
-        let val_raw: u32 = if dtype.is_unsigned() {
-            let max_u = dtype.width_mask();
-            let max_qu = div_plus_half_u32(max_u, step);
-            let mid = max_qu >> 1;
-            let qu = (q0 + mid as i32).clamp(0, max_qu as i32) as u32;
-            let prod = (qu as u64) * (step as u64);
-            if prod > max_u as u64 { max_u } else { prod as u32 }
+        let r0 = input.read_u32(0, dtype);
+        let val_raw = if step == 1 {
+            r0
         } else {
-            let w_bits = dtype.bit_width();
-            let half: i64 = 1i64 << (w_bits - 1);
-            let prod = ((q0 as i64) * (step as i64)).clamp(-half, half - 1);
-            (prod as u32) & dtype.width_mask()
+            recon_raw_u32(raw_to_mapped_i32(r0, dtype, step), dtype, step)
         };
-        out[0] = SC_MODE_RAW_DENSE;
-        let vb = val_raw.to_le_bytes();
-        out[1..raw_cap].copy_from_slice(&vb[..dtype.byte_width()]);
+        let mut rw = SliceBitWriter::new(&mut out[1..raw_cap]);
+        rw.write_bits(val_raw, w_bits);
+        let _ = rw.align_zero();
         return Ok(raw_cap);
     }
 
@@ -783,7 +1026,7 @@ pub fn encode_subchunk(
     let mut max_q_depth: u32 = 0;
     let mut i = 0;
     while i < n {
-        let ru = read_raw_u32(raw_le, i, dtype);
+        let ru = input.read_u32(i, dtype);
         let mv = raw_to_mapped_i32(ru, dtype, step);
         scratch[i] = mv;
         if step > 1 {
@@ -795,7 +1038,7 @@ pub fn encode_subchunk(
         i += 1;
     }
     let eff_width = if step <= 1 {
-        dtype.bit_width()
+        w_bits
     } else {
         (max_q_depth + 1).clamp(2, 32)
     };
@@ -813,23 +1056,11 @@ pub fn encode_subchunk(
             idx += 1;
         }
         if all_q_eq {
-            let val_raw: u32 = if dtype.is_unsigned() {
-                let max_u = dtype.width_mask();
-                let max_qu = div_plus_half_u32(max_u, step);
-                let mid = max_qu >> 1;
-                let qu = (q0 + mid as i32).clamp(0, max_qu as i32) as u32;
-                let prod = (qu as u64) * (step as u64);
-                if prod > max_u as u64 { max_u } else { prod as u32 }
-            } else {
-                let w_bits = dtype.bit_width();
-                let half: i64 = 1i64 << (w_bits - 1);
-                let prod = ((q0 as i64) * (step as i64)).clamp(-half, half - 1);
-                (prod as u32) & dtype.width_mask()
-            };
+            let val_raw = recon_raw_u32(q0, dtype, step);
             let mut w = SliceBitWriter::new(&mut out[..raw_cap]);
             w.write_bit(true);
             w.write_bit(false);
-            w.write_bits(val_raw, dtype.bit_width());
+            w.write_bits(val_raw, w_bits);
             if let Some(len) = w.align_zero().filter(|&l| l < raw_cap) {
                 return Ok(len);
             }
@@ -1029,32 +1260,30 @@ pub fn encode_subchunk(
         return Ok(lp_len);
     }
 
-    // Strict byte-exact `ScMode::Raw` (`0x07`) fallback (`1 + raw_bytes` bytes; clamp/reconstruct if `step > 1`).
+    // Strict byte-exact `ScMode::Raw` (`0x07`) fallback (`1 + raw_bytes` bytes; LSB-packed with zeroed trailing padding).
     out[0] = SC_MODE_RAW_DENSE;
-    if step == 1 {
+    if step == 1
+        && let RawInput::Packed(raw_le) = input
+    {
         out[1..raw_cap].copy_from_slice(raw_le);
+        let rem_bits = ((n as u64) * (w_bits as u64)) & 7;
+        if rem_bits != 0 {
+            out[raw_cap - 1] &= (1u8 << (rem_bits as u32)) - 1;
+        }
     } else {
-        let bw = dtype.byte_width();
+        let mut rw = SliceBitWriter::new(&mut out[1..raw_cap]);
         let mut idx = 0;
         while idx < n {
-            let q = raw_to_mapped_i32(read_raw_u32(raw_le, idx, dtype), dtype, step);
-            let val_raw: u32 = if dtype.is_unsigned() {
-                let max_u = dtype.width_mask();
-                let max_qu = div_plus_half_u32(max_u, step);
-                let mid = max_qu >> 1;
-                let qu = (q + mid as i32).clamp(0, max_qu as i32) as u32;
-                let prod = (qu as u64) * (step as u64);
-                if prod > max_u as u64 { max_u } else { prod as u32 }
+            let ru = input.read_u32(idx, dtype);
+            let val_raw = if step == 1 {
+                ru
             } else {
-                let w_bits = dtype.bit_width();
-                let half: i64 = 1i64 << (w_bits - 1);
-                let prod = ((q as i64) * (step as i64)).clamp(-half, half - 1);
-                (prod as u32) & dtype.width_mask()
+                recon_raw_u32(raw_to_mapped_i32(ru, dtype, step), dtype, step)
             };
-            let vb = val_raw.to_le_bytes();
-            out[1 + idx * bw..1 + (idx + 1) * bw].copy_from_slice(&vb[..bw]);
+            rw.write_bits(val_raw, w_bits);
             idx += 1;
         }
+        let _ = rw.align_zero();
     }
     Ok(raw_cap)
 }
@@ -1192,11 +1421,12 @@ pub fn write_chunk_header(
     int_step: u32,
     out: &mut [u8],
 ) -> Result<usize, MicroError> {
+    let dt = dtype.canonicalize()?;
     let ndim = shape.len();
     if ndim == 0 || ndim > 2 || sc_shape.len() != ndim {
         return Err(MicroError::InvalidShape);
     }
-    let step = sanitize_int_step_32(dtype, int_step);
+    let step = sanitize_int_step_32(dt, int_step);
     let lossy_enabled = step >= 3;
     let mut num_sc: usize = 1;
     let mut d = 0;
@@ -1237,7 +1467,7 @@ pub fn write_chunk_header(
     let single_tile = sc_shape == shape;
     let hdr_pos = {
         let mut w = SliceBitWriter::new(&mut out[8..]);
-        w.write_bits(dtype.to_id() as u32, 4);
+        let _ = dt.write_header(&mut w)?;
         w.write_bits(ndim as u32, 4);
         w.write_bit(false); // chunk_is_raw = 0
         w.write_bit(false); // has_ext = 0
@@ -1343,6 +1573,35 @@ pub fn encode_chunk(
         out,
     )?;
     let sc_written = encode_subchunk(raw_le, dtype, steps, channels, cfg, scratch, &mut out[data_off..])?;
+    Ok(data_off + sc_written)
+}
+
+/// Encode a standalone single-subchunk `LPCodecD` chunk directly from unpacked `i32` ADC samples
+/// (e.g., `6`-bit `MicroDtype::U6` / `MicroDtype::I6`, `12`-bit `MicroDtype::U12`, or `24`-bit
+/// `MicroDtype::I24`) with range checking and zero intermediate bit-packing buffer.
+pub fn encode_chunk_i32(
+    samples: &[i32],
+    dtype: MicroDtype,
+    steps: usize,
+    channels: usize,
+    cfg: &MicroConfig,
+    scratch: &mut [i32],
+    out: &mut [u8],
+) -> Result<usize, MicroError> {
+    let dt = dtype.canonicalize()?;
+    let shape_buf = [steps as u32, channels as u32];
+    let ndim = if channels == 1 { 1 } else { 2 };
+    let dummy_len = [1u32];
+    let data_off = write_chunk_header(
+        dt,
+        &shape_buf[..ndim],
+        &shape_buf[..ndim],
+        &dummy_len,
+        cfg.int_step,
+        out,
+    )?;
+    let sc_written =
+        encode_subchunk_i32(samples, dt, steps, channels, cfg, scratch, &mut out[data_off..])?;
     Ok(data_off + sc_written)
 }
 

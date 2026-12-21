@@ -1,8 +1,8 @@
 # lpcodec-cli
 
-Zero-`unsafe`, zero-external-dependency command-line interface (`lpcodec`) for encoding, decoding, partial-box slicing, inspecting, and verifying **`LPCodec1`** multi-dimensional array chunks.
+Zero-`unsafe`, zero-external-dependency command-line interface (`lpcodec`) for encoding, decoding, partial-box slicing, zero-transcode frame muxing, inspecting, and verifying **`"LPCodecD"`** multi-dimensional array chunks.
 
-> **Warning — Evaluation Only (Upcoming Format Deprecation):** The `LPCodec1` format (`b"LPCodec1"`) will be **deprecated in a future implementation version** due to projected significant lossy-mode improvements in a near-term **`LPCodec2`** format. `LPCodec1` can be used in **evaluation and benchmarking**, but **should not be used in production**.
+> **Development Format Notice (`"LPCodecD"`):** On the `lpcodec2` branch, bitstreams carry the 8-byte development magic `b"LPCodecD"`. For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f).
 
 ## Installation
 

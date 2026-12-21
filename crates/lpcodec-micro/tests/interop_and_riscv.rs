@@ -1,21 +1,25 @@
 use std::process::Command;
 
 use lpcodec_lab::{
-    Dtype, Effort, EncodeConfig, Tolerance, decode_array, gather_box_partial_decode,
-    parse_chunk_directory, plan_box_partial_decode, reencode_preserving_dither,
+    DecodeOutputSpec, Dtype, Effort, EncodeConfig, RoundingMode, Tolerance, decode_array,
+    decode_array_as, gather_box_partial_decode, parse_chunk_directory, plan_box_partial_decode,
+    reencode_preserving_dither, unpack_int_elements,
 };
 use lpcodec_micro::{
-    MicroConfig, MicroDtype, MicroPredictor, encode_chunk, encode_subchunk, mux_subchunks_to_chunk,
+    MicroConfig, MicroDtype, MicroError, MicroPredictor, encode_chunk, encode_chunk_i32,
+    encode_subchunk, encode_subchunk_i32, mux_subchunks_to_chunk, pack_samples_i32,
 };
 
 fn to_core_dtype(dt: MicroDtype) -> Dtype {
-    match dt {
+    match dt.canonicalize().unwrap() {
         MicroDtype::I8 => Dtype::I8,
         MicroDtype::U8 => Dtype::U8,
         MicroDtype::I16 => Dtype::I16,
         MicroDtype::U16 => Dtype::U16,
         MicroDtype::I32 => Dtype::I32,
         MicroDtype::U32 => Dtype::U32,
+        MicroDtype::IntBits(w) => Dtype::int_bits(w).unwrap(),
+        MicroDtype::UintBits(w) => Dtype::uint_bits(w).unwrap(),
     }
 }
 
@@ -75,6 +79,7 @@ fn roundtrip_all_dtypes_1d_and_2d_against_verified_decoder() {
                             MicroDtype::U16 => ((val + 32768).clamp(0, 65535) as u32).to_le_bytes(),
                             MicroDtype::I32 => (val as i32 as u32).to_le_bytes(),
                             MicroDtype::U32 => ((val + 1_000_000).max(0) as u32).to_le_bytes(),
+                            MicroDtype::IntBits(_) | MicroDtype::UintBits(_) => unreachable!(),
                         };
                         raw[idx * bw..(idx + 1) * bw].copy_from_slice(&bytes[..bw]);
                     }
@@ -125,7 +130,7 @@ fn bounded_error_int_step_and_zero_transcode_zarr_muxing() {
                     MicroDtype::U16 => ((i * 257) % 65536) as u32,
                     MicroDtype::I32 => v as u32,
                     MicroDtype::U32 => (i as u32).wrapping_mul(1_234_567),
-                    MicroDtype::I8 => 0,
+                    _ => 0,
                 };
                 raw[i * bw..(i + 1) * bw].copy_from_slice(&u.to_le_bytes()[..bw]);
             }
@@ -146,7 +151,7 @@ fn bounded_error_int_step_and_zero_transcode_zarr_muxing() {
                     MicroDtype::U16 => u16::from_le_bytes([raw[2 * i], raw[2 * i + 1]]) as i64,
                     MicroDtype::I32 => i32::from_le_bytes(raw[4 * i..4 * i + 4].try_into().unwrap()) as i64,
                     MicroDtype::U32 => u32::from_le_bytes(raw[4 * i..4 * i + 4].try_into().unwrap()) as i64,
-                    MicroDtype::I8 => 0,
+                    _ => 0,
                 };
                 let got_v: i64 = match dt {
                     MicroDtype::U8 => dec.data[i] as i64,
@@ -154,7 +159,7 @@ fn bounded_error_int_step_and_zero_transcode_zarr_muxing() {
                     MicroDtype::U16 => u16::from_le_bytes([dec.data[2 * i], dec.data[2 * i + 1]]) as i64,
                     MicroDtype::I32 => i32::from_le_bytes(dec.data[4 * i..4 * i + 4].try_into().unwrap()) as i64,
                     MicroDtype::U32 => u32::from_le_bytes(dec.data[4 * i..4 * i + 4].try_into().unwrap()) as i64,
-                    MicroDtype::I8 => 0,
+                    _ => 0,
                 };
                 let err = (got_v - orig_v).unsigned_abs();
                 assert!(err <= max_err as u64, "bound violated dt={dt:?} max_err={max_err}: {orig_v} -> {got_v}");
@@ -565,4 +570,340 @@ fn gateway_mux_and_reencode_preserving_dither_zero_degradation() {
     let dec_gw = decode_array(&reencoded, num_pkts * steps_per_pkt * channels).unwrap();
     assert_eq!(dec_gw.data, dec_mux.data);
 }
+
+#[test]
+fn arbitrary_bitwidth_sensors_rust_and_c99_6bit_12bit_24bit() {
+    // 1. Exhaustive Rust `#![no_std]` test across non-byte-aligned sensor bit depths (`1..=31` bits):
+    //    `uint1`, `int1`, `int2`, `uint4`, **`int6`, `uint6`**, `uint10`, `int12`, `uint12`, `uint14`, `int24`, `uint24`.
+    let sensor_dtypes = [
+        MicroDtype::I1,
+        MicroDtype::U1,
+        MicroDtype::I2,
+        MicroDtype::U4,
+        MicroDtype::I6,
+        MicroDtype::U6,
+        MicroDtype::int_bits(7).unwrap(),
+        MicroDtype::U10,
+        MicroDtype::I12,
+        MicroDtype::U12,
+        MicroDtype::U14,
+        MicroDtype::int_bits(18).unwrap(),
+        MicroDtype::I24,
+        MicroDtype::U24,
+        MicroDtype::uint_bits(31).unwrap(),
+    ];
+
+    for &dt in &sensor_dtypes {
+        let w = dt.bit_width();
+        let core_dt = to_core_dtype(dt);
+        let (min_v, max_v): (i64, i64) = if dt.is_unsigned() {
+            (0, ((1u64 << w) - 1) as i64)
+        } else {
+            (-(1i64 << (w - 1)), (1i64 << (w - 1)) - 1)
+        };
+
+        for &(steps, ch) in &[(1usize, 1usize), (13, 1), (45, 3), (97, 4)] {
+            let n = steps * ch;
+            let packed_bytes = dt.packed_byte_len(n).unwrap();
+            let mut scratch = vec![0i32; n];
+            let mut out_a = vec![0u8; 64 + packed_bytes];
+            let mut out_b = vec![0u8; 64 + packed_bytes];
+
+            // (a) Constant sensor value:
+            let const_v = ((min_v + max_v) / 2) as i32;
+            let samples_const = vec![const_v; n];
+            let mut packed_const = vec![0u8; packed_bytes];
+            assert_eq!(
+                pack_samples_i32(&samples_const, dt, &mut packed_const).unwrap(),
+                packed_bytes
+            );
+            let la = encode_chunk(
+                &packed_const,
+                dt,
+                steps,
+                ch,
+                &MicroConfig::default(),
+                &mut scratch,
+                &mut out_a,
+            )
+            .unwrap();
+            let lb = encode_chunk_i32(
+                &samples_const,
+                dt,
+                steps,
+                ch,
+                &MicroConfig::default(),
+                &mut scratch,
+                &mut out_b,
+            )
+            .unwrap();
+            assert_eq!(&out_a[..la], &out_b[..lb]);
+            let dec_c = decode_array(&out_a[..la], n).unwrap();
+            assert_eq!(dec_c.dtype, core_dt);
+            assert_eq!(dec_c.data, packed_const);
+
+            // (b) Correlated sensor trajectory hitting exact rails (`min_v`, `max_v`, `0`):
+            let mut samples_sig = Vec::with_capacity(n);
+            for i in 0..n {
+                let v = if i == 0 {
+                    0
+                } else if i == 1 % n {
+                    min_v
+                } else if i == 2 % n {
+                    max_v
+                } else {
+                    let span = max_v - min_v + 1;
+                    min_v + (((i as i64) * 5 + ((i % 3) as i64)) % span)
+                };
+                samples_sig.push(v as i32);
+            }
+            let mut packed_sig = vec![0u8; packed_bytes];
+            pack_samples_i32(&samples_sig, dt, &mut packed_sig).unwrap();
+            let la2 = encode_chunk(
+                &packed_sig,
+                dt,
+                steps,
+                ch,
+                &MicroConfig::default(),
+                &mut scratch,
+                &mut out_a,
+            )
+            .unwrap();
+            let lb2 = encode_chunk_i32(
+                &samples_sig,
+                dt,
+                steps,
+                ch,
+                &MicroConfig::default(),
+                &mut scratch,
+                &mut out_b,
+            )
+            .unwrap();
+            assert_eq!(&out_a[..la2], &out_b[..lb2]);
+            let dec_s = decode_array(&out_a[..la2], n).unwrap();
+            assert_eq!(dec_s.dtype, core_dt);
+            assert_eq!(dec_s.data, packed_sig);
+            let unpacked_i64 = unpack_int_elements(&dec_s.data, core_dt, n).unwrap();
+            for (i, &orig) in samples_sig.iter().enumerate() {
+                assert_eq!(unpacked_i64[i], orig as i64);
+            }
+
+            // (c) White random incompressible bits -> exercises `ScMode::Raw` (`<= 1 + ceil(N*W/8)` bytes!):
+            let mut samples_rnd = Vec::with_capacity(n);
+            let mut st: u32 = 0xA5A5_5A5Au32 ^ w;
+            for _ in 0..n {
+                st ^= st << 13;
+                st ^= st >> 17;
+                st ^= st << 5;
+                let span = (max_v - min_v + 1) as u64;
+                let v = min_v + ((st as u64) % span) as i64;
+                samples_rnd.push(v as i32);
+            }
+            let mut sc_buf = vec![0u8; 1 + packed_bytes];
+            let sc_len = encode_subchunk_i32(
+                &samples_rnd,
+                dt,
+                steps,
+                ch,
+                &MicroConfig::default(),
+                &mut scratch,
+                &mut sc_buf,
+            )
+            .unwrap();
+            assert!(
+                sc_len <= 1 + packed_bytes,
+                "MTU exceeded for {dt:?}: {sc_len} > {}",
+                1 + packed_bytes
+            );
+            let lr = encode_chunk_i32(
+                &samples_rnd,
+                dt,
+                steps,
+                ch,
+                &MicroConfig::default(),
+                &mut scratch,
+                &mut out_b,
+            )
+            .unwrap();
+            let dec_r = decode_array(&out_b[..lr], n).unwrap();
+            let unpacked_r = unpack_int_elements(&dec_r.data, core_dt, n).unwrap();
+            for (i, &orig) in samples_rnd.iter().enumerate() {
+                assert_eq!(unpacked_r[i], orig as i64);
+            }
+
+            // (d) Bounded-error `int_step = 5` (`|x_hat - x| <= 2`) on `>= 4`-bit sensors + on-the-fly `decode_array_as(F32)`:
+            if w >= 4 {
+                let lossy_cfg = MicroConfig {
+                    int_step: 5,
+                    ..MicroConfig::default()
+                };
+                let ll = encode_chunk_i32(
+                    &samples_sig,
+                    dt,
+                    steps,
+                    ch,
+                    &lossy_cfg,
+                    &mut scratch,
+                    &mut out_b,
+                )
+                .unwrap();
+                let dec_l = decode_array(&out_b[..ll], n).unwrap();
+                let unpacked_l = unpack_int_elements(&dec_l.data, core_dt, n).unwrap();
+                for (i, &orig) in samples_sig.iter().enumerate() {
+                    assert!(
+                        (unpacked_l[i] - (orig as i64)).abs() <= 2,
+                        "lossy bound violated on {dt:?}: {} -> {}",
+                        orig,
+                        unpacked_l[i]
+                    );
+                }
+                let dec_f32 = decode_array_as(
+                    &out_b[..ll],
+                    DecodeOutputSpec {
+                        out_dtype: Dtype::F32,
+                        rounding: RoundingMode::NearestEven,
+                        nodata_to_nan: false,
+                        saturate_overflow: false,
+                    },
+                    n,
+                )
+                .unwrap();
+                assert_eq!(dec_f32.data.len(), n * 4);
+            }
+        }
+    }
+
+    // Out-of-range sample check on 6-bit unsigned (`0..=63`) and 6-bit signed (`-32..=31`):
+    let mut dummy_scratch = [0i32; 4];
+    let mut dummy_out = [0u8; 64];
+    assert_eq!(
+        encode_chunk_i32(
+            &[0, 15, 64, 3],
+            MicroDtype::U6,
+            4,
+            1,
+            &MicroConfig::default(),
+            &mut dummy_scratch,
+            &mut dummy_out,
+        ),
+        Err(MicroError::SampleOutOfRange)
+    );
+    assert_eq!(
+        encode_chunk_i32(
+            &[-32, 0, 32, 1],
+            MicroDtype::I6,
+            4,
+            1,
+            &MicroConfig::default(),
+            &mut dummy_scratch,
+            &mut dummy_out,
+        ),
+        Err(MicroError::SampleOutOfRange)
+    );
+
+    // 2. C99 `LPC_MICRO_UINT_BITS(6)`, `LPC_MICRO_INT_BITS(6)`, `LPC_MICRO_UINT_BITS(12)`, and
+    //    `LPC_MICRO_INT_BITS(24)` round-trip under GCC `-fsanitize=undefined`:
+    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let include_dir = manifest_dir.join("include");
+    let tmp_dir =
+        std::env::temp_dir().join(format!("lpcodec_micro_c99_bits_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let c_src = tmp_dir.join("bits.c");
+    let c_bin = tmp_dir.join("bits_bin");
+
+    let code = r#"
+#include <stdio.h>
+#include <stdint.h>
+#include "lpcodec_micro.h"
+
+int main(int argc, char **argv) {
+    if (argc < 2) return 1;
+    const char *dir = argv[1];
+    int32_t samples_u6[96 * 2];
+    int32_t samples_i6[96 * 2];
+    int32_t samples_u12[128];
+    int32_t samples_i24[128];
+    int32_t scratch[256];
+    uint8_t packed[1024];
+    uint8_t enc1[1024], enc2[1024];
+    lpc_micro_cfg_t cfg = { LPC_MICRO_PRED_ADAPTIVE_AR2, 1u, 1 };
+
+    for (int i = 0; i < 192; i++) {
+        samples_u6[i] = (i * 3 + (i % 5)) & 63;
+        samples_i6[i] = ((i * 3 + (i % 5)) & 63) - 32;
+    }
+    for (int i = 0; i < 128; i++) {
+        samples_u12[i] = (2048 + i * 11) & 4095;
+        samples_i24[i] = (i * 1500) - 90000;
+    }
+
+    /* Verify out-of-range sample rejection (-3) on 6-bit unsigned & signed */
+    int32_t bad_u6[4] = { 0, 63, 64, 1 };
+    if (lpc_micro_encode_chunk_i32(bad_u6, LPC_MICRO_UINT_BITS(6), 4u, 1u, &cfg, scratch, enc1, sizeof(enc1)) != -3) return 10;
+
+    struct { const int32_t *s; lpc_micro_dtype_t dt; uint32_t st; uint32_t ch; const char *name; } cases[4] = {
+        { samples_u6,  LPC_MICRO_UINT_BITS(6),  96u,  2u, "u6"  },
+        { samples_i6,  LPC_MICRO_INT_BITS(6),   96u,  2u, "i6"  },
+        { samples_u12, LPC_MICRO_UINT_BITS(12), 128u, 1u, "u12" },
+        { samples_i24, LPC_MICRO_INT_BITS(24),  128u, 1u, "i24" }
+    };
+    for (int k = 0; k < 4; k++) {
+        size_t n = (size_t)cases[k].st * (size_t)cases[k].ch;
+        int pbytes = lpc_micro_pack_i32(cases[k].s, n, cases[k].dt, packed, sizeof(packed));
+        if (pbytes <= 0) return 2;
+        int n1 = lpc_micro_encode_chunk(packed, cases[k].dt, cases[k].st, cases[k].ch, &cfg, scratch, enc1, sizeof(enc1));
+        int n2 = lpc_micro_encode_chunk_i32(cases[k].s, cases[k].dt, cases[k].st, cases[k].ch, &cfg, scratch, enc2, sizeof(enc2));
+        if (n1 <= 0 || n1 != n2 || memcmp(enc1, enc2, (size_t)n1) != 0) return 3;
+        char path_e[512], path_r[512];
+        snprintf(path_e, sizeof(path_e), "%s/%s.lpc", dir, cases[k].name);
+        snprintf(path_r, sizeof(path_r), "%s/%s.raw", dir, cases[k].name);
+        FILE *fe = fopen(path_e, "wb");
+        FILE *fr = fopen(path_r, "wb");
+        if (!fe || !fr) return 4;
+        fwrite(enc1, 1u, (size_t)n1, fe);
+        fwrite(packed, 1u, (size_t)pbytes, fr);
+        fclose(fe);
+        fclose(fr);
+    }
+    return 0;
+}
+"#;
+    std::fs::write(&c_src, code).unwrap();
+
+    let status = Command::new("gcc")
+        .args([
+            "-std=c99",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fsanitize=undefined",
+            "-fno-sanitize-recover=all",
+            "-I",
+            include_dir.to_str().unwrap(),
+            c_src.to_str().unwrap(),
+            "-o",
+            c_bin.to_str().unwrap(),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(Command::new(&c_bin).arg(&tmp_dir).status().unwrap().success());
+
+    for &(name, dt) in &[
+        ("u6", Dtype::U6),
+        ("i6", Dtype::I6),
+        ("u12", Dtype::U12),
+        ("i24", Dtype::I24),
+    ] {
+        let enc = std::fs::read(tmp_dir.join(format!("{name}.lpc"))).unwrap();
+        let raw = std::fs::read(tmp_dir.join(format!("{name}.raw"))).unwrap();
+        let dec = decode_array(&enc, 256).unwrap();
+        assert_eq!(dec.dtype, dt);
+        assert_eq!(dec.data, raw, "C99 sub-word mismatch on {name}");
+    }
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
 

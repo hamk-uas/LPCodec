@@ -145,8 +145,8 @@ fn zarrs_v3_all_12_dtypes_roundtrip_and_auto_open() {
             .expect("build Zarr v3 array");
         array.store_metadata().expect("store zarr.json");
 
-        // Verify metadata JSON contains `"lpcodec"`.
-        assert_eq!(LPCODEC_V3_NAME, "lpcodec");
+        // Verify metadata JSON contains `"lpcodec-dev"`.
+        assert_eq!(LPCODEC_V3_NAME, "lpcodec-dev");
         let meta_json = serde_json::to_string(array.metadata()).unwrap();
         assert!(
             meta_json.contains(LPCODEC_V3_NAME),
@@ -730,7 +730,7 @@ fn zarrs_v3_dither_signed_zero_exact_special_and_inf_metadata_roundtrip() {
     let def_json = serde_json::to_value(def_codec.configuration_typed()).unwrap();
     assert_eq!(def_json["dither"], serde_json::json!({"mode": "auto"}));
     assert_eq!(def_json["preserve_signed_zero"], serde_json::json!(true));
-    assert_eq!(def_json["preserve_zero_in_lossy"], serde_json::json!(true));
+    assert_eq!(def_json["preserve_zero_in_lossy"], serde_json::json!(false));
     assert!(def_json.get("exact_special_bits").is_none());
     let legacy_min: LpcodecCodecConfiguration = serde_json::from_str(
         r#"{"effort":"default","tolerance":{"mode":"lossless"},"nodata_mode":"fill_value","subchunk_target_elems":16384}"#,
@@ -759,6 +759,7 @@ fn zarrs_v3_dither_signed_zero_exact_special_and_inf_metadata_roundtrip() {
         preserve_signed_zero: false,
         preserve_zero_in_lossy: true,
         exact_special_bits: Some(special_f32.to_bits() as u64),
+        ..Default::default()
     };
     let codec = Arc::new(LpcodecCodec::new_with_configuration(&cfg).unwrap());
     let store = Arc::new(MemoryStore::new());
@@ -1313,6 +1314,7 @@ fn declarative_heteroscedastic_dataset_seeded_max_subchunk_and_forward_compat_me
         preserve_signed_zero: true,
         preserve_zero_in_lossy: true,
         exact_special_bits: None,
+        ..Default::default()
     };
     let codec = Arc::new(LpcodecCodec::new_with_configuration(&cfg).unwrap());
     let store = Arc::new(MemoryStore::new());
@@ -1534,6 +1536,64 @@ fn declarative_heteroscedastic_dataset_seeded_max_subchunk_and_forward_compat_me
     assert_eq!(fwd_slice.len(), 64);
     // Attempting to encode with an unrecognized future mode fails cleanly.
     assert!(fwd_opened.store_chunk(&[0, 0, 0], &dummy).is_err());
+}
+
+#[test]
+fn zarrs_v3_lpcodecd_valid_range_and_categorical_values() {
+    use lpcodec_zarrs::LpcodecValidRangeConfig;
+
+    let special_flag = (-1.0f32).to_bits() as u64;
+    let cfg = LpcodecCodecConfiguration {
+        effort: LpcodecEffortConfig::Fast,
+        tolerance: LpcodecToleranceConfig::Absolute { max_error: 0.03 },
+        subchunk_shape: Some(vec![8, 8]),
+        categorical_values: vec![special_flag],
+        valid_range: LpcodecValidRangeConfig::Bounds {
+            min: Some(0.0),
+            max: Some(1.0),
+        },
+        ..Default::default()
+    };
+    let codec = Arc::new(LpcodecCodec::new_with_configuration(&cfg).unwrap());
+    let store = Arc::new(MemoryStore::new());
+    let arr = ArrayBuilder::new(
+        vec![16, 16],
+        vec![16, 16],
+        data_type::float32(),
+        FillValue::from(f32::NAN),
+    )
+    .array_to_bytes_codec(codec)
+    .build(store.clone(), "/refl")
+    .unwrap();
+    arr.store_metadata().unwrap();
+
+    let mut data = Vec::with_capacity(256);
+    for i in 0..256usize {
+        let v = if i % 19 == 0 {
+            f32::NAN
+        } else if i % 23 == 0 {
+            -1.0f32 // semantic categorical flag outside [0, 1]!
+        } else {
+            (i as f32) / 255.0
+        };
+        data.push(v);
+    }
+    arr.store_chunk(&[0, 0], &data).unwrap();
+
+    let reopened = Array::open(store.clone(), "/refl").unwrap();
+    let got: Vec<f32> = reopened
+        .retrieve_array_subset(&reopened.subset_all())
+        .unwrap();
+    for i in 0..256usize {
+        if data[i].is_nan() {
+            assert!(got[i].is_nan());
+        } else if data[i] == -1.0 {
+            assert_eq!(got[i].to_bits(), (-1.0f32).to_bits());
+        } else {
+            assert!(got[i] >= 0.0 && got[i] <= 1.0 && !got[i].is_sign_negative());
+            assert!((got[i] - data[i]).abs() <= 0.030001);
+        }
+    }
 }
 
 

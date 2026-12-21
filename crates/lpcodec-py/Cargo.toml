@@ -6,7 +6,7 @@ rust-version = "1.88"
 license = "CC0-1.0"
 authors = ["Olli Niemitalo"]
 repository = "https://github.com/OlliNiemitalo/LPCodec"
-description = "Python, numcodecs, and Zarr v3 bindings for LPCodec1"
+description = "Python, numcodecs, and Zarr v3 bindings for LPCodecD (lpcodec-dev)"
 publish = false
 
 [workspace]

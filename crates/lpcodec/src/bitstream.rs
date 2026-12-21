@@ -1927,6 +1927,77 @@ impl<'a> BitReader<'a> {
         }
         Ok(())
     }
+
+    /// Zero-copy O(1) substream fork: returns a `BitReader` positioned at `old(self).pos()`
+    /// and advances `self` by exact `bit_len` bits (`final(self).pos() == old(self).pos() + bit_len`),
+    /// returning `Err(TruncatedInput)` iff `old(self).pos() + bit_len > 8 * old(self).data_spec().len()`.
+    #[inline]
+    pub(crate) fn split_substream(&mut self, bit_len: usize) -> (res: Result<(BitReader<'a>, usize), LpcodecError>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).data_spec() == old(self).data_spec(),
+            match res {
+                Ok((sub, end_pos)) => {
+                    sub.wf()
+                    && sub.data_spec() == old(self).data_spec()
+                    && sub.pos() == old(self).pos()
+                    && old(self).pos() + (bit_len as nat) <= 8 * old(self).data_spec().len()
+                    && end_pos as nat == old(self).pos() + (bit_len as nat)
+                    && final(self).pos() == end_pos as nat
+                }
+                Err(_) => {
+                    old(self).pos() + (bit_len as nat) > 8 * old(self).data_spec().len()
+                }
+            },
+    {
+        if bit_len > self.bits_remaining() {
+            return Err(LpcodecError::TruncatedInput);
+        }
+        let sub = BitReader {
+            data: self.data,
+            byte_pos: self.byte_pos,
+            acc: self.acc,
+            nacc: self.nacc,
+        };
+        let start_pos: usize = self.bits_read();
+        let end_pos: usize = start_pos + bit_len;
+        let q: usize = end_pos / 8;
+        let r_u: usize = end_pos % 8;
+        if r_u == 0 {
+            proof {
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod(end_pos as int, 8);
+                assert(end_pos as int == 8 * (q as int) && q <= self.data@.len()) by (nonlinear_arith)
+                    requires end_pos as int == 8 * (q as int) + (r_u as int), r_u == 0,
+                             (end_pos as nat) <= 8 * self.data@.len();
+                lemma2_to64();
+            }
+            self.byte_pos = q;
+            self.acc = 0;
+            self.nacc = 0;
+        } else {
+            let r: u32 = r_u as u32;
+            proof {
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod(end_pos as int, 8);
+                assert(1 <= r_u <= 7 && q < self.data@.len()
+                    && 8 * ((q + 1) as int) - ((8 - r) as int) == end_pos as int) by (nonlinear_arith)
+                    requires end_pos as int == 8 * (q as int) + (r_u as int), 1 <= r_u < 8,
+                             r as int == r_u as int, (end_pos as nat) <= 8 * self.data@.len();
+            }
+            let b: u64 = self.data[q] as u64;
+            proof {
+                let bb = bytes_bits(self.data@);
+                lemma_bytes_bits(self.data@);
+                assert(wbits(bb, 8 * (q as int), 8) == b as nat);
+                lemma_shr_acc_wbits(b, bb, 8 * (q as int), r, 8);
+            }
+            self.byte_pos = q + 1;
+            self.acc = b >> r;
+            self.nacc = 8 - r;
+        }
+        Ok((sub, end_pos))
+    }
 }
 
 } // verus!

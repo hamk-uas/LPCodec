@@ -4,11 +4,11 @@ mod npy;
 
 use lpcodec::{
     ChunkDirectory, DecodeOutputSpec, DimPlan, DitherMode, Dtype, Effort, EncodeConfig,
-    NodataValue, OrderStrategy, RoundingMode, Tolerance, decode_array_as_with_threads,
+    NodataValue, OrderStrategy, RoundingMode, Tolerance, ValidRange, decode_array_as_with_threads,
     decode_array_with_threads, encode_array, encode_array_heteroscedastic,
     encode_array_noise_sigma_map, gather_box_partial_decode_as_with_threads,
-    gather_box_partial_decode_with_threads, parse_chunk_directory, parse_chunk_directory_prefix,
-    plan_box_partial_decode,
+    gather_box_partial_decode_with_threads, mux_subchunk_frames, parse_chunk_directory,
+    parse_chunk_directory_prefix, plan_box_partial_decode,
 };
 use npy::{NPY_MAGIC, parse_npy_bytes, write_npy};
 use std::env;
@@ -38,16 +38,17 @@ fn main() -> ExitCode {
 fn print_main_help() {
     println!(
         "\
-lpcodec {ver} — Formally verified LPCodec1 multi-dimensional array chunk CLI
+lpcodec {ver} — Formally verified LPCodecD multi-dimensional array chunk CLI
 
 USAGE:
     lpcodec <COMMAND> [OPTIONS]
 
 COMMANDS:
-    encode    Encode a NumPy (.npy) or raw little-endian array into an LPCodec1 chunk
-    decode    Decode an LPCodec1 chunk (or --box subset) to .npy or raw little-endian bytes
-    inspect   Inspect an LPCodec1 chunk header & sub-chunk directory without decoding payload
-    verify    Verify canonical LPCodec1 framing & integrity (optionally against --expected)
+    encode    Encode a NumPy (.npy) or raw little-endian array into an LPCodecD chunk
+    decode    Decode an LPCodecD chunk (or --box subset) to .npy or raw little-endian bytes
+    mux       Concatenate K >= 1 single-frame [1, D1, ...] LPCodecD packets without re-encoding
+    inspect   Inspect an LPCodecD chunk header & sub-chunk directory without decoding payload
+    verify    Verify canonical LPCodecD framing & integrity (optionally against --expected)
 
 GLOBAL OPTIONS:
     -h, --help       Print help (use `lpcodec <COMMAND> --help` for command options)
@@ -65,7 +66,7 @@ Arguments:
   <INPUT>                        Input .npy or raw binary path ('-' for stdin)
 
 Options:
-  -o, --output <PATH>            Output LPCodec1 file path ('-' for stdout)
+  -o, --output <PATH>            Output LPCodecD file path ('-' for stdout)
       --format <auto|npy|raw>    Input format [default: auto]
       --dtype <DTYPE>            Element dtype for raw input (i8,u8,i16,u16,i32,u32,i64,u64,f16,bf16,f32,f64)
       --shape <D0,D1,...>        Comma-separated shape for raw input (e.g. 32,64,64; use 'scalar' for 0D)
@@ -90,7 +91,9 @@ Options:
       --dither <MODE>            Dither mode: none | auto | auto-rel | seed:<HEX128> | seed-rel:<HEX128>
       --preserve-signed-zero <true|false>
                                  Override -0.0 preservation in float --abs-error
-      --no-preserve-zero         Allow dithering exact zero in float --abs-error
+      --preserve-zero            Keep exact 0 / +0.0 un-dithered via background masking in lossy modes
+      --no-preserve-zero         Allow unbiased white dithering across exact zero [default]
+      --valid-range <SPEC>       Lossy domain clamp: non-negative | strictly-positive | [MIN]:[MAX]
       --exact-bits <HEX_OR_U64>  Extra scalar raw bit pattern preserved bit-exact in lossy modes
       --subchunk-elems <N>       Target elements per ND sub-chunk [default: 16384]
       --subchunk-shape <D0,...>  Explicit ND sub-chunk shape
@@ -108,7 +111,7 @@ fn print_decode_help() {
 Usage: lpcodec decode <INPUT> -o <OUTPUT> [OPTIONS]
 
 Arguments:
-  <INPUT>                        Input LPCodec1 chunk path ('-' for stdin)
+  <INPUT>                        Input LPCodecD chunk path ('-' for stdin)
 
 Options:
   -o, --output <PATH>            Output file path ('-' for stdout)
@@ -131,7 +134,7 @@ fn print_inspect_help() {
 Usage: lpcodec inspect <INPUT> [OPTIONS]
 
 Arguments:
-  <INPUT>                        Input LPCodec1 chunk path ('-' for stdin)
+  <INPUT>                        Input LPCodecD chunk path ('-' for stdin)
 
 Options:
       --json                     Emit machine-readable JSON metadata to stdout
@@ -146,7 +149,7 @@ fn print_verify_help() {
 Usage: lpcodec verify <INPUT> [OPTIONS]
 
 Arguments:
-  <INPUT>                        Input LPCodec1 chunk path ('-' for stdin)
+  <INPUT>                        Input LPCodecD chunk path ('-' for stdin)
 
 Options:
       --expected <PATH>          Verify bit-exact equality against reference .npy or raw binary file
@@ -174,10 +177,107 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         "encode" => cmd_encode(&args[1..]),
         "decode" => cmd_decode(&args[1..]),
+        "mux" => cmd_mux(&args[1..]),
         "inspect" => cmd_inspect(&args[1..]),
         "verify" => cmd_verify(&args[1..]),
         other => Err(format!("unknown subcommand {other:?}; run `lpcodec --help`")),
     }
+}
+
+fn print_mux_help() {
+    println!(
+        "\
+Usage: lpcodec mux <FRAME1> [<FRAME2> ...] -o <OUTPUT>
+
+Arguments:
+  <FRAME...>                     One or more single-frame [1, D1, ...] LPCodecD packets
+
+Options:
+  -o, --output <PATH>            Output concatenated [K, D1, ...] LPCodecD chunk ('-' for stdout)
+  -h, --help                     Print help"
+    );
+}
+
+fn cmd_mux(args: &[String]) -> Result<(), String> {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        print_mux_help();
+        return Ok(());
+    }
+    let mut frame_paths: Vec<&str> = Vec::new();
+    let mut output_path: Option<&str> = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        match arg {
+            "-o" | "--output" => output_path = Some(next_val(args, &mut i, arg)?),
+            _ if arg.starts_with('-') && arg != "-" => {
+                return Err(format!("unknown option {arg:?}; run `lpcodec mux --help`"));
+            }
+            _ => frame_paths.push(arg),
+        }
+        i += 1;
+    }
+    if frame_paths.is_empty() {
+        return Err("missing <FRAME...> inputs; run `lpcodec mux --help`".into());
+    }
+    let out_path =
+        output_path.ok_or_else(|| "missing `-o <OUTPUT>`; run `lpcodec mux --help`".to_string())?;
+    let mut frame_bufs: Vec<Vec<u8>> = Vec::with_capacity(frame_paths.len());
+    for p in frame_paths {
+        frame_bufs.push(read_input_bytes(p)?);
+    }
+    let frame_refs: Vec<&[u8]> = frame_bufs.iter().map(Vec::as_slice).collect();
+    let muxed = mux_subchunk_frames(&frame_refs).map_err(|e| e.to_string())?;
+    write_output_bytes(out_path, &muxed)
+}
+
+fn parse_valid_range_arg(s: &str) -> Result<ValidRange, String> {
+    let t = s.trim();
+    if t.eq_ignore_ascii_case("none") {
+        return Ok(ValidRange::None);
+    }
+    if t.eq_ignore_ascii_case("non-negative") || t.eq_ignore_ascii_case("non_negative") {
+        return Ok(ValidRange::NonNegative);
+    }
+    if t.eq_ignore_ascii_case("strictly-positive") || t.eq_ignore_ascii_case("strictly_positive") {
+        return Ok(ValidRange::StrictlyPositive);
+    }
+    if let Some((lo_s, hi_s)) = t.split_once(':') {
+        let lo = if lo_s.trim().is_empty() {
+            None
+        } else {
+            let v: f64 = lo_s
+                .trim()
+                .parse()
+                .map_err(|e| format!("invalid --valid-range min: {e}"))?;
+            if !v.is_finite() {
+                return Err("--valid-range min must be finite".into());
+            }
+            Some(v)
+        };
+        let hi = if hi_s.trim().is_empty() {
+            None
+        } else {
+            let v: f64 = hi_s
+                .trim()
+                .parse()
+                .map_err(|e| format!("invalid --valid-range max: {e}"))?;
+            if !v.is_finite() {
+                return Err("--valid-range max must be finite".into());
+            }
+            Some(v)
+        };
+        if lo.is_none() && hi.is_none() {
+            return Err("--valid-range MIN:MAX must specify at least MIN or MAX".into());
+        }
+        return Ok(ValidRange::BoundsBits {
+            min_f64_bits: lo.map(f64::to_bits),
+            max_f64_bits: hi.map(f64::to_bits),
+        });
+    }
+    Err(format!(
+        "invalid --valid-range {s:?}: expected non-negative, strictly-positive, or [MIN]:[MAX]"
+    ))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -396,7 +496,8 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
     let mut noise_sigma_map_spec: Option<(&str, f64)> = None;
     let mut dither = DitherMode::Auto;
     let mut preserve_signed_zero: Option<bool> = None;
-    let mut preserve_zero_in_lossy = true;
+    let mut preserve_zero_in_lossy = false;
+    let mut valid_range = ValidRange::None;
     let mut exact_special_bits: Option<u64> = None;
     let mut subchunk_elems = 16_384usize;
     let mut subchunk_shape: Option<Vec<usize>> = None;
@@ -566,7 +667,9 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
                 };
                 preserve_signed_zero = Some(v);
             }
+            "--preserve-zero" => preserve_zero_in_lossy = true,
             "--no-preserve-zero" => preserve_zero_in_lossy = false,
+            "--valid-range" => valid_range = parse_valid_range_arg(next_val(args, &mut i, arg)?)?,
             "--exact-bits" => {
                 exact_special_bits = Some(parse_u64_hex_or_dec(next_val(args, &mut i, arg)?, arg)?);
             }
@@ -650,6 +753,7 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
     cfg.dither = dither;
     cfg.preserve_signed_zero = preserve_signed_zero;
     cfg.preserve_zero_in_lossy = preserve_zero_in_lossy;
+    cfg.valid_range = valid_range;
     cfg.exact_special_bits = exact_special_bits;
     cfg.subchunk_target_elems = subchunk_elems;
     cfg.subchunk_shape = subchunk_shape;
@@ -805,7 +909,7 @@ fn read_prefix_directory_from_file(
             Err(lpcodec::LpcodecError::TruncatedInput) => {
                 let full_usize = usize::try_from(file_len).unwrap_or(MAX_PREFIX_BYTES);
                 if window >= full_usize || window >= MAX_PREFIX_BYTES {
-                    return Err("truncated LPCodec1 header/directory".into());
+                    return Err("truncated LPCodecD header/directory".into());
                 }
                 window = window.saturating_mul(4).min(full_usize).min(MAX_PREFIX_BYTES);
             }
@@ -935,12 +1039,12 @@ fn cmd_decode(args: &[String]) -> Result<(), String> {
             let mut tile_bufs: Vec<Vec<u8>> = Vec::with_capacity(plan.tile_byte_ranges().len());
             for &(offset, maybe_len) in plan.tile_byte_ranges() {
                 if offset > file_len {
-                    return Err("truncated LPCodec1 file: tile offset past EOF".into());
+                    return Err("truncated LPCodecD file: tile offset past EOF".into());
                 }
                 let read_len_u64 = match maybe_len {
                     Some(l) => {
                         if offset.saturating_add(l) > file_len {
-                            return Err("truncated LPCodec1 file: tile extends past EOF".into());
+                            return Err("truncated LPCodecD file: tile extends past EOF".into());
                         }
                         l
                     }
@@ -991,7 +1095,7 @@ fn cmd_decode(args: &[String]) -> Result<(), String> {
                     None => encoded.len(),
                 };
                 if end > encoded.len() {
-                    return Err("truncated LPCodec1 input".into());
+                    return Err("truncated LPCodecD input".into());
                 }
                 tile_refs.push(&encoded[start..end]);
             }
@@ -1135,7 +1239,7 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
 
     if emit_json {
         println!(
-            "{{\"format\":\"LPCodec1\",\"dtype\":\"{}\",\"ndim\":{},\"shape\":{},\"num_elems\":{},\"uncompressed_bytes\":{},\"compressed_bytes\":{},\"ratio\":{:.6},\"subchunk_shape\":{},\"grid_dims\":{},\"num_subchunks\":{},\"data_offset\":{},\"plan\":\"{}\",\"nodata\":{}}}",
+            "{{\"format\":\"LPCodecD\",\"dtype\":\"{}\",\"ndim\":{},\"shape\":{},\"num_elems\":{},\"uncompressed_bytes\":{},\"compressed_bytes\":{},\"ratio\":{:.6},\"subchunk_shape\":{},\"grid_dims\":{},\"num_subchunks\":{},\"data_offset\":{},\"plan\":\"{}\",\"nodata\":{}}}",
             dir.dtype().name(),
             dir.shape().len(),
             fmt_usize_json_array(dir.shape()),
@@ -1151,7 +1255,7 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
             nodata_json,
         );
     } else {
-        println!("Format:             LPCodec1");
+        println!("Format:             LPCodecD");
         println!("Dtype:              {}", dir.dtype().name());
         println!("Shape:              {:?} ({} elements)", dir.shape(), dir.num_elems());
         println!("Uncompressed bytes: {uncompressed_bytes}");
@@ -1244,7 +1348,7 @@ fn cmd_verify(args: &[String]) -> Result<(), String> {
 
     if !quiet {
         println!(
-            "OK: verified LPCodec1 chunk ({} {:?}, {} bytes -> {} bytes)",
+            "OK: verified LPCodecD chunk ({} {:?}, {} bytes -> {} bytes)",
             decoded.dtype.name(),
             decoded.shape,
             encoded.len(),

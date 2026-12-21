@@ -1312,8 +1312,8 @@ pub fn compute_equality_subchunk_shape(
         .map(|d| {
             let lim = max_subchunk_shape
                 .and_then(|ms| ms.get(d).copied())
-                .unwrap_or(usize::MAX)
-                .max(1);
+                .filter(|&m| m >= 1)
+                .unwrap_or(usize::MAX);
             shape[d].min(lim)
         })
         .collect();

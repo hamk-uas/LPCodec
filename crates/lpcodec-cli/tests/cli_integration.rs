@@ -485,3 +485,112 @@ fn cli_decode_out_dtype_rounding_saturate_and_nodata_to_nan() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_lpcodecd_mux_and_valid_range() {
+    let dir = temp_dir("mux_vr");
+    let bin = env!("CARGO_BIN_EXE_lpcodec");
+
+    // 1. `--valid-range 0.0:1.0` on dithered float32 + `"format":"LPCodecD"` inspection:
+    let refl: Vec<u8> = (0..64)
+        .flat_map(|i| ((i as f32) / 63.0).to_bits().to_le_bytes())
+        .collect();
+    let refl_npy = dir.join("refl.npy");
+    let refl_lpc = dir.join("refl.lpc");
+    let refl_out = dir.join("refl_out.raw");
+    write_test_npy(&refl_npy, "<f4", "(8, 8)", &refl);
+    assert!(
+        Command::new(bin)
+            .args([
+                "encode",
+                refl_npy.to_str().unwrap(),
+                "-o",
+                refl_lpc.to_str().unwrap(),
+                "--abs-error",
+                "0.05",
+                "--valid-range",
+                "0.0:1.0",
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let insp = Command::new(bin)
+        .args(["inspect", refl_lpc.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(insp.status.success());
+    assert!(String::from_utf8_lossy(&insp.stdout).contains("\"format\":\"LPCodecD\""));
+    assert!(
+        Command::new(bin)
+            .args([
+                "decode",
+                refl_lpc.to_str().unwrap(),
+                "-o",
+                refl_out.to_str().unwrap(),
+                "--format",
+                "raw",
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    for c in fs::read(&refl_out).unwrap().chunks_exact(4) {
+        let v = f32::from_bits(u32::from_le_bytes(c.try_into().unwrap()));
+        assert!((0.0..=1.0).contains(&v) && !v.is_sign_negative());
+    }
+
+    // 2. `lpcodec mux` concatenating 3 `[1, 8]` frames into `[3, 8]` without re-encoding:
+    let mut frame_lpcs = Vec::new();
+    let mut expected_all = Vec::new();
+    for f in 0..3i16 {
+        let row: Vec<u8> = (0..8i16)
+            .flat_map(|x| (f * 100 + x * 5).to_le_bytes())
+            .collect();
+        expected_all.extend_from_slice(&row);
+        let fnpy = dir.join(format!("f{f}.npy"));
+        let flpc = dir.join(format!("f{f}.lpc"));
+        write_test_npy(&fnpy, "<i2", "(1, 8)", &row);
+        assert!(
+            Command::new(bin)
+                .args(["encode", fnpy.to_str().unwrap(), "-o", flpc.to_str().unwrap()])
+                .status()
+                .unwrap()
+                .success()
+        );
+        frame_lpcs.push(flpc);
+    }
+    let mux_lpc = dir.join("muxed.lpc");
+    let mux_raw = dir.join("muxed.raw");
+    assert!(
+        Command::new(bin)
+            .args([
+                "mux",
+                frame_lpcs[0].to_str().unwrap(),
+                frame_lpcs[1].to_str().unwrap(),
+                frame_lpcs[2].to_str().unwrap(),
+                "-o",
+                mux_lpc.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(bin)
+            .args([
+                "decode",
+                mux_lpc.to_str().unwrap(),
+                "-o",
+                mux_raw.to_str().unwrap(),
+                "--format",
+                "raw",
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(fs::read(&mux_raw).unwrap(), expected_all);
+
+    let _ = fs::remove_dir_all(&dir);
+}

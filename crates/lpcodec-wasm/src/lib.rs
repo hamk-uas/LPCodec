@@ -158,21 +158,6 @@ unsafe fn parse_wasm_out_spec(
     })
 }
 
-fn read_sc_dither_key_words(sc_bytes: &[u8]) -> Option<[u32; 4]> {
-    if sc_bytes.len() >= 36 && sc_bytes[0] == 0xA6 {
-        let mut words = [0u32; 4];
-        for (i, dst) in words.iter_mut().enumerate() {
-            let off = 4 + i * 4;
-            let mut b = [0u8; 4];
-            b.copy_from_slice(&sc_bytes[off..off + 4]);
-            *dst = u32::from_le_bytes(b);
-        }
-        Some(words)
-    } else {
-        None
-    }
-}
-
 fn compute_tile_coords(origin: &[usize], clamped_sc: &[usize]) -> Vec<usize> {
     origin
         .iter()
@@ -659,7 +644,6 @@ pub unsafe extern "C" fn lpw_dir_decode_tile(
             Ok(s) => s,
             Err(m) => return set_err(LPW_ERR_GENERAL, m),
         };
-        let dkey = read_sc_dither_key_words(sc_slice);
 
         enum StepErr {
             Lp(LpcodecError),
@@ -671,6 +655,7 @@ pub unsafe extern "C" fn lpw_dir_decode_tile(
             let Some(Some(dir)) = st.dir_entries.get((handle - 1) as usize) else {
                 return Err(StepErr::Msg("directory handle not found".into()));
             };
+            let dkey = dir.chunk_dither_key();
             let spec = unsafe {
                 parse_wasm_out_spec(
                     dir.dtype(),
@@ -1124,7 +1109,6 @@ pub unsafe extern "C" fn lpw_box_plan_decode_slot(
             Ok(s) => s,
             Err(m) => return set_err(LPW_ERR_GENERAL, m),
         };
-        let dkey = read_sc_dither_key_words(sc_slice);
 
         enum SlotErr {
             Lp(LpcodecError),
@@ -1136,6 +1120,7 @@ pub unsafe extern "C" fn lpw_box_plan_decode_slot(
             let Some(Some(entry)) = st.box_plans.get((handle - 1) as usize) else {
                 return Err(SlotErr::Msg("box plan handle not found".into()));
             };
+            let dkey = entry.dir.chunk_dither_key();
             let spec = unsafe {
                 parse_wasm_out_spec(
                     entry.dir.dtype(),

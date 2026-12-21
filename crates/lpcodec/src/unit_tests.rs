@@ -201,72 +201,66 @@ fn soft_ieee_mul_i64_matches_hardware() {
 
 #[test]
 fn crafted_headers_dos_and_validation() {
-    // Zero-dim crafted header
-    let mut w = BitWriter::new();
-    w.write_aligned_bytes(&MAGIC);
-    w.write_bits(Dtype::I16.to_id() as u64, 4);
-    w.write_bits(4, 4);
-    w.write_bits(0, 2);
-    w.write_bits(0, 32);
-    w.write_bits(0xffff_ffff, 32);
-    w.write_bits(0xffff_ffff, 32);
-    w.write_bits(0xffff_ffff, 32);
-    for _ in 0..4 {
-        w.write_bits(1, 32);
-    }
-    for d in 0..4 {
-        w.write_bits(d, 4);
-    }
-    w.write_bits(4, 4);
-    for _ in 0..4 {
-        w.write_bits(1, 4);
-    }
-    assert!(decode_array(&w.finish(), 1024).unwrap().data.is_empty());
+    use crate::decoder::parse_chunk_directory;
+    use crate::nd::{EncodeConfig, encode_array};
 
-    // Tile-bomb truncated header
-    let mut w2 = BitWriter::new();
-    w2.write_aligned_bytes(&MAGIC);
-    w2.write_bits(Dtype::U8.to_id() as u64, 4);
-    w2.write_bits(1, 4);
-    w2.write_bits(0, 2);
-    w2.write_bits(100_000, 32);
-    w2.write_bits(1, 32);
-    w2.write_bits(0, 4);
-    w2.write_bits(1, 4);
-    w2.write_bits(1, 4);
+    // 1. Zero-dim 4D `[0, u32::MAX, u32::MAX, u32::MAX]` must not overflow element count:
+    let (z4, _) = encode_array(
+        &[],
+        Dtype::I16,
+        &[0, u32::MAX as usize, u32::MAX as usize, u32::MAX as usize],
+        &EncodeConfig::default(),
+    )
+    .unwrap();
+    assert!(decode_array(&z4, 1024).unwrap().data.is_empty());
+
+    // 2. Reserved `has_ext = 1` bit (after 4-bit dtype + 4-bit ndim + 1-bit chunk_is_raw) -> `UnsupportedExtension`:
+    let mut ext_hdr = z4.clone();
+    ext_hdr[9] |= 0x02; // bit 9 after 64-bit magic: 4b dtype (byte 8 low) + 4b ndim (byte 8 high) + bit0 raw + bit1 has_ext
+    assert_eq!(
+        decode_array(&ext_hdr, 1024).unwrap_err(),
+        LpcodecError::UnsupportedExtension
+    );
+
+    // 3. Tile-bomb truncated header (`1000` 2-element `U64` tiles with truncated directory):
+    let cfg1 = EncodeConfig {
+        subchunk_shape: Some(vec![2]),
+        ..EncodeConfig::default()
+    };
+    let bomb_in: Vec<u8> = (0..2000u64).flat_map(|i| ((i / 2) % 7).to_le_bytes()).collect();
+    let (bomb, st_bomb) = encode_array(&bomb_in, Dtype::U64, &[2000], &cfg1).unwrap();
+    assert_eq!(st_bomb.num_subchunks, 1000);
+    let dir_bomb = parse_chunk_directory(&bomb, 2000).unwrap();
     assert!(matches!(
-        decode_array(&w2.finish(), 1_000_000),
+        decode_array(&bomb[..dir_bomb.data_offset() - 4], 1_000_000),
         Err(LpcodecError::TruncatedInput)
     ));
 
-    // Zero-length directory entry
-    let mut bad_dir = BitWriter::new();
-    bad_dir.write_aligned_bytes(&MAGIC);
-    bad_dir.write_bits(Dtype::U8.to_id() as u64, 4);
-    bad_dir.write_bits(1, 4);
-    bad_dir.write_bits(0, 2);
-    bad_dir.write_bits(8, 32);
-    bad_dir.write_bits(4, 32);
-    bad_dir.write_bits(0, 4);
-    bad_dir.write_bits(1, 4);
-    bad_dir.write_bits(1, 4);
-    bad_dir.write_bit(false);
-    let mut raw = bad_dir.finish();
-    raw.extend_from_slice(&0u16.to_le_bytes());
-    raw.extend_from_slice(&5u16.to_le_bytes());
-    raw.extend_from_slice(&[0u8; 8]);
+    // 4. Zero-length directory entry in a 2-subchunk chunk -> `InvalidHeader`:
+    let cfg2 = EncodeConfig {
+        subchunk_shape: Some(vec![8]),
+        ..EncodeConfig::default()
+    };
+    let in2: Vec<u8> = (0..16u64).flat_map(|i| (i / 8).to_le_bytes()).collect();
+    let (mut multi2, st2) = encode_array(&in2, Dtype::U64, &[16], &cfg2).unwrap();
+    assert_eq!(st2.num_subchunks, 2);
+    let dir2 = parse_chunk_directory(&multi2, 16).unwrap();
+    let dir_entry_off = dir2.data_offset() - 2; // 2 x 1-byte U8 directory entries
+    multi2[dir_entry_off] = 0;
     assert!(matches!(
-        decode_array(&raw, 64),
+        decode_array(&multi2, 64),
         Err(LpcodecError::InvalidHeader(_))
     ));
 
-    // FloatNaN nodata on integer dtype
+    // 5. `FloatNaN` (`nodata_kind = 2`) on integer dtype -> `InvalidHeader`:
     let mut bad_nd = BitWriter::new();
     bad_nd.write_aligned_bytes(&MAGIC);
     bad_nd.write_bits(Dtype::I16.to_id() as u64, 4);
-    bad_nd.write_bits(1, 4);
-    bad_nd.write_bits(2, 2);
-    bad_nd.write_bits(4, 32);
+    bad_nd.write_bits(1, 4); // ndim = 1
+    bad_nd.write_bit(false); // chunk_is_raw = 0
+    bad_nd.write_bit(false); // has_ext = 0
+    bad_nd.write_bits(2, 2); // nodata_kind = 2 (FloatNaN) on integer dtype!
+    bad_nd.write_bits(0, 64);
     assert!(matches!(
         decode_array(&bad_nd.finish(), 64),
         Err(LpcodecError::InvalidHeader(_))
@@ -489,33 +483,33 @@ fn strict_canonical_framing_rejects_padding_and_trailing_bytes() {
 
     let plan1 = DimPlan::identity(1);
 
-    // 1. SC_MODE_RAW must have exact byte 0x02 (upper 6 bits zero) and exact length `1 + n * bw`.
+    // 1. SC_MODE_RAW when `nodata == None` is 3-bit `111` (`0x07`, upper 5 pad bits zero) + `n * bw` bytes:
     assert_eq!(
-        decode_one_subchunk(&[0x02, 0x34, 0x12], &[1], &plan1, Dtype::U16, NodataValue::None).unwrap(),
+        decode_one_subchunk(&[0x07, 0x34, 0x12], &[1], &plan1, Dtype::U16, NodataValue::None).unwrap(),
         vec![0x1234u64]
     );
-    // Non-zero upper 6 bits in mode byte (0x06 has low 2 bits == 2, bit 2 == 1) -> rejected.
+    // Non-zero upper 5 pad bits in mode byte (0x0F has low 3 bits == 0x07, bit 3 == 1) -> rejected.
     assert!(matches!(
-        decode_one_subchunk(&[0x06, 0x34, 0x12], &[1], &plan1, Dtype::U16, NodataValue::None),
+        decode_one_subchunk(&[0x0F, 0x34, 0x12], &[1], &plan1, Dtype::U16, NodataValue::None),
         Err(LpcodecError::InvalidHeader(_))
     ));
     // Extra trailing byte after SC_MODE_RAW payload -> rejected.
     assert!(matches!(
-        decode_one_subchunk(&[0x02, 0x34, 0x12, 0x00], &[1], &plan1, Dtype::U16, NodataValue::None),
+        decode_one_subchunk(&[0x07, 0x34, 0x12, 0x00], &[1], &plan1, Dtype::U16, NodataValue::None),
         Err(LpcodecError::InvalidHeader(_))
     ));
 
-    // 2. SC_MODE_ALL_NODATA must have zero high padding bits and zero trailing bytes.
+    // 2. SC_MODE_ALL_NODATA when `nodata != None` is LSB-first bits `(1, 1, 0)` = `0x03`:
     assert_eq!(
-        decode_one_subchunk(&[0x00], &[3], &plan1, Dtype::U8, NodataValue::Bits(9)).unwrap(),
+        decode_one_subchunk(&[0x03], &[3], &plan1, Dtype::U8, NodataValue::Bits(9)).unwrap(),
         vec![9, 9, 9]
     );
     assert!(matches!(
-        decode_one_subchunk(&[0x04], &[3], &plan1, Dtype::U8, NodataValue::Bits(9)),
+        decode_one_subchunk(&[0x83], &[3], &plan1, Dtype::U8, NodataValue::Bits(9)),
         Err(LpcodecError::InvalidHeader(_))
     ));
     assert!(matches!(
-        decode_one_subchunk(&[0x00, 0x00], &[3], &plan1, Dtype::U8, NodataValue::Bits(9)),
+        decode_one_subchunk(&[0x03, 0x00], &[3], &plan1, Dtype::U8, NodataValue::Bits(9)),
         Err(LpcodecError::InvalidHeader(_))
     ));
 

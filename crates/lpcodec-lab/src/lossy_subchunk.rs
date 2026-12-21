@@ -832,34 +832,43 @@ pub fn try_encode_lossy_subchunk(
                         wire_raw[i] = r0;
                     }
                 } else {
-                    let cw = quantize_float_rel_dither(
-                        dtype,
-                        nodata,
-                        r0,
-                        *keepbits,
-                        *unsigned_zero,
-                        r64s[i],
-                    );
-                    let rh = clamp_raw_to_valid_range(
-                        dtype,
-                        float_rel_dither_recon(dtype, nodata, cw, drop, r64s[i]),
-                        valid_range,
-                    );
-                    let x0 = raw_float_to_f64(dtype, r0);
-                    let xh = raw_float_to_f64(dtype, rh);
-                    let inv_rel = ((1u64 << (*keepbits + 1)) + 1) as f64;
-                    let within_rel = if x0 == 0.0 {
-                        xh == 0.0
+                    let r_in = if *unsigned_zero {
+                        canonicalize_float_zero_raw(dtype, r0)
                     } else {
-                        x0.is_finite()
-                            && xh.is_finite()
-                            && (xh - x0).abs() * inv_rel <= x0.abs()
+                        r0
                     };
-                    if exact_policy.is_forbidden_recon(dtype, nodata, rh) || !within_rel {
+                    let exp_mask = (1u64 << dtype.exp_bits()) - 1;
+                    let exp0 = (r_in >> m) & exp_mask;
+                    if exp0 < 2 || exp0 + 1 >= exp_mask {
                         must_pt[i] = true;
-                        wire_raw[i] = clamp_raw_to_valid_range(dtype, r0, valid_range);
+                        wire_raw[i] = clamp_raw_to_valid_range(dtype, r_in, valid_range);
                     } else {
-                        wire_raw[i] = cw;
+                        let cw = quantize_float_rel_dither(
+                            dtype,
+                            nodata,
+                            r0,
+                            *keepbits,
+                            *unsigned_zero,
+                            r64s[i],
+                        );
+                        let rh = clamp_raw_to_valid_range(
+                            dtype,
+                            float_rel_dither_recon(dtype, nodata, cw, drop, r64s[i]),
+                            valid_range,
+                        );
+                        if cw == r_in || exact_policy.is_forbidden_recon(dtype, nodata, rh) {
+                            if cw == r_in && (cw & ((1u64 << drop) - 1)) != 0 {
+                                must_pt[i] = true;
+                                wire_raw[i] = clamp_raw_to_valid_range(dtype, r_in, valid_range);
+                            } else if exact_policy.is_forbidden_recon(dtype, nodata, rh) {
+                                must_pt[i] = true;
+                                wire_raw[i] = clamp_raw_to_valid_range(dtype, r_in, valid_range);
+                            } else {
+                                wire_raw[i] = cw;
+                            }
+                        } else {
+                            wire_raw[i] = cw;
+                        }
                     }
                 }
             }

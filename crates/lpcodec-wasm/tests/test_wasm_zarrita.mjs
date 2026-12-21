@@ -189,13 +189,13 @@ if (zarritaPath) {
   assert.deepEqual(region.shape, [2, 8, 8]);
   assert.equal(region.data[0], f32[2 * 256]);
 
-  // Sub-chunk range read via getSubchunkBox on the zarrita Array (also exercises 48->192 prefix widening):
+  // Sub-chunk range read via getSubchunkBox on the zarrita Array (also exercises 16->64 prefix widening):
   rangeLog.length = 0;
   const subBox = await getSubchunkBox(reopened, [0, 0, 0], [4, 0, 8], [2, 8, 8], {
-    initialPrefixBytes: 48,
+    initialPrefixBytes: 16,
   });
   assert.equal(subBox.tilesFetched, 1);
-  assert.equal(rangeLog.length, 3, "expected 48B prefix + widened 192B prefix + 1 subchunk getRange");
+  assert.equal(rangeLog.length, 3, "expected 16B prefix + widened 64B prefix + 1 subchunk getRange");
   assert.equal(subBox.data[0], f32[(4 * 16 + 0) * 16 + 8]);
 
   rangeLog.length = 0;
@@ -666,7 +666,7 @@ const enc = await encode(new Float32Array([10, 20, 30, 40]), "float32", [4], { s
 const codecEntry = lpcodecCodecConfig({ effort: "fast", subchunk_shape: [2] });
 assert.deepEqual(codecEntry.configuration.dither, { mode: "auto" });
 assert.equal(codecEntry.configuration.preserve_signed_zero, true);
-assert.equal(codecEntry.configuration.preserve_zero_in_lossy, true);
+assert.equal(codecEntry.configuration.preserve_zero_in_lossy, false);
 const metaBytes = new TextEncoder().encode(JSON.stringify({
   zarr_format: 3,
   node_type: "array",

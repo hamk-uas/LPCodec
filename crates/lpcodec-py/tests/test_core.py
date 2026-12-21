@@ -55,7 +55,7 @@ def _sample_array_for_dtype(dtype_name: str, shape: tuple[int, ...] = (12, 16)) 
 
 @pytest.mark.parametrize("dtype_name", lpcodec.SUPPORTED_DTYPES)
 def test_all_12_dtypes_bit_exact_roundtrip(dtype_name: str) -> None:
-    assert MAGIC == b"LPCodec1"
+    assert MAGIC == b"LPCodecD"
     arr, nodata = _sample_array_for_dtype(dtype_name)
     encoded, stats = encode_with_stats(arr, nodata=nodata)
     assert encoded.startswith(MAGIC)
@@ -120,12 +120,24 @@ def test_integer_absolute_tolerance_and_zero_exact() -> None:
     arr = (np.arange(16 * 32, dtype=np.int16) * 13 - 2000).reshape(16, 32)
     arr[3, 4] = 0
     arr[5, 6] = -9999
+    # Default preserve_zero_in_lossy=False dithers 0 unbiasedly within +-10:
     enc = encode(arr, tolerance=Tolerance.absolute(10.0), nodata=-9999)
     got = decode(enc)
-    assert got[3, 4] == 0
     assert got[5, 6] == -9999
     valid = arr != -9999
     assert np.all(np.abs(got[valid].astype(np.int64) - arr[valid].astype(np.int64)) <= 10)
+
+    # Opt-in preserve_zero_in_lossy=True preserves exact 0 -> 0:
+    enc_pz = encode(
+        arr,
+        tolerance=Tolerance.absolute(10.0),
+        nodata=-9999,
+        preserve_zero_in_lossy=True,
+    )
+    got_pz = decode(enc_pz)
+    assert got_pz[3, 4] == 0
+    assert got_pz[5, 6] == -9999
+    assert np.all(np.abs(got_pz[valid].astype(np.int64) - arr[valid].astype(np.int64)) <= 10)
 
 
 def test_low_level_directory_and_partial_decode_api() -> None:
@@ -399,7 +411,7 @@ def test_dither_key_inspection_and_zero_degradation_reencode() -> None:
     sc_keys = dir_fast.subchunk_dither_keys(enc_fast)
     assert len(sc_keys) == 2
     assert isinstance(sc_keys[0], int)
-    assert sc_keys[1] is None
+    assert isinstance(sc_keys[1], int)
 
     dec_g1 = decode(enc_fast)
     cur = enc_fast
@@ -409,12 +421,19 @@ def test_dither_key_inspection_and_zero_degradation_reencode() -> None:
             effort=eff,
             tolerance=Tolerance.absolute(0.05),
         )
-        assert st_re.dither_chunk_key is None
+        assert st_re.dither_chunk_key == stats_fast.dither_chunk_key
         assert np.array_equal(decode(cur), dec_g1)
 
-    # Conflicting subchunk_shape on a dithered chunk must raise ValueError:
-    with pytest.raises(ValueError, match="cannot change subchunk_shape"):
-        lpcodec.reencode(enc_fast, effort="best", tolerance=Tolerance.absolute(0.05), subchunk_shape=(32,))
+    # Arbitrary `subchunk_shape` re-tiling (`(64,) -> (32,)`) on a dithered `LPCodecD` chunk
+    # succeeds unconditionally with ZERO bit drift!
+    re_retiled, st_retiled = lpcodec.reencode_with_stats(
+        enc_fast,
+        effort="best",
+        tolerance=Tolerance.absolute(0.05),
+        subchunk_shape=(32,),
+    )
+    assert st_retiled.subchunk_shape == [32]
+    assert np.array_equal(decode(re_retiled), dec_g1)
 
     # Undithered lossy stream (e.g. LPCodec-Micro gateway packets): reencode forces dither="none"
     # and allows merging sub-chunks freely with 0 incremental error!
@@ -437,9 +456,15 @@ def test_dither_key_inspection_and_zero_degradation_reencode() -> None:
     assert st_gw.subchunk_shape == [16, 16]
     assert np.array_equal(decode(enc_gw), dec_mcu)
 
-    # Coarser tolerance on an undithered chunk must raise ValueError rather than silently drifting:
-    with pytest.raises(ValueError, match="reencode tolerance would alter decoded values"):
-        lpcodec.reencode(enc_mcu, effort="best", tolerance=Tolerance.absolute(25))
+    # Decode-blind reencode preserves exact decoded values even if caller passes coarser tolerance:
+    enc_gw2 = lpcodec.reencode(enc_mcu, effort="best", tolerance=Tolerance.absolute(25))
+    assert np.array_equal(decode(enc_gw2), dec_mcu)
+
+    # Zero-transcode frame muxing via `mux_subchunk_frames`:
+    f0 = encode(i_arr[0:1, :], effort="fast")
+    f1 = encode(i_arr[1:2, :], effort="fast")
+    muxed = lpcodec.mux_subchunk_frames([f0, f1])
+    assert np.array_equal(decode(muxed), i_arr[0:2, :])
 
     # Parameter-free reencode (`tolerance=None`) on a heteroscedastic `noise_sigma_map` chunk
     # preserves exact 0xA6 quantized values (`0` additional error) without needing `noise_sigma_map`:

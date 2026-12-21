@@ -357,7 +357,7 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
     dim_order: tuple[int, ...] | None = None
     dither: Dither = Dither()
     preserve_signed_zero: bool = True
-    preserve_zero_in_lossy: bool = True
+    preserve_zero_in_lossy: bool = False
     exact_special_bits: int | None = None
     num_threads: int | None = field(default=None, compare=False)
 
@@ -373,7 +373,7 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
         dim_order: Sequence[int] | None = None,
         dither: Dither | dict[str, Any] | int | str | bool | None = "auto",
         preserve_signed_zero: bool = True,
-        preserve_zero_in_lossy: bool = True,
+        preserve_zero_in_lossy: bool = False,
         exact_special_bits: int | None = None,
         num_threads: int | None = None,
         _allow_unknown_encoder_modes: bool = False,
@@ -437,7 +437,7 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
             dim_order=cfg.get("dim_order"),  # type: ignore[arg-type]
             dither=cfg.get("dither", "auto"),  # type: ignore[arg-type]
             preserve_signed_zero=cfg.get("preserve_signed_zero", True),  # type: ignore[arg-type]
-            preserve_zero_in_lossy=cfg.get("preserve_zero_in_lossy", True),  # type: ignore[arg-type]
+            preserve_zero_in_lossy=cfg.get("preserve_zero_in_lossy", False),  # type: ignore[arg-type]
             exact_special_bits=cfg.get("exact_special_bits"),  # type: ignore[arg-type]
             _allow_unknown_encoder_modes=True,
         )

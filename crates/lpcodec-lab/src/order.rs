@@ -328,6 +328,7 @@ pub fn select_order_greedy_corr(
                 total_valid += 1;
             }
         }
+        let all_v = valid.iter().all(|&b| b);
         for d in 0..ndim {
             let len = shape[d];
             if len < 2 {
@@ -336,16 +337,33 @@ pub fn select_order_greedy_corr(
             let inner = strides[d];
             let block = len * inner;
             let outer = vals.len() / block;
-            for o in 0..outer {
-                let base = o * block;
-                for i in 0..inner {
+            if all_v {
+                for o in 0..outer {
+                    let base = o * block;
                     for t in 1..len {
-                        let idx0 = base + (t - 1) * inner + i;
-                        let idx1 = base + t * inner + i;
-                        if valid[idx0] && valid[idx1] {
-                            let diff = (vals[idx1] as f64) - (vals[idx0] as f64);
+                        let r0 = &vals[base + (t - 1) * inner..base + t * inner];
+                        let r1 = &vals[base + t * inner..base + (t + 1) * inner];
+                        for i in 0..inner {
+                            let diff = (r1[i] as f64) - (r0[i] as f64);
                             diff_sq_sum[d] += diff * diff;
-                            pair_count[d] += 1;
+                        }
+                    }
+                }
+                pair_count[d] += (outer * (len - 1) * inner) as u64;
+            } else {
+                for o in 0..outer {
+                    let base = o * block;
+                    for t in 1..len {
+                        let r0 = &vals[base + (t - 1) * inner..base + t * inner];
+                        let r1 = &vals[base + t * inner..base + (t + 1) * inner];
+                        let m0 = &valid[base + (t - 1) * inner..base + t * inner];
+                        let m1 = &valid[base + t * inner..base + (t + 1) * inner];
+                        for i in 0..inner {
+                            if m0[i] && m1[i] {
+                                let diff = (r1[i] as f64) - (r0[i] as f64);
+                                diff_sq_sum[d] += diff * diff;
+                                pair_count[d] += 1;
+                            }
                         }
                     }
                 }
@@ -379,8 +397,24 @@ pub fn select_order_greedy_corr(
             .then_with(|| a.cmp(&b))
     });
 
+    // Keep trivial length-1 axes off the first and last positions when >= 2 non-trivial axes exist,
+    // so both `FirstAxis` and `LastAxis` per-slice `k` operate on real (>1) axes.
+    let (non_trivial, trivial): (Vec<usize>, Vec<usize>) =
+        axes.into_iter().partition(|&d| axis_max_len[d] > 1);
+    let perm = if non_trivial.len() >= 2 && !trivial.is_empty() {
+        let mut p = Vec::with_capacity(ndim);
+        p.push(non_trivial[0]);
+        p.extend(trivial);
+        p.extend_from_slice(&non_trivial[1..]);
+        p
+    } else {
+        let mut p = non_trivial;
+        p.extend(trivial);
+        p
+    };
+
     DimPlan {
-        perm: axes,
+        perm,
         groups: vec![1; ndim],
     }
 }

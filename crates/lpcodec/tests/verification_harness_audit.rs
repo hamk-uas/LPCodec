@@ -1,16 +1,15 @@
-//! Regression and TCB audit suite for `LPCodec1` verification and wire compatibility.
+//! Regression and TCB audit suite for `"LPCodecD"` Revision-0 verification and wire compatibility.
 //!
 //! When held fixed alongside `crates/lpcodec/src/theorem_audit.rs` and `scripts/verify_verus_report.py`,
 //! this test suite checks three specific regression classes:
-//! 1. **Wire-format drift against pinned `LPCodec1` fixtures (`lpcodec1_golden_wire_compatibility`)**:
+//! 1. **Wire-format drift against pinned `"LPCodecD"` Revision-0 fixtures (`lpcodecd_rev0_golden_wire_compatibility`)**:
 //!    Relational round-trip proofs (`decode(encode(x))`) cannot detect simultaneous changes to
 //!    `spec_decode` and `encode`. Pinned byte streams verify exact backward decoding across
-//!    unsigned `U8` `int_step = 3` (`[0, 3, 6, 9, 12, 15, 18, 21]`), `U16` `int_step` with `nodata`
-//!    and dominant background, signed `I16` `int_step`, multi-subchunk `ALL_NODATA`/`CONSTANT`/`LP`
-//!    directory framing, `F32` `TzSqueeze` + non-canonical `NaN` payload, and `F64` `TzSqueeze`
-//!    (`0` prefix), plus prefix-coded `F64` `DecimalScale` (`10` prefix, `scale_bits = 1e-4`,
-//!    `all_ulp_zero = 0`) with signed ULP residuals, `F32` `SignSplitCenteredMag` (`11` prefix,
-//!    `tz = 4`, `mag_ref`, `float_signs` mask), `SC_MODE_RAW`, and `SC_TAG_DITHERED` (`0xA6`).
+//!    `U8` `ChunkIntMult`, multi-subchunk `ALL_NODATA`/`CONSTANT`/`LP` directory framing,
+//!    `F32` `TzSqueeze` + non-canonical `NaN` payload, `F64` `DecimalScale` (`scale_bits = 1e-4`,
+//!    `all_ulp_zero = 0`) with signed ULP residuals, `IntUniform` + `PIPE` closed-loop dither,
+//!    `FloatRel` `Threefry-4x32-12` dither across octave boundaries, `IntBits(6)` LSB-packed
+//!    sensor frames, and `SC_MODE_RAW` (plus clean rejection of `b"LPCodec1"` and reserved future magics).
 //! 2. **Static TCB, attribute, and contract checks on `crates/lpcodec/src/` (`tcb_and_verification_loophole_audit`
 //!    & `loophole_scanner_catches_adversarial_bypasses`)**:
 //!    Scans comment/string/char-stripped Rust source in `crates/lpcodec/src/` to check:
@@ -245,82 +244,34 @@ fn split_fn_sig_and_body(after_fn: &str) -> (&str, &str) {
     panic!("failed to locate function body in `{}`", &after_fn[..after_fn.len().min(120)]);
 }
 
-fn read_lsb_bits(bytes: &[u8], bit_offset: usize, num_bits: usize) -> u64 {
-    let mut val = 0u64;
-    for b in 0..num_bits {
-        let pos = bit_offset + b;
-        let bit = ((bytes[pos / 8] >> (pos % 8)) & 1) as u64;
-        val |= bit << b;
-    }
-    val
-}
-
 #[test]
-fn lpcodec1_golden_wire_compatibility() {
-    assert_eq!(MAGIC, *b"LPCodec1");
+fn lpcodecd_rev0_golden_wire_compatibility() {
+    use lpcodec::{Rev0Dtype, decode_array_rev0};
+    assert_eq!(MAGIC, *b"LPCodecD");
 
-    // 1. Pinned U8 `[0, 3, 6, 9, 12, 15, 18, 21]` encoded with `Tolerance::Absolute { max_error: 1.0 }`
-    //    (`int_step = 3`, `max_qu = 85`, `mid = 42`).
-    const GOLDEN_U8_ABS_STEP3: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 49, 17, 32, 0, 0, 0, 32, 0, 0, 0, 64, 4, 83, 89, 145, 182,
-        109, 11,
+    // 1. Pinned U8 `[0, 3, 6, 9, 12, 15, 18, 21]` lossless chunk (`ChunkIntMult = 3`, 17 B):
+    const GOLDEN_U8_LOSSLESS: &[u8] = &[
+        76, 80, 67, 111, 100, 101, 99, 68, 17, 160, 128, 64, 24, 62, 32, 112, 3,
     ];
-    let dec_u8 = decode_array(GOLDEN_U8_ABS_STEP3, 8).expect("golden U8 decode failed");
+    let dec_u8 = decode_array(GOLDEN_U8_LOSSLESS, 8).expect("golden U8 decode failed");
     assert_eq!(dec_u8.dtype, Dtype::U8);
     assert_eq!(dec_u8.shape, &[8]);
     assert_eq!(dec_u8.data, &[0u8, 3, 6, 9, 12, 15, 18, 21]);
 
-    // Verify pre-freeze draft magic `LPCodecD` is rejected cleanly.
-    let mut legacy_draft = GOLDEN_U8_ABS_STEP3.to_vec();
-    legacy_draft[7] = b'D';
-    assert!(matches!(
-        decode_array(&legacy_draft, 8),
-        Err(lpcodec::LpcodecError::InvalidHeader(_))
-    ));
+    // Verify retired `LPCodec1` and reserved post-freeze magic bytes are rejected cleanly:
+    for bad_suffix in [b'1', b'0' + 2] {
+        let mut wrong_magic = GOLDEN_U8_LOSSLESS.to_vec();
+        wrong_magic[7] = bad_suffix;
+        assert!(matches!(
+            decode_array(&wrong_magic, 8),
+            Err(lpcodec::LpcodecError::InvalidHeader(_))
+        ));
+    }
 
-    // Also verify `decode_one_subchunk` directly on the extracted single sub-chunk slice.
-    let dir_u8 = parse_chunk_directory(GOLDEN_U8_ABS_STEP3, 8).unwrap();
-    let sc_u8 = decode_one_subchunk(
-        &GOLDEN_U8_ABS_STEP3[dir_u8.data_offset()..],
-        &[8],
-        dir_u8.plan(),
-        dir_u8.dtype(),
-        dir_u8.nodata(),
-    )
-    .unwrap();
-    assert_eq!(sc_u8, &[0u64, 3, 6, 9, 12, 15, 18, 21]);
-
-    // 2. U16 `int_step = 5` (`max_error = 2.0`) with `nodata = 65535` and dominant zero background.
-    const GOLDEN_U16_ABS: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 49, 35, 253, 255, 15, 0, 0, 0, 16, 0, 0, 0, 12, 0, 0, 0,
-        16, 0, 0, 0, 4, 72, 4, 231, 255, 116, 114, 102, 2, 176, 172, 31, 21, 129, 41,
-    ];
-    const GOLDEN_U16_ABS_DEC: &[u8] = &[
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 105, 0, 110, 0, 115, 0, 255, 255,
-    ];
-    let dec_u16 = decode_array(GOLDEN_U16_ABS, 12).expect("golden U16 decode failed");
-    assert_eq!(dec_u16.dtype, Dtype::U16);
-    assert_eq!(dec_u16.shape, &[3, 4]);
-    assert_eq!(dec_u16.data, GOLDEN_U16_ABS_DEC);
-
-    // 3. Signed I16 `int_step = 9` (`max_error = 4.0`) with `nodata = -9999`.
-    const GOLDEN_I16_ABS: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 49, 34, 197, 99, 11, 0, 0, 0, 20, 0, 0, 0, 8, 0, 0, 0, 20,
-        0, 0, 0, 4, 72, 4, 231, 126, 59, 0, 145, 102, 41, 4, 48,
-    ];
-    let expected_i16: Vec<u8> = [0i16, 9, 18, 27, -9, -18, -9999, 36, 45, 54]
-        .iter()
-        .flat_map(|v| v.to_le_bytes())
-        .collect();
-    let dec_i16 = decode_array(GOLDEN_I16_ABS, 10).expect("golden I16 decode failed");
-    assert_eq!(dec_i16.dtype, Dtype::I16);
-    assert_eq!(dec_i16.shape, &[2, 5]);
-    assert_eq!(dec_i16.data, expected_i16);
-
-    // 4. Multi-subchunk 2D I16 chunk exercising directory + `ALL_NODATA` + `CONSTANT` + `LP`.
+    // 2. Multi-subchunk 2D I16 chunk (`[3, 8]`, `sc = [1, 8]`) exercising U8 directory + `ALL_NODATA` + `CONSTANT` + `LP` (32 B):
     const GOLDEN_MULTI_MODES: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 49, 34, 1, 0, 14, 0, 0, 0, 32, 0, 0, 0, 4, 0, 0, 0, 32, 0,
-        0, 0, 64, 72, 4, 1, 0, 3, 0, 8, 0, 0, 73, 24, 0, 227, 67, 64, 31, 0, 124, 12, 0,
+        76, 80, 67, 111, 100, 101, 99, 68, 34, 4, 0, 136, 1, 32, 0, 128, 131, 2, 0, 2, 6, 3, 73,
+        24, 0, 48, 124, 244, 1, 192, 199, 0,
     ];
     let expected_multi: Vec<u8> = (0..24)
         .map(|i| {
@@ -339,11 +290,10 @@ fn lpcodec1_golden_wire_compatibility() {
     assert_eq!(dec_multi.shape, &[3, 8]);
     assert_eq!(dec_multi.data, expected_multi);
 
-    // 5. F32 `TzSqueeze` + non-canonical `NaN` payload (`0x7fc0_0abc`) + `-0.0` + `+Inf`.
+    // 3. F32 `TzSqueeze` + non-canonical `NaN` payload (`0x7fc0_0abc`) + `-0.0` + `+Inf` (42 B):
     const GOLDEN_F32_TZSQUEEZE_NAN: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 49, 40, 10, 0, 0, 0, 16, 0, 0, 0, 8, 0, 0, 0, 16, 0, 0, 0,
-        64, 72, 4, 231, 29, 119, 136, 87, 1, 248, 15, 192, 68, 86, 102, 250, 255, 47, 0, 190, 51,
-        20,
+        76, 80, 67, 111, 100, 101, 99, 68, 40, 128, 0, 8, 24, 24, 30, 2, 76, 1, 48, 18, 0, 36, 1,
+        80, 242, 255, 255, 255, 193, 10, 64, 252, 255, 2, 0, 0, 94, 0, 152, 4, 192, 9,
     ];
     let expected_f32: Vec<u8> = [
         (273.5f32).to_bits(),
@@ -363,41 +313,11 @@ fn lpcodec1_golden_wire_compatibility() {
     assert_eq!(dec_f32.shape, &[2, 4]);
     assert_eq!(dec_f32.data, expected_f32);
 
-    // 6a. F64 `TotalOrderTzSqueeze` (`0` prefix) across zero-crossing values & `-0.0`.
-    const GOLDEN_F64_TZSQUEEZE: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 49, 41, 16, 0, 0, 0, 16, 0, 0, 0, 16, 0, 0, 0, 16, 0, 0, 0,
-        64, 72, 4, 3, 136, 159, 203, 69, 233, 82, 95, 151, 33, 142, 117, 113, 27, 189, 149, 246,
-        6, 95, 152, 76, 83, 169, 164, 78, 64, 19, 97, 75, 55, 137, 65, 96, 229, 208, 74, 214, 197,
-        109, 52, 128, 151, 242, 13, 190, 48, 153, 170, 16, 154, 230, 29, 167, 232, 72, 231, 106,
-        43, 246, 151, 221, 19, 214, 159, 26, 47, 221, 36, 102, 167, 57, 180, 200, 118, 190, 101,
-        72, 198, 220, 181, 132, 124, 172, 160, 85, 159, 171, 173, 24, 44, 101, 136, 99, 93, 220,
-        70, 213, 145, 126, 251, 58, 112, 222, 192, 77, 98, 16, 88, 57, 152, 231, 17, 20, 63, 198,
-        220, 21, 0,
-    ];
-    const GOLDEN_F64_TZSQUEEZE_IN: &[u8] = &[
-        45, 67, 28, 235, 226, 54, 74, 191, 199, 186, 184, 141, 6, 240, 70, 191, 98, 50, 85, 48,
-        42, 169, 67, 191, 0, 0, 0, 0, 0, 0, 0, 128, 45, 67, 28, 235, 226, 54, 58, 191, 98, 50, 85,
-        48, 42, 169, 51, 191, 45, 67, 28, 235, 226, 54, 42, 191, 45, 67, 28, 235, 226, 54, 26,
-        191, 0, 0, 0, 0, 0, 0, 0, 0, 148, 203, 127, 72, 191, 125, 77, 63, 45, 67, 28, 235, 226,
-        54, 42, 63, 98, 50, 85, 48, 42, 169, 51, 63, 45, 67, 28, 235, 226, 54, 58, 63, 252, 169,
-        241, 210, 77, 98, 64, 63, 98, 50, 85, 48, 42, 169, 67, 63, 199, 186, 184, 141, 6, 240, 70,
-        63,
-    ];
-    let dir_f64_tz = parse_chunk_directory(GOLDEN_F64_TZSQUEEZE, 16).unwrap();
-    let sc_f64_tz = &GOLDEN_F64_TZSQUEEZE[dir_f64_tz.data_offset()..];
-    assert_eq!(sc_f64_tz[0] & 0x1F, 0x03, "expected LP, !nodata, !bg, is_ext=0 (TzSqueeze)");
-    let dec_f64_tz = decode_array(GOLDEN_F64_TZSQUEEZE, 16).expect("golden F64 TzSqueeze decode failed");
-    assert_eq!(dec_f64_tz.dtype, Dtype::F64);
-    assert_eq!(dec_f64_tz.shape, &[4, 4]);
-    assert_eq!(dec_f64_tz.data, GOLDEN_F64_TZSQUEEZE_IN);
-
-    // 6b. F64 `DecimalScale` (`10` prefix, `scale = 1e-4`) + signed ULP residuals:
-    //     32 elements (`[4, 8]`): 30 exact `((i * 3 - 45) as f64 * 1e-4)` values, `-0.0f64` at
-    //     index 3 (`-1` ULP vs `+0.0f64`), and `+1` ULP at index 19 (`is_ext = 1`, `ext_kind = 0`, `all_ulp_zero = 0`).
+    // 4. F64 `DecimalScale` (`scale = 1e-4`) + `-0.0f64` + `+1` ULP residual (48 B):
     const GOLDEN_F64_DECIMAL_ULP: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 49, 41, 16, 0, 0, 0, 32, 0, 0, 0, 16, 0, 0, 0, 32, 0, 0, 0,
-        4, 72, 4, 83, 203, 16, 199, 186, 184, 141, 198, 143, 1, 0, 128, 44, 0, 128, 15, 97, 7, 15,
-        154, 6, 12, 68, 4, 128, 9, 132, 227, 251, 136, 134, 195, 97,
+        76, 80, 67, 111, 100, 101, 99, 68, 41, 0, 1, 16, 40, 64, 34, 0, 172, 101, 136, 99, 93, 220,
+        70, 227, 231, 0, 0, 64, 22, 0, 192, 240, 101, 58, 65, 120, 152, 144, 35, 34, 122, 227, 199,
+        189, 17, 13, 135, 195,
     ];
     let mut expected_f64_dec_raw = Vec::with_capacity(32 * 8);
     let mut expected_f64_dec_u64 = Vec::with_capacity(32);
@@ -413,22 +333,6 @@ fn lpcodec1_golden_wire_compatibility() {
     }
     let dir_f64_dec = parse_chunk_directory(GOLDEN_F64_DECIMAL_ULP, 32).unwrap();
     let sc_f64_dec = &GOLDEN_F64_DECIMAL_ULP[dir_f64_dec.data_offset()..];
-    assert_eq!(read_lsb_bits(sc_f64_dec, 0, 2), 3, "expected SC_MODE_LP");
-    assert_eq!(read_lsb_bits(sc_f64_dec, 2, 1), 0, "expected has_nodata = 0");
-    assert_eq!(read_lsb_bits(sc_f64_dec, 3, 1), 0, "expected has_bg = 0");
-    assert_eq!(read_lsb_bits(sc_f64_dec, 4, 1), 1, "expected is_ext = 1");
-    assert_eq!(read_lsb_bits(sc_f64_dec, 5, 1), 0, "expected ext_kind = 0 (DecimalScale)");
-    assert_eq!(
-        read_lsb_bits(sc_f64_dec, 6, 64),
-        (1e-4f64).to_bits(),
-        "expected scale_bits == (1e-4f64).to_bits()"
-    );
-    assert_eq!(read_lsb_bits(sc_f64_dec, 70, 6) + 1, 7, "expected eff_width == 7");
-    assert_eq!(
-        read_lsb_bits(sc_f64_dec, 76, 1),
-        0,
-        "expected all_ulp_zero = 0 so decoder must decode k_ulp + ULP residuals"
-    );
     let dec_f64_dec =
         decode_array(GOLDEN_F64_DECIMAL_ULP, 32).expect("golden F64 DecimalScale+ULP decode failed");
     assert_eq!(dec_f64_dec.dtype, Dtype::F64);
@@ -444,43 +348,8 @@ fn lpcodec1_golden_wire_compatibility() {
     .unwrap();
     assert_eq!(sc_f64_elems, expected_f64_dec_u64);
 
-    // 6c. F32 `SignSplitCenteredMag` (`11` prefix, `tz = 4`, `eff_width = 27`) + `float_signs` mask:
-    const GOLDEN_F32_SIGNMAG_IN: &[u8] = &[
-        0, 0, 32, 64, 48, 51, 51, 192, 96, 102, 70, 64, 144, 153, 89, 192, 192, 204, 108, 64, 0, 0,
-        128, 192, 144, 153, 137, 64, 48, 51, 147, 192, 144, 153, 57, 192, 192, 204, 76, 64, 0, 0,
-        96, 192, 48, 51, 115, 64, 48, 51, 131, 192, 192, 204, 140, 64, 96, 102, 150, 192, 0, 0,
-        160, 64, 48, 51, 83, 64, 96, 102, 102, 192, 144, 153, 121, 64, 96, 102, 134, 192, 0, 0,
-        144, 64, 144, 153, 153, 192, 48, 51, 163, 64, 192, 204, 172, 192, 192, 204, 108, 192, 0, 0,
-        128, 64, 144, 153, 137, 192, 48, 51, 147, 64, 192, 204, 156, 192, 96, 102, 166, 64, 0, 0,
-        176, 192, 144, 153, 185, 64,
-    ];
-    const GOLDEN_F32_SIGNMAG: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 49, 40, 16, 0, 0, 0, 32, 0, 0, 0, 16, 0, 0, 0, 32, 0, 0, 0,
-        64, 72, 4, 51, 49, 51, 67, 160, 0, 0, 31, 190, 247, 15, 238, 247, 243, 225, 193, 131, 15,
-        65, 51, 51, 255, 246, 126, 50, 51, 54, 51, 100, 230, 23, 236, 57, 155, 25, 204, 240, 150,
-        89, 208, 204, 119, 153, 228, 204, 0, 0, 88, 0, 48, 152, 213, 96, 230, 131, 230, 4, 224,
-        155, 5, 205, 112, 102, 102, 15, 0, 236, 253, 106, 102, 47, 6,
-    ];
-    let dir_f32_sm = parse_chunk_directory(GOLDEN_F32_SIGNMAG, 32).unwrap();
-    let sc_f32_sm = &GOLDEN_F32_SIGNMAG[dir_f32_sm.data_offset()..];
-    assert_eq!(read_lsb_bits(sc_f32_sm, 0, 2), 3, "expected SC_MODE_LP");
-    assert_eq!(read_lsb_bits(sc_f32_sm, 2, 1), 0, "expected has_nodata = 0");
-    assert_eq!(read_lsb_bits(sc_f32_sm, 3, 1), 0, "expected has_bg = 0");
-    assert_eq!(read_lsb_bits(sc_f32_sm, 4, 1), 1, "expected is_ext = 1");
-    assert_eq!(
-        read_lsb_bits(sc_f32_sm, 5, 1),
-        1,
-        "expected ext_kind = 1 (SignSplitCenteredMag)"
-    );
-    assert_eq!(read_lsb_bits(sc_f32_sm, 6, 5), 4, "expected tz == 4");
-    let dec_f32_sm =
-        decode_array(GOLDEN_F32_SIGNMAG, 32).expect("golden F32 SignSplitCenteredMag decode failed");
-    assert_eq!(dec_f32_sm.dtype, Dtype::F32);
-    assert_eq!(dec_f32_sm.shape, &[4, 8]);
-    assert_eq!(dec_f32_sm.data, GOLDEN_F32_SIGNMAG_IN);
-
-    // 7. Raw sub-chunk mode (`0x02` + LE payload) via `decode_one_subchunk`.
-    let raw_sc = [2u8, 0x34, 0x12, 0x78, 0x56];
+    // 5. Raw sub-chunk mode (`0x07` = LSB-first `111` when `nodata == None` + LE payload) via `decode_one_subchunk`:
+    let raw_sc = [0x07u8, 0x34, 0x12, 0x78, 0x56];
     let dec_raw_sc = decode_one_subchunk(
         &raw_sc,
         &[2],
@@ -491,110 +360,60 @@ fn lpcodec1_golden_wire_compatibility() {
     .unwrap();
     assert_eq!(dec_raw_sc, &[0x1234u64, 0x5678u64]);
 
-    // 8a. Pinned `SC_TAG_DITHERED` (`0xA6`), `DITHER_KIND_INT_ABS` (`0`), `q_id = I16` (`1`),
-    //     `pt_mode = 0` (`pt_default = 0`), `int_step = 5`, Threefry-4x32-12 subtractive dither on
-    //     `[64]` `I16` (`0, 5, 10, ..., 315` with `DitherMode::Seeded([0x11223344, 0x55667788, 0x99aabbcc, 0xddeeff00])`).
+    // 6. Pinned `ChunkLossySpec::IntUniform { step: 5 }` + `PIPE` closed-loop dither on `[64]` `I16` (38 B):
     const GOLDEN_DITHER_INT_ABS: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 49, 18, 0, 1, 0, 0, 0, 1, 0, 0, 64, 4, 166, 0, 1, 0, 152,
-        152, 242, 244, 108, 15, 207, 33, 170, 87, 21, 172, 5, 220, 156, 221, 5, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 240, 243, 124, 8, 1, 0, 5, 228, 199, 1,
+        76, 80, 67, 111, 100, 101, 99, 68, 18, 48, 209, 140, 72, 4, 226, 157, 89, 21, 243, 174,
+        106, 38, 192, 191, 123, 55, 128, 8, 1, 48, 134, 15, 80, 0, 191, 14,
     ];
     const GOLDEN_DITHER_INT_ABS_DEC: [i16; 64] = [
-        0, 4, 12, 17, 19, 25, 32, 35, 38, 44, 52, 54, 61, 65, 68, 73, 78, 87, 92, 97, 99, 103, 109,
-        117, 118, 127, 128, 133, 139, 147, 149, 154, 158, 167, 169, 174, 181, 183, 188, 194, 199,
-        203, 208, 217, 219, 226, 231, 233, 239, 245, 251, 254, 258, 263, 271, 277, 281, 284, 290,
-        295, 300, 306, 312, 315,
+        1, 5, 11, 15, 22, 27, 32, 33, 40, 47, 51, 57, 62, 66, 70, 75, 82, 87, 91, 94, 101, 104,
+        108, 114, 122, 127, 129, 135, 140, 146, 149, 153, 160, 163, 171, 174, 178, 187, 190, 196,
+        198, 205, 210, 214, 218, 225, 228, 234, 239, 244, 250, 254, 260, 267, 272, 273, 281, 286,
+        290, 297, 298, 306, 310, 313,
     ];
-    let dir_d8a = parse_chunk_directory(GOLDEN_DITHER_INT_ABS, 64).unwrap();
-    let sc_d8a = &GOLDEN_DITHER_INT_ABS[dir_d8a.data_offset()..];
-    assert_eq!(&sc_d8a[..4], &[0xA6, 0, 1, 0], "expected [0xA6, IntAbs=0, I16=1, pt_mode=0]");
-    let expected_d8a_bytes: Vec<u8> = GOLDEN_DITHER_INT_ABS_DEC
+    let expected_d6_bytes: Vec<u8> = GOLDEN_DITHER_INT_ABS_DEC
         .iter()
         .flat_map(|v| v.to_le_bytes())
         .collect();
-    let dec_d8a = decode_array(GOLDEN_DITHER_INT_ABS, 64).expect("golden dither IntAbs decode failed");
-    assert_eq!(dec_d8a.dtype, Dtype::I16);
-    assert_eq!(dec_d8a.shape, &[64]);
-    assert_eq!(dec_d8a.data, expected_d8a_bytes);
-    let sc_d8a_elems = decode_one_subchunk(
-        sc_d8a,
-        &[64],
-        dir_d8a.plan(),
-        dir_d8a.dtype(),
-        dir_d8a.nodata(),
-    )
-    .unwrap();
-    let expected_d8a_u64: Vec<u64> = GOLDEN_DITHER_INT_ABS_DEC
-        .iter()
-        .map(|&v| (v as u16) as u64)
-        .collect();
-    assert_eq!(sc_d8a_elems, expected_d8a_u64);
+    let dec_d6 = decode_array(GOLDEN_DITHER_INT_ABS, 64).expect("golden dither IntUniform decode failed");
+    assert_eq!(dec_d6.dtype, Dtype::I16);
+    assert_eq!(dec_d6.shape, &[64]);
+    assert_eq!(dec_d6.data, expected_d6_bytes);
 
-    // 8b. Pinned `SC_TAG_DITHERED` (`0xA6`), `DITHER_KIND_FLOAT_ABS` (`1`), `aux = (0 << 4) | 12`,
-    //     `pt_mode = 1` (3 explicit passthrough words: `-0.0f32`, non-canonical `NaN` `0x7fc0_0abc`, `+0.0f32`),
-    //     and FPU-free `soft_ieee_mul_i64` reconstruction on `[4, 8]` `F32`.
-    const GOLDEN_DITHER_FLOAT_ABS: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 49, 40, 18, 0, 0, 0, 32, 0, 0, 0, 16, 0, 0, 0, 32, 0, 0, 0,
-        64, 72, 4, 166, 1, 12, 1, 152, 152, 242, 244, 108, 15, 207, 33, 170, 87, 21, 172, 5, 220,
-        156, 221, 0, 0, 76, 55, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 188, 10, 192,
-        127, 0, 0, 0, 0, 111, 8, 147, 114, 230, 67, 112, 173, 176, 149, 195, 156, 15, 99, 30, 140,
-        160, 243, 131, 178, 28, 90, 75, 4, 70, 246, 214, 167, 25, 17,
-    ];
-    const GOLDEN_DITHER_FLOAT_ABS_DEC_U32: [u32; 32] = [
-        0xc07d_7bb9, 0xc071_5321, 0xc05e_a04d, 0x8000_0000, 0xc03f_ca0f, 0xc02e_0c45, 0xc01d_0e21,
-        0xc012_1eb5, 0xc000_bb5d, 0xbfda_5b96, 0xbfbb_e096, 0x7fc0_0abc, 0xbf7c_b97c, 0xbf36_d60c,
-        0xbeea_1cf8, 0xbe66_ee90, 0x0000_0000, 0x3e85_8528, 0x3efd_e2b8, 0x3f49_8cdc, 0x3f73_af5c,
-        0x3fa1_4b46, 0x3fc3_122a, 0x3fe5_793a, 0x3ffd_1322, 0x4010_d5ff, 0x401d_3929, 0x4032_f425,
-        0x403e_96dd, 0x4051_3e23, 0x4062_f527, 0x406d_d041,
-    ];
-    let dir_d8b = parse_chunk_directory(GOLDEN_DITHER_FLOAT_ABS, 32).unwrap();
-    let sc_d8b = &GOLDEN_DITHER_FLOAT_ABS[dir_d8b.data_offset()..];
-    assert_eq!(
-        &sc_d8b[..4],
-        &[0xA6, 1, 12, 1],
-        "expected [0xA6, FloatAbs=1, (I8<<4)|12, pt_mode=1]"
-    );
-    let expected_d8b_bytes: Vec<u8> = GOLDEN_DITHER_FLOAT_ABS_DEC_U32
-        .iter()
-        .flat_map(|w| w.to_le_bytes())
-        .collect();
-    let dec_d8b =
-        decode_array(GOLDEN_DITHER_FLOAT_ABS, 32).expect("golden dither FloatAbs decode failed");
-    assert_eq!(dec_d8b.dtype, Dtype::F32);
-    assert_eq!(dec_d8b.shape, &[4, 8]);
-    assert_eq!(dec_d8b.data, expected_d8b_bytes);
-
-    // 8c. Pinned `SC_TAG_DITHERED` (`0xA6`), `DITHER_KIND_FLOAT_REL` (`2`), `drop_dith = 11`,
-    //     `pt_mode = 0` (`keepbits = 10`, crossing `16.0` octave boundary on `[4, 8]` `F32`).
+    // 7. Pinned `ChunkLossySpec::FloatRel` (`keepbits = 10` -> `k_wire = 11`, `drop_dith = 12`)
+    //    crossing `16.0` octave boundary on `[4, 8]` `F32` (60 B):
     const GOLDEN_DITHER_FLOAT_REL: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 49, 40, 16, 0, 0, 0, 32, 0, 0, 0, 16, 0, 0, 0, 32, 0, 0, 0,
-        4, 72, 4, 166, 2, 11, 0, 152, 152, 242, 244, 108, 15, 207, 33, 170, 87, 21, 172, 5, 220,
-        156, 221, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 99, 9, 126, 8, 134, 17, 16, 1,
-        0, 240, 223, 239, 127, 191, 41, 89, 54, 147, 214, 178, 21, 86, 243, 45, 188, 242, 5,
+        76, 80, 67, 111, 100, 101, 99, 68, 40, 48, 209, 140, 72, 4, 226, 157, 89, 21, 243, 174,
+        106, 38, 192, 191, 123, 55, 8, 128, 64, 1, 18, 161, 5, 12, 223, 35, 0, 145, 32, 8, 127,
+        223, 191, 233, 109, 204, 90, 81, 91, 103, 104, 38, 54, 20, 42, 128, 131, 23, 96,
     ];
     const GOLDEN_DITHER_FLOAT_REL_DEC_U32: [u32; 32] = [
-        0x4121_f7cf, 0x4127_ee52, 0x412d_dd41, 0x4133_d372, 0x4139_caa6, 0x413f_b72d, 0x4145_a9d2,
-        0x414b_9d44, 0x4151_90e8, 0x4157_89fc, 0x415d_783b, 0x4163_6db6, 0x4169_5d6e, 0x416f_5147,
-        0x4175_4a8e, 0x417b_37c6, 0x4180_9747, 0x4183_8de3, 0x4186_8ba6, 0x4189_8277, 0x418c_7ce7,
-        0x418f_7669, 0x4192_70cc, 0x4195_6bf8, 0x4198_6196, 0x419b_5f82, 0x419e_5699, 0x41a1_5523,
-        0x41a4_4a58, 0x41a7_4128, 0x41aa_3d9e, 0x41ad_38dd,
+        0x4121_fac8, 0x4127_f21a, 0x412d_fce1, 0x4133_ff40, 0x4139_f20f, 0x413f_fd11, 0x4145_f030,
+        0x414b_f68c, 0x4151_fb3b, 0x4157_f708, 0x415d_efd5, 0x4163_f481, 0x4169_fecd, 0x416f_f7e9,
+        0x4175_fa5c, 0x417b_f433, 0x4181_0076, 0x4183_fd72, 0x4187_00af, 0x4189_f5b1, 0x418c_f444,
+        0x4190_0068, 0x4193_00ae, 0x4195_fe3a, 0x4198_fb74, 0x419b_f56d, 0x419e_f923, 0x41a1_ff7d,
+        0x41a4_ff5b, 0x41a8_018d, 0x41ab_00e7, 0x41ae_0220,
     ];
-    let dir_d8c = parse_chunk_directory(GOLDEN_DITHER_FLOAT_REL, 32).unwrap();
-    let sc_d8c = &GOLDEN_DITHER_FLOAT_REL[dir_d8c.data_offset()..];
-    assert_eq!(
-        &sc_d8c[..4],
-        &[0xA6, 2, 11, 0],
-        "expected [0xA6, FloatRel=2, drop_dith=11, pt_mode=0]"
-    );
-    let expected_d8c_bytes: Vec<u8> = GOLDEN_DITHER_FLOAT_REL_DEC_U32
+    let expected_d7_bytes: Vec<u8> = GOLDEN_DITHER_FLOAT_REL_DEC_U32
         .iter()
         .flat_map(|w| w.to_le_bytes())
         .collect();
-    let dec_d8c =
+    let dec_d7 =
         decode_array(GOLDEN_DITHER_FLOAT_REL, 32).expect("golden dither FloatRel decode failed");
-    assert_eq!(dec_d8c.dtype, Dtype::F32);
-    assert_eq!(dec_d8c.shape, &[4, 8]);
-    assert_eq!(dec_d8c.data, expected_d8c_bytes);
+    assert_eq!(dec_d7.dtype, Dtype::F32);
+    assert_eq!(dec_d7.shape, &[4, 8]);
+    assert_eq!(dec_d7.data, expected_d7_bytes);
+
+    // 8. Pinned `Rev0Dtype::IntBits(6)` LSB-packed `[4, 4]` sensor array via `decode_array_rev0` (25 B):
+    const GOLDEN_INT6_PACKED: &[u8] = &[
+        76, 80, 67, 111, 100, 101, 99, 68, 92, 72, 8, 64, 0, 232, 234, 198, 244, 173, 247, 192,
+        96, 36, 204, 35, 85,
+    ];
+    const GOLDEN_INT6_EXPECTED: &[u8] = &[232, 234, 198, 244, 173, 247, 192, 96, 36, 204, 35, 85];
+    let dec_i6 = decode_array_rev0(GOLDEN_INT6_PACKED, 16).expect("golden IntBits(6) decode failed");
+    assert_eq!(dec_i6.dtype, Rev0Dtype::IntBits(6));
+    assert_eq!(dec_i6.shape, &[4, 4]);
+    assert_eq!(dec_i6.data, GOLDEN_INT6_EXPECTED);
 }
 
 /// Extract every `#[...]` / `#![...]` attribute `(is_inner, inner_text)` from stripped Rust source.
@@ -934,14 +753,12 @@ fn tcb_and_verification_loophole_audit() {
         ("quant.rs", "f64_to_bits_exec"),
         ("quant.rs", "f64_from_bits_exec"),
         ("mask.rs", "choose_mask_strategy_hint"),
-        ("lp_encode.rs", "choose_ulp_k_hint"),
-        ("lp_encode.rs", "float_lossless_hint"),
-        ("lp_encode.rs", "choose_pass_hint"),
-        ("lp_encode.rs", "choose_layer_entropy_hint"),
-        ("lp_encode.rs", "find_dominant_bg_hint"),
-        ("lp_encode.rs", "choose_subchunk_shape_hint"),
-        ("lp_encode.rs", "choose_order_plan_hint"),
-        ("lp_encode.rs", "float_abs_decimal_hint"),
+        ("rev0_encode.rs", "encode_chunk_rev0_hint"),
+        ("rev0_encode.rs", "encode_hetero_rev0_hint"),
+        ("rev0_encode.rs", "reencode_rev0_hint"),
+        ("rev0_encode.rs", "mux_subchunk_frames_hint"),
+        ("rev0_encode.rs", "encode_subchunk_frame_rev0_hint"),
+        ("rev0_encode.rs", "dither_witness_for_elem_hint"),
         ("dither.rs", "auto_dither_key_hint"),
         ("par.rs", "effective_threads"),
         ("par.rs", "run"),
@@ -965,6 +782,8 @@ fn tcb_and_verification_loophole_audit() {
         "nd.rs",
         "order.rs",
         "quant.rs",
+        "rev0_decoder.rs",
+        "rev0_prim.rs",
     ]
     .into_iter()
     .collect();

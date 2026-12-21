@@ -1,4 +1,4 @@
-"""`numcodecs` Codec adapter for `LPCodec1`, compatible with Zarr v2 and direct buffers."""
+"""`numcodecs` Codec adapter for `LPCodecD` (`lpcodec-dev`), compatible with Zarr v2 and direct buffers."""
 
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ class LPCodec(Codec):
         dim_order: Sequence[int] | None = None,
         dither: Dither | dict[str, Any] | int | str | bool | None = "auto",
         preserve_signed_zero: bool = True,
-        preserve_zero_in_lossy: bool = True,
+        preserve_zero_in_lossy: bool = False,
         exact_value: Any = None,
         exact_special_bits: int | None = None,
         num_threads: int = 0,
@@ -183,8 +183,8 @@ class LPCodec(Codec):
             cfg["dither"] = self._dither.to_dict()
         if not self.preserve_signed_zero:
             cfg["preserve_signed_zero"] = False
-        if not self.preserve_zero_in_lossy:
-            cfg["preserve_zero_in_lossy"] = False
+        if self.preserve_zero_in_lossy:
+            cfg["preserve_zero_in_lossy"] = True
         if self.exact_value is not None:
             cfg["exact_value"] = self.exact_value
         if self.exact_special_bits is not None:

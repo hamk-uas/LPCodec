@@ -522,7 +522,7 @@ def render_topbar(root_rel: str, version: str, active: str) -> str:
         ("c", "C / Embedded", f"{prefix}c/index.html"),
         ("wasm", "WASM / JS", f"{prefix}wasm/index.html"),
         ("cli", "CLI", f"{prefix}cli/index.html"),
-        ("spec", "LPCodec1 Spec", f"{prefix}spec/index.html"),
+        ("spec", "LPCodecD Spec", f"{prefix}spec/index.html"),
         ("verification", "Verification", f"{prefix}verification/index.html"),
         ("paper", "Paper (PDF)", f"{prefix}paper/main.pdf"),
         ("github", "GitHub ↗", "https://github.com/OlliNiemitalo/LPCodec"),
@@ -730,12 +730,14 @@ def parse_dts_file(dts_path: Path, module_label: str) -> list[ApiItem]:
 
 def rewrite_repo_links(html_body: str, md_path: Path) -> str:
     internal_map = {
-        (REPO_ROOT / "docs" / "lpcodec1_spec.md").resolve(): "../spec/index.html",
+        (REPO_ROOT / "docs" / "format_spec.md").resolve(): "../spec/index.html",
         (REPO_ROOT / "docs" / "verification.md").resolve(): "../verification/index.html",
         (REPO_ROOT / "crates" / "lpcodec-cli" / "README.md").resolve(): "../cli/index.html",
         (REPO_ROOT / "crates" / "lpcodec-capi" / "README.md").resolve(): "../c/index.html",
         (REPO_ROOT / "crates" / "lpcodec-micro" / "README.md").resolve(): "../c/index.html",
         (REPO_ROOT / "crates" / "lpcodec-wasm" / "README.md").resolve(): "../wasm/index.html",
+        (REPO_ROOT / "crates" / "lpcodec-zarrs" / "README.md").resolve(): "../rust/lpcodec_zarrs/index.html",
+        (REPO_ROOT / "crates" / "lpcodec-py" / "README.md").resolve(): "../python/lpcodec.html",
     }
 
     def repl(match: re.Match[str]) -> str:
@@ -1166,16 +1168,16 @@ def build_portal_index(out_dir: Path, version: str) -> None:
 
     <div class="card">
       <div>
-        <h2><a href="./spec/index.html">Wire Spec &amp; Verification</a> <span class="badge">LPCodec1</span></h2>
-        <p>Frozen <code>LPCodec1</code> bitstream specification, deductive Verus formal verification architecture,
-           TCB boundary table, and technical paper.</p>
+        <h2><a href="./spec/index.html">Wire Spec &amp; Verification</a> <span class="badge">LPCodecD</span></h2>
+        <p><code>LPCodecD</code> Revision-0 bitstream specification, deductive Verus formal verification architecture,
+           trust boundary table, and technical paper.</p>
         <div class="symbol-links">
-          <a href="./spec/index.html">LPCodec1 Bitstream Spec</a>
+          <a href="./spec/index.html">LPCodecD Bitstream Spec</a>
           <a href="./verification/index.html">Verus Proofs &amp; TCB</a>
           <a href="./paper/main.pdf">Technical Paper (PDF)</a>
         </div>
       </div>
-      <div style="margin-top:1rem;"><a href="./spec/index.html">Read LPCodec1 specification →</a></div>
+      <div style="margin-top:1rem;"><a href="./spec/index.html">Read LPCodecD specification →</a></div>
     </div>
   </section>
 
@@ -1268,8 +1270,8 @@ def main() -> None:
 
     for slug, title, md_rel, active in [
         ("cli", "CLI Reference (lpcodec)", "crates/lpcodec-cli/README.md", "cli"),
-        ("spec", "LPCodec1 Wire Format Specification", "docs/lpcodec1_spec.md", "spec"),
-        ("verification", "Verus Formal Verification & TCB", "docs/verification.md", "verification"),
+        ("spec", "LPCodecD Wire Format Specification", "docs/format_spec.md", "spec"),
+        ("verification", "Verus Formal Verification & Trust Model", "docs/verification.md", "verification"),
     ]:
         sec_dir = out_dir / slug
         sec_dir.mkdir(parents=True, exist_ok=True)
