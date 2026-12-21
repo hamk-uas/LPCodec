@@ -53,8 +53,8 @@
         "vq_crossover_max_error": 2.22390333,
         "vq_crossover_sigma_mult": 6.7082
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NOAA NCEI Jason-3 GDR-F SGDR (Cycle 300, Pass 159)",
+      "license": "NOAA / CNES / NASA / EUMETSAT Public Domain",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           13.078095946448494,
@@ -251,7 +251,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "jason3_range_ocean_1d",
@@ -293,8 +294,8 @@
         "vq_crossover_max_error": 14073.97220972,
         "vq_crossover_sigma_mult": 17.0594
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NOAA NCEI Jason-3 GDR-F SGDR (Cycle 300, Pass 159)",
+      "license": "NOAA / CNES / NASA / EUMETSAT Public Domain",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.481704950425179,
@@ -1214,7 +1215,8 @@
             "z_rmse": 9.980589012412125
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "ligo_gw150914_strain_1d",
@@ -1246,8 +1248,8 @@
         "vq_crossover_max_error": 2.92338e-20,
         "vq_crossover_sigma_mult": 194.8351
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "LIGO/Virgo GWOSC GW150914 Hanford H1 16 kHz Strain (GWTC-1 v3)",
+      "license": "CC BY 4.0 (Gravitational Wave Open Science Center)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.2150137468522446,
@@ -1747,7 +1749,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "mbari_hydrophone_1d",
@@ -1779,8 +1782,8 @@
         "vq_crossover_max_error": 195.70349284,
         "vq_crossover_sigma_mult": 3.2346
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "MBARI MARS Deep-Ocean Cabled Observatory 256 kHz Passive Acoustic Hydrophone (AWS Open Data)",
+      "license": "CC BY 4.0 (Monterey Bay Aquarium Research Institute)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           3.5133691429768077,
@@ -2128,7 +2131,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "pam_audiomoth_bird_1d",
@@ -2160,8 +2164,8 @@
         "vq_crossover_max_error": 273.54010931,
         "vq_crossover_sigma_mult": 2.23
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Point Abbaye Autonomous AudioMoth 48 kHz Avian Stopover Habitat Monitoring (`day263_rec3_earlyMay_e11.wav`, DOI 10.5281/zenodo.3964574)",
+      "license": "CC BY 4.0 (Roark & Gaul 2020; AudioMoth 48 kHz biodiversity PAM)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.7734760037304576,
@@ -2547,7 +2551,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "pam_bat_ultrasound_1d",
@@ -2579,8 +2584,8 @@
         "vq_crossover_max_error": 171.24055624,
         "vq_crossover_sigma_mult": 3.0031
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Ultrasonic 375 kHz Bat Echolocation & Madagascar Xanthopan praedicta Bioacoustics (`Xpraedicta11a.wav`, Dryad DOI 10.5061/dryad.6djh9w133 / Zenodo 6395164)",
+      "license": "CC0 1.0 Public Domain (Rubin et al., Proc. R. Soc. B / Dryad)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.7129963835444828,
@@ -2924,7 +2929,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "pco_airq_kafkats_1d",
@@ -2956,8 +2962,8 @@
         "vq_crossover_max_error": 0.0,
         "vq_crossover_sigma_mult": 0.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Devin R. Smith / PCodec Air Quality Parquet `KafkaTimestamp`",
+      "license": "Public Benchmark Dataset (pcodec/pcodec, arXiv:2502.06112)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           7.493077088386086,
@@ -3003,7 +3009,8 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "pco_airq_p03_1d",
@@ -3035,8 +3042,8 @@
         "vq_crossover_max_error": 33.35854992,
         "vq_crossover_sigma_mult": 2.7951
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Devin R. Smith / PCodec Air Quality Parquet `p_0_3`",
+      "license": "Public Benchmark Dataset (pcodec/pcodec, arXiv:2502.06112)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           3.017069709095238,
@@ -3299,7 +3306,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "pco_airq_pm25_1d",
@@ -3331,8 +3339,8 @@
         "vq_crossover_max_error": 1.30921189,
         "vq_crossover_sigma_mult": 3.9491
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Devin R. Smith / PCodec Air Quality Parquet `pm_2_5`",
+      "license": "Public Benchmark Dataset (pcodec/pcodec, arXiv:2502.06112)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           11.473622631260055,
@@ -3525,7 +3533,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "pco_airq_timestamp_1d",
@@ -3557,8 +3566,8 @@
         "vq_crossover_max_error": 0.0,
         "vq_crossover_sigma_mult": 0.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Devin R. Smith / PCodec Air Quality Parquet `timestamp`",
+      "license": "Public Benchmark Dataset (pcodec/pcodec, arXiv:2502.06112)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           3.3934516640155636,
@@ -3604,7 +3613,8 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "tess_wasp18b_lc_1d",
@@ -3646,8 +3656,8 @@
         "vq_crossover_max_error": 25.6834773,
         "vq_crossover_sigma_mult": 2.0342
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NASA MAST TESS Sector 1 TIC 25155310 (WASP-18b) 2-min Light Curve (`stpubdata` AWS Open Data)",
+      "license": "Public Domain (NASA / MIT / STScI MAST)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.18045561921312,
@@ -4119,7 +4129,8 @@
             "z_rmse": 1.3232633166195353
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "wmap_cmb_healpix_1d",
@@ -4161,8 +4172,8 @@
         "vq_crossover_max_error": 0.13264965,
         "vq_crossover_sigma_mult": 2.1868
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NASA LAMBDA WMAP DR5 9-Year W-Band (94 GHz) Sky Map (HEALPix r9 Nside=512 NESTED)",
+      "license": "Public Domain (NASA GSFC LAMBDA)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.2107810010649136,
@@ -4804,7 +4815,8 @@
             "z_rmse": 0.3708343011642519
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "xiph_ed_audio_mono_1d",
@@ -4836,8 +4848,8 @@
         "vq_crossover_max_error": 222.39033278,
         "vq_crossover_sigma_mult": 21.7799
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Xiph.org Elephants Dream 48 kHz 16-bit Left-Channel Mono PCM (`t = 120s..180s`)",
+      "license": "CC BY 2.5 (Blender Foundation / Xiph.org Test Media)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.7381820969054624,
@@ -5160,7 +5172,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "argo_socean_psal_2d",
@@ -5205,8 +5218,8 @@
         "vq_crossover_max_error": 0.02,
         "vq_crossover_sigma_mult": 2.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Argo GDAC / CSIRO Delayed-Mode Southern Ocean Float WMO 5905023 (`5905023_prof.nc`)",
+      "license": "CC BY 4.0 (International Argo Program / CSIRO)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           4.072737114535582,
@@ -5802,7 +5815,8 @@
             "z_rmse": 2.1625484590964703
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "argo_socean_temp_2d",
@@ -5847,8 +5861,8 @@
         "vq_crossover_max_error": 0.00889285,
         "vq_crossover_sigma_mult": 4.4464
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Argo GDAC / CSIRO Delayed-Mode Southern Ocean Float WMO 5905023 (`5905023_prof.nc`)",
+      "license": "CC BY 4.0 (International Argo Program / CSIRO)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.860989477811908,
@@ -6346,7 +6360,8 @@
             "z_rmse": 2.2849388085124462
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "chime_frb_waterfall_2d",
@@ -6380,8 +6395,8 @@
         "vq_crossover_max_error": 21.79577477,
         "vq_crossover_sigma_mult": 2.8311
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "CHIME/FRB Catalog 1 FRB20180911A Calibrated Dynamic Spectrum (CANFAR DOI 10.11570/21.0007)",
+      "license": "CHIME/FRB Public Data Release (CANFAR Data Citation DOI 10.11570/21.0007)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.6157561798009743,
@@ -6989,7 +7004,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "cloudnet_lidar_beta_2d",
@@ -7024,8 +7040,8 @@
         "vq_crossover_max_error": 0.244036,
         "vq_crossover_sigma_mult": 2.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "FMI / ACTRIS Cloudnet Hyytiala Categorize (2024-07-05)",
+      "license": "ACTRIS / FMI CC BY 4.0",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           5.4872538241102395,
@@ -7549,7 +7565,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "cloudnet_radar_z_2d",
@@ -7594,8 +7611,8 @@
         "vq_crossover_max_error": 0.80682232,
         "vq_crossover_sigma_mult": 5.413
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "FMI / ACTRIS Cloudnet Hyytiala Categorize (2024-07-05)",
+      "license": "ACTRIS / FMI CC BY 4.0",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           6.415489650688148,
@@ -8380,7 +8397,8 @@
             "z_rmse": 8.13654315724858
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "desi_galaxy_spectra_2d",
@@ -8425,8 +8443,8 @@
         "vq_crossover_max_error": 1.27642136,
         "vq_crossover_sigma_mult": 2.4536
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "DESI Early Data Release SV3 Dark Tile 25909 Blue Coadd Spectra (`coadd-sv3-dark-25909.fits`)",
+      "license": "CC BY 4.0 (DESI Collaboration / NOIRLab / NERSC)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.4845936309440184,
@@ -9211,7 +9229,8 @@
             "z_rmse": 2.4363616114118827
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "esa_worldcover_2d",
@@ -9245,8 +9264,8 @@
         "vq_crossover_max_error": 0.0,
         "vq_crossover_sigma_mult": 0.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "ESA WorldCover 10 m 2021 v200 Land Cover Classification (`N60E024`, Southern Finland)",
+      "license": "CC BY 4.0 (ESA WorldCover 2021 / Modified Copernicus Sentinel data)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           30.69843390050081,
@@ -9300,7 +9319,8 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "jason3_waveforms_2d",
@@ -9334,8 +9354,8 @@
         "vq_crossover_max_error": 9042.39093067,
         "vq_crossover_sigma_mult": 14.2552
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NOAA NCEI Jason-3 GDR-F SGDR (Cycle 300, Pass 159)",
+      "license": "NOAA / CNES / NASA / EUMETSAT Public Domain",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.2452382426924897,
@@ -10167,7 +10187,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "porotomo_das_2d",
@@ -10201,8 +10222,8 @@
         "vq_crossover_max_error": 0.00267516,
         "vq_crossover_sigma_mult": 7.0736
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "DOE OEDI PoroTomo Natural Laboratory Borehole Fiber-Optic DAS (`iDAS025`, Brady Hot Springs NV)",
+      "license": "CC BY 4.0 / US DOE Open Energy Data Initiative (AWS Open Data)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.3109245588530376,
@@ -10975,7 +10996,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "silesia_xray_2d",
@@ -11009,8 +11031,8 @@
         "vq_crossover_max_error": 37.80635657,
         "vq_crossover_sigma_mult": 4.4348
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Silesia Compression Corpus `x-ray` 16-bit Medical X-Ray (S. Deorowicz)",
+      "license": "Public Compression Benchmark Corpus (Silesia Corpus)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.335626238062439,
@@ -11498,7 +11520,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "tropomi_co_2d",
@@ -11543,8 +11566,8 @@
         "vq_crossover_max_error": 0.00202474,
         "vq_crossover_sigma_mult": 2.0674
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "ESA Sentinel-5P TROPOMI NRTI L2__CO (AWS Open Data meeo-s5p, 2024-07-01 12:00Z)",
+      "license": "Copernicus Sentinel-5P Open Data (via MEEO AWS Open Data)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.2708527054748333,
@@ -12287,7 +12310,8 @@
             "z_rmse": 3.7540624228732438
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "tropomi_co_qa_2d",
@@ -12332,8 +12356,8 @@
         "vq_crossover_max_error": 0.00200861,
         "vq_crossover_sigma_mult": 2.0485
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "ESA Sentinel-5P TROPOMI NRTI L2__CO qa>=0.5 (AWS Open Data meeo-s5p, 2024-07-01 12:00Z)",
+      "license": "Copernicus Sentinel-5P Open Data (via MEEO AWS Open Data)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.8820583042052537,
@@ -13076,7 +13100,8 @@
             "z_rmse": 3.609868613483183
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "umbra_sar_slc_2d",
@@ -13110,8 +13135,8 @@
         "vq_crossover_max_error": 0.02919058,
         "vq_crossover_sigma_mult": 4.3448
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Umbra Open Data X-band Spotlight SAR SICD (Melbourne, Australia, VV, AWS Open Data)",
+      "license": "CC BY 4.0 (Umbra Space Open Data)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.1923752645266494,
@@ -13835,7 +13860,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "xiph_ed_audio_stereo_2d",
@@ -13869,8 +13895,8 @@
         "vq_crossover_max_error": 222.39033278,
         "vq_crossover_sigma_mult": 21.3637
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Xiph.org Elephants Dream 48 kHz 16-bit Stereo PCM (`t = 120s..180s`)",
+      "license": "CC BY 2.5 (Blender Foundation / Xiph.org Test Media)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.8162632181630105,
@@ -14387,7 +14413,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "allen_brain_ccfv3_3d",
@@ -14423,8 +14450,8 @@
         "vq_crossover_max_error": 0.0,
         "vq_crossover_sigma_mult": 0.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Allen Mouse Brain Common Coordinate Framework v3 50 \u00b5m 3D Reference Atlas (`annotation_50.nrrd`)",
+      "license": "CC BY 4.0 (Allen Institute for Brain Science, Wang et al., Cell 2020)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           71.31276626614084,
@@ -14474,7 +14501,8 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "aviris_cuprite_3d",
@@ -14522,8 +14550,8 @@
         "vq_crossover_max_error": 51.14977654,
         "vq_crossover_sigma_mult": 4.3125
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NASA AVIRIS Cuprite 224-Band Hyperspectral Cube (via HuggingFace danaroth/cuprite)",
+      "license": "NASA JPL AVIRIS Public Data (HuggingFace mirror)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.3913970030778513,
@@ -15317,7 +15345,8 @@
             "z_rmse": 1.8667464472450688
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "emdb_cryoem_map_3d",
@@ -15365,8 +15394,8 @@
         "vq_crossover_max_error": 0.01034972,
         "vq_crossover_sigma_mult": 2.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "EMDB EMD-17000 Cryo-EM Gold-Standard Half-Map Reconstruction (`files.wwpdb.org`, CC0)",
+      "license": "CC0 1.0 Public Domain (EMDB / wwPDB)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.218906620618546,
@@ -16295,7 +16324,8 @@
             "z_rmse": 0.1336224783587702
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "era5_mslp_3d",
@@ -16331,8 +16361,8 @@
         "vq_crossover_max_error": 10.96314844,
         "vq_crossover_sigma_mult": 20.2568
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Copernicus C3S / Google ARCO-ERA5 `mean_sea_level_pressure` (Blosc2 Zarr benchmark)",
+      "license": "Copernicus C3S License (ECMWF ERA5 / Google Public Data)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.72708869434162,
@@ -16867,7 +16897,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "era5_precip_6hr_3d",
@@ -16903,8 +16934,8 @@
         "vq_crossover_max_error": 3.19247e-05,
         "vq_crossover_sigma_mult": 13.3247
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Copernicus C3S / Google ARCO-ERA5 `total_precipitation_6hr` (Blosc2 Zarr benchmark)",
+      "license": "Copernicus C3S License (ECMWF ERA5 / Google Public Data)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.5206013589616212,
@@ -17456,7 +17487,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "era5_sst_3d",
@@ -17492,8 +17524,8 @@
         "vq_crossover_max_error": 0.04404868,
         "vq_crossover_sigma_mult": 2.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Copernicus C3S / Google ARCO-ERA5 `sea_surface_temperature` (Blosc2 Zarr benchmark)",
+      "license": "Copernicus C3S License (ECMWF ERA5 / Google Public Data)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           18.43477916897872,
@@ -17905,7 +17937,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "era5_u10_wind_3d",
@@ -17941,8 +17974,8 @@
         "vq_crossover_max_error": 0.44199341,
         "vq_crossover_sigma_mult": 13.7039
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Copernicus C3S / Google ARCO-ERA5 `10m_u_component_of_wind` (Blosc2 Zarr benchmark)",
+      "license": "Copernicus C3S License (ECMWF ERA5 / Google Public Data)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.3712758635260929,
@@ -18722,7 +18755,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "goes18_abi_limb_3d",
@@ -18758,8 +18792,8 @@
         "vq_crossover_max_error": 753.6314177,
         "vq_crossover_sigma_mult": 2.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NOAA GOES-18 AWS Open Data ABI-L2-ACHAF Cloud-Top Height (36 x 10-min, 2024-06-28 12:00-17:50Z)",
+      "license": "NOAA Public Domain (AWS Open Data)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.624855587469314,
@@ -19545,7 +19579,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "goes18_abi_rrqpe_3d",
@@ -19581,8 +19616,8 @@
         "vq_crossover_max_error": 656.05148169,
         "vq_crossover_sigma_mult": 3.8884
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NOAA GOES-18 AWS Open Data ABI-L2-RRQPEF (36 x 10-min, 2024-06-28 15:00-20:50Z)",
+      "license": "NOAA Public Domain (AWS Open Data)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           4.261060616322384,
@@ -20284,7 +20319,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "hls_s30_fmask_3d",
@@ -20320,8 +20356,8 @@
         "vq_crossover_max_error": 0.0,
         "vq_crossover_sigma_mult": 0.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NASA HLS S30 v2.0 Fmask via Microsoft Planetary Computer (MGRS T35VLG, 32 dates)",
+      "license": "NASA / USGS / ESA Public Data (via Planetary Computer)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           26.145115444073205,
@@ -20379,7 +20415,8 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "hsi_indian_pines_3d",
@@ -20427,8 +20464,8 @@
         "vq_crossover_max_error": 55.59758319,
         "vq_crossover_sigma_mult": 5.3571
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "AVIRIS Indian Pines (Purdue / mhaut HSI-datasets, BSQ uint16, 14-bit range)",
+      "license": "Public Research Benchmark (NASA JPL AVIRIS / Purdue)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.3146899416400886,
@@ -21446,7 +21483,8 @@
             "z_rmse": 3.986730778441327
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "hsi_paviau_3d",
@@ -21494,8 +21532,8 @@
         "vq_crossover_max_error": 35.58245324,
         "vq_crossover_sigma_mult": 2.6667
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "ROSIS-03 Pavia University (Prof. P. Gamba / mhaut HSI-datasets, BSQ uint16, 13-bit range)",
+      "license": "Academic Research Benchmark (University of Pavia)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.4043380776978176,
@@ -22464,7 +22502,8 @@
             "z_rmse": 5.8606617894771444
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "hsi_salinas_3d",
@@ -22512,8 +22551,8 @@
         "vq_crossover_max_error": 20.01512995,
         "vq_crossover_sigma_mult": 5.4
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "AVIRIS Salinas Valley (mhaut HSI-datasets, BSQ int16, 14-bit range)",
+      "license": "Public Research Benchmark (NASA JPL AVIRIS)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.88348870183179,
@@ -23304,7 +23343,8 @@
             "z_rmse": 5.104196568561241
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "itslive_glacier_vel_3d",
@@ -23352,8 +23392,8 @@
         "vq_crossover_max_error": 142.0,
         "vq_crossover_sigma_mult": 2.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NASA MEaSUREs ITS_LIVE v2 Jakobshavn Isbrae Ice Velocity Cube (`X-250000_Y-2250000.zarr`, AWS Open Data)",
+      "license": "Public Domain (NASA JPL MEaSUREs ITS_LIVE)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.2273135929932426,
@@ -24148,7 +24188,8 @@
             "z_rmse": 3.775751819411976
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "janelia_fibsem_3d",
@@ -24184,8 +24225,8 @@
         "vq_crossover_max_error": 8.89561331,
         "vq_crossover_sigma_mult": 3.6
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "HHMI Janelia OpenOrganelle jrc_hela-2 FIB-SEM s2 (AWS Open Data OME-Zarr)",
+      "license": "CC BY 4.0 (HHMI Janelia OpenOrganelle)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.6973621165227075,
@@ -24640,7 +24681,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "janelia_organelle_seg_3d",
@@ -24676,8 +24718,8 @@
         "vq_crossover_max_error": 0.0,
         "vq_crossover_sigma_mult": 0.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "HHMI Janelia OpenOrganelle `jrc_hela-2` 4 nm FIB-SEM Organelle Ground-Truth (`crop113/all/s0`)",
+      "license": "CC BY 4.0 (HHMI Janelia CellMap / OpenOrganelle, Heinrich et al., Nature 2021)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           69.22950210859034,
@@ -24735,7 +24777,8 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "jwst_smacs0723_nircam_3d",
@@ -24783,8 +24826,8 @@
         "vq_crossover_max_error": 0.00455498,
         "vq_crossover_sigma_mult": 2.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "STScI MAST JWST ERO jw02736 SMACS J0723.3-7327 NIRCam L3 (F277W/F356W/F444W, AWS Open Data)",
+      "license": "Public Domain (NASA / ESA / CSA / STScI MAST)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.6089001454579677,
@@ -25450,7 +25493,8 @@
             "z_rmse": 2.054800645131359
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "jwst_stephans_quintet_ifu_3d",
@@ -25498,8 +25542,8 @@
         "vq_crossover_max_error": 24.3786068,
         "vq_crossover_sigma_mult": 2.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "STScI MAST JWST ERO jw02732 Stephan's Quintet MIRI MRS CH1-short IFU Cube (AWS Open Data)",
+      "license": "Public Domain (NASA / ESA / CSA / STScI MAST)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.2001235855570784,
@@ -26235,7 +26279,8 @@
             "z_rmse": 2.6089719281221373
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "medical_ct_abdo_3d",
@@ -26271,8 +26316,8 @@
         "vq_crossover_max_error": 11.11951664,
         "vq_crossover_sigma_mult": 2.3636
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Clinical Abdominal X-Ray Computed Tomography (`CT_Abdo.nii.gz`, NiiVue / TCIA Open Data)",
+      "license": "BSD-2-Clause / Open Clinical Demo (niivue-demo-images)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           5.520776245131542,
@@ -26756,7 +26801,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "miranda_density_3d",
@@ -26792,8 +26838,8 @@
         "vq_crossover_max_error": 0.00722201,
         "vq_crossover_sigma_mult": 106.5274
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "DOE SDRBench LLNL Miranda Rayleigh-Taylor Instability DNS (`density`, float64)",
+      "license": "SDRBench Open Scientific Benchmark (LLNL / ANL)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.4643934484839005,
@@ -27580,7 +27626,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "mri_kspace_complex_3d",
@@ -27616,8 +27663,8 @@
         "vq_crossover_max_error": 1.33014e-05,
         "vq_crossover_sigma_mult": 3.0616
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Zenodo 19086853 Multi-Coil Free-Breathing Breast MRI k-space (Isaieva et al., MRM 2023)",
+      "license": "CC BY 4.0 (Zenodo)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.1472114006933753,
@@ -28335,7 +28382,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "noaa_oisst_3d",
@@ -28383,8 +28431,8 @@
         "vq_crossover_max_error": 26.0,
         "vq_crossover_sigma_mult": 2.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NOAA NCEI Daily Optimum Interpolation Sea Surface Temperature v2.1 (2024-07-01..16, AWS Open Data)",
+      "license": "Public Domain (NOAA NCEI)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           5.933089650140559,
@@ -29052,7 +29100,8 @@
             "z_rmse": 2.146280859717484
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "noaa_ssh_sla_3d",
@@ -29088,8 +29137,8 @@
         "vq_crossover_max_error": 0.02379577,
         "vq_crossover_sigma_mult": 7.7661
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NOAA CoastWatch ERDDAP Multi-Satellite Altimetry SLA (nesdisSSH1day, 64 days May-Jul 2024)",
+      "license": "NOAA CoastWatch / NESDIS Public Domain",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           7.467411239768963,
@@ -29466,7 +29515,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "nyx_baryon_density_3d",
@@ -29502,8 +29552,8 @@
         "vq_crossover_max_error": 0.11792331,
         "vq_crossover_sigma_mult": 49.344
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "DOE SDRBench LBNL NYX Cosmological Hydrodynamics (`baryon_density`, 512^3 AMR)",
+      "license": "SDRBench Open Scientific Benchmark (LBNL / ANL)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.5756500447134367,
@@ -30087,7 +30137,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "openneuro_mri_t1w_3d",
@@ -30123,8 +30174,8 @@
         "vq_crossover_max_error": 22.23903328,
         "vq_crossover_sigma_mult": 2.3804
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "OpenNeuro ds000001 sub-01 T1w Structural Brain MRI (AWS Open Data)",
+      "license": "CC0 / PDDL (OpenNeuro)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.935545742930117,
@@ -30650,7 +30701,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "openneuro_mri_t2star_complex_3d",
@@ -30686,8 +30738,8 @@
         "vq_crossover_max_error": 98.69765496,
         "vq_crossover_sigma_mult": 8.8278
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "OpenNeuro ds003990 sub-01 7T T2*w Complex Brain MRI (part-mag + part-phase, AWS Open Data)",
+      "license": "CC0 (OpenNeuro)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.317165289615839,
@@ -31356,7 +31408,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "silesia_mr_3d",
@@ -31392,8 +31445,8 @@
         "vq_crossover_max_error": 13.5891488,
         "vq_crossover_sigma_mult": 2.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Silesia Compression Corpus `mr` DICOM 16-bit Cranial MRI (S. Deorowicz)",
+      "license": "Public Compression Benchmark Corpus (Silesia Corpus)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           5.284827623892592,
@@ -31859,7 +31912,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "tessera_scales_3d",
@@ -31895,8 +31949,8 @@
         "vq_crossover_max_error": 0.13054582,
         "vq_crossover_sigma_mult": 2.9036
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Cambridge TESSERA v1 Per-Pixel Dequantization Scales (grid_0.15_52.25, 2017-2025)",
+      "license": "TESSERA Open Data (University of Cambridge / Source Cooperative)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.4426909567650599,
@@ -32641,7 +32695,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "totalseg_ct_organs_3d",
@@ -32677,8 +32732,8 @@
         "vq_crossover_max_error": 0.0,
         "vq_crossover_sigma_mult": 0.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "TotalSegmentator 3D Multi-Organ Clinical CT Segmentation (Wasserthal et al., Radiology: AI 2023)",
+      "license": "Apache-2.0 / CC BY 4.0 (University Hospital Basel TotalSegmentator)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           28.641540760418398,
@@ -32736,7 +32791,8 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "tropomi_co_ak_3d",
@@ -32772,8 +32828,8 @@
         "vq_crossover_max_error": 0.00352702,
         "vq_crossover_sigma_mult": 51.622
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "ESA Sentinel-5P TROPOMI NRTI L2__CO Averaging Kernel (AWS Open Data meeo-s5p, 2024-07-01 12:00Z)",
+      "license": "Copernicus Sentinel-5P Open Data (via MEEO AWS Open Data)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.8093429026575953,
@@ -33311,7 +33367,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "usda_cdl_crops_3d",
@@ -33347,8 +33404,8 @@
         "vq_crossover_max_error": 0.0,
         "vq_crossover_sigma_mult": 0.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "USDA NASS Cropland Data Layer 30 m Multi-Year Crop Classification (`2018-2021`, California)",
+      "license": "Public Domain (US Department of Agriculture NASS)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           8.904688103740376,
@@ -33406,7 +33463,8 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "alma_antennae_vis_4d",
@@ -33444,8 +33502,8 @@
         "vq_crossover_max_error": 0.6934553,
         "vq_crossover_sigma_mult": 2.6357
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NRAO XRADIO MeasurementSet v4 ALMA Band 7 Antennae Galaxies CO(3-2) Visibilities (ps.zarr)",
+      "license": "ALMA / NRAO Public Test Archive (XRADIO MSv4)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.8375531564165377,
@@ -33910,7 +33968,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "cells3d_confocal_4d",
@@ -33961,8 +34020,8 @@
         "vq_crossover_max_error": 808.33325196,
         "vq_crossover_sigma_mult": 2.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Allen Institute for Cell Science cells3d (via scikit-image data repository)",
+      "license": "CC0 / Allen Institute for Cell Science",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.416889412894034,
@@ -35108,7 +35167,8 @@
             "z_rmse": 10.13901289121382
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "cmip6_ocean_thetao_4d",
@@ -35146,8 +35206,8 @@
         "vq_crossover_max_error": 0.01559403,
         "vq_crossover_sigma_mult": 19.7078
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "CMIP6 NASA-GISS GISS-E2-1-G Ocean Potential Temperature (36 months, AWS Open Data cmip6-pds)",
+      "license": "CMIP6 CC BY 4.0 (AWS Open Data)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           3.14831717604558,
@@ -35632,7 +35692,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "cmip6_ocean_thetao_bitround_4d",
@@ -35670,8 +35731,8 @@
         "vq_crossover_max_error": 0.01737424,
         "vq_crossover_sigma_mult": 0.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "CMIP6 NASA-GISS GISS-E2-1-G Ocean Temperature BitRound(keepbits=11) (36 months)",
+      "license": "CMIP6 CC BY 4.0 (derived via IEEE-754 half-to-even BitRound)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           11.399959025212379,
@@ -36163,7 +36224,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "cris_fs_lwir_4d",
@@ -36214,8 +36276,8 @@
         "vq_crossover_max_error": 0.94843186,
         "vq_crossover_sigma_mult": 13.1946
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NOAA-20 JPSS CrIS-FS-SDR (AWS Open Data, 4 consecutive granules / 16 scans, 2024-07-01)",
+      "license": "NOAA JPSS Public Domain (AWS Open Data)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.768863459655569,
@@ -37040,7 +37102,8 @@
             "z_rmse": 0.1430527001933969
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "cris_fs_swir_4d",
@@ -37091,8 +37154,8 @@
         "vq_crossover_max_error": 0.02042311,
         "vq_crossover_sigma_mult": 2.4283
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NOAA-20 JPSS CrIS-FS-SDR (AWS Open Data, 4 consecutive granules / 16 scans, 2024-07-01)",
+      "license": "NOAA JPSS Public Domain (AWS Open Data)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.3632631243378661,
@@ -37924,7 +37987,8 @@
             "z_rmse": 0.08161931352050318
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "exafel_diffraction_4d",
@@ -37974,8 +38038,8 @@
         "vq_crossover_max_error": 53.37367987,
         "vq_crossover_sigma_mult": 16.7302
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "SLAC LCLS CXI 32-Panel CSPAD X-Ray Free-Electron Laser Diffraction (`cxif5315`, SDRBench)",
+      "license": "SDRBench Open Scientific Benchmark (SLAC LCLS / ANL)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.1525719324847223,
@@ -38666,7 +38730,8 @@
             "z_rmse": 10.032760022422117
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "goes18_abi_radm_4d",
@@ -38717,8 +38782,8 @@
         "vq_crossover_max_error": 20.68230056,
         "vq_crossover_sigma_mult": 2.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NOAA GOES-18 AWS Open Data ABI-L1b-RadM1 (48 min x 4 IR bands, 2024-06-28 18:00-18:47Z)",
+      "license": "NOAA Public Domain (AWS Open Data)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           3.533283238591372,
@@ -39347,7 +39412,8 @@
             "z_rmse": 20.37434177406725
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "hls_s30_ard_4d",
@@ -39398,8 +39464,8 @@
         "vq_crossover_max_error": 169.01665291,
         "vq_crossover_sigma_mult": 6.2752
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NASA HLS S30 v2.0 via Microsoft Planetary Computer (MGRS T35VLG, 32 dates Apr-Jul 2024)",
+      "license": "NASA / USGS / ESA Public Data (via Planetary Computer)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.8923269016556006,
@@ -40210,7 +40276,8 @@
             "z_rmse": 4.296374848540131
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "hls_s30_sits_4d",
@@ -40261,8 +40328,8 @@
         "vq_crossover_max_error": 186.80787953,
         "vq_crossover_sigma_mult": 5.9399
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NASA HLS S30 v2.0 Seasonal SITS via Planetary Computer (MGRS T29SQB, 64 dates Aug 2023-Aug 2024)",
+      "license": "NASA / USGS / ESA Public Data (via Planetary Computer)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.926251588158315,
@@ -41059,7 +41126,8 @@
             "z_rmse": 3.864311308998004
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "hls_s30_sits_clear_4d",
@@ -41110,8 +41178,8 @@
         "vq_crossover_max_error": 117.86687637,
         "vq_crossover_sigma_mult": 2.9121
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NASA HLS S30 v2.0 Cloud-Masked Seasonal SITS via Planetary Computer (MGRS T29SQB, 64 dates)",
+      "license": "NASA / USGS / ESA Public Data (via Planetary Computer)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           3.68125164016223,
@@ -41922,7 +41990,8 @@
             "z_rmse": 2.8026117727389783
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "openneuro_fmri_bold_4d",
@@ -41960,8 +42029,8 @@
         "vq_crossover_max_error": 20.57917392,
         "vq_crossover_sigma_mult": 2.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "OpenNeuro ds000105 sub-1 Functional BOLD Brain MRI (AWS Open Data)",
+      "license": "CC0 / PDDL (OpenNeuro)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.8890199799943574,
@@ -42358,7 +42427,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "sdo_hmi_bvec_4d",
@@ -42409,8 +42479,8 @@
         "vq_crossover_max_error": 110.05695344,
         "vq_crossover_sigma_mult": 2.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "NASA HelioCloud SDOML v2 SDO/HMI Photospheric Vector Magnetogram (2014 Solar Max, AWS Open Data)",
+      "license": "CC BY 4.0 / NASA SDO & FDL SDOML v2",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.3959685415739935,
@@ -43242,7 +43312,8 @@
             "z_rmse": 0.2722379693884074
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "sentinel1_rtc_4d",
@@ -43280,8 +43351,8 @@
         "vq_crossover_max_error": 0.45,
         "vq_crossover_sigma_mult": 6.5726
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Copernicus Sentinel-1 RTC (Orbit 80, 32 x 12-day passes Aug 2023-Sep 2024, Planetary Computer)",
+      "license": "Copernicus Sentinel-1 Open Data (via Planetary Computer)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.3509356661105278,
@@ -43880,7 +43951,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "sentinel2_l2a_4d",
@@ -43931,8 +44003,8 @@
         "vq_crossover_max_error": 106.74735973,
         "vq_crossover_sigma_mult": 8.7229
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Element84 Sentinel-2 L2A COGs (AWS Open Data, Tile 34VFM, 32 dates May-Jul 2024)",
+      "license": "Copernicus Sentinel Data (Open Access)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.0662573205432375,
@@ -44663,7 +44735,8 @@
             "z_rmse": 4.714135401973305
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "tessera_embeddings_4d",
@@ -44701,8 +44774,8 @@
         "vq_crossover_max_error": 17.79122662,
         "vq_crossover_sigma_mult": 0.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Cambridge TESSERA v1 Annual Embeddings (grid_0.15_52.25, 2017-2025, source.coop)",
+      "license": "TESSERA Open Data (University of Cambridge / Source Cooperative)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.3833622743633096,
@@ -45276,7 +45349,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     },
     {
       "name": "tessera_v2_matryoshka_4d",
@@ -45364,8 +45438,8 @@
         "vq_crossover_max_error": 0.18221008,
         "vq_crossover_sigma_mult": 2.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "TESSERA v2 Large (`TESSERA-V-2.0-2B-L`) Matryoshka Embeddings (grid_0.15_52.25, 2021-2024, Source Cooperative)",
+      "license": "CC0-1.0 Public Domain (University of Cambridge / geotessera)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.3370108561301761,
@@ -46378,7 +46452,8 @@
             "z_rmse": 1.1723053815238862
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "tessera_v2_matryoshka_int8_4d",
@@ -46466,8 +46541,8 @@
         "vq_crossover_max_error": 5.76717662,
         "vq_crossover_sigma_mult": 2.0
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "TESSERA v2 Large (`TESSERA-V-2.0-2B-L`) Quantized int8 Matryoshka Codes (grid_0.15_52.25, 2021-2024, Source Cooperative)",
+      "license": "CC0-1.0 Public Domain (University of Cambridge / geotessera)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.2908802918830937,
@@ -47078,7 +47153,8 @@
             "z_rmse": 1.1825058670861353
           }
         ]
-      }
+      },
+      "sigma_is_varying": true
     },
     {
       "name": "wb2_ifs_ens_5d",
@@ -47118,8 +47194,8 @@
         "vq_crossover_max_error": 1.49490151,
         "vq_crossover_sigma_mult": 7.7471
       },
-      "source_name": "",
-      "license": "",
+      "source_name": "Google Cloud WeatherBench2 ECMWF IFS Ensemble (10m_u_component_of_wind, 32 x 6h leads)",
+      "license": "ECMWF / WeatherBench2 CC BY 4.0 (Google Cloud Public Data)",
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.285563530403029,
@@ -47584,7 +47660,8 @@
             "z_rmse": null
           }
         ]
-      }
+      },
+      "sigma_is_varying": false
     }
   ]
 }
