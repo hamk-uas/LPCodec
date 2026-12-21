@@ -940,6 +940,52 @@ fn verified_end_to_end_lossless_witness_all_modes_and_dtypes() {
     for (&orig, &rec) in u8_ramp.iter().zip(dec_mersenne.iter()) {
         assert!((orig as i16 - rec as i16).abs() <= 8);
     }
+
+    // Regression check (`goes18_abi_rrqpe_3d`): zero-dominated `U16` array crossing `q_width = 9 -> 8`
+    // (`max_error = 252.0` -> `mid = 65` vs. `max_error = 253.0` -> `mid = 64`) under `Effort::Default`
+    // must still try `predictor_kind = 0` (`w_casc`) when adjacent `q` equality is >= 25%, avoiding a
+    // non-monotonic bitrate jump.
+    let mut u16_rain = Vec::with_capacity(4096 * 2);
+    for y in 0..64u16 {
+        for x in 0..64u16 {
+            let v: u16 = if y < 44 {
+                0
+            } else {
+                20_000u16.saturating_add((y - 44) * 1800 + x * 120)
+            };
+            u16_rain.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let enc_252 = encode_array(
+        &u16_rain,
+        Dtype::U16,
+        &[64, 64],
+        &EncodeConfig {
+            tolerance: Tolerance::Absolute { max_error: 252.0 },
+            dither: lpcodec::DitherMode::Seeded([1, 2, 3, 4]),
+            ..EncodeConfig::default()
+        },
+    )
+    .unwrap()
+    .0;
+    let enc_253 = encode_array(
+        &u16_rain,
+        Dtype::U16,
+        &[64, 64],
+        &EncodeConfig {
+            tolerance: Tolerance::Absolute { max_error: 253.0 },
+            dither: lpcodec::DitherMode::Seeded([1, 2, 3, 4]),
+            ..EncodeConfig::default()
+        },
+    )
+    .unwrap()
+    .0;
+    assert!(
+        enc_253.len() <= enc_252.len() + 8,
+        "expected monotonic size across tau=252->253 on zero-dominated U16, got {} -> {}",
+        enc_252.len(),
+        enc_253.len()
+    );
 }
 
 #[test]

@@ -400,13 +400,21 @@ fn encode_q_adaptive_elem(
 ) {
     let mut max_d = 0u32;
     let mut n_val = 0usize;
+    let mut n_eq_prev = 0usize;
+    let mut prev_q: Option<i64> = None;
     for (&v, &ok) in q_perm.iter().zip(fg_valid.iter()) {
         if ok {
             n_val += 1;
+            if prev_q == Some(v) {
+                n_eq_prev += 1;
+            }
+            prev_q = Some(v);
             let d = signed_bit_depth(v);
             if d > max_d {
                 max_d = d;
             }
+        } else {
+            prev_q = None;
         }
     }
     let q_width = (max_d + 1).clamp(2, 64);
@@ -440,7 +448,9 @@ fn encode_q_adaptive_elem(
             Effort::Fast => true,
             Effort::Default => {
                 !force_try_cascade
-                    && (q_width <= 6 || (q_width <= 8 && n_val > 0 && w_dc.bit_len() <= n_val * 2))
+                    && n_val > 0
+                    && n_eq_prev * 4 < n_val
+                    && w_dc.bit_len() <= n_val * 2
             }
             Effort::Best => false,
         };
