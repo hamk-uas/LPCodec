@@ -1200,6 +1200,357 @@ pub(crate) fn cast_elem_checked(
     Ok(cast_elem(src_dtype, dst_spec, nodata, raw_bits, rand_u64))
 }
 
+/// Pure, FPU-free mathematical specification of unclipped `i128 -> dst_spec` conversion
+/// (used on active integer subtractive-dither foreground elements when `out_dtype != src_dtype`
+/// and `valid_range` is unset, avoiding `[T_min, T_max]` rail-clamping bias).
+#[verifier::opaque]
+pub open spec fn spec_cast_wide_int_elem(
+    val: i128,
+    dst_spec: DecodeOutputSpec,
+    rand_u64: u64,
+) -> u64 {
+    let dst = dst_spec.out_dtype;
+    let wm = dst.width_mask_spec();
+    if dst.is_float_spec() {
+        if val == 0i128 {
+            0u64
+        } else {
+            let sign_bit: u64 = if val < 0i128 { 1u64 } else { 0u64 };
+            let mag128: u128 = if val < 0i128 {
+                sub(0u128, val as u128)
+            } else {
+                val as u128
+            };
+            if mag128 <= (u64::MAX as u128) {
+                sign_mag_to_float_cast_spec(
+                    sign_bit,
+                    mag128 as u64,
+                    dst,
+                    dst_spec.rounding,
+                    rand_u64,
+                    dst_spec.saturate_overflow,
+                )
+            } else {
+                let hi64: u64 = (mag128 >> 64u32) as u64;
+                let lz_hi: u32 = clz64_spec(hi64);
+                let b: u32 = sub(127u32, lz_hi);
+                let (w, emax_raw, mbits, bias): (u32, u64, u32, u32) = match dst {
+                    Dtype::F16 => (16u32, 0x1Fu64, 10u32, 15u32),
+                    Dtype::BF16 => (16u32, 0xFFu64, 7u32, 127u32),
+                    Dtype::F32 => (32u32, 0xFFu64, 23u32, 127u32),
+                    _ => (64u32, 0x7FFu64, 52u32, 1023u32),
+                };
+                let sign_out: u64 = (sign_bit & 1u64) << sub(w, 1u32);
+                let inf_mag: u64 = emax_raw << mbits;
+                let max_fin_mag: u64 = sub(inf_mag, 1u64);
+                let clamp_fin: bool =
+                    dst_spec.saturate_overflow || matches!(dst_spec.rounding, RoundingMode::Truncate);
+                let ovf_out: u64 = sign_out | (if clamp_fin { max_fin_mag } else { inf_mag });
+                if b > bias {
+                    ovf_out & wm
+                } else {
+                    let exp_out: u64 = add(bias, b) as u64;
+                    let rsh: u32 = sub(b, mbits);
+                    let shifted: u64 = (mag128 >> rsh) as u64;
+                    let rem128: u128 = mag128 & sub(1u128 << rsh, 1u128);
+                    let (rem64, eff_sh): (u64, u32) = if rsh <= 63u32 {
+                        (rem128 as u64, rsh)
+                    } else {
+                        let drop: u32 = sub(rsh, 63u32);
+                        let sticky: u64 = if (rem128 & sub(1u128 << drop, 1u128)) != 0u128 {
+                            1u64
+                        } else {
+                            0u64
+                        };
+                        (((rem128 >> drop) as u64) | sticky, 63u32)
+                    };
+                    let round_up: u64 =
+                        round_carry_le63_spec(shifted, rem64, eff_sh, dst_spec.rounding, rand_u64);
+                    let m_full: u64 = add(shifted, round_up);
+                    let mbits_mask: u64 = sub(1u64 << mbits, 1u64);
+                    let raw_unmasked: u64 = if m_full >= (1u64 << add(mbits, 1u32)) {
+                        let e_next: u64 = add(exp_out, 1u64);
+                        if e_next >= emax_raw {
+                            ovf_out
+                        } else {
+                            sign_out | (e_next << mbits)
+                        }
+                    } else {
+                        sign_out | (exp_out << mbits) | (m_full & mbits_mask)
+                    };
+                    raw_unmasked & wm
+                }
+            }
+        }
+    } else if dst.is_unsigned_int_spec() {
+        let max_u: i128 = wm as i128;
+        if val <= 0i128 {
+            0u64
+        } else if val >= max_u {
+            wm
+        } else {
+            (val as u64) & wm
+        }
+    } else {
+        let dst_w: u32 = dst.bit_width_spec();
+        if dst_w == 64u32 {
+            let clamped: i64 = if val <= (i64::MIN as i128) {
+                i64::MIN
+            } else if val >= (i64::MAX as i128) {
+                i64::MAX
+            } else {
+                val as i64
+            };
+            clamped as u64
+        } else {
+            let lim: i128 = (1u64 << sub(dst_w, 1u32)) as i128;
+            let lo: i128 = sub(0i128, lim);
+            let hi: i128 = sub(lim, 1i128);
+            let clamped: i64 = if val <= lo {
+                lo as i64
+            } else if val >= hi {
+                hi as i64
+            } else {
+                val as i64
+            };
+            int_signed_to_raw_spec(dst, clamped) & wm
+        }
+    }
+}
+
+pub(crate) proof fn lemma_spec_cast_wide_int_elem_masked(
+    val: i128,
+    dst_spec: DecodeOutputSpec,
+    rand_u64: u64,
+)
+    ensures
+        (spec_cast_wide_int_elem(val, dst_spec, rand_u64) & dst_spec.out_dtype.width_mask_spec())
+            == spec_cast_wide_int_elem(val, dst_spec, rand_u64),
+{
+    reveal(spec_cast_wide_int_elem);
+    let dst = dst_spec.out_dtype;
+    let wm = dst.width_mask_spec();
+    let cv = spec_cast_wide_int_elem(val, dst_spec, rand_u64);
+    assert(((0u64 & wm) == 0u64) && ((wm & wm) == wm)) by (bit_vector);
+    assert forall|x: u64| #![trigger (x & wm)] ((x & wm) & wm) == (x & wm) by {
+        assert(((x & wm) & wm) == (x & wm)) by (bit_vector);
+    };
+    if !dst.is_float_spec() && !dst.is_unsigned_int_spec() && dst.bit_width_spec() == 64u32 {
+        assert(wm == 0xFFFF_FFFF_FFFF_FFFFu64 ==> (cv & wm) == cv) by (bit_vector);
+    }
+}
+
+#[inline]
+pub(crate) fn cast_wide_int_elem(
+    val: i128,
+    dst_spec: DecodeOutputSpec,
+    rand_u64: u64,
+) -> (res: u64)
+    ensures
+        res == spec_cast_wide_int_elem(val, dst_spec, rand_u64),
+        (res & dst_spec.out_dtype.width_mask_spec()) == res,
+{
+    proof { reveal(spec_cast_wide_int_elem); }
+    let dst = dst_spec.out_dtype;
+    let wm = dst.width_mask();
+    if dst.is_float() {
+        if val == 0 {
+            proof { assert((0u64 & wm) == 0u64) by (bit_vector); }
+            return 0;
+        }
+        let sign_bit: u64 = if val < 0 { 1 } else { 0 };
+        #[cfg_attr(verus_only, verifier::truncate)]
+        let val_u: u128 = val as u128;
+        let mag128: u128 = if val < 0 {
+            let m = (0u128).wrapping_sub(val_u);
+            proof { assert((0u128).wrapping_sub(val_u) == sub(0u128, val_u)) by (bit_vector); }
+            m
+        } else {
+            val_u
+        };
+        if mag128 <= (u64::MAX as u128) {
+            #[cfg_attr(verus_only, verifier::truncate)]
+            let mag64: u64 = mag128 as u64;
+            return sign_mag_to_float_cast(
+                sign_bit,
+                mag64,
+                dst,
+                dst_spec.rounding,
+                rand_u64,
+                dst_spec.saturate_overflow,
+            );
+        }
+        #[cfg_attr(verus_only, verifier::truncate)]
+        let hi64: u64 = (mag128 >> 64) as u64;
+        proof {
+            assert(mag128 > (u64::MAX as u128) && hi64 == ((mag128 >> 64u32) as u64)
+                ==> hi64 >= 1u64)
+                by (bit_vector);
+        }
+        let lz_hi: u32 = clz64_exec(hi64);
+        let b: u32 = 127 - lz_hi;
+        let (w, emax_raw, mbits, bias): (u32, u64, u32, u32) = match dst {
+            Dtype::F16 => (16, 0x1F, 10, 15),
+            Dtype::BF16 => (16, 0xFF, 7, 127),
+            Dtype::F32 => (32, 0xFF, 23, 127),
+            _ => (64, 0x7FF, 52, 1023),
+        };
+        proof {
+            assert(((emax_raw == 0x1Fu64 && mbits == 10u32 && bias == 15u32)
+                || (emax_raw == 0xFFu64 && mbits == 7u32 && bias == 127u32)
+                || (emax_raw == 0xFFu64 && mbits == 23u32 && bias == 127u32)
+                || (emax_raw == 0x7FFu64 && mbits == 52u32 && bias == 1023u32))
+                && lz_hi <= 63u32 && b == sub(127u32, lz_hi)
+                ==> 64u32 <= b && b <= 127u32
+                    && (emax_raw << mbits) >= 0x7C00u64
+                    && sub(emax_raw << mbits, 1u64) == (emax_raw << mbits) - 1u64
+                    && (1u64 << mbits) >= 128u64
+                    && (1u64 << add(mbits, 1u32)) >= 256u64)
+                by (bit_vector);
+        }
+        let sign_out: u64 = (sign_bit & 1) << (w - 1);
+        let inf_mag: u64 = emax_raw << mbits;
+        let max_fin_mag: u64 = inf_mag - 1;
+        let clamp_fin: bool =
+            dst_spec.saturate_overflow || matches!(dst_spec.rounding, RoundingMode::Truncate);
+        let ovf_out: u64 = sign_out | (if clamp_fin { max_fin_mag } else { inf_mag });
+        if b > bias {
+            let out = ovf_out & wm;
+            proof { assert(((ovf_out & wm) & wm) == (ovf_out & wm)) by (bit_vector); }
+            return out;
+        }
+        proof {
+            assert(64u32 <= b && b <= 127u32 && bias <= 1023u32
+                && (mbits == 7u32 || mbits == 10u32 || mbits == 23u32 || mbits == 52u32)
+                ==> add(bias, b) == bias + b
+                    && bias + b <= 1150u32
+                    && sub(b, mbits) == b - mbits
+                    && 12u32 <= sub(b, mbits) && sub(b, mbits) <= 120u32
+                    && (1u128 << sub(b, mbits)) >= 4096u128
+                    && sub(1u128 << sub(b, mbits), 1u128) == (1u128 << sub(b, mbits)) - 1u128)
+                by (bit_vector);
+            assert(hi64 >= 1u64 && lz_hi <= 63u32 && (hi64 >> sub(63u32, lz_hi)) == 1u64
+                && hi64 == ((mag128 >> 64u32) as u64)
+                && b == sub(127u32, lz_hi)
+                && (mbits == 7u32 || mbits == 10u32 || mbits == 23u32 || mbits == 52u32)
+                ==> (mag128 >> sub(b, mbits)) <= 0x1F_FFFF_FFFF_FFFFu128)
+                by (bit_vector);
+        }
+        let exp_out: u64 = (bias + b) as u64;
+        let rsh: u32 = b - mbits;
+        #[cfg_attr(verus_only, verifier::truncate)]
+        let shifted: u64 = (mag128 >> rsh) as u64;
+        let rem128: u128 = mag128 & ((1u128 << rsh) - 1);
+        let (rem64, eff_sh): (u64, u32) = if rsh <= 63 {
+            #[cfg_attr(verus_only, verifier::truncate)]
+            let r64 = rem128 as u64;
+            (r64, rsh)
+        } else {
+            let drop: u32 = rsh - 63;
+            proof {
+                assert(64u32 <= rsh && rsh <= 120u32 && drop == sub(rsh, 63u32)
+                    ==> 1u32 <= drop && drop <= 57u32
+                        && (1u128 << drop) >= 2u128
+                        && sub(1u128 << drop, 1u128) == (1u128 << drop) - 1u128)
+                    by (bit_vector);
+            }
+            let sticky: u64 = if (rem128 & ((1u128 << drop) - 1)) != 0 { 1 } else { 0 };
+            #[cfg_attr(verus_only, verifier::truncate)]
+            let top64: u64 = (rem128 >> drop) as u64;
+            (top64 | sticky, 63)
+        };
+        proof {
+            assert(12u32 <= eff_sh && eff_sh <= 63u32);
+        }
+        let round_up: u64 =
+            round_carry_le63(shifted, rem64, eff_sh, dst_spec.rounding, rand_u64);
+        proof {
+            assert(shifted <= 0x1F_FFFF_FFFF_FFFFu64 && round_up <= 1u64 && exp_out <= 1150u64
+                ==> add(shifted, round_up) == shifted + round_up
+                    && add(exp_out, 1u64) == exp_out + 1u64)
+                by (bit_vector);
+        }
+        let m_full: u64 = shifted + round_up;
+        let mbits_mask: u64 = (1u64 << mbits) - 1;
+        let raw_unmasked: u64 = if m_full >= (1u64 << (mbits + 1)) {
+            let e_next: u64 = exp_out + 1;
+            if e_next >= emax_raw {
+                ovf_out
+            } else {
+                sign_out | (e_next << mbits)
+            }
+        } else {
+            sign_out | (exp_out << mbits) | (m_full & mbits_mask)
+        };
+        let out = raw_unmasked & wm;
+        proof { assert(((raw_unmasked & wm) & wm) == (raw_unmasked & wm)) by (bit_vector); }
+        out
+    } else if dst.is_unsigned_int() {
+        let max_u: i128 = wm as i128;
+        let out: u64 = if val <= 0 {
+            0
+        } else if val >= max_u {
+            wm
+        } else {
+            #[cfg_attr(verus_only, verifier::truncate)]
+            let vu = val as u64;
+            vu & wm
+        };
+        proof {
+            assert((0u64 & wm) == 0u64 && (wm & wm) == wm && (((val as u64) & wm) & wm) == ((val as u64) & wm))
+                by (bit_vector);
+        }
+        out
+    } else {
+        let dst_w: u32 = dst.bit_width();
+        if dst_w == 64 {
+            let clamped: i64 = if val <= (i64::MIN as i128) {
+                i64::MIN
+            } else if val >= (i64::MAX as i128) {
+                i64::MAX
+            } else {
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let c = val as i64;
+                c
+            };
+            #[cfg_attr(verus_only, verifier::truncate)]
+            let out: u64 = clamped as u64;
+            proof { assert(wm == 0xFFFF_FFFF_FFFF_FFFFu64 ==> (out & wm) == out) by (bit_vector); }
+            out
+        } else {
+            proof {
+                assert((dst_w == 8u32 || dst_w == 16u32 || dst_w == 32u32)
+                    ==> ((1u64 << sub(dst_w, 1u32)) as i128) >= 128i128
+                        && ((1u64 << sub(dst_w, 1u32)) as i128) <= 0x8000_0000i128
+                        && sub(0i128, ((1u64 << sub(dst_w, 1u32)) as i128)) == 0i128 - ((1u64 << sub(dst_w, 1u32)) as i128)
+                        && sub(((1u64 << sub(dst_w, 1u32)) as i128), 1i128) == ((1u64 << sub(dst_w, 1u32)) as i128) - 1i128)
+                    by (bit_vector);
+            }
+            let lim_u: u64 = 1u64 << (dst_w - 1);
+            let lim: i128 = lim_u as i128;
+            let lo: i128 = 0i128 - lim;
+            let hi: i128 = lim - 1;
+            let clamped: i64 = if val <= lo {
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let c = lo as i64;
+                c
+            } else if val >= hi {
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let c = hi as i64;
+                c
+            } else {
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let c = val as i64;
+                c
+            };
+            let raw_s = int_signed_to_raw(dst, clamped);
+            let out = raw_s & wm;
+            proof { assert(((raw_s & wm) & wm) == (raw_s & wm)) by (bit_vector); }
+            out
+        }
+    }
+}
+
 // =========================================================================
 // Deterministic Sub-Chunk Stochastic Rounding Keystream (`Threefry-4x32-12`)
 // =========================================================================

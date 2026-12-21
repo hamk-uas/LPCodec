@@ -828,3 +828,81 @@ def test_v050_tropomi_feedback_fixes_dither_metadata_sharded_and_nan_sigma() -> 
     assert np.array_equal(lpcodec.zarr_view(fwd_arr)[1:3, 2:10, 2:10], got[1:3, 2:10, 2:10], equal_nan=True)
 
 
+def test_redteam_valid_range_categorical_values_and_unclipped_decode_as() -> None:
+    import lpcodec
+    from lpcodec import Dither, Tolerance, ValidRange
+
+    # 1. `ValidRange` and `categorical_values` round-trip through `LpcodecCodec.to_dict()` / `from_dict()`,
+    #    `zarr.create_array`, `lpcodec.write_zarr`, and `lpcodec.encode(..., categorical_values=[-9999.0])`:
+    sentinel_bits = int(np.float32(-9999.0).view(np.uint32))
+    codec = LpcodecCodec(
+        effort="default",
+        tolerance=Tolerance.absolute(0.25),
+        dither=Dither.seeded([10, 20, 30, 40]),
+        valid_range=ValidRange.non_negative(),
+        categorical_values=[sentinel_bits],
+        nodata_mode="nan_only",
+    )
+    meta = codec.to_dict()
+    assert meta["configuration"]["valid_range"] == {"mode": "non_negative"}  # type: ignore[index]
+    assert meta["configuration"]["categorical_values"] == [sentinel_bits]  # type: ignore[index]
+    assert LpcodecCodec.from_dict(meta) == codec
+
+    store = MemoryStore()
+    arr = zarr.create_array(
+        store,
+        shape=(16, 16),
+        chunks=(8, 8),
+        dtype="float32",
+        fill_value=np.nan,
+        serializer=codec,
+        compressors=None,
+    )
+    src = np.linspace(0.0, 5.0, 256, dtype=np.float32).reshape(16, 16)
+    src[0, 0] = -9999.0
+    src[0, 1] = -0.0
+    src[1, 1] = np.nan
+    lpcodec.write_zarr(arr, src)
+
+    got = zarr.open_array(store, mode="r")[:]
+    assert got[0, 0] == np.float32(-9999.0)
+    assert np.isnan(got[1, 1])
+    cont_mask = (~np.isnan(src)) & (src != np.float32(-9999.0))
+    assert np.all(got[cont_mask] >= 0.0)
+    assert np.all(~np.signbit(got[cont_mask]))
+    assert np.all(got[cont_mask] != np.float32(-9999.0))
+
+    # Direct `lpcodec.encode` also accepts ergonomic typed scalars (`categorical_values=[-9999.0]`):
+    enc_direct = lpcodec.encode(
+        src,
+        tolerance=Tolerance.absolute(0.25),
+        dither=Dither.seeded([10, 20, 30, 40]),
+        valid_range=ValidRange.bounds(0.0, 5.0),
+        categorical_values=[-9999.0],
+        nodata="nan",
+    )
+    got_direct = lpcodec.decode(enc_direct)
+    assert got_direct[0, 0] == np.float32(-9999.0)
+    assert np.all((got_direct[cont_mask] >= 0.0) & (got_direct[cont_mask] <= 5.0))
+
+    # Out-of-range negative input under `ValidRange.non_negative()` raises ValueError:
+    bad = src.copy()
+    bad[2, 2] = -5.0
+    with pytest.raises(ValueError):
+        lpcodec.encode(bad, valid_range=ValidRange.non_negative())
+
+    # 2. `lpcodec.decode(..., out_dtype="float32")` on dithered `uint8` zeros preserves unclipped
+    #    negative dithered samples so rail expectations remain unbiased (~0.0):
+    zeros_u8 = np.zeros((4096,), dtype=np.uint8)
+    enc_z = lpcodec.encode(
+        zeros_u8,
+        tolerance=Tolerance.absolute(4.0),
+        dither=Dither.seeded([1, 2, 3, 4]),
+    )
+    dec_f32 = lpcodec.decode(enc_z, out_dtype="float32")
+    assert dec_f32.dtype == np.float32
+    assert float(dec_f32.min()) < -0.5
+    assert abs(float(dec_f32.mean())) < 0.12
+
+
+

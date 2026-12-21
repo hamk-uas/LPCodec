@@ -63,6 +63,7 @@ from ._types import (
     Dither,
     Rounding,
     Tolerance,
+    ValidRange,
     _is_broadcast_compatible,
     array_to_le_bytes,
     error_map_to_f64_le_bytes,
@@ -76,6 +77,7 @@ from ._types import (
     scalar_to_nodata_args,
     u128_to_key4,
     validate_bool_flag,
+    validate_categorical_bits,
     validate_dim_order,
     validate_effort,
     validate_exact_special_bits,
@@ -100,6 +102,8 @@ _ALLOWED_CONFIG_KEYS: frozenset[str] = frozenset(
         "preserve_signed_zero",
         "preserve_zero_in_lossy",
         "exact_special_bits",
+        "categorical_values",
+        "valid_range",
     }
 )
 
@@ -359,6 +363,8 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
     preserve_signed_zero: bool = True
     preserve_zero_in_lossy: bool = False
     exact_special_bits: int | None = None
+    categorical_values: tuple[int, ...] = ()
+    valid_range: ValidRange = ValidRange()
     num_threads: int | None = field(default=None, compare=False)
 
     def __init__(
@@ -375,6 +381,8 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
         preserve_signed_zero: bool = True,
         preserve_zero_in_lossy: bool = False,
         exact_special_bits: int | None = None,
+        categorical_values: Sequence[int] | None = None,
+        valid_range: ValidRange | dict[str, Any] | str | tuple[float | None, float | None] | None = None,
         num_threads: int | None = None,
         _allow_unknown_encoder_modes: bool = False,
     ) -> None:
@@ -389,6 +397,8 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
         psz = validate_bool_flag(preserve_signed_zero, "preserve_signed_zero")
         pzl = validate_bool_flag(preserve_zero_in_lossy, "preserve_zero_in_lossy")
         esb = validate_exact_special_bits(exact_special_bits)
+        cats = validate_categorical_bits(categorical_values)
+        vr = ValidRange.coerce(valid_range)
         nth = None if num_threads is None else validate_num_threads(num_threads)
         object.__setattr__(self, "effort", eff)
         object.__setattr__(self, "tolerance", tol)
@@ -401,6 +411,8 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
         object.__setattr__(self, "preserve_signed_zero", psz)
         object.__setattr__(self, "preserve_zero_in_lossy", pzl)
         object.__setattr__(self, "exact_special_bits", esb)
+        object.__setattr__(self, "categorical_values", cats)
+        object.__setattr__(self, "valid_range", vr)
         object.__setattr__(self, "num_threads", nth)
 
     @classmethod
@@ -439,6 +451,8 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
             preserve_signed_zero=cfg.get("preserve_signed_zero", True),  # type: ignore[arg-type]
             preserve_zero_in_lossy=cfg.get("preserve_zero_in_lossy", False),  # type: ignore[arg-type]
             exact_special_bits=cfg.get("exact_special_bits"),  # type: ignore[arg-type]
+            categorical_values=cfg.get("categorical_values"),  # type: ignore[arg-type]
+            valid_range=cfg.get("valid_range"),  # type: ignore[arg-type]
             _allow_unknown_encoder_modes=True,
         )
 
@@ -460,6 +474,10 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
             cfg["dim_order"] = list(self.dim_order)
         if self.exact_special_bits is not None:
             cfg["exact_special_bits"] = self.exact_special_bits
+        if self.categorical_values:
+            cfg["categorical_values"] = list(self.categorical_values)
+        if not self.valid_range.is_none():
+            cfg["valid_range"] = self.valid_range.to_dict()
         return {
             "name": LPCODEC_V3_NAME,
             "configuration": cfg,
@@ -570,6 +588,8 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
         )
         tol_mode, tol_a, tol_b, tol_kb = self.tolerance.to_rust_args()
         dith_mode, dith_key = self.dither.to_rust_args()
+        vr_mode, vr_min, vr_max = self.valid_range.to_rust_args()
+        cat_list = list(self.categorical_values) if self.categorical_values else None
         with _claim_zarr_threads(self.num_threads) as threads:
             encoded, _stats = encode_bytes(
                 le_raw,
@@ -591,6 +611,10 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
                 preserve_signed_zero=self.preserve_signed_zero,
                 preserve_zero_in_lossy=self.preserve_zero_in_lossy,
                 exact_special_bits=self.exact_special_bits,
+                valid_range_mode=vr_mode,
+                valid_range_min=vr_min,
+                valid_range_max=vr_max,
+                categorical_values=cat_list,
                 num_threads=threads,
                 max_error_map_f64_le=err_map_bytes,
                 max_error_map_shape=err_map_shape,
@@ -2246,6 +2270,8 @@ def write_zarr(
             err_mv, err_sh = per_axis_default
 
         dith_mode, dith_key = _dither_for_chunk(chunk_coords)
+        vr_mode, vr_min, vr_max = lp_codec.valid_range.to_rust_args()
+        cat_list = list(lp_codec.categorical_values) if lp_codec.categorical_values else None
         with _claim_zarr_threads(eff_codec_threads) as threads:
             encoded, _ = encode_bytes(
                 le_raw,
@@ -2267,6 +2293,10 @@ def write_zarr(
                 preserve_signed_zero=lp_codec.preserve_signed_zero,
                 preserve_zero_in_lossy=lp_codec.preserve_zero_in_lossy,
                 exact_special_bits=lp_codec.exact_special_bits,
+                valid_range_mode=vr_mode,
+                valid_range_min=vr_min,
+                valid_range_max=vr_max,
+                categorical_values=cat_list,
                 num_threads=threads,
                 max_error_map_f64_le=err_mv,
                 max_error_map_shape=err_sh,

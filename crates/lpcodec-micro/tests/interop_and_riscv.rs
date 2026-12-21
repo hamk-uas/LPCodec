@@ -906,4 +906,136 @@ int main(int argc, char **argv) {
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
 
+#[test]
+fn redteam_unsigned_mersenne_step_and_u32_i32_api_rust_and_c99() {
+    // 1. `MicroDtype::U8` with `int_step = 85` (`<= 255 / 3`) must sanitize to `step = 63` (not `127`,
+    //    which gave `q_width = 9 > 8` and crashed `decode_array` before fixing unsigned `max_step = max / 3`)!
+    let n = 128usize;
+    let u8_ramp: Vec<u8> = (0..n).map(|i| ((i * 2) & 0xFF) as u8).collect();
+    let mut scratch = vec![0i32; n];
+    let mut enc_u8 = vec![0u8; 64 + n];
+    let cfg85 = MicroConfig {
+        int_step: 85,
+        ..MicroConfig::default()
+    };
+    let len85 = encode_chunk(&u8_ramp, MicroDtype::U8, n, 1, &cfg85, &mut scratch, &mut enc_u8).unwrap();
+    let dec85 = decode_array(&enc_u8[..len85], n).unwrap();
+    for (i, &orig) in u8_ramp.iter().enumerate() {
+        let diff = (dec85.data[i] as i32 - orig as i32).abs();
+        assert!(diff <= 42, "U8 step=85 bound exceeded at {i}: orig={orig}, got={}", dec85.data[i]);
+    }
+
+    // 2. `encode_chunk_i32` on `MicroDtype::U32` accepts non-negative `0..=i32::MAX` samples and rejects `< 0`:
+    let u32_samples: Vec<i32> = (0..64).map(|i| i * 100_000).collect();
+    let mut enc_u32 = vec![0u8; 64 + 64 * 4];
+    let len_u32 = encode_chunk_i32(
+        &u32_samples,
+        MicroDtype::U32,
+        64,
+        1,
+        &MicroConfig::default(),
+        &mut scratch[..64],
+        &mut enc_u32,
+    )
+    .unwrap();
+    let dec_u32 = decode_array(&enc_u32[..len_u32], 64).unwrap();
+    for (i, &orig) in u32_samples.iter().enumerate() {
+        let got = u32::from_le_bytes(dec_u32.data[4 * i..4 * i + 4].try_into().unwrap());
+        assert_eq!(got, orig as u32);
+    }
+    let mut bad_u32 = u32_samples.clone();
+    bad_u32[5] = -1;
+    assert!(encode_chunk_i32(
+        &bad_u32,
+        MicroDtype::U32,
+        64,
+        1,
+        &MicroConfig::default(),
+        &mut scratch[..64],
+        &mut enc_u32,
+    )
+    .is_err());
+
+    // 3. C99 `lpcodec_micro.h` matches on `LPC_MICRO_U8` (`step = 85`) and `lpc_micro_encode_chunk_i32(..., LPC_MICRO_U32)`:
+    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let include_dir = manifest_dir.join("include");
+    let tmp_dir = std::env::temp_dir().join(format!("lpcodec_micro_c99_rt_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let c_src = tmp_dir.join("rt.c");
+    let c_bin = tmp_dir.join("rt_bin");
+    let code = r#"
+#include <stdio.h>
+#include <stdint.h>
+#include "lpcodec_micro.h"
+
+int main(int argc, char **argv) {
+    if (argc < 2) return 1;
+    uint8_t u8_in[128];
+    for (int i = 0; i < 128; i++) u8_in[i] = (uint8_t)((i * 2) & 0xFF);
+    int32_t scratch[128];
+    uint8_t out1[256];
+    lpc_micro_cfg_t cfg = { LPC_MICRO_PRED_ADAPTIVE_AR2, 85u, 0 };
+    int n1 = lpc_micro_encode_chunk(u8_in, LPC_MICRO_U8, 128u, 1u, &cfg, scratch, out1, sizeof(out1));
+    if (n1 <= 0) return 2;
+
+    int32_t u32_in[64];
+    for (int i = 0; i < 64; i++) u32_in[i] = i * 100000;
+    uint8_t out2[512];
+    lpc_micro_cfg_t cfg_ll = { LPC_MICRO_PRED_ADAPTIVE_AR2, 1u, 0 };
+    int n2 = lpc_micro_encode_chunk_i32(u32_in, LPC_MICRO_U32, 64u, 1u, &cfg_ll, scratch, out2, sizeof(out2));
+    if (n2 <= 0) return 3;
+
+    u32_in[0] = -1;
+    if (lpc_micro_encode_chunk_i32(u32_in, LPC_MICRO_U32, 64u, 1u, &cfg_ll, scratch, out2, sizeof(out2)) >= 0) {
+        return 4;
+    }
+
+    char p1[512], p2[512];
+    snprintf(p1, sizeof(p1), "%s/u8_85.lpc", argv[1]);
+    snprintf(p2, sizeof(p2), "%s/u32_i32.lpc", argv[1]);
+    FILE *f1 = fopen(p1, "wb");
+    FILE *f2 = fopen(p2, "wb");
+    if (!f1 || !f2) return 5;
+    fwrite(out1, 1u, (size_t)n1, f1);
+    fwrite(out2, 1u, (size_t)n2, f2);
+    fclose(f1);
+    fclose(f2);
+    return 0;
+}
+"#;
+    std::fs::write(&c_src, code).unwrap();
+    let status = Command::new("gcc")
+        .args([
+            "-std=c99",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fsanitize=undefined",
+            "-fno-sanitize-recover=all",
+            "-I",
+            include_dir.to_str().unwrap(),
+            c_src.to_str().unwrap(),
+            "-o",
+            c_bin.to_str().unwrap(),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(Command::new(&c_bin).arg(&tmp_dir).status().unwrap().success());
+
+    let c_u8 = decode_array(&std::fs::read(tmp_dir.join("u8_85.lpc")).unwrap(), 128).unwrap();
+    for i in 0..128 {
+        assert!((c_u8.data[i] as i32 - ((i * 2) & 0xFF) as i32).abs() <= 42);
+    }
+    let c_u32 = decode_array(&std::fs::read(tmp_dir.join("u32_i32.lpc")).unwrap(), 64).unwrap();
+    for i in 0..64 {
+        let got = u32::from_le_bytes(c_u32.data[4 * i..4 * i + 4].try_into().unwrap());
+        assert_eq!(got, (i * 100_000) as u32);
+    }
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+
 

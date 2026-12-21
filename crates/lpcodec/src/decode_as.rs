@@ -11,11 +11,11 @@ use crate::cast::{rounding_rand_u64_spec, spec_cast_elem, spec_cast_tile_elems};
 use crate::decoder::{
     BoxPartialDecodePlan, BoxTileOverlap, ChunkDirectory, DecodeTileMeta, DecodedArray,
     MAX_PAR_DECODE_BATCH_BYTES, MAX_PARTIAL_DECODE_REQS, PartialDecodePlan, SubchunkGrid,
-    SubchunkTileMeta, clip_slice, decode_array_with_threads, decode_dir_tile_fast_exec,
-    decode_plan_tile_exec, gather_box_partial_decode_with_threads,
-    gather_partial_decode_with_threads, make_tile_coord15, make_u8_zeros, orig_slice,
-    parse_chunk_directory, reverse_vec, sat_add_usize_dec, sat_mul_usize_dec, scatter_subchunk_raw,
-    shape_product_checked, validate_box_plan_against_dir,
+    SubchunkTileMeta, clip_slice, decode_array_with_threads, decode_dir_tile_cast_fast_exec,
+    decode_dir_tile_fast_exec, decode_plan_tile_cast_exec, decode_plan_tile_exec,
+    gather_box_partial_decode_with_threads, gather_partial_decode_with_threads, make_tile_coord15,
+    make_u8_zeros, orig_slice, parse_chunk_directory, reverse_vec, sat_add_usize_dec,
+    sat_mul_usize_dec, scatter_subchunk_raw, shape_product_checked, validate_box_plan_against_dir,
 };
 #[cfg(verus_only)]
 use crate::decoder::{
@@ -25,9 +25,11 @@ use crate::decoder::{
     lemma_box_slot_matches_global_tile, lemma_decode_all_subchunks_at,
     lemma_out_matches_tiles_finish, lemma_out_matches_tiles_step,
     lemma_parsed_header_nonempty_props, lemma_prefix_dir_agrees_with_full_chunk,
-    lemma_prefix_sum_monotone_pub, lemma_spec_decode_plan_tile_len,
-    out_matches_tiles_before_spec, parse_chunk_header_prefix_spec, parse_chunk_header_spec,
-    partial_plan_matches_spec, seq_usize_prefix_sum, spec_decode_array, spec_decode_plan_tile,
+    lemma_prefix_sum_monotone_pub, lemma_spec_cast_plan_tile_elems_hdr_eq,
+    lemma_spec_cast_plan_tile_elems_props, lemma_spec_decode_plan_tile_len,
+    out_matches_tiles_before_spec, parse_chunk_header_prefix_spec,
+    parse_chunk_header_spec, partial_plan_matches_spec, seq_usize_prefix_sum,
+    spec_cast_plan_tile_elems, spec_decode_array, spec_decode_plan_tile,
 };
 use crate::dtype::{DecodeOutputSpec, Dtype, write_raw_element};
 #[cfg(verus_only)]
@@ -37,6 +39,34 @@ use crate::order::compute_strides_checked;
 use vstd::prelude::*;
 
 verus! {
+
+pub open spec fn full_chunk_tile_slice_spec(
+    encoded: Seq<u8>,
+    hdr: crate::decoder::ChunkHeaderSpec,
+    tid: nat,
+) -> Seq<u8> {
+    let start = (hdr.data_offset as int) + (seq_usize_prefix_sum(hdr.sc_lens, tid as int) as int);
+    encoded.subrange(start, start + (hdr.sc_lens[tid as int] as int))
+}
+
+pub open spec fn spec_cast_all_tiles(
+    encoded: Seq<u8>,
+    hdr: crate::decoder::ChunkHeaderSpec,
+    grid: Seq<usize>,
+    clamped_sc: Seq<usize>,
+    out_spec: DecodeOutputSpec,
+    tile_raws: Seq<Seq<u64>>,
+) -> Seq<Seq<u64>> {
+    Seq::new(tile_raws.len(), |si: int| {
+        let clip_si = crate::tile_proof::grid_tile_clipped_spec(
+            hdr.shape, grid, clamped_sc, si as nat,
+        );
+        let sl_si = full_chunk_tile_slice_spec(encoded, hdr, si as nat);
+        spec_cast_plan_tile_elems(
+            hdr, out_spec, si as usize, clip_si, sl_si, tile_raws[si],
+        )
+    })
+}
 
 /// Complete, pure, total, FPU-free mathematical specification of `decode_array_as`!
 #[verifier::opaque]
@@ -64,11 +94,9 @@ pub open spec fn spec_decode_array_as(
                     ) {
                         None => None,
                         Some(tile_raws) => {
-                            let cast_tiles = Seq::new(tile_raws.len(), |si: int| {
-                                spec_cast_tile_elems(
-                                    hdr.dtype, out_spec, hdr.nodata, si as u64, tile_raws[si],
-                                )
-                            });
+                            let cast_tiles = spec_cast_all_tiles(
+                                encoded, hdr, grid, clamped_sc, out_spec, tile_raws,
+                            );
                             let elems = global_elems_seq_spec(
                                 cast_tiles, hdr.shape, grid, clamped_sc, hdr.num_elems,
                             );
@@ -142,11 +170,9 @@ pub proof fn lemma_spec_decode_array_as_identity(
                         hdr.shape[d] >= 1,
                         sdn >= 1;
             };
-            let cast_tiles = Seq::new(tile_raws.len(), |si: int| {
-                spec_cast_tile_elems(
-                    hdr.dtype, out_spec, hdr.nodata, si as u64, tile_raws[si],
-                )
-            });
+            let cast_tiles = spec_cast_all_tiles(
+                encoded, hdr, grid, clamped_sc, out_spec, tile_raws,
+            );
             let e_cast = global_elems_seq_spec(cast_tiles, hdr.shape, grid, clamped_sc, hdr.num_elems);
             let e_orig = global_elems_seq_spec(tile_raws, hdr.shape, grid, clamped_sc, hdr.num_elems);
             let b_cast = crate::tile_proof::u64_elems_to_le_bytes_spec(e_cast, hdr.dtype);
@@ -168,6 +194,10 @@ pub proof fn lemma_spec_decode_array_as_identity(
                     encoded, hdr, grid, clamped_sc, Seq::empty(), 0, tile_raws, tid as int,
                 );
                 let tr = tile_raws[tid as int];
+                let sl_t = full_chunk_tile_slice_spec(encoded, hdr, tid);
+                lemma_spec_cast_plan_tile_elems_props(
+                    hdr, out_spec, tid as usize, clip_c, sl_t, tr,
+                );
                 lemma_spec_decode_plan_tile_len(
                     hdr,
                     tid as usize,
@@ -338,7 +368,15 @@ fn decode_subchunks_as_parallel(
             tile_raws_acc.len() == si,
             cast_tiles_acc.len() == si,
             forall|t: int| #![trigger cast_tiles_acc[t]] 0 <= t < si ==>
-                cast_tiles_acc[t] == spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, t as u64, tile_raws_acc[t]),
+                cast_tiles_acc[t]
+                    == spec_cast_plan_tile_elems(
+                        hdr,
+                        out_spec,
+                        t as usize,
+                        crate::tile_proof::grid_tile_clipped_spec(hdr.shape, grid_seq, csc_seq, t as nat),
+                        dir_tile_slice_spec(encoded@, hdr, t as nat),
+                        tile_raws_acc[t],
+                    ),
             out_matches_tiles_before_spec(
                 out@, cast_tiles_acc, dir.shape@, grid_seq, csc_seq, out_dtype, dir.num_elems, si as nat,
             ),
@@ -406,8 +444,6 @@ fn decode_subchunks_as_parallel(
         }
 
         let bm_ref = batch_meta.as_slice();
-        let dtype_v = dir.dtype;
-        let nodata_v = dir.nodata;
         let decoded_slots: Vec<Option<Result<(Vec<u8>, usize, Ghost<Seq<u64>>), LpcodecError>>> = crate::par::run(
             batch_len,
             eff_threads,
@@ -417,18 +453,18 @@ fn decode_subchunks_as_parallel(
                 ensures
                     match r {
                         Ok((packed, n_tile, raw_g)) => {
-                            let tid_u64 = (si_base + bi) as u64;
-                            let cast_seq = spec_cast_tile_elems(dtype_v, out_spec, nodata_v, tid_u64, raw_g@);
+                            let tid_u = (si_base + bi) as usize;
+                            let clip_s = bm_ref@[bi as int].tc.clip_seq(ndim);
+                            let sl_s = encoded@.subrange(
+                                bm_ref@[bi as int].off as int,
+                                (bm_ref@[bi as int].off + bm_ref@[bi as int].len) as int,
+                            );
+                            let cast_seq = spec_cast_plan_tile_elems(hdr, out_spec, tid_u, clip_s, sl_s, raw_g@);
                             raw_g@.len() == n_tile
                             && cast_seq.len() == n_tile
-                            && n_tile as nat == shape_prod_spec(bm_ref@[bi as int].tc.clip_seq(ndim), ndim as int)
+                            && n_tile as nat == shape_prod_spec(clip_s, ndim as int)
                             && packed@ =~= crate::tile_proof::u64_elems_to_le_bytes_spec(cast_seq, out_dtype)
-                            && spec_decode_plan_tile(
-                                hdr,
-                                (si_base + bi) as usize,
-                                bm_ref@[bi as int].tc.clip_seq(ndim),
-                                encoded@.subrange(bm_ref@[bi as int].off as int, (bm_ref@[bi as int].off + bm_ref@[bi as int].len) as int),
-                            ) == Some(raw_g@)
+                            && spec_decode_plan_tile(hdr, tid_u, clip_s, sl_s) == Some(raw_g@)
                         }
                         Err(_) => spec_decode_plan_tile(
                             hdr,
@@ -448,24 +484,24 @@ fn decode_subchunks_as_parallel(
                     assert(os@ == b.tc.orig_seq(ndim));
                     assert(cs@ == b.tc.clip_seq(ndim));
                 }
-                let mut raw = decode_dir_tile_fast_exec(
+                let tid_cur: usize = si_base + bi;
+                let cast_vec = decode_dir_tile_cast_fast_exec(
                     dir,
-                    si_base + bi,
+                    tid_cur,
                     os,
                     cs,
                     full_strides,
                     sc_slice,
+                    out_spec,
                 )?;
-                let ghost raw_orig = raw@;
-                let n_tile = raw.len();
-                let tid_u64 = (si_base + bi) as u64;
-                cast_tile_elems_in_place(dtype_v, out_spec, nodata_v, tid_u64, &mut raw);
+                let ghost raw_orig = spec_decode_plan_tile(hdr, tid_cur, cs@, sc_slice@).unwrap();
+                let n_tile = cast_vec.len();
                 proof {
-                    assert(raw@.len() * out_dtype.byte_width_spec() <= usize::MAX) by (nonlinear_arith)
-                        requires raw@.len() <= (isize::MAX as usize) / 8, 1 <= out_dtype.byte_width_spec() <= 8, isize::MAX as usize <= usize::MAX;
+                    assert(cast_vec@.len() * out_dtype.byte_width_spec() <= usize::MAX) by (nonlinear_arith)
+                        requires cast_vec@.len() <= (isize::MAX as usize) / 8, 1 <= out_dtype.byte_width_spec() <= 8, isize::MAX as usize <= usize::MAX;
                     reveal(spec_decode_plan_tile);
                 }
-                let packed = crate::tile_proof::pack_u64_to_le_bytes(raw.as_slice(), out_dtype);
+                let packed = crate::tile_proof::pack_u64_to_le_bytes(cast_vec.as_slice(), out_dtype);
                 Ok((packed, n_tile, Ghost(raw_orig)))
             },
         );
@@ -514,7 +550,15 @@ fn decode_subchunks_as_parallel(
                 tile_raws_acc.len() == si,
                 cast_tiles_acc.len() == si,
                 forall|t: int| #![trigger cast_tiles_acc[t]] 0 <= t < si ==>
-                    cast_tiles_acc[t] == spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, t as u64, tile_raws_acc[t]),
+                    cast_tiles_acc[t]
+                        == spec_cast_plan_tile_elems(
+                            hdr,
+                            out_spec,
+                            t as usize,
+                            crate::tile_proof::grid_tile_clipped_spec(hdr.shape, grid_seq, csc_seq, t as nat),
+                            full_chunk_tile_slice_spec(encoded@, hdr, t as nat),
+                            tile_raws_acc[t],
+                        ),
                 forall|b: int| #![trigger batch_meta@[b]] 0 <= b < batch_len ==> ({
                     let k: int = si_base as int + b;
                     batch_meta@[b].tc.orig_seq(ndim) == crate::tile_proof::grid_tile_origin_spec(grid_seq, csc_seq, k as nat)
@@ -528,26 +572,20 @@ fn decode_subchunks_as_parallel(
                 forall|j: int| #![trigger rev_slots@[j]] 0 <= j < rev_slots@.len() ==> ({
                     let b_idx: int = batch_len as int - 1 - j;
                     let tid_u: usize = (si_base as int + b_idx) as usize;
-                    let tid_u64: u64 = tid_u as u64;
+                    let clip_s = batch_meta@[b_idx].tc.clip_seq(ndim);
+                    let sl_s = encoded@.subrange(
+                        batch_meta@[b_idx].off as int,
+                        (batch_meta@[b_idx].off + batch_meta@[b_idx].len) as int,
+                    );
                     match rev_slots@[j] {
                         Some(Ok((packed, n_tile, raw_g))) => {
-                            let cast_seq = spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, tid_u64, raw_g@);
+                            let cast_seq = spec_cast_plan_tile_elems(hdr, out_spec, tid_u, clip_s, sl_s, raw_g@);
                             raw_g@.len() == n_tile
-                            && n_tile as nat == shape_prod_spec(batch_meta@[b_idx].tc.clip_seq(ndim), ndim as int)
+                            && n_tile as nat == shape_prod_spec(clip_s, ndim as int)
                             && packed@ =~= crate::tile_proof::u64_elems_to_le_bytes_spec(cast_seq, out_dtype)
-                            && spec_decode_plan_tile(
-                                hdr,
-                                tid_u,
-                                batch_meta@[b_idx].tc.clip_seq(ndim),
-                                encoded@.subrange(batch_meta@[b_idx].off as int, (batch_meta@[b_idx].off + batch_meta@[b_idx].len) as int),
-                            ) == Some(raw_g@)
+                            && spec_decode_plan_tile(hdr, tid_u, clip_s, sl_s) == Some(raw_g@)
                         }
-                        Some(Err(_)) => spec_decode_plan_tile(
-                            hdr,
-                            tid_u,
-                            batch_meta@[b_idx].tc.clip_seq(ndim),
-                            encoded@.subrange(batch_meta@[b_idx].off as int, (batch_meta@[b_idx].off + batch_meta@[b_idx].len) as int),
-                        ).is_none(),
+                        Some(Err(_)) => spec_decode_plan_tile(hdr, tid_u, clip_s, sl_s).is_none(),
                         None => true,
                     }
                 }),
@@ -570,6 +608,11 @@ fn decode_subchunks_as_parallel(
             let b = &batch_meta[bi];
             let os = orig_slice(&b.tc, ndim);
             let cs = clip_slice(&b.tc, ndim);
+            let ghost sl_cur = encoded@.subrange(b.off as int, (b.off + b.len) as int);
+            proof {
+                let _ = batch_meta@[bi as int];
+                assert(sl_cur =~= full_chunk_tile_slice_spec(encoded@, hdr, si as nat));
+            }
             let slot = rev_slots.pop().unwrap();
             let ghost prev_out = out@;
             let ghost raw_seq: Seq<u64>;
@@ -579,8 +622,8 @@ fn decode_subchunks_as_parallel(
                     let (packed, n_tile, raw_g) = r?;
                     proof {
                         raw_seq = raw_g@;
-                        cast_seq = spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, si as u64, raw_seq);
-                        crate::cast::lemma_spec_cast_tile_elems_len(dir.dtype, out_spec, dir.nodata, si as u64, raw_seq);
+                        cast_seq = spec_cast_plan_tile_elems(hdr, out_spec, si, cs@, sl_cur, raw_seq);
+                        lemma_spec_cast_plan_tile_elems_props(hdr, out_spec, si, cs@, sl_cur, raw_seq);
                         crate::order::lemma_shape_prod_eq_suffix_prod(cs@);
                         crate::tile_proof::lemma_establish_tile_valid(
                             dir.shape@, full_strides@, os@, cs@, dir.num_elems,
@@ -603,18 +646,17 @@ fn decode_subchunks_as_parallel(
                     let sc_end = b.off + b.len;
                     let sc_slice = &encoded[b.off..sc_end];
                     proof {
-                        assert(sc_slice@ =~= encoded@.subrange(b.off as int, sc_end as int));
+                        assert(sc_slice@ =~= sl_cur);
                         assert(os@ == b.tc.orig_seq(ndim));
                         assert(cs@ == b.tc.clip_seq(ndim));
                         reveal(spec_decode_plan_tile);
                     }
-                    let mut raw_orig = decode_dir_tile_fast_exec(
-                        dir, si, os, cs, full_strides, sc_slice,
+                    let cast_vec = decode_dir_tile_cast_fast_exec(
+                        dir, si, os, cs, full_strides, sc_slice, out_spec,
                     )?;
-                    proof { raw_seq = raw_orig@; }
-                    cast_tile_elems_in_place(dir.dtype, out_spec, dir.nodata, si as u64, &mut raw_orig);
                     proof {
-                        cast_seq = raw_orig@;
+                        raw_seq = spec_decode_plan_tile(hdr, si, cs@, sc_slice@).unwrap();
+                        cast_seq = cast_vec@;
                         crate::order::lemma_shape_prod_eq_suffix_prod(cs@);
                         crate::tile_proof::lemma_establish_tile_valid(
                             dir.shape@, full_strides@, os@, cs@, dir.num_elems,
@@ -627,7 +669,7 @@ fn decode_subchunks_as_parallel(
                         full_strides,
                         os,
                         cs,
-                        raw_orig.as_slice(),
+                        cast_vec.as_slice(),
                         dir.num_elems,
                     )?;
                 }
@@ -648,21 +690,33 @@ fn decode_subchunks_as_parallel(
             si += 1;
             proof {
                 assert forall|t: int| #![trigger cast_tiles_acc[t]] 0 <= t < si implies
-                    cast_tiles_acc[t] == spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, t as u64, tile_raws_acc[t])
-                by {
-                    if t < cur_si {
-                        assert(cast_tiles_acc[t] == pre_casts[t] && tile_raws_acc[t] == pre_raws[t]);
-                    }
-                };
+                    cast_tiles_acc[t]
+                        == spec_cast_plan_tile_elems(
+                            hdr,
+                            out_spec,
+                            t as usize,
+                            crate::tile_proof::grid_tile_clipped_spec(hdr.shape, grid_seq, csc_seq, t as nat),
+                            full_chunk_tile_slice_spec(encoded@, hdr, t as nat),
+                            tile_raws_acc[t],
+                        )
+                    by {
+                        if t < cur_si {
+                            assert(cast_tiles_acc[t] == pre_casts[t] && tile_raws_acc[t] == pre_raws[t]);
+                        } else {
+                            let _ = batch_meta@[bi as int - 1];
+                            assert(cs@ =~= crate::tile_proof::grid_tile_clipped_spec(hdr.shape, grid_seq, csc_seq, cur_si as nat));
+                            assert(sl_cur =~= full_chunk_tile_slice_spec(encoded@, hdr, cur_si as nat));
+                        }
+                    };
             }
         }
     }
     proof {
         reveal(spec_decode_array_as);
         reveal(decode_all_subchunks_spec);
-        let spec_casts = Seq::new(tile_raws_acc.len(), |t: int| {
-            spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, t as u64, tile_raws_acc[t])
-        });
+        let spec_casts = spec_cast_all_tiles(
+            encoded@, hdr, grid_seq, csc_seq, out_spec, tile_raws_acc,
+        );
         assert(cast_tiles_acc =~= spec_casts);
         lemma_out_matches_tiles_finish(
             out@, spec_casts, dir.shape@, grid_seq, csc_seq,
@@ -673,7 +727,7 @@ fn decode_subchunks_as_parallel(
 }
 
 #[cfg_attr(verus_only, verifier::spinoff_prover)]
-#[cfg_attr(verus_only, verifier::rlimit(40))]
+#[cfg_attr(verus_only, verifier::rlimit(60))]
 fn decode_subchunks_as_parallel_direct_assemble(
     encoded: &[u8],
     dir: &ChunkDirectory,
@@ -698,8 +752,9 @@ fn decode_subchunks_as_parallel_direct_assemble(
         eff_threads > 1,
     ensures
         match res {
-            Ok(out) => spec_decode_array_as(encoded@, max_elements, out_spec)
-                == Some((out_spec.out_dtype, dir.shape@, out@)),
+            Ok(out) => out@.len() == dir.num_elems * out_spec.out_dtype.byte_width_spec()
+                && spec_decode_array_as(encoded@, max_elements, out_spec)
+                    == Some((out_spec.out_dtype, dir.shape@, out@)),
             Err(_) => spec_decode_array_as(encoded@, max_elements, out_spec).is_none(),
         },
 {
@@ -792,8 +847,6 @@ fn decode_subchunks_as_parallel_direct_assemble(
     }
 
     let tm_ref = tile_meta.as_slice();
-    let dtype_v = dir.dtype;
-    let nodata_v = dir.nodata;
     let decoded_slots: Vec<Option<Result<(Vec<u8>, Ghost<Seq<u64>>), LpcodecError>>> = crate::par::run(
         num_tiles,
         eff_threads,
@@ -803,15 +856,15 @@ fn decode_subchunks_as_parallel_direct_assemble(
             ensures
                 match r {
                     Ok((packed, raw_g)) => {
-                        let cast_seq = spec_cast_tile_elems(dtype_v, out_spec, nodata_v, bi as u64, raw_g@);
-                        raw_g@.len() == crate::order::shape_suffix_prod(tm_ref@[bi as int].tc.clip_seq(ndim), 0)
+                        let clip_s = tm_ref@[bi as int].tc.clip_seq(ndim);
+                        let sl_s = encoded@.subrange(
+                            tm_ref@[bi as int].off as int,
+                            (tm_ref@[bi as int].off + tm_ref@[bi as int].len) as int,
+                        );
+                        let cast_seq = spec_cast_plan_tile_elems(hdr, out_spec, bi, clip_s, sl_s, raw_g@);
+                        raw_g@.len() == crate::order::shape_suffix_prod(clip_s, 0)
                         && packed@ == crate::tile_proof::u64_elems_to_le_bytes_spec(cast_seq, out_dtype)
-                        && spec_decode_plan_tile(
-                            hdr,
-                            bi,
-                            tm_ref@[bi as int].tc.clip_seq(ndim),
-                            encoded@.subrange(tm_ref@[bi as int].off as int, (tm_ref@[bi as int].off + tm_ref@[bi as int].len) as int),
-                        ) == Some(raw_g@)
+                        && spec_decode_plan_tile(hdr, bi, clip_s, sl_s) == Some(raw_g@)
                     }
                     Err(_) => spec_decode_plan_tile(
                         hdr,
@@ -831,16 +884,15 @@ fn decode_subchunks_as_parallel_direct_assemble(
                 assert(os@ == b.tc.orig_seq(ndim));
                 assert(cs@ == b.tc.clip_seq(ndim));
             }
-            let mut raw = decode_dir_tile_fast_exec(dir, bi, os, cs, full_strides, sc_slice)?;
-            let ghost raw_orig = raw@;
-            cast_tile_elems_in_place(dtype_v, out_spec, nodata_v, bi as u64, &mut raw);
+            let cast_vec = decode_dir_tile_cast_fast_exec(dir, bi, os, cs, full_strides, sc_slice, out_spec)?;
+            let ghost raw_orig = spec_decode_plan_tile(hdr, bi, cs@, sc_slice@).unwrap();
             proof {
                 crate::order::lemma_shape_prod_eq_suffix_prod(cs@);
-                assert(raw@.len() * out_dtype.byte_width_spec() <= usize::MAX) by (nonlinear_arith)
-                    requires raw@.len() <= (isize::MAX as usize) / 8, 1 <= out_dtype.byte_width_spec() <= 8, isize::MAX as usize <= usize::MAX;
+                assert(cast_vec@.len() * out_dtype.byte_width_spec() <= usize::MAX) by (nonlinear_arith)
+                    requires cast_vec@.len() <= (isize::MAX as usize) / 8, 1 <= out_dtype.byte_width_spec() <= 8, isize::MAX as usize <= usize::MAX;
                 reveal(spec_decode_plan_tile);
             }
-            let packed = crate::tile_proof::pack_u64_to_le_bytes(raw.as_slice(), out_dtype);
+            let packed = crate::tile_proof::pack_u64_to_le_bytes(cast_vec.as_slice(), out_dtype);
             Ok((packed, Ghost(raw_orig)))
         },
     );
@@ -885,7 +937,15 @@ fn decode_subchunks_as_parallel_direct_assemble(
             tile_raws_acc.len() == si,
             cast_tiles_acc.len() == si,
             forall|t: int| #![trigger cast_tiles_acc[t]] 0 <= t < si ==>
-                cast_tiles_acc[t] == spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, t as u64, tile_raws_acc[t]),
+                cast_tiles_acc[t]
+                    == spec_cast_plan_tile_elems(
+                        hdr,
+                        out_spec,
+                        t as usize,
+                        crate::tile_proof::grid_tile_clipped_spec(hdr.shape, grid_seq, csc_seq, t as nat),
+                        full_chunk_tile_slice_spec(encoded@, hdr, t as nat),
+                        tile_raws_acc[t],
+                    ),
             hdr == dir.to_spec(),
             parse_chunk_header_spec(encoded@, max_elements) == Some(hdr),
             dir.num_elems > 0,
@@ -906,24 +966,21 @@ fn decode_subchunks_as_parallel_direct_assemble(
             ),
             forall|j: int| #![trigger rev_slots@[j]] 0 <= j < rev_slots@.len() ==> ({
                 let b_idx: int = num_tiles as int - 1 - j;
+                let clip_s = tile_meta@[b_idx].tc.clip_seq(ndim);
+                let sl_s = encoded@.subrange(
+                    tile_meta@[b_idx].off as int,
+                    (tile_meta@[b_idx].off + tile_meta@[b_idx].len) as int,
+                );
                 match rev_slots@[j] {
                     Some(Ok((packed, raw_g))) => {
-                        let cast_seq = spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, b_idx as u64, raw_g@);
-                        raw_g@.len() == crate::order::shape_suffix_prod(tile_meta@[b_idx].tc.clip_seq(ndim), 0)
+                        let cast_seq = spec_cast_plan_tile_elems(
+                            hdr, out_spec, b_idx as usize, clip_s, sl_s, raw_g@,
+                        );
+                        raw_g@.len() == crate::order::shape_suffix_prod(clip_s, 0)
                         && packed@ == crate::tile_proof::u64_elems_to_le_bytes_spec(cast_seq, out_dtype)
-                        && spec_decode_plan_tile(
-                            hdr,
-                            b_idx as usize,
-                            tile_meta@[b_idx].tc.clip_seq(ndim),
-                            encoded@.subrange(tile_meta@[b_idx].off as int, (tile_meta@[b_idx].off + tile_meta@[b_idx].len) as int),
-                        ) == Some(raw_g@)
+                        && spec_decode_plan_tile(hdr, b_idx as usize, clip_s, sl_s) == Some(raw_g@)
                     }
-                    Some(Err(_)) => spec_decode_plan_tile(
-                        hdr,
-                        b_idx as usize,
-                        tile_meta@[b_idx].tc.clip_seq(ndim),
-                        encoded@.subrange(tile_meta@[b_idx].off as int, (tile_meta@[b_idx].off + tile_meta@[b_idx].len) as int),
-                    ).is_none(),
+                    Some(Err(_)) => spec_decode_plan_tile(hdr, b_idx as usize, clip_s, sl_s).is_none(),
                     None => true,
                 }
             }),
@@ -945,6 +1002,12 @@ fn decode_subchunks_as_parallel_direct_assemble(
         let b = &tile_meta[si];
         let os = orig_slice(&b.tc, ndim);
         let cs = clip_slice(&b.tc, ndim);
+        let ghost sl_cur = encoded@.subrange(b.off as int, (b.off + b.len) as int);
+        proof {
+            let _ = tile_meta@[si as int];
+            assert(sl_cur =~= full_chunk_tile_slice_spec(encoded@, hdr, si as nat));
+            let _ = rev_slots@[rev_slots@.len() - 1];
+        }
         let slot = rev_slots.pop().unwrap();
         let (packed, Ghost(raw_seq)) = match slot {
             Some(r) => r?,
@@ -952,26 +1015,25 @@ fn decode_subchunks_as_parallel_direct_assemble(
                 let sc_end = b.off + b.len;
                 let sc_slice = &encoded[b.off..sc_end];
                 proof {
-                    assert(sc_slice@ =~= encoded@.subrange(b.off as int, sc_end as int));
+                    assert(sc_slice@ =~= sl_cur);
                     assert(os@ == b.tc.orig_seq(ndim));
                     assert(cs@ == b.tc.clip_seq(ndim));
                     reveal(spec_decode_plan_tile);
                 }
-                let mut raw_orig = decode_dir_tile_fast_exec(
-                    dir, si, os, cs, full_strides, sc_slice,
+                let cast_vec = decode_dir_tile_cast_fast_exec(
+                    dir, si, os, cs, full_strides, sc_slice, out_spec,
                 )?;
-                let ghost r0 = raw_orig@;
-                cast_tile_elems_in_place(dir.dtype, out_spec, dir.nodata, si as u64, &mut raw_orig);
+                let ghost r0 = spec_decode_plan_tile(hdr, si, cs@, sc_slice@).unwrap();
                 proof {
                     crate::order::lemma_shape_prod_eq_suffix_prod(cs@);
-                    assert(raw_orig@.len() * out_dtype.byte_width_spec() <= usize::MAX) by (nonlinear_arith)
-                        requires raw_orig@.len() <= (isize::MAX as usize) / 8, 1 <= out_dtype.byte_width_spec() <= 8, isize::MAX as usize <= usize::MAX;
+                    assert(cast_vec@.len() * out_dtype.byte_width_spec() <= usize::MAX) by (nonlinear_arith)
+                        requires cast_vec@.len() <= (isize::MAX as usize) / 8, 1 <= out_dtype.byte_width_spec() <= 8, isize::MAX as usize <= usize::MAX;
                 }
-                let p = crate::tile_proof::pack_u64_to_le_bytes(raw_orig.as_slice(), out_dtype);
+                let p = crate::tile_proof::pack_u64_to_le_bytes(cast_vec.as_slice(), out_dtype);
                 (p, Ghost(r0))
             }
         };
-        let ghost cast_seq = spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, si as u64, raw_seq);
+        let ghost cast_seq = spec_cast_plan_tile_elems(hdr, out_spec, si, cs@, sl_cur, raw_seq);
         let ghost pre_pt = packed_tiles@;
         let ghost pre_tr = tile_raws_acc;
         let ghost pre_ct = cast_tiles_acc;
@@ -981,7 +1043,7 @@ fn decode_subchunks_as_parallel_direct_assemble(
         proof {
             let _ = tile_meta@[cur_si];
             assert(packed_tiles@[cur_si]@ == packed_seq);
-            crate::cast::lemma_spec_cast_tile_elems_len(dir.dtype, out_spec, dir.nodata, si as u64, raw_seq);
+            lemma_spec_cast_plan_tile_elems_props(hdr, out_spec, si, cs@, sl_cur, raw_seq);
             crate::tile_proof::lemma_packed_tiles_prefix_push(
                 pre_pt, packed_tiles@, pre_ct, cast_seq, cs@, dir.shape@, grid_seq, csc_seq, out_dtype,
             );
@@ -991,10 +1053,22 @@ fn decode_subchunks_as_parallel_direct_assemble(
         si += 1;
         proof {
             assert forall|t: int| #![trigger cast_tiles_acc[t]] 0 <= t < si implies
-                cast_tiles_acc[t] == spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, t as u64, tile_raws_acc[t])
+                cast_tiles_acc[t]
+                    == spec_cast_plan_tile_elems(
+                        hdr,
+                        out_spec,
+                        t as usize,
+                        crate::tile_proof::grid_tile_clipped_spec(hdr.shape, grid_seq, csc_seq, t as nat),
+                        full_chunk_tile_slice_spec(encoded@, hdr, t as nat),
+                        tile_raws_acc[t],
+                    )
             by {
                 if t < cur_si {
                     assert(cast_tiles_acc[t] == pre_ct[t] && tile_raws_acc[t] == pre_tr[t]);
+                } else {
+                    let _ = tile_meta@[cur_si];
+                    assert(cs@ =~= crate::tile_proof::grid_tile_clipped_spec(hdr.shape, grid_seq, csc_seq, cur_si as nat));
+                    assert(sl_cur =~= full_chunk_tile_slice_spec(encoded@, hdr, cur_si as nat));
                 }
             };
         }
@@ -1003,9 +1077,9 @@ fn decode_subchunks_as_parallel_direct_assemble(
     proof {
         reveal(spec_decode_array_as);
         reveal(decode_all_subchunks_spec);
-        let spec_casts = Seq::new(tile_raws_acc.len(), |t: int| {
-            spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, t as u64, tile_raws_acc[t])
-        });
+        let spec_casts = spec_cast_all_tiles(
+            encoded@, hdr, grid_seq, csc_seq, out_spec, tile_raws_acc,
+        );
         assert(cast_tiles_acc =~= spec_casts);
     }
     let out = crate::tile_proof::assemble_packed_tiles_parallel(
@@ -1046,7 +1120,6 @@ pub(crate) fn decode_array_as_exec(
 {
     proof {
         reveal(spec_decode_array_as);
-        reveal(spec_cast_tile_elems);
     }
     let dir = parse_chunk_directory(encoded, max_elements)?;
     let ghost hdr = dir.to_spec();
@@ -1107,35 +1180,6 @@ pub(crate) fn decode_array_as_exec(
                 max_elements,
                 out_spec,
             )?;
-            proof {
-                reveal(spec_decode_array_as);
-                crate::tile_proof::lemma_u64_elems_to_le_bytes_len(
-                    global_elems_seq_spec(
-                        Seq::new(
-                            decode_all_subchunks_spec(
-                                encoded@, hdr,
-                                crate::tile_proof::grid_dims_spec(hdr.shape, hdr.sc_shape),
-                                crate::tile_proof::clamped_sc_spec(hdr.shape, hdr.sc_shape),
-                                Seq::empty(), 0,
-                            ).unwrap().len(),
-                            |t: int| spec_cast_tile_elems(
-                                hdr.dtype, out_spec, hdr.nodata, t as u64,
-                                decode_all_subchunks_spec(
-                                    encoded@, hdr,
-                                    crate::tile_proof::grid_dims_spec(hdr.shape, hdr.sc_shape),
-                                    crate::tile_proof::clamped_sc_spec(hdr.shape, hdr.sc_shape),
-                                    Seq::empty(), 0,
-                                ).unwrap()[t],
-                            ),
-                        ),
-                        hdr.shape,
-                        crate::tile_proof::grid_dims_spec(hdr.shape, hdr.sc_shape),
-                        crate::tile_proof::clamped_sc_spec(hdr.shape, hdr.sc_shape),
-                        hdr.num_elems,
-                    ),
-                    out_dtype,
-                );
-            }
             return Ok(DecodedArray {
                 dtype: out_dtype,
                 shape: dir.shape,
@@ -1223,7 +1267,15 @@ pub(crate) fn decode_array_as_exec(
             tile_raws_acc.len() == si,
             cast_tiles_acc.len() == si,
             forall|t: int| #![trigger cast_tiles_acc[t]] 0 <= t < si ==>
-                cast_tiles_acc[t] == spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, t as u64, tile_raws_acc[t]),
+                cast_tiles_acc[t]
+                    == spec_cast_plan_tile_elems(
+                        hdr,
+                        out_spec,
+                        t as usize,
+                        crate::tile_proof::grid_tile_clipped_spec(hdr.shape, grid_seq, csc_seq, t as nat),
+                        full_chunk_tile_slice_spec(encoded@, hdr, t as nat),
+                        tile_raws_acc[t],
+                    ),
             out_matches_tiles_before_spec(
                 out@, cast_tiles_acc, dir.shape@, grid_seq, csc_seq, out_dtype, dir.num_elems, si as nat,
             ),
@@ -1253,18 +1305,20 @@ pub(crate) fn decode_array_as_exec(
         }
         let sc_end = off + sc_len;
         let sc_slice = &encoded[off..sc_end];
-        proof { assert(sc_slice@ =~= encoded@.subrange(off as int, sc_end as int)); }
-        let mut raw_orig = decode_dir_tile_fast_exec(
+        proof {
+            assert(sc_slice@ =~= full_chunk_tile_slice_spec(encoded@, hdr, si as nat));
+        }
+        let cast_vec = decode_dir_tile_cast_fast_exec(
             &dir,
             si,
             origin.as_slice(),
             clipped.as_slice(),
             full_strides.as_slice(),
             sc_slice,
+            out_spec,
         )?;
-        let ghost raw_seq = raw_orig@;
-        cast_tile_elems_in_place(dir.dtype, out_spec, dir.nodata, si as u64, &mut raw_orig);
-        let ghost cast_seq = raw_orig@;
+        let ghost raw_seq = spec_decode_plan_tile(hdr, si, clipped@, sc_slice@).unwrap();
+        let ghost cast_seq = cast_vec@;
         let ghost prev_out = out@;
         proof {
             crate::order::lemma_shape_prod_eq_suffix_prod(clipped@);
@@ -1279,7 +1333,7 @@ pub(crate) fn decode_array_as_exec(
             full_strides.as_slice(),
             origin.as_slice(),
             clipped.as_slice(),
-            raw_orig.as_slice(),
+            cast_vec.as_slice(),
             dir.num_elems,
         )?;
         let ghost pre_raws = tile_raws_acc;
@@ -1298,10 +1352,21 @@ pub(crate) fn decode_array_as_exec(
         si += 1;
         proof {
             assert forall|t: int| #![trigger cast_tiles_acc[t]] 0 <= t < si implies
-                cast_tiles_acc[t] == spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, t as u64, tile_raws_acc[t])
+                cast_tiles_acc[t]
+                    == spec_cast_plan_tile_elems(
+                        hdr,
+                        out_spec,
+                        t as usize,
+                        crate::tile_proof::grid_tile_clipped_spec(hdr.shape, grid_seq, csc_seq, t as nat),
+                        full_chunk_tile_slice_spec(encoded@, hdr, t as nat),
+                        tile_raws_acc[t],
+                    )
             by {
                 if t < cur_si {
                     assert(cast_tiles_acc[t] == pre_casts[t] && tile_raws_acc[t] == pre_raws[t]);
+                } else {
+                    assert(clipped@ =~= crate::tile_proof::grid_tile_clipped_spec(hdr.shape, grid_seq, csc_seq, cur_si as nat));
+                    assert(sc_slice@ =~= full_chunk_tile_slice_spec(encoded@, hdr, cur_si as nat));
                 }
             };
         }
@@ -1309,9 +1374,9 @@ pub(crate) fn decode_array_as_exec(
     proof {
         reveal(spec_decode_array_as);
         reveal(decode_all_subchunks_spec);
-        let spec_casts = Seq::new(tile_raws_acc.len(), |t: int| {
-            spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, t as u64, tile_raws_acc[t])
-        });
+        let spec_casts = spec_cast_all_tiles(
+            encoded@, hdr, grid_seq, csc_seq, out_spec, tile_raws_acc,
+        );
         assert(cast_tiles_acc =~= spec_casts);
         lemma_out_matches_tiles_finish(
             out@, spec_casts, dir.shape@, grid_seq, csc_seq,
@@ -1356,23 +1421,23 @@ pub(crate) fn gather_partial_decode_as_exec(
                 && (forall|r: int| #![trigger plan.req_tile_slots_spec()[r]] 0 <= r < plan.num_reqs_spec() ==> ({
                     let slot = plan.req_tile_slots_spec()[r] as int;
                     let loc = plan.req_local_flats_spec()[r] as int;
-                    let tid = plan.tile_ids_spec()[slot] as u64;
                     let tile_raw = spec_decode_plan_tile(
                         dir.to_spec(),
                         plan.tile_ids_spec()[slot],
                         plan.tile_clipped_shapes_spec()[slot],
                         fetched_tiles@[slot]@,
                     ).unwrap();
+                    let cast_tile = spec_cast_plan_tile_elems(
+                        dir.to_spec(),
+                        out_spec,
+                        plan.tile_ids_spec()[slot],
+                        plan.tile_clipped_shapes_spec()[slot],
+                        fetched_tiles@[slot]@,
+                        tile_raw,
+                    );
                     0 <= slot < fetched_tiles@.len()
                     && 0 <= loc < tile_raw.len()
-                    && le_bytes_to_u64_spec(out@, out_dtype, r * out_bw)
-                        == spec_cast_elem(
-                            dir.dtype_spec(),
-                            out_spec,
-                            dir.nodata_spec(),
-                            tile_raw[loc],
-                            rounding_rand_u64_spec(out_spec.rounding, tid, loc as nat),
-                        )
+                    && le_bytes_to_u64_spec(out@, out_dtype, r * out_bw) == cast_tile[loc]
                 }))
             }
             Err(_) => {
@@ -1414,26 +1479,28 @@ pub(crate) fn gather_partial_decode_as_exec(
     if dir.dtype.eq_dtype(out_spec.out_dtype) && (!out_spec.nodata_to_nan || !out_spec.out_dtype.is_float()) {
         let res = gather_partial_decode_with_threads(dir, plan, fetched_tiles, num_threads);
         proof {
+            reveal(spec_cast_tile_elems);
             if let Ok(ref out) = res {
                 assert forall|r: int| #![trigger plan.req_tile_slots_spec()[r]] 0 <= r < plan.num_reqs_spec()
                 implies ({
                     let slot = plan.req_tile_slots_spec()[r] as int;
                     let loc = plan.req_local_flats_spec()[r] as int;
-                    let tid = plan.tile_ids_spec()[slot] as u64;
                     let tile_raw = spec_decode_plan_tile(
                         dir.to_spec(),
                         plan.tile_ids_spec()[slot],
                         plan.tile_clipped_shapes_spec()[slot],
                         fetched_tiles@[slot]@,
                     ).unwrap();
+                    let cast_tile = spec_cast_plan_tile_elems(
+                        dir.to_spec(),
+                        out_spec,
+                        plan.tile_ids_spec()[slot],
+                        plan.tile_clipped_shapes_spec()[slot],
+                        fetched_tiles@[slot]@,
+                        tile_raw,
+                    );
                     le_bytes_to_u64_spec(out@, out_spec.out_dtype, r * (out_spec.out_dtype.byte_width_spec() as int))
-                        == spec_cast_elem(
-                            dir.dtype_spec(),
-                            out_spec,
-                            dir.nodata_spec(),
-                            tile_raw[loc],
-                            rounding_rand_u64_spec(out_spec.rounding, tid, loc as nat),
-                        )
+                        == cast_tile[loc]
                 }) by {
                     let slot = plan.req_tile_slots_spec()[r] as int;
                     let loc = plan.req_local_flats_spec()[r] as int;
@@ -1444,10 +1511,18 @@ pub(crate) fn gather_partial_decode_as_exec(
                         plan.tile_clipped_shapes_spec()[slot],
                         fetched_tiles@[slot]@,
                     ).unwrap();
+                    lemma_spec_cast_plan_tile_elems_props(
+                        dir.to_spec(),
+                        out_spec,
+                        plan.tile_ids_spec()[slot],
+                        plan.tile_clipped_shapes_spec()[slot],
+                        fetched_tiles@[slot]@,
+                        tile_raw,
+                    );
                     crate::cast::lemma_cast_elem_width_and_identity(
                         dir.dtype_spec(),
                         out_spec,
-                        dir.nodata_spec(),
+                        dir.tile_hdr_spec().nodata,
                         tile_raw[loc],
                         rounding_rand_u64_spec(out_spec.rounding, tid, loc as nat),
                     );
@@ -1535,12 +1610,25 @@ pub(crate) fn gather_partial_decode_as_exec(
                     ti < num_tiles,
                 ensures
                     match r {
-                        Ok(v) => spec_decode_plan_tile(
+                        Ok(v) => match spec_decode_plan_tile(
                             dir.to_spec(),
                             tids_ref@[ti as int],
                             clipped_ref@[ti as int]@,
                             fetched_tiles@[ti as int]@,
-                        ) == Some(v@),
+                        ) {
+                            Some(tr) => {
+                                v@.len() == tr.len()
+                                && v@ == spec_cast_plan_tile_elems(
+                                    dir.to_spec(),
+                                    out_spec,
+                                    tids_ref@[ti as int],
+                                    clipped_ref@[ti as int]@,
+                                    fetched_tiles@[ti as int]@,
+                                    tr,
+                                )
+                            }
+                            None => false,
+                        },
                         Err(_) => spec_decode_plan_tile(
                             dir.to_spec(),
                             tids_ref@[ti as int],
@@ -1549,11 +1637,16 @@ pub(crate) fn gather_partial_decode_as_exec(
                         ).is_none(),
                     },
             {
-                decode_plan_tile_exec(
+                let cs_cl = clipped_ref[ti].as_slice();
+                proof {
+                    assert(cs_cl@ =~= clipped_ref@[ti as int]@);
+                }
+                decode_plan_tile_cast_exec(
                     dir,
                     tids_ref[ti],
-                    clipped_ref[ti].as_slice(),
+                    cs_cl,
                     fetched_tiles[ti],
+                    out_spec,
                 )
             },
         );
@@ -1562,6 +1655,8 @@ pub(crate) fn gather_partial_decode_as_exec(
         while ti < num_tiles
             invariant
                 0 <= ti <= num_tiles,
+                out_dtype == out_spec.out_dtype,
+                out_spec.is_supported_from_spec(dir.dtype),
                 num_tiles == plan.tile_ids@.len(),
                 num_tiles == fetched_tiles@.len(),
                 num_tiles == plan.tile_clipped_shapes@.len(),
@@ -1574,12 +1669,25 @@ pub(crate) fn gather_partial_decode_as_exec(
                 forall|j: int| #![trigger rev_slots@[j]] 0 <= j < rev_slots@.len() ==> ({
                     let t_idx: int = num_tiles as int - 1 - j;
                     match rev_slots@[j] {
-                        Some(Ok(v)) => spec_decode_plan_tile(
+                        Some(Ok(v)) => match spec_decode_plan_tile(
                             dir.to_spec(),
                             plan.tile_ids@[t_idx],
                             plan.tile_clipped_shapes@[t_idx]@,
                             fetched_tiles@[t_idx]@,
-                        ) == Some(v@),
+                        ) {
+                            Some(tr) => {
+                                v@.len() == tr.len()
+                                && v@ == spec_cast_plan_tile_elems(
+                                    dir.to_spec(),
+                                    out_spec,
+                                    plan.tile_ids@[t_idx],
+                                    plan.tile_clipped_shapes@[t_idx]@,
+                                    fetched_tiles@[t_idx]@,
+                                    tr,
+                                )
+                            }
+                            None => false,
+                        },
                         Some(Err(_)) => spec_decode_plan_tile(
                             dir.to_spec(),
                             plan.tile_ids@[t_idx],
@@ -1589,18 +1697,33 @@ pub(crate) fn gather_partial_decode_as_exec(
                         None => true,
                     }
                 }),
-                forall|s: int| #![trigger decoded_tiles@[s]] 0 <= s < ti ==>
-                    spec_decode_plan_tile(
-                        dir.to_spec(),
-                        plan.tile_ids@[s],
-                        plan.tile_clipped_shapes@[s]@,
-                        fetched_tiles@[s]@,
-                    ) == Some(decoded_tiles@[s]@),
+                forall|s: int| #![trigger decoded_tiles@[s]] 0 <= s < ti ==> match spec_decode_plan_tile(
+                    dir.to_spec(),
+                    plan.tile_ids@[s],
+                    plan.tile_clipped_shapes@[s]@,
+                    fetched_tiles@[s]@,
+                ) {
+                    Some(tr) => {
+                        decoded_tiles@[s]@.len() == tr.len()
+                        && decoded_tiles@[s]@ == spec_cast_plan_tile_elems(
+                            dir.to_spec(),
+                            out_spec,
+                            plan.tile_ids@[s],
+                            plan.tile_clipped_shapes@[s]@,
+                            fetched_tiles@[s]@,
+                            tr,
+                        )
+                    }
+                    None => false,
+                },
             decreases num_tiles - ti,
         {
-            proof { assert(num_tiles as int - 1 - (rev_slots@.len() - 1) == ti as int); }
+            proof {
+                assert(num_tiles as int - 1 - (rev_slots@.len() - 1) == ti as int);
+                let _ = rev_slots@[rev_slots@.len() - 1];
+            }
             let slot = rev_slots.pop().unwrap();
-            let tile_raw = match slot {
+            let tile_cast = match slot {
                 Some(Ok(v)) => v,
                 Some(Err(e)) => {
                     proof {
@@ -1616,47 +1739,67 @@ pub(crate) fn gather_partial_decode_as_exec(
                     }
                     return Err(e);
                 }
-                None => match decode_plan_tile_exec(
-                    dir,
-                    plan.tile_ids[ti],
-                    plan.tile_clipped_shapes[ti].as_slice(),
-                    fetched_tiles[ti],
-                ) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        proof {
-                            let _ = fetched_tiles@[ti as int];
-                            assert(plan.tile_clipped_shapes_spec()[ti as int] =~= plan.tile_clipped_shapes@[ti as int]@);
-                            assert(0 <= ti < fetched_tiles@.len()
-                                && spec_decode_plan_tile(
-                                    dir.to_spec(),
-                                    plan.tile_ids_spec()[ti as int],
-                                    plan.tile_clipped_shapes_spec()[ti as int],
-                                    fetched_tiles@[ti as int]@,
-                                ).is_none());
-                        }
-                        return Err(e);
+                None => {
+                    let cs_ti = plan.tile_clipped_shapes[ti].as_slice();
+                    proof {
+                        assert(cs_ti@ =~= plan.tile_clipped_shapes@[ti as int]@);
                     }
-                },
+                    match decode_plan_tile_cast_exec(
+                        dir,
+                        plan.tile_ids[ti],
+                        cs_ti,
+                        fetched_tiles[ti],
+                        out_spec,
+                    ) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            proof {
+                                let _ = fetched_tiles@[ti as int];
+                                assert(plan.tile_clipped_shapes_spec()[ti as int] =~= plan.tile_clipped_shapes@[ti as int]@);
+                                assert(0 <= ti < fetched_tiles@.len()
+                                    && spec_decode_plan_tile(
+                                        dir.to_spec(),
+                                        plan.tile_ids_spec()[ti as int],
+                                        plan.tile_clipped_shapes_spec()[ti as int],
+                                        fetched_tiles@[ti as int]@,
+                                    ).is_none());
+                            }
+                            return Err(e);
+                        }
+                    }
+                }
             };
             let ghost pre_dt = decoded_tiles@;
-            let ghost raw_seq = tile_raw@;
+            let ghost cast_seq = tile_cast@;
             let ghost cur_ti = ti as int;
-            decoded_tiles.push(tile_raw);
+            decoded_tiles.push(tile_cast);
             ti += 1;
             proof {
-                assert(decoded_tiles@[cur_ti]@ =~= raw_seq);
-                assert forall|s: int| #![trigger decoded_tiles@[s]] 0 <= s < ti implies
-                    spec_decode_plan_tile(
-                        dir.to_spec(),
-                        plan.tile_ids@[s],
-                        plan.tile_clipped_shapes@[s]@,
-                        fetched_tiles@[s]@,
-                    ) == Some(decoded_tiles@[s]@)
-                by {
+                assert(decoded_tiles@[cur_ti]@ =~= cast_seq);
+                assert forall|s: int| #![trigger fetched_tiles@[s]] 0 <= s < ti implies match spec_decode_plan_tile(
+                    dir.to_spec(),
+                    plan.tile_ids@[s],
+                    plan.tile_clipped_shapes@[s]@,
+                    fetched_tiles@[s]@,
+                ) {
+                    Some(tr) => {
+                        decoded_tiles@[s]@.len() == tr.len()
+                        && decoded_tiles@[s]@ == spec_cast_plan_tile_elems(
+                            dir.to_spec(),
+                            out_spec,
+                            plan.tile_ids@[s],
+                            plan.tile_clipped_shapes@[s]@,
+                            fetched_tiles@[s]@,
+                            tr,
+                        )
+                    }
+                    None => false,
+                } by {
                     if s < cur_ti {
-                        let _ = pre_dt[s];
+                        let _ = fetched_tiles@[s];
                         assert(decoded_tiles@[s] == pre_dt[s]);
+                    } else {
+                        assert(decoded_tiles@[s]@ == cast_seq);
                     }
                 };
             }
@@ -1666,6 +1809,8 @@ pub(crate) fn gather_partial_decode_as_exec(
         while ti < num_tiles
             invariant
                 0 <= ti <= num_tiles,
+                out_dtype == out_spec.out_dtype,
+                out_spec.is_supported_from_spec(dir.dtype),
                 num_tiles == plan.tile_ids@.len(),
                 num_tiles == fetched_tiles@.len(),
                 num_tiles == plan.tile_clipped_shapes@.len(),
@@ -1674,20 +1819,37 @@ pub(crate) fn gather_partial_decode_as_exec(
                 decoded_tiles@.len() == ti,
                 forall|s: int| #![trigger plan.tile_clipped_shapes@[s]] 0 <= s < num_tiles ==>
                     plan.tile_clipped_shapes@[s]@.len() == ndim,
-                forall|s: int| #![trigger decoded_tiles@[s]] 0 <= s < ti ==>
-                    spec_decode_plan_tile(
-                        dir.to_spec(),
-                        plan.tile_ids@[s],
-                        plan.tile_clipped_shapes@[s]@,
-                        fetched_tiles@[s]@,
-                    ) == Some(decoded_tiles@[s]@),
+                forall|s: int| #![trigger fetched_tiles@[s]] 0 <= s < ti ==> match spec_decode_plan_tile(
+                    dir.to_spec(),
+                    plan.tile_ids@[s],
+                    plan.tile_clipped_shapes@[s]@,
+                    fetched_tiles@[s]@,
+                ) {
+                    Some(tr) => {
+                        decoded_tiles@[s]@.len() == tr.len()
+                        && decoded_tiles@[s]@ == spec_cast_plan_tile_elems(
+                            dir.to_spec(),
+                            out_spec,
+                            plan.tile_ids@[s],
+                            plan.tile_clipped_shapes@[s]@,
+                            fetched_tiles@[s]@,
+                            tr,
+                        )
+                    }
+                    None => false,
+                },
             decreases num_tiles - ti,
         {
-            let tile_raw = match decode_plan_tile_exec(
+            let cs_ti = plan.tile_clipped_shapes[ti].as_slice();
+            proof {
+                assert(cs_ti@ =~= plan.tile_clipped_shapes@[ti as int]@);
+            }
+            let tile_cast = match decode_plan_tile_cast_exec(
                 dir,
                 plan.tile_ids[ti],
-                plan.tile_clipped_shapes[ti].as_slice(),
+                cs_ti,
                 fetched_tiles[ti],
+                out_spec,
             ) {
                 Ok(v) => v,
                 Err(e) => {
@@ -1706,23 +1868,36 @@ pub(crate) fn gather_partial_decode_as_exec(
                 }
             };
             let ghost pre_dt = decoded_tiles@;
-            let ghost raw_seq = tile_raw@;
+            let ghost cast_seq = tile_cast@;
             let ghost cur_ti = ti as int;
-            decoded_tiles.push(tile_raw);
+            decoded_tiles.push(tile_cast);
             ti += 1;
             proof {
-                assert(decoded_tiles@[cur_ti]@ =~= raw_seq);
-                assert forall|s: int| #![trigger decoded_tiles@[s]] 0 <= s < ti implies
-                    spec_decode_plan_tile(
-                        dir.to_spec(),
-                        plan.tile_ids@[s],
-                        plan.tile_clipped_shapes@[s]@,
-                        fetched_tiles@[s]@,
-                    ) == Some(decoded_tiles@[s]@)
-                by {
+                assert(decoded_tiles@[cur_ti]@ =~= cast_seq);
+                assert forall|s: int| #![trigger fetched_tiles@[s]] 0 <= s < ti implies match spec_decode_plan_tile(
+                    dir.to_spec(),
+                    plan.tile_ids@[s],
+                    plan.tile_clipped_shapes@[s]@,
+                    fetched_tiles@[s]@,
+                ) {
+                    Some(tr) => {
+                        decoded_tiles@[s]@.len() == tr.len()
+                        && decoded_tiles@[s]@ == spec_cast_plan_tile_elems(
+                            dir.to_spec(),
+                            out_spec,
+                            plan.tile_ids@[s],
+                            plan.tile_clipped_shapes@[s]@,
+                            fetched_tiles@[s]@,
+                            tr,
+                        )
+                    }
+                    None => false,
+                } by {
                     if s < cur_ti {
-                        let _ = pre_dt[s];
+                        let _ = fetched_tiles@[s];
                         assert(decoded_tiles@[s] == pre_dt[s]);
+                    } else {
+                        assert(decoded_tiles@[s]@ == cast_seq);
                     }
                 };
             }
@@ -1730,14 +1905,25 @@ pub(crate) fn gather_partial_decode_as_exec(
     }
 
     proof {
-        assert forall|slot: int| #![trigger fetched_tiles@[slot]] 0 <= slot < fetched_tiles@.len() implies
-            spec_decode_plan_tile(
-                dir.to_spec(),
-                plan.tile_ids_spec()[slot],
-                plan.tile_clipped_shapes_spec()[slot],
-                fetched_tiles@[slot]@,
-            ) == Some(decoded_tiles@[slot]@)
-        by {
+        assert forall|slot: int| #![trigger fetched_tiles@[slot]] 0 <= slot < fetched_tiles@.len() implies match spec_decode_plan_tile(
+            dir.to_spec(),
+            plan.tile_ids_spec()[slot],
+            plan.tile_clipped_shapes_spec()[slot],
+            fetched_tiles@[slot]@,
+        ) {
+            Some(tr) => {
+                decoded_tiles@[slot]@.len() == tr.len()
+                && decoded_tiles@[slot]@ == spec_cast_plan_tile_elems(
+                    dir.to_spec(),
+                    out_spec,
+                    plan.tile_ids_spec()[slot],
+                    plan.tile_clipped_shapes_spec()[slot],
+                    fetched_tiles@[slot]@,
+                    tr,
+                )
+            }
+            None => false,
+        } by {
             let _ = decoded_tiles@[slot];
             assert(plan.tile_clipped_shapes_spec()[slot] =~= plan.tile_clipped_shapes@[slot]@);
         };
@@ -1757,27 +1943,31 @@ pub(crate) fn gather_partial_decode_as_exec(
             decoded_tiles@.len() == num_tiles,
             plan.req_tile_slots@.len() == plan.num_reqs,
             plan.req_local_flats@.len() == plan.num_reqs,
-            forall|s: int| #![trigger fetched_tiles@[s]] 0 <= s < num_tiles ==>
-                spec_decode_plan_tile(
-                    dir.to_spec(),
-                    plan.tile_ids_spec()[s],
-                    plan.tile_clipped_shapes_spec()[s],
-                    fetched_tiles@[s]@,
-                ) == Some(decoded_tiles@[s]@),
+            forall|s: int| #![trigger fetched_tiles@[s]] 0 <= s < num_tiles ==> match spec_decode_plan_tile(
+                dir.to_spec(),
+                plan.tile_ids_spec()[s],
+                plan.tile_clipped_shapes_spec()[s],
+                fetched_tiles@[s]@,
+            ) {
+                Some(tr) => {
+                    decoded_tiles@[s]@.len() == tr.len()
+                    && decoded_tiles@[s]@ == spec_cast_plan_tile_elems(
+                        dir.to_spec(),
+                        out_spec,
+                        plan.tile_ids_spec()[s],
+                        plan.tile_clipped_shapes_spec()[s],
+                        fetched_tiles@[s]@,
+                        tr,
+                    )
+                }
+                None => false,
+            },
             forall|q: int| #![trigger plan.req_tile_slots_spec()[q]] 0 <= q < r ==> ({
                 let slot = plan.req_tile_slots_spec()[q] as int;
                 let loc = plan.req_local_flats_spec()[q] as int;
-                let tid = plan.tile_ids_spec()[slot] as u64;
                 0 <= slot < num_tiles
                 && 0 <= loc < decoded_tiles@[slot]@.len()
-                && le_bytes_to_u64_spec(out@, out_dtype, q * (out_bw as int))
-                    == spec_cast_elem(
-                        dir.dtype_spec(),
-                        out_spec,
-                        dir.nodata_spec(),
-                        decoded_tiles@[slot]@[loc],
-                        rounding_rand_u64_spec(out_spec.rounding, tid, loc as nat),
-                    )
+                && le_bytes_to_u64_spec(out@, out_dtype, q * (out_bw as int)) == decoded_tiles@[slot]@[loc]
             }),
         decreases plan.num_reqs - r,
     {
@@ -1792,12 +1982,26 @@ pub(crate) fn gather_partial_decode_as_exec(
             }
             return Err(LpcodecError::InvalidConfig("partial decode request index out of bounds"));
         }
-        let tid = plan.tile_ids[slot] as u64;
-        let raw_v = decoded_tiles[slot][loc];
-        let ru = rounding_rand_u64(out_spec.rounding, tid, loc);
-        let cast_v = cast_elem(dir.dtype, out_spec, dir.nodata, raw_v, ru);
+        let cast_v = decoded_tiles[slot][loc];
         let ghost prev_out = out@;
         proof {
+            let _ = fetched_tiles@[slot as int];
+            let tr_slot = spec_decode_plan_tile(
+                dir.to_spec(),
+                plan.tile_ids_spec()[slot as int],
+                plan.tile_clipped_shapes_spec()[slot as int],
+                fetched_tiles@[slot as int]@,
+            ).unwrap();
+            lemma_spec_cast_plan_tile_elems_props(
+                dir.to_spec(),
+                out_spec,
+                plan.tile_ids_spec()[slot as int],
+                plan.tile_clipped_shapes_spec()[slot as int],
+                fetched_tiles@[slot as int]@,
+                tr_slot,
+            );
+            let _ = decoded_tiles@[slot as int]@[loc as int] & out_dtype.width_mask_spec();
+            assert((cast_v & out_dtype.width_mask_spec()) == cast_v);
             assert(r * out_bw + out_bw <= plan.num_reqs * out_bw) by (nonlinear_arith)
                 requires r < plan.num_reqs, out_bw >= 1;
         }
@@ -1810,17 +2014,9 @@ pub(crate) fn gather_partial_decode_as_exec(
             assert forall|q: int| #![trigger plan.req_tile_slots_spec()[q]] 0 <= q < r implies ({
                 let sl = plan.req_tile_slots_spec()[q] as int;
                 let lc = plan.req_local_flats_spec()[q] as int;
-                let td = plan.tile_ids_spec()[sl] as u64;
                 0 <= sl < num_tiles
                 && 0 <= lc < decoded_tiles@[sl]@.len()
-                && le_bytes_to_u64_spec(out@, out_dtype, q * bwi)
-                    == spec_cast_elem(
-                        dir.dtype_spec(),
-                        out_spec,
-                        dir.nodata_spec(),
-                        decoded_tiles@[sl]@[lc],
-                        rounding_rand_u64_spec(out_spec.rounding, td, lc as nat),
-                    )
+                && le_bytes_to_u64_spec(out@, out_dtype, q * bwi) == decoded_tiles@[sl]@[lc]
             }) by {
                 if q < (r - 1) as int {
                     let _ = plan.req_tile_slots_spec()[q];
@@ -1873,13 +2069,15 @@ fn decode_box_tiles_packed_as(
                         plan.tile_clipped_shapes_spec()[slot],
                         fetched_tiles@[slot]@,
                     ) == Some(tile_raws_g@[slot])
-                    && cast_raws_g@[slot] == spec_cast_tile_elems(
-                        dir.dtype_spec(),
-                        out_spec,
-                        dir.nodata_spec(),
-                        plan.tile_ids_spec()[slot] as u64,
-                        tile_raws_g@[slot],
-                    )
+                    && cast_raws_g@[slot]
+                        == spec_cast_plan_tile_elems(
+                            dir.to_spec(),
+                            out_spec,
+                            plan.tile_ids_spec()[slot],
+                            plan.tile_clipped_shapes_spec()[slot],
+                            fetched_tiles@[slot]@,
+                            tile_raws_g@[slot],
+                        )
                 ))
                 && (forall|slot: int| #![trigger packed_tiles@[slot]] 0 <= slot < packed_tiles@.len() ==>
                     packed_tiles@[slot]@ == crate::tile_proof::u64_elems_to_le_bytes_spec(cast_raws_g@[slot], out_dtype))
@@ -1899,7 +2097,6 @@ fn decode_box_tiles_packed_as(
 {
     proof {
         reveal(box_plan_geom_wf_spec);
-        reveal(spec_cast_tile_elems);
     }
     let ndim = dir.shape.len();
     let num_tiles = plan.tile_ids.len();
@@ -1940,8 +2137,6 @@ fn decode_box_tiles_packed_as(
     }
 
     if eff_threads > 1 && num_tiles > 1 {
-        let dtype_v = dir.dtype;
-        let nodata_v = dir.nodata;
         let clipped_ref = plan.tile_clipped_shapes.as_slice();
         let tids_ref = plan.tile_ids.as_slice();
         let par_slots: Vec<Option<Result<(Vec<u8>, Ghost<Seq<u64>>), LpcodecError>>> = crate::par::run(
@@ -1953,7 +2148,14 @@ fn decode_box_tiles_packed_as(
                 ensures
                     match r {
                         Ok((pk, raw_g)) => {
-                            let cast_s = spec_cast_tile_elems(dtype_v, out_spec, nodata_v, tids_ref@[ti as int] as u64, raw_g@);
+                            let cast_s = spec_cast_plan_tile_elems(
+                                dir.to_spec(),
+                                out_spec,
+                                tids_ref@[ti as int],
+                                clipped_ref@[ti as int]@,
+                                fetched_tiles@[ti as int]@,
+                                raw_g@,
+                            );
                             raw_g@.len() as nat
                                 == shape_prod_spec(clipped_ref@[ti as int]@, clipped_ref@[ti as int]@.len() as int)
                             && pk@ == crate::tile_proof::u64_elems_to_le_bytes_spec(cast_s, out_dtype)
@@ -1972,19 +2174,24 @@ fn decode_box_tiles_packed_as(
                         ).is_none(),
                     },
             {
-                let mut raw = decode_plan_tile_exec(
+                let cast_vec = decode_plan_tile_cast_exec(
                     dir,
                     tids_ref[ti],
                     clipped_ref[ti].as_slice(),
                     fetched_tiles[ti],
+                    out_spec,
                 )?;
-                let ghost r0 = raw@;
-                cast_tile_elems_in_place(dtype_v, out_spec, nodata_v, tids_ref[ti] as u64, &mut raw);
+                let ghost r0 = spec_decode_plan_tile(
+                    dir.to_spec(),
+                    tids_ref@[ti as int],
+                    clipped_ref@[ti as int]@,
+                    fetched_tiles@[ti as int]@,
+                ).unwrap();
                 proof {
-                    assert(raw@.len() * out_dtype.byte_width_spec() <= usize::MAX) by (nonlinear_arith)
-                        requires raw@.len() <= (isize::MAX as usize) / 8, 1 <= out_dtype.byte_width_spec() <= 8, isize::MAX as usize <= usize::MAX;
+                    assert(cast_vec@.len() * out_dtype.byte_width_spec() <= usize::MAX) by (nonlinear_arith)
+                        requires cast_vec@.len() <= (isize::MAX as usize) / 8, 1 <= out_dtype.byte_width_spec() <= 8, isize::MAX as usize <= usize::MAX;
                 }
-                let pk = crate::tile_proof::pack_u64_to_le_bytes(raw.as_slice(), out_dtype);
+                let pk = crate::tile_proof::pack_u64_to_le_bytes(cast_vec.as_slice(), out_dtype);
                 Ok((pk, Ghost(r0)))
             },
         );
@@ -2010,7 +2217,14 @@ fn decode_box_tiles_packed_as(
                     let t_idx: int = num_tiles as int - 1 - j;
                     match rev_slots@[j] {
                         Some(Ok((pk, rg))) => {
-                            let cs_g = spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, plan.tile_ids@[t_idx] as u64, rg@);
+                            let cs_g = spec_cast_plan_tile_elems(
+                                dir.to_spec(),
+                                out_spec,
+                                plan.tile_ids@[t_idx],
+                                plan.tile_clipped_shapes@[t_idx]@,
+                                fetched_tiles@[t_idx]@,
+                                rg@,
+                            );
                             rg@.len() as nat
                                 == shape_prod_spec(
                                     plan.tile_clipped_shapes@[t_idx]@,
@@ -2045,7 +2259,15 @@ fn decode_box_tiles_packed_as(
                         plan.tile_clipped_shapes@[s]@,
                         fetched_tiles@[s]@,
                     ) == Some(tile_raws[s])
-                    && cast_raws[s] == spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, plan.tile_ids@[s] as u64, tile_raws[s])
+                    && cast_raws[s]
+                        == spec_cast_plan_tile_elems(
+                            dir.to_spec(),
+                            out_spec,
+                            plan.tile_ids@[s],
+                            plan.tile_clipped_shapes@[s]@,
+                            fetched_tiles@[s]@,
+                            tile_raws[s],
+                        )
                 ),
                 forall|s: int| #![trigger packed_tiles@[s]] 0 <= s < ti ==>
                     packed_tiles@[s]@ == crate::tile_proof::u64_elems_to_le_bytes_spec(cast_raws[s], out_dtype),
@@ -2073,11 +2295,12 @@ fn decode_box_tiles_packed_as(
                     return Err(e);
                 }
                 None => {
-                    let mut raw = match decode_plan_tile_exec(
+                    let cast_vec = match decode_plan_tile_cast_exec(
                         dir,
                         plan.tile_ids[ti],
                         plan.tile_clipped_shapes[ti].as_slice(),
                         fetched_tiles[ti],
+                        out_spec,
                     ) {
                         Ok(v) => v,
                         Err(e) => {
@@ -2094,17 +2317,28 @@ fn decode_box_tiles_packed_as(
                             return Err(e);
                         }
                     };
-                    let ghost r0 = raw@;
-                    cast_tile_elems_in_place(dir.dtype, out_spec, dir.nodata, plan.tile_ids[ti] as u64, &mut raw);
+                    let ghost r0 = spec_decode_plan_tile(
+                        dir.to_spec(),
+                        plan.tile_ids@[ti as int],
+                        plan.tile_clipped_shapes@[ti as int]@,
+                        fetched_tiles@[ti as int]@,
+                    ).unwrap();
                     proof {
-                        assert(raw@.len() * out_dtype.byte_width_spec() <= usize::MAX) by (nonlinear_arith)
-                            requires raw@.len() <= (isize::MAX as usize) / 8, 1 <= out_dtype.byte_width_spec() <= 8, isize::MAX as usize <= usize::MAX;
+                        assert(cast_vec@.len() * out_dtype.byte_width_spec() <= usize::MAX) by (nonlinear_arith)
+                            requires cast_vec@.len() <= (isize::MAX as usize) / 8, 1 <= out_dtype.byte_width_spec() <= 8, isize::MAX as usize <= usize::MAX;
                     }
-                    let p = crate::tile_proof::pack_u64_to_le_bytes(raw.as_slice(), out_dtype);
+                    let p = crate::tile_proof::pack_u64_to_le_bytes(cast_vec.as_slice(), out_dtype);
                     (p, Ghost(r0))
                 }
             };
-            let ghost cast_seq = spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, plan.tile_ids@[ti as int] as u64, raw_seq);
+            let ghost cast_seq = spec_cast_plan_tile_elems(
+                dir.to_spec(),
+                out_spec,
+                plan.tile_ids@[ti as int],
+                plan.tile_clipped_shapes@[ti as int]@,
+                fetched_tiles@[ti as int]@,
+                raw_seq,
+            );
             let ghost pre_pt = packed_tiles@;
             let ghost pre_tr = tile_raws;
             let ghost pre_cr = cast_raws;
@@ -2125,7 +2359,15 @@ fn decode_box_tiles_packed_as(
                         plan.tile_clipped_shapes@[s]@,
                         fetched_tiles@[s]@,
                     ) == Some(tile_raws[s])
-                    && cast_raws[s] == spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, plan.tile_ids@[s] as u64, tile_raws[s])
+                    && cast_raws[s]
+                        == spec_cast_plan_tile_elems(
+                            dir.to_spec(),
+                            out_spec,
+                            plan.tile_ids@[s],
+                            plan.tile_clipped_shapes@[s]@,
+                            fetched_tiles@[s]@,
+                            tile_raws[s],
+                        )
                 ) by {
                     if s < cur_ti {
                         let _ = pre_tr[s];
@@ -2168,7 +2410,15 @@ fn decode_box_tiles_packed_as(
                         plan.tile_clipped_shapes@[s]@,
                         fetched_tiles@[s]@,
                     ) == Some(tile_raws[s])
-                    && cast_raws[s] == spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, plan.tile_ids@[s] as u64, tile_raws[s])
+                    && cast_raws[s]
+                        == spec_cast_plan_tile_elems(
+                            dir.to_spec(),
+                            out_spec,
+                            plan.tile_ids@[s],
+                            plan.tile_clipped_shapes@[s]@,
+                            fetched_tiles@[s]@,
+                            tile_raws[s],
+                        )
                 ),
                 forall|s: int| #![trigger packed_tiles@[s]] 0 <= s < ti ==>
                     packed_tiles@[s]@ == crate::tile_proof::u64_elems_to_le_bytes_spec(cast_raws[s], out_dtype),
@@ -2178,11 +2428,12 @@ fn decode_box_tiles_packed_as(
                 let _ = plan.tile_clipped_shapes_spec()[ti as int];
                 assert(plan.tile_clipped_shapes_spec()[ti as int] =~= plan.tile_clipped_shapes@[ti as int]@);
             }
-            let mut raw = match decode_plan_tile_exec(
+            let cast_vec = match decode_plan_tile_cast_exec(
                 dir,
                 plan.tile_ids[ti],
                 plan.tile_clipped_shapes[ti].as_slice(),
                 fetched_tiles[ti],
+                out_spec,
             ) {
                 Ok(v) => v,
                 Err(e) => {
@@ -2199,14 +2450,18 @@ fn decode_box_tiles_packed_as(
                     return Err(e);
                 }
             };
-            let ghost r0 = raw@;
-            cast_tile_elems_in_place(dir.dtype, out_spec, dir.nodata, plan.tile_ids[ti] as u64, &mut raw);
+            let ghost r0 = spec_decode_plan_tile(
+                dir.to_spec(),
+                plan.tile_ids@[ti as int],
+                plan.tile_clipped_shapes@[ti as int]@,
+                fetched_tiles@[ti as int]@,
+            ).unwrap();
             proof {
-                assert(raw@.len() * out_dtype.byte_width_spec() <= usize::MAX) by (nonlinear_arith)
-                    requires raw@.len() <= (isize::MAX as usize) / 8, 1 <= out_dtype.byte_width_spec() <= 8, isize::MAX as usize <= usize::MAX;
+                assert(cast_vec@.len() * out_dtype.byte_width_spec() <= usize::MAX) by (nonlinear_arith)
+                    requires cast_vec@.len() <= (isize::MAX as usize) / 8, 1 <= out_dtype.byte_width_spec() <= 8, isize::MAX as usize <= usize::MAX;
             }
-            let pk = crate::tile_proof::pack_u64_to_le_bytes(raw.as_slice(), out_dtype);
-            let ghost cast_seq = raw@;
+            let pk = crate::tile_proof::pack_u64_to_le_bytes(cast_vec.as_slice(), out_dtype);
+            let ghost cast_seq = cast_vec@;
             let ghost pre_pt = packed_tiles@;
             let ghost pre_tr = tile_raws;
             let ghost pre_cr = cast_raws;
@@ -2227,7 +2482,15 @@ fn decode_box_tiles_packed_as(
                         plan.tile_clipped_shapes@[s]@,
                         fetched_tiles@[s]@,
                     ) == Some(tile_raws[s])
-                    && cast_raws[s] == spec_cast_tile_elems(dir.dtype, out_spec, dir.nodata, plan.tile_ids@[s] as u64, tile_raws[s])
+                    && cast_raws[s]
+                        == spec_cast_plan_tile_elems(
+                            dir.to_spec(),
+                            out_spec,
+                            plan.tile_ids@[s],
+                            plan.tile_clipped_shapes@[s]@,
+                            fetched_tiles@[s]@,
+                            tile_raws[s],
+                        )
                 ) by {
                     if s < cur_ti {
                         let _ = pre_tr[s];
@@ -2300,13 +2563,15 @@ proof fn lemma_gather_box_as_elem_at(
                 plan.tile_clipped_shapes_spec()[slot],
                 fetched_tiles[slot]@,
             ) == Some(tile_raws[slot])
-            && cast_raws[slot] == spec_cast_tile_elems(
-                dir.dtype_spec(),
-                out_spec,
-                dir.nodata_spec(),
-                plan.tile_ids_spec()[slot] as u64,
-                tile_raws[slot],
-            )
+            && cast_raws[slot]
+                == spec_cast_plan_tile_elems(
+                    dir.to_spec(),
+                    out_spec,
+                    plan.tile_ids_spec()[slot],
+                    plan.tile_clipped_shapes_spec()[slot],
+                    fetched_tiles[slot]@,
+                    tile_raws[slot],
+                )
         ),
         elems == crate::tile_proof::box_gathered_elems_spec(
             dir.shape_spec(),
@@ -2333,22 +2598,22 @@ proof fn lemma_gather_box_as_elem_at(
             );
             (slot as int) < fetched_tiles.len()
             && ({
-                let tid = plan.tile_ids_spec()[slot as int] as u64;
                 let tile_raw = spec_decode_plan_tile(
                     dir.to_spec(),
                     plan.tile_ids_spec()[slot as int],
                     plan.tile_clipped_shapes_spec()[slot as int],
                     fetched_tiles[slot as int]@,
                 ).unwrap();
+                let cast_tile = spec_cast_plan_tile_elems(
+                    dir.to_spec(),
+                    out_spec,
+                    plan.tile_ids_spec()[slot as int],
+                    plan.tile_clipped_shapes_spec()[slot as int],
+                    fetched_tiles[slot as int]@,
+                    tile_raw,
+                );
                 (loc as int) < tile_raw.len()
-                && elem_u64_at_spec(out_bytes, out_spec.out_dtype, q)
-                    == spec_cast_elem(
-                        dir.dtype_spec(),
-                        out_spec,
-                        dir.nodata_spec(),
-                        tile_raw[loc as int],
-                        rounding_rand_u64_spec(out_spec.rounding, tid, loc),
-                    )
+                && elem_u64_at_spec(out_bytes, out_spec.out_dtype, q) == cast_tile[loc as int]
             })
         }),
 {
@@ -2407,14 +2672,15 @@ proof fn lemma_gather_box_as_elem_at(
     assert(plan.tile_clipped_shapes_spec()[slot as int] =~= slot_clip);
     crate::order::lemma_shape_prod_eq_suffix_prod(plan.tile_clipped_shapes_spec()[slot as int]);
     assert(loc < tile_raws[slot as int].len());
-    let tid = plan.tile_ids_spec()[slot as int] as u64;
-    crate::cast::lemma_cast_elem_width_and_identity(
-        dir.dtype_spec(),
+    lemma_spec_cast_plan_tile_elems_props(
+        dir.to_spec(),
         out_spec,
-        dir.nodata_spec(),
-        tile_raws[slot as int][loc as int],
-        rounding_rand_u64_spec(out_spec.rounding, tid, loc),
+        plan.tile_ids_spec()[slot as int],
+        plan.tile_clipped_shapes_spec()[slot as int],
+        fetched_tiles[slot as int]@,
+        tile_raws[slot as int],
     );
+    let _ = cast_raws[slot as int][loc as int];
     crate::tile_proof::lemma_u64_elems_to_le_bytes_at(elems, out_spec.out_dtype, qn);
 }
 
@@ -2466,22 +2732,22 @@ pub(crate) fn gather_box_partial_decode_as_exec(
                         );
                         (slot as int) < fetched_tiles@.len()
                         && ({
-                            let tid = plan.tile_ids_spec()[slot as int] as u64;
                             let tile_raw = spec_decode_plan_tile(
                                 dir.to_spec(),
                                 plan.tile_ids_spec()[slot as int],
                                 plan.tile_clipped_shapes_spec()[slot as int],
                                 fetched_tiles@[slot as int]@,
                             ).unwrap();
+                            let cast_tile = spec_cast_plan_tile_elems(
+                                dir.to_spec(),
+                                out_spec,
+                                plan.tile_ids_spec()[slot as int],
+                                plan.tile_clipped_shapes_spec()[slot as int],
+                                fetched_tiles@[slot as int]@,
+                                tile_raw,
+                            );
                             (loc as int) < tile_raw.len()
-                            && elem_u64_at_spec(out@, out_dtype, q)
-                                == spec_cast_elem(
-                                    dir.dtype_spec(),
-                                    out_spec,
-                                    dir.nodata_spec(),
-                                    tile_raw[loc as int],
-                                    rounding_rand_u64_spec(out_spec.rounding, tid, loc),
-                                )
+                            && elem_u64_at_spec(out@, out_dtype, q) == cast_tile[loc as int]
                         })
                     }))
             }
@@ -2513,6 +2779,7 @@ pub(crate) fn gather_box_partial_decode_as_exec(
     if dir.dtype.eq_dtype(out_spec.out_dtype) && (!out_spec.nodata_to_nan || !out_spec.out_dtype.is_float()) {
         let res = gather_box_partial_decode_with_threads(dir, plan, fetched_tiles, num_threads);
         proof {
+            reveal(spec_cast_tile_elems);
             if let Ok(ref out) = res {
                 assert forall|q: int|
                     #![trigger elem_u64_at_spec(out@, out_spec.out_dtype, q)]
@@ -2536,21 +2803,21 @@ pub(crate) fn gather_box_partial_decode_as_exec(
                         dir.clamped_sc_spec(),
                         q,
                     );
-                    let tid = plan.tile_ids_spec()[slot as int] as u64;
                     let tile_raw = spec_decode_plan_tile(
                         dir.to_spec(),
                         plan.tile_ids_spec()[slot as int],
                         plan.tile_clipped_shapes_spec()[slot as int],
                         fetched_tiles@[slot as int]@,
                     ).unwrap();
-                    elem_u64_at_spec(out@, out_spec.out_dtype, q)
-                        == spec_cast_elem(
-                            dir.dtype_spec(),
-                            out_spec,
-                            dir.nodata_spec(),
-                            tile_raw[loc as int],
-                            rounding_rand_u64_spec(out_spec.rounding, tid, loc),
-                        )
+                    let cast_tile = spec_cast_plan_tile_elems(
+                        dir.to_spec(),
+                        out_spec,
+                        plan.tile_ids_spec()[slot as int],
+                        plan.tile_clipped_shapes_spec()[slot as int],
+                        fetched_tiles@[slot as int]@,
+                        tile_raw,
+                    );
+                    elem_u64_at_spec(out@, out_spec.out_dtype, q) == cast_tile[loc as int]
                 }) by {
                     let (slot, loc) = crate::tile_proof::box_elem_slot_and_loc_spec(
                         dir.shape_spec(),
@@ -2569,10 +2836,18 @@ pub(crate) fn gather_box_partial_decode_as_exec(
                         plan.tile_clipped_shapes_spec()[slot as int],
                         fetched_tiles@[slot as int]@,
                     ).unwrap();
+                    lemma_spec_cast_plan_tile_elems_props(
+                        dir.to_spec(),
+                        out_spec,
+                        plan.tile_ids_spec()[slot as int],
+                        plan.tile_clipped_shapes_spec()[slot as int],
+                        fetched_tiles@[slot as int]@,
+                        tile_raw,
+                    );
                     crate::cast::lemma_cast_elem_width_and_identity(
                         dir.dtype_spec(),
                         out_spec,
-                        dir.nodata_spec(),
+                        dir.tile_hdr_spec().nodata,
                         tile_raw[loc as int],
                         rounding_rand_u64_spec(out_spec.rounding, tid, loc),
                     );
@@ -2584,7 +2859,6 @@ pub(crate) fn gather_box_partial_decode_as_exec(
 
     let opt_meta = validate_box_plan_against_dir(dir, plan)?;
     proof {
-        reveal(spec_cast_tile_elems);
         lemma_box_plan_geom_wf_gather_props(*plan, *dir);
     }
     let out_dtype = out_spec.out_dtype;
@@ -2645,20 +2919,21 @@ pub(crate) fn gather_box_partial_decode_as_exec(
             assert(out == pt0);
             let _ = tile_raws[0];
             assert(shape_prod_spec(plan.tile_clipped_shapes_spec()[0], 0) == 1nat);
+            lemma_spec_cast_plan_tile_elems_props(
+                dir.to_spec(),
+                out_spec,
+                plan.tile_ids_spec()[0],
+                plan.tile_clipped_shapes_spec()[0],
+                fetched_tiles@[0]@,
+                tile_raws[0],
+            );
             assert(tile_raws[0].len() == 1 && cast_raws[0].len() == 1);
             crate::tile_proof::lemma_u64_elems_to_le_bytes_len(cast_raws[0], out_dtype);
             crate::tile_proof::lemma_u64_elems_to_le_bytes_at(cast_raws[0], out_dtype, 0);
             let bwi = out_dtype.byte_width_spec() as int;
             assert(1int * bwi == bwi) by (nonlinear_arith);
             assert(out@.len() == plan.num_elems_spec() * out_dtype.byte_width_spec());
-            let tid0 = plan.tile_ids_spec()[0] as u64;
-            crate::cast::lemma_cast_elem_width_and_identity(
-                dir.dtype_spec(),
-                out_spec,
-                dir.nodata_spec(),
-                tile_raws[0][0],
-                rounding_rand_u64_spec(out_spec.rounding, tid0, 0nat),
-            );
+            let _ = cast_raws[0][0];
             assert forall|q: int|
                 #![trigger elem_u64_at_spec(out@, out_dtype, q)]
                 #![trigger crate::tile_proof::box_elem_slot_and_loc_spec(
@@ -2683,22 +2958,22 @@ pub(crate) fn gather_box_partial_decode_as_exec(
                 );
                 (slot as int) < fetched_tiles@.len()
                 && ({
-                    let tid = plan.tile_ids_spec()[slot as int] as u64;
                     let tile_raw = spec_decode_plan_tile(
                         dir.to_spec(),
                         plan.tile_ids_spec()[slot as int],
                         plan.tile_clipped_shapes_spec()[slot as int],
                         fetched_tiles@[slot as int]@,
                     ).unwrap();
+                    let cast_tile = spec_cast_plan_tile_elems(
+                        dir.to_spec(),
+                        out_spec,
+                        plan.tile_ids_spec()[slot as int],
+                        plan.tile_clipped_shapes_spec()[slot as int],
+                        fetched_tiles@[slot as int]@,
+                        tile_raw,
+                    );
                     (loc as int) < tile_raw.len()
-                    && elem_u64_at_spec(out@, out_dtype, q)
-                        == spec_cast_elem(
-                            dir.dtype_spec(),
-                            out_spec,
-                            dir.nodata_spec(),
-                            tile_raw[loc as int],
-                            rounding_rand_u64_spec(out_spec.rounding, tid, loc),
-                        )
+                    && elem_u64_at_spec(out@, out_dtype, q) == cast_tile[loc as int]
                 })
             }) by {
                 reveal(crate::tile_proof::box_elem_slot_and_loc_spec);
@@ -2722,6 +2997,14 @@ pub(crate) fn gather_box_partial_decode_as_exec(
         by {
             let _ = tile_raws[s];
             let _ = plan.tile_clipped_shapes_spec()[s];
+            lemma_spec_cast_plan_tile_elems_props(
+                dir.to_spec(),
+                out_spec,
+                plan.tile_ids_spec()[s],
+                plan.tile_clipped_shapes_spec()[s],
+                fetched_tiles@[s]@,
+                tile_raws[s],
+            );
             crate::order::lemma_shape_prod_eq_suffix_prod(plan.tile_clipped_shapes_spec()[s]);
         };
         assert forall|s: int| #![trigger packed_tiles@[s]] 0 <= s < packed_tiles@.len() implies
@@ -2785,22 +3068,22 @@ pub(crate) fn gather_box_partial_decode_as_exec(
             );
             (slot as int) < fetched_tiles@.len()
             && ({
-                let tid = plan.tile_ids_spec()[slot as int] as u64;
                 let tile_raw = spec_decode_plan_tile(
                     dir.to_spec(),
                     plan.tile_ids_spec()[slot as int],
                     plan.tile_clipped_shapes_spec()[slot as int],
                     fetched_tiles@[slot as int]@,
                 ).unwrap();
+                let cast_tile = spec_cast_plan_tile_elems(
+                    dir.to_spec(),
+                    out_spec,
+                    plan.tile_ids_spec()[slot as int],
+                    plan.tile_clipped_shapes_spec()[slot as int],
+                    fetched_tiles@[slot as int]@,
+                    tile_raw,
+                );
                 (loc as int) < tile_raw.len()
-                && elem_u64_at_spec(out@, out_dtype, q)
-                    == spec_cast_elem(
-                        dir.dtype_spec(),
-                        out_spec,
-                        dir.nodata_spec(),
-                        tile_raw[loc as int],
-                        rounding_rand_u64_spec(out_spec.rounding, tid, loc),
-                    )
+                && elem_u64_at_spec(out@, out_dtype, q) == cast_tile[loc as int]
             })
         }) by {
             lemma_gather_box_as_elem_at(
@@ -3105,8 +3388,8 @@ pub(crate) fn dir_decode_tile_as_le_exec(
                     );
                     match spec_decode_plan_tile(dir.to_spec(), tile_index, clip, tile_bytes@) {
                         Some(raw) => {
-                            let cast_seq = spec_cast_tile_elems(
-                                dir.dtype_spec(), out_spec, dir.nodata_spec(), tile_index as u64, raw,
+                            let cast_seq = spec_cast_plan_tile_elems(
+                                dir.to_spec(), out_spec, tile_index, clip, tile_bytes@, raw,
                             );
                             bytes@ == crate::tile_proof::u64_elems_to_le_bytes_spec(cast_seq, out_spec.out_dtype)
                         }
@@ -3136,19 +3419,17 @@ pub(crate) fn dir_decode_tile_as_le_exec(
     let meta = dir_tile_meta_exec(dir, tile_index)?;
     let ndim = dir.shape.len();
     dir.plan.validate(ndim)?;
-    let mut raw = decode_plan_tile_exec(
+    let cast_vec = decode_plan_tile_cast_exec(
         dir,
         tile_index,
         meta.shape.as_slice(),
         tile_bytes,
+        out_spec,
     )?;
-    let ghost raw_orig = raw@;
     let out_dtype = out_spec.out_dtype;
-    cast_tile_elems_in_place(dir.dtype, out_spec, dir.nodata, tile_index as u64, &mut raw);
     proof {
-        reveal(spec_cast_tile_elems);
-        assert(raw@.len() * out_dtype.byte_width_spec() <= usize::MAX) by (nonlinear_arith)
-            requires raw@.len() <= (isize::MAX as usize) / 8, 1 <= out_dtype.byte_width_spec() <= 8, isize::MAX as usize <= usize::MAX;
+        assert(cast_vec@.len() * out_dtype.byte_width_spec() <= usize::MAX) by (nonlinear_arith)
+            requires cast_vec@.len() <= (isize::MAX as usize) / 8, 1 <= out_dtype.byte_width_spec() <= 8, isize::MAX as usize <= usize::MAX;
         if dir.wf_spec() && dir.shape_spec().len() <= 15 {
             let clip = crate::tile_proof::grid_tile_clipped_spec(
                 dir.shape_spec(), dir.grid_dims_spec(), dir.clamped_sc_spec(), tile_index as nat,
@@ -3156,7 +3437,7 @@ pub(crate) fn dir_decode_tile_as_le_exec(
             assert(meta.shape@ =~= clip);
         }
     }
-    let packed = crate::tile_proof::pack_u64_to_le_bytes(raw.as_slice(), out_dtype);
+    let packed = crate::tile_proof::pack_u64_to_le_bytes(cast_vec.as_slice(), out_dtype);
     Ok(packed)
 }
 
@@ -3410,23 +3691,23 @@ pub proof fn lemma_partial_decode_as_matches_full_decode_as(
                 && (forall|r: int| #![trigger plan.req_tile_slots_spec()[r]] 0 <= r < plan.num_reqs_spec() ==> ({
                     let slot = plan.req_tile_slots_spec()[r] as int;
                     let loc = plan.req_local_flats_spec()[r] as int;
-                    let tid = plan.tile_ids_spec()[slot] as u64;
                     let tile_raw = spec_decode_plan_tile(
                         dir.to_spec(),
                         plan.tile_ids_spec()[slot],
                         plan.tile_clipped_shapes_spec()[slot],
                         fetched_tiles[slot],
                     ).unwrap();
+                    let cast_tile = spec_cast_plan_tile_elems(
+                        dir.to_spec(),
+                        out_spec,
+                        plan.tile_ids_spec()[slot],
+                        plan.tile_clipped_shapes_spec()[slot],
+                        fetched_tiles[slot],
+                        tile_raw,
+                    );
                     0 <= slot < fetched_tiles.len()
                     && 0 <= loc < tile_raw.len()
-                    && le_bytes_to_u64_spec(out@, out_spec.out_dtype, r * bw)
-                        == spec_cast_elem(
-                            dir.dtype_spec(),
-                            out_spec,
-                            dir.nodata_spec(),
-                            tile_raw[loc],
-                            rounding_rand_u64_spec(out_spec.rounding, tid, loc as nat),
-                        )
+                    && le_bytes_to_u64_spec(out@, out_spec.out_dtype, r * bw) == cast_tile[loc]
                 }))
             }
             Err(_) => {
@@ -3554,9 +3835,9 @@ pub proof fn lemma_partial_decode_as_matches_full_decode_as(
     lemma_decode_all_subchunks_at(
         encoded, fdir, grid, clamped_sc, Seq::empty(), 0, tile_raws, 0,
     );
-    let cast_tiles = Seq::new(tile_raws.len(), |si: int| {
-        spec_cast_tile_elems(fdir.dtype, out_spec, fdir.nodata, si as u64, tile_raws[si])
-    });
+    let cast_tiles = spec_cast_all_tiles(
+        encoded, fdir, grid, clamped_sc, out_spec, tile_raws,
+    );
     let elems = global_elems_seq_spec(cast_tiles, fdir.shape, grid, clamped_sc, fdir.num_elems);
     crate::tile_proof::lemma_u64_elems_to_le_bytes_len(elems, out_dtype);
     let bw = out_dtype.byte_width_spec() as int;
@@ -3575,17 +3856,28 @@ pub proof fn lemma_partial_decode_as_matches_full_decode_as(
         let coord_r = coords_flat.subrange(r * ndim, (r + 1) * ndim);
         let g_r = coord_to_flat_spec(coord_r, shape);
         let _ = fetched_tiles[slot];
+        let clip_t = crate::tile_proof::grid_tile_clipped_spec(
+            fdir.shape, grid, clamped_sc, tid,
+        );
+        let sl_t = full_chunk_tile_slice_spec(encoded, fdir, tid);
+        if fdir.sc_lens.len() == 1 {
+            assert(tid == 0 && fdir.data_offset + fdir.sc_lens[0] == encoded.len());
+        }
+        assert(plan.tile_clipped_shapes_spec()[slot] =~= clip_t);
+        assert(fetched_tiles[slot] =~= sl_t);
+        lemma_spec_cast_plan_tile_elems_hdr_eq(
+            pdir, fdir, out_spec, tid as usize, clip_t, sl_t, tile_raws[tid as int],
+        );
+        assert(spec_cast_plan_tile_elems(
+            pdir, out_spec, tid as usize, plan.tile_clipped_shapes_spec()[slot], fetched_tiles[slot], tile_raws[tid as int],
+        ) == cast_tiles[tid as int]);
+        lemma_spec_cast_plan_tile_elems_props(
+            fdir, out_spec, tid as usize, clip_t, sl_t, tile_raws[tid as int],
+        );
         assert(loc < tile_raws[tid as int].len());
         reveal(global_elem_from_tiles_spec);
         assert(elems[g_r as int] == cast_tiles[tid as int][loc]);
-        assert(cast_tiles[tid as int][loc] == spec_cast_elem(
-            fdir.dtype, out_spec, fdir.nodata, tile_raws[tid as int][loc],
-            rounding_rand_u64_spec(out_spec.rounding, tid as u64, loc as nat),
-        ));
-        crate::cast::lemma_cast_elem_width_and_identity(
-            fdir.dtype, out_spec, fdir.nodata, tile_raws[tid as int][loc],
-            rounding_rand_u64_spec(out_spec.rounding, tid as u64, loc as nat),
-        );
+        let _ = cast_tiles[tid as int][loc];
         crate::tile_proof::lemma_u64_elems_to_le_bytes_at(elems, out_dtype, g_r);
     };
 }
@@ -3649,22 +3941,22 @@ pub proof fn lemma_box_partial_decode_as_matches_full_decode_as(
                         );
                         (slot as int) < fetched_tiles.len()
                         && ({
-                            let tid = plan.tile_ids_spec()[slot as int] as u64;
                             let tile_raw = spec_decode_plan_tile(
                                 dir.to_spec(),
                                 plan.tile_ids_spec()[slot as int],
                                 plan.tile_clipped_shapes_spec()[slot as int],
                                 fetched_tiles[slot as int],
                             ).unwrap();
+                            let cast_tile = spec_cast_plan_tile_elems(
+                                dir.to_spec(),
+                                out_spec,
+                                plan.tile_ids_spec()[slot as int],
+                                plan.tile_clipped_shapes_spec()[slot as int],
+                                fetched_tiles[slot as int],
+                                tile_raw,
+                            );
                             (loc as int) < tile_raw.len()
-                            && elem_u64_at_spec(out@, out_spec.out_dtype, q)
-                                == spec_cast_elem(
-                                    dir.dtype_spec(),
-                                    out_spec,
-                                    dir.nodata_spec(),
-                                    tile_raw[loc as int],
-                                    rounding_rand_u64_spec(out_spec.rounding, tid, loc),
-                                )
+                            && elem_u64_at_spec(out@, out_spec.out_dtype, q) == cast_tile[loc as int]
                         })
                     }))
             }
@@ -3779,9 +4071,9 @@ pub proof fn lemma_box_partial_decode_as_matches_full_decode_as(
     lemma_decode_all_subchunks_at(
         encoded, fdir, grid, clamped_sc, Seq::empty(), 0, tile_raws, 0,
     );
-    let cast_tiles = Seq::new(tile_raws.len(), |si: int| {
-        spec_cast_tile_elems(fdir.dtype, out_spec, fdir.nodata, si as u64, tile_raws[si])
-    });
+    let cast_tiles = spec_cast_all_tiles(
+        encoded, fdir, grid, clamped_sc, out_spec, tile_raws,
+    );
     let elems = global_elems_seq_spec(cast_tiles, fdir.shape, grid, clamped_sc, fdir.num_elems);
     crate::tile_proof::lemma_u64_elems_to_le_bytes_len(elems, out_dtype);
 
@@ -3825,10 +4117,21 @@ pub proof fn lemma_box_partial_decode_as_matches_full_decode_as(
             crate::tile_proof::grid_tile_clipped_spec(shape, grid, clamped_sc, 0nat),
             0nat,
         ) == 0nat);
-        crate::cast::lemma_cast_elem_width_and_identity(
-            fdir.dtype, out_spec, fdir.nodata, tile_raws[0][0],
-            rounding_rand_u64_spec(out_spec.rounding, 0u64, 0nat),
+        let clip_0 = crate::tile_proof::grid_tile_clipped_spec(fdir.shape, grid, clamped_sc, 0nat);
+        let sl_0 = full_chunk_tile_slice_spec(encoded, fdir, 0nat);
+        if fdir.sc_lens.len() == 1 {
+            assert(fdir.data_offset + fdir.sc_lens[0] == encoded.len());
+        }
+        assert(plan.tile_clipped_shapes_spec()[0] =~= clip_0);
+        assert(fetched_tiles[0] =~= sl_0);
+        lemma_spec_cast_plan_tile_elems_hdr_eq(
+            pdir, fdir, out_spec, 0usize, clip_0, sl_0, tile_raws[0],
         );
+        assert(spec_cast_plan_tile_elems(
+            pdir, out_spec, 0usize, plan.tile_clipped_shapes_spec()[0], fetched_tiles[0], tile_raws[0],
+        ) == cast_tiles[0]);
+        lemma_spec_cast_plan_tile_elems_props(fdir, out_spec, 0usize, clip_0, sl_0, tile_raws[0]);
+        let _ = cast_tiles[0][0];
         crate::tile_proof::lemma_u64_elems_to_le_bytes_at(elems, out_dtype, 0nat);
         assert forall|q: int| #![trigger elem_u64_at_spec(out, out_dtype, q)]
             0 <= q < plan.num_elems_spec()
@@ -3869,14 +4172,25 @@ pub proof fn lemma_box_partial_decode_as_matches_full_decode_as(
             shape, grid, clamped_sc, box_start, box_shape,
             plan.tc_lo_spec(), plan.sub_grid_spec(), qn, slot, loc, tid, g_q,
         );
+        let clip_t = crate::tile_proof::grid_tile_clipped_spec(fdir.shape, grid, clamped_sc, tid);
+        let sl_t = full_chunk_tile_slice_spec(encoded, fdir, tid);
+        if fdir.sc_lens.len() == 1 {
+            assert(tid == 0 && fdir.data_offset + fdir.sc_lens[0] == encoded.len());
+        }
+        assert(plan.tile_clipped_shapes_spec()[slot as int] =~= clip_t);
+        assert(fetched_tiles[slot as int] =~= sl_t);
+        lemma_spec_cast_plan_tile_elems_hdr_eq(
+            pdir, fdir, out_spec, tid as usize, clip_t, sl_t, tile_raws[tid as int],
+        );
+        assert(spec_cast_plan_tile_elems(
+            pdir, out_spec, tid as usize, plan.tile_clipped_shapes_spec()[slot as int], fetched_tiles[slot as int], tile_raws[tid as int],
+        ) == cast_tiles[tid as int]);
+        lemma_spec_cast_plan_tile_elems_props(fdir, out_spec, tid as usize, clip_t, sl_t, tile_raws[tid as int]);
         assert(g_q < fdir.num_elems as nat);
         assert((loc as int) < tile_raws[tid as int].len());
         reveal(global_elem_from_tiles_spec);
         assert(elems[g_q as int] == cast_tiles[tid as int][loc as int]);
-        crate::cast::lemma_cast_elem_width_and_identity(
-            fdir.dtype, out_spec, fdir.nodata, tile_raws[tid as int][loc as int],
-            rounding_rand_u64_spec(out_spec.rounding, tid as u64, loc),
-        );
+        let _ = cast_tiles[tid as int][loc as int];
         crate::tile_proof::lemma_u64_elems_to_le_bytes_at(elems, out_dtype, g_q);
     };
 }

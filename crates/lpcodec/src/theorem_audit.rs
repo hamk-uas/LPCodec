@@ -763,6 +763,8 @@ pub(crate) fn audit_e2e_relative(
                         || !audit_float_is_finite(dtype, r0)
                         || audit_float_is_zero(dtype, r0))
                         ==> r1 == r0)
+                    && (audit_is_nodata(dtype, config.nodata, r1)
+                        == audit_is_nodata(dtype, config.nodata, r0))
                     && ((!audit_is_nodata(dtype, config.nodata, r0)
                         && audit_float_is_finite(dtype, r0)
                         && !audit_float_is_zero(dtype, r0))
@@ -805,6 +807,8 @@ pub(crate) fn audit_e2e_relative(
                 || !audit_float_is_finite(dtype, r0)
                 || audit_float_is_zero(dtype, r0))
                 ==> r1 == r0)
+            && (audit_is_nodata(dtype, config.nodata, r1)
+                == audit_is_nodata(dtype, config.nodata, r0))
             && ((!audit_is_nodata(dtype, config.nodata, r0)
                 && audit_float_is_finite(dtype, r0)
                 && !audit_float_is_zero(dtype, r0))
@@ -833,6 +837,7 @@ pub(crate) fn audit_e2e_relative(
                 keepbits,
             ));
             assert(nd.is_nodata_raw_spec(dtype, r0) == audit_is_nodata(dtype, config.nodata, r0));
+            assert(nd.is_nodata_raw_spec(dtype, r1) == audit_is_nodata(dtype, config.nodata, r1));
             lemma_audit_float_specs_eq(dtype, r0);
             if !audit_is_nodata(dtype, config.nodata, r0)
                 && audit_float_is_finite(dtype, r0)
@@ -877,6 +882,8 @@ pub(crate) fn audit_e2e_int_absolute(
                     let r1 = audit_le_elem_u64(res.1.data@, dtype, i);
                     let diff = audit_int_val(dtype, r1) - audit_int_val(dtype, r0);
                     (audit_is_nodata(dtype, config.nodata, r0) ==> r1 == r0)
+                    && (audit_is_nodata(dtype, config.nodata, r1)
+                        == audit_is_nodata(dtype, config.nodata, r0))
                     && (!audit_is_nodata(dtype, config.nodata, r0) ==> (
                         -scaled_tol <= diff * p1074
                         && diff * p1074 <= scaled_tol
@@ -916,6 +923,8 @@ pub(crate) fn audit_e2e_int_absolute(
             let r1 = audit_le_elem_u64(dec.data@, dtype, i);
             let diff = audit_int_val(dtype, r1) - audit_int_val(dtype, r0);
             (audit_is_nodata(dtype, config.nodata, r0) ==> r1 == r0)
+            && (audit_is_nodata(dtype, config.nodata, r1)
+                == audit_is_nodata(dtype, config.nodata, r0))
             && (!audit_is_nodata(dtype, config.nodata, r0) ==> (
                 -scaled_tol <= diff * p1074
                 && diff * p1074 <= scaled_tol
@@ -938,6 +947,7 @@ pub(crate) fn audit_e2e_int_absolute(
                 step,
             ));
             assert(nd.is_nodata_raw_spec(dtype, r0) == audit_is_nodata(dtype, config.nodata, r0));
+            assert(nd.is_nodata_raw_spec(dtype, r1) == audit_is_nodata(dtype, config.nodata, r1));
             if !audit_is_nodata(dtype, config.nodata, r0) {
                 let diff = audit_int_val(dtype, r1) - audit_int_val(dtype, r0);
                 assert(-half_step <= diff && diff <= half_step);
@@ -981,8 +991,10 @@ pub(crate) fn audit_e2e_float_absolute(
                     let r0 = audit_le_elem_u64(data@, dtype, i);
                     let r1 = audit_le_elem_u64(res.1.data@, dtype, i);
                     (audit_is_nodata(dtype, config.nodata, r0) ==> r1 == r0)
+                    && (audit_is_nodata(dtype, config.nodata, r1)
+                        == audit_is_nodata(dtype, config.nodata, r0))
                     && (!audit_float_is_finite(dtype, r0) ==> r1 == r0)
-                    && (audit_float_is_finite(dtype, r0) ==> (
+                    && ((!audit_is_nodata(dtype, config.nodata, r0) && audit_float_is_finite(dtype, r0)) ==> (
                         audit_float_is_finite(dtype, r1)
                         && -scaled_tol <= audit_float_val_1074(dtype, r1) - audit_float_val_1074(dtype, r0)
                         && audit_float_val_1074(dtype, r1) - audit_float_val_1074(dtype, r0) <= scaled_tol
@@ -1016,8 +1028,10 @@ pub(crate) fn audit_e2e_float_absolute(
             let r1 = audit_le_elem_u64(dec.data@, dtype, i);
             let scaled_tol = audit_float_val_1074(Dtype::F64, clean_bits);
             (audit_is_nodata(dtype, config.nodata, r0) ==> r1 == r0)
+            && (audit_is_nodata(dtype, config.nodata, r1)
+                == audit_is_nodata(dtype, config.nodata, r0))
             && (!audit_float_is_finite(dtype, r0) ==> r1 == r0)
-            && (audit_float_is_finite(dtype, r0) ==> (
+            && ((!audit_is_nodata(dtype, config.nodata, r0) && audit_float_is_finite(dtype, r0)) ==> (
                 audit_float_is_finite(dtype, r1)
                 && -scaled_tol <= audit_float_val_1074(dtype, r1) - audit_float_val_1074(dtype, r0)
                 && audit_float_val_1074(dtype, r1) - audit_float_val_1074(dtype, r0) <= scaled_tol
@@ -1037,6 +1051,7 @@ pub(crate) fn audit_e2e_float_absolute(
                 clean_bits,
             ));
             assert(nd.is_nodata_raw_spec(dtype, r0) == audit_is_nodata(dtype, config.nodata, r0));
+            assert(nd.is_nodata_raw_spec(dtype, r1) == audit_is_nodata(dtype, config.nodata, r1));
             lemma_audit_float_specs_eq(dtype, r0);
             lemma_audit_float_specs_eq(dtype, r1);
         };
@@ -4241,11 +4256,9 @@ pub(crate) fn audit_e2e_decode_as_and_tile_decode(
             let tile_raws = crate::decoder::decode_all_subchunks_spec(
                 enc@, hdr, grid, clamped_sc, Seq::empty(), 0,
             ).unwrap();
-            let cast_tiles = Seq::new(tile_raws.len(), |si: int| {
-                crate::cast::spec_cast_tile_elems(
-                    hdr.dtype, out_spec, hdr.nodata, si as u64, tile_raws[si],
-                )
-            });
+            let cast_tiles = crate::decode_as::spec_cast_all_tiles(
+                enc@, hdr, grid, clamped_sc, out_spec, tile_raws,
+            );
             let elems_cast = crate::decoder::global_elems_seq_spec(
                 cast_tiles, hdr.shape, grid, clamped_sc, hdr.num_elems,
             );
@@ -4330,6 +4343,10 @@ pub(crate) fn audit_e2e_decode_as_and_tile_decode(
                     crate::order::lemma_shape_prod_eq_suffix_prod(clip_c);
                     assert((k as int) < tr.len());
                     reveal(crate::decoder::global_elem_from_tiles_spec);
+                    let sl_c = crate::decode_as::full_chunk_tile_slice_spec(enc@, hdr, tid);
+                    crate::decoder::lemma_spec_cast_plan_tile_elems_props(
+                        hdr, out_spec, tid as usize, clip_c, sl_c, tr,
+                    );
                     let raw_t = tr[k as int];
                     let ru = crate::cast::rounding_rand_u64_spec(out_spec.rounding, tid as u64, k);
                     crate::cast::lemma_cast_elem_width_and_identity(
@@ -4864,6 +4881,135 @@ pub(crate) fn audit_e2e_dither_no_undithered_fallback(
     }
 
     (st_rel, dec_rel, st_abs, dec_abs, st_sig, dec_sig)
+}
+
+pub open spec fn audit_seq_contains_u64(xs: Seq<u64>, v: u64) -> bool {
+    exists|j: int| 0 <= j < xs.len() && xs[j] == v
+}
+
+/// 17. End-to-end `ValidRange` + `categorical_values` soundness sentinel:
+/// For ANY configuration `config` (including `ValidRange::NonNegative` and arbitrary
+/// `categorical_values`) on which `encode_array` returns `Ok((enc, _))`, `decode_array`
+/// succeeds unconditionally (`unwrap()`) and every non-nodata element satisfies:
+/// - bidirectional `categorical_values` exactness & non-collision (`in_cat(r0) ==> r1 == r0`
+///   and `!in_cat(r0) ==> !in_cat(r1)`); and
+/// - under `ValidRange::NonNegative`, every finite non-categorical non-nodata output element
+///   is strictly non-negative (with `-0.0` excluded on floating-point dtypes).
+pub(crate) fn audit_e2e_valid_range_and_categorical(
+    data: &[u8],
+    dtype: Dtype,
+    shape: &[usize],
+    config: &EncodeConfig,
+    max_elements: usize,
+) -> (res: (bool, DecodedArray, DecodedArray))
+    requires
+        audit_shape_prod(shape@) <= max_elements as nat,
+        data@.len() == audit_shape_prod(shape@) * audit_byte_width(dtype),
+    ensures
+        res.0 ==> (
+            res.1.dtype == dtype
+            && res.1.shape@ == shape@
+            && res.1.data@.len() == data@.len()
+            && res.2.data@ == res.1.data@
+            && ({
+                let num_elems = audit_shape_prod(shape@) as int;
+                let cats = config.categorical_values@;
+                forall|i: int| #![trigger audit_le_elem_u64(res.1.data@, dtype, i)]
+                    0 <= i < num_elems ==> ({
+                        let r0 = audit_le_elem_u64(data@, dtype, i);
+                        let r1 = audit_le_elem_u64(res.1.data@, dtype, i);
+                        !audit_is_nodata(dtype, config.nodata, r0) ==> (
+                            (audit_seq_contains_u64(cats, r0) ==> r1 == r0)
+                            && (!audit_seq_contains_u64(cats, r0) ==> !audit_seq_contains_u64(cats, r1))
+                            && ((!audit_seq_contains_u64(cats, r0)
+                                && matches!(config.valid_range, crate::rev0_prim::ValidRange::NonNegative)
+                                && (!audit_is_float(dtype) || audit_float_is_finite(dtype, r0)))
+                                ==> (if audit_is_float(dtype) {
+                                    audit_float_is_finite(dtype, r1)
+                                    && !audit_float_neg(dtype, r1)
+                                    && audit_float_val_1074(dtype, r1) >= 0
+                                } else {
+                                    audit_int_val(dtype, r1) >= 0
+                                }))
+                        )
+                    })
+            })
+        ),
+{
+    let enc = match encode_array(data, dtype, shape, config) {
+        Ok((e, _stats)) => e,
+        _ => {
+            return (
+                false,
+                DecodedArray { dtype, shape: Vec::new(), data: Vec::new() },
+                DecodedArray { dtype, shape: Vec::new(), data: Vec::new() },
+            );
+        }
+    };
+    proof {
+        assert(shape@.subrange(0, shape@.len() as int) =~= shape@);
+        lemma_audit_shape_prod_eq(shape@, shape@.len() as int);
+        let bw_n = audit_byte_width(dtype);
+        let ne_n = audit_shape_prod(shape@);
+        assert(ne_n <= data@.len()) by (nonlinear_arith)
+            requires data@.len() == ne_n * bw_n, bw_n >= 1;
+        let num_elems = ne_n as usize;
+        crate::decoder::lemma_spec_decode_array_max_elems_monotone(enc@, num_elems, max_elements);
+    }
+    let dec = decode_array(enc.as_slice(), max_elements).unwrap();
+    let dec_mt = crate::decoder::decode_array_with_threads(enc.as_slice(), max_elements, 2).unwrap();
+    proof {
+        let num_elems = audit_shape_prod(shape@) as int;
+        let bw = audit_byte_width(dtype) as int;
+        let nd = config.nodata.normalize_for_dtype_spec(dtype);
+        let cats = config.categorical_values@;
+        assert forall|i: int| #![trigger audit_le_elem_u64(dec.data@, dtype, i)]
+            0 <= i < num_elems
+        implies ({
+            let r0 = audit_le_elem_u64(data@, dtype, i);
+            let r1 = audit_le_elem_u64(dec.data@, dtype, i);
+            !audit_is_nodata(dtype, config.nodata, r0) ==> (
+                (audit_seq_contains_u64(cats, r0) ==> r1 == r0)
+                && (!audit_seq_contains_u64(cats, r0) ==> !audit_seq_contains_u64(cats, r1))
+                && ((!audit_seq_contains_u64(cats, r0)
+                    && matches!(config.valid_range, crate::rev0_prim::ValidRange::NonNegative)
+                    && (!audit_is_float(dtype) || audit_float_is_finite(dtype, r0)))
+                    ==> (if audit_is_float(dtype) {
+                        audit_float_is_finite(dtype, r1)
+                        && !audit_float_neg(dtype, r1)
+                        && audit_float_val_1074(dtype, r1) >= 0
+                    } else {
+                        audit_int_val(dtype, r1) >= 0
+                    }))
+            )
+        }) by {
+            assert((i + 1) * bw <= num_elems * bw) by (nonlinear_arith)
+                requires 0 <= i < num_elems, bw >= 1;
+            lemma_audit_le_elem_props(data@, dtype, i);
+            lemma_audit_le_elem_props(dec.data@, dtype, i);
+            let r0 = audit_le_elem_u64(data@, dtype, i);
+            let r1 = audit_le_elem_u64(dec.data@, dtype, i);
+            let _ = crate::dtype::le_bytes_to_u64_spec(dec.data@, dtype, i * bw);
+            assert(crate::quant::cat_and_valid_range_elem_ok(
+                dtype, nd, config.valid_range, cats, r0, r1,
+            ));
+            assert(nd.is_nodata_raw_spec(dtype, r0) == audit_is_nodata(dtype, config.nodata, r0));
+            assert(audit_seq_contains_u64(cats, r0) == crate::quant::seq_contains_u64_spec(cats, r0));
+            assert(audit_seq_contains_u64(cats, r1) == crate::quant::seq_contains_u64_spec(cats, r1));
+            if !audit_is_nodata(dtype, config.nodata, r0)
+                && !audit_seq_contains_u64(cats, r0)
+                && matches!(config.valid_range, crate::rev0_prim::ValidRange::NonNegative)
+            {
+                if audit_is_float(dtype) {
+                    lemma_audit_float_specs_eq(dtype, r0);
+                    lemma_audit_float_specs_eq(dtype, r1);
+                } else {
+                    lemma_audit_int_val_eq(dtype, r1);
+                }
+            }
+        };
+    }
+    (true, dec, dec_mt)
 }
 
 } // verus!

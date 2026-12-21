@@ -8,7 +8,7 @@ use lpcodec::{
     BoxPartialDecodePlan, ChunkDirectory, DecodeOutputSpec, DimPlan, DitherMode, Dtype, Effort,
     EncodeConfig, EncodeStats, InvalidMapEntryPolicy, LpcodecError, MAGIC,
     MAX_PARTIAL_DECODE_REQS, NodataValue, OrderStrategy, PartialDecodePlan, RoundingMode,
-    Tolerance, cast_raw_element, decode_array_as_with_threads, decode_array_with_threads,
+    Tolerance, ValidRange, cast_raw_element, decode_array_as_with_threads, decode_array_with_threads,
     decode_one_subchunk, derive_chunk_key, encode_array, encode_array_heteroscedastic_with_policy,
     encode_array_noise_sigma_map_with_policy, gather_box_partial_decode_as_with_threads,
     gather_box_partial_decode_with_threads, gather_partial_decode_as_with_threads,
@@ -211,6 +211,47 @@ fn parse_invalid_map_policy(name: &str) -> PyResult<InvalidMapEntryPolicy> {
         "lossless" => Ok(InvalidMapEntryPolicy::Lossless),
         other => Err(PyValueError::new_err(format!(
             "invalid nan_sigma_policy {other:?}: expected 'error' or 'lossless'"
+        ))),
+    }
+}
+
+fn parse_valid_range(
+    mode: &str,
+    min_val: Option<f64>,
+    max_val: Option<f64>,
+) -> PyResult<ValidRange> {
+    match mode {
+        "none" => Ok(ValidRange::None),
+        "non_negative" => Ok(ValidRange::NonNegative),
+        "strictly_positive" => Ok(ValidRange::StrictlyPositive),
+        "bounds" => {
+            if min_val.is_none() && max_val.is_none() {
+                return Err(PyValueError::new_err(
+                    "valid_range bounds must specify at least min or max",
+                ));
+            }
+            if let Some(lo) = min_val
+                && !lo.is_finite()
+            {
+                return Err(PyValueError::new_err("valid_range min must be finite"));
+            }
+            if let Some(hi) = max_val
+                && !hi.is_finite()
+            {
+                return Err(PyValueError::new_err("valid_range max must be finite"));
+            }
+            if let (Some(lo), Some(hi)) = (min_val, max_val)
+                && lo > hi
+            {
+                return Err(PyValueError::new_err("valid_range min must be <= max"));
+            }
+            Ok(ValidRange::BoundsBits {
+                min_f64_bits: min_val.map(f64::to_bits),
+                max_f64_bits: max_val.map(f64::to_bits),
+            })
+        }
+        other => Err(PyValueError::new_err(format!(
+            "invalid valid_range mode {other:?}: expected 'none', 'non_negative', 'strictly_positive', or 'bounds'"
         ))),
     }
 }
@@ -709,6 +750,10 @@ impl PyBoxPartialDecodePlan {
     preserve_signed_zero = true,
     preserve_zero_in_lossy = false,
     exact_special_bits = None,
+    valid_range_mode = "none",
+    valid_range_min = None,
+    valid_range_max = None,
+    categorical_values = None,
     num_threads = 0,
     max_error_map_f64_le = None,
     max_error_map_shape = None,
@@ -739,6 +784,10 @@ fn encode_bytes<'py>(
     preserve_signed_zero: bool,
     preserve_zero_in_lossy: bool,
     exact_special_bits: Option<u64>,
+    valid_range_mode: &str,
+    valid_range_min: Option<f64>,
+    valid_range_max: Option<f64>,
+    categorical_values: Option<Vec<u64>>,
     num_threads: usize,
     max_error_map_f64_le: Option<&Bound<'py, PyAny>>,
     max_error_map_shape: Option<Vec<usize>>,
@@ -750,6 +799,7 @@ fn encode_bytes<'py>(
     let dt = parse_dtype(dtype)?;
     let eff = parse_effort(effort)?;
     let map_policy = parse_invalid_map_policy(nan_sigma_policy)?;
+    let valid_range = parse_valid_range(valid_range_mode, valid_range_min, valid_range_max)?;
     let base_tol = parse_tolerance(
         tolerance_mode,
         tolerance_param_a,
@@ -801,6 +851,8 @@ fn encode_bytes<'py>(
     cfg.preserve_signed_zero = Some(preserve_signed_zero);
     cfg.preserve_zero_in_lossy = preserve_zero_in_lossy;
     cfg.exact_special_bits = exact_special_bits;
+    cfg.valid_range = valid_range;
+    cfg.categorical_values = categorical_values.unwrap_or_default();
     cfg.subchunk_target_elems = subchunk_target_elems;
     cfg.subchunk_shape = subchunk_shape;
     cfg.max_subchunk_shape = max_subchunk_shape;
@@ -1245,15 +1297,21 @@ fn py_decode_tile_batch<'py>(
             (start_tile..end_tile).map(decode_one).collect()
         } else {
             let mut slots: Vec<Option<RawTileRes>> = (0..batch_len).map(|_| None).collect();
+            let workers = workers.min(256);
             let chunk_size = batch_len.div_ceil(workers);
             std::thread::scope(|s| {
                 for (c_idx, slot_chunk) in slots.chunks_mut(chunk_size).enumerate() {
                     let base = start_tile + c_idx * chunk_size;
-                    s.spawn(move || {
-                        for (off, dst) in slot_chunk.iter_mut().enumerate() {
-                            *dst = Some(decode_one(base + off));
-                        }
-                    });
+                    if std::thread::Builder::new()
+                        .spawn_scoped(s, move || {
+                            for (off, dst) in slot_chunk.iter_mut().enumerate() {
+                                *dst = Some(decode_one(base + off));
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
             });
             slots
@@ -1358,15 +1416,21 @@ fn py_decode_box_slot_batch<'py>(
             (0..n).map(decode_slot).collect()
         } else {
             let mut slots: Vec<Option<RawSlotRes>> = (0..n).map(|_| None).collect();
+            let workers = workers.min(256);
             let chunk_size = n.div_ceil(workers);
             std::thread::scope(|s| {
                 for (c_idx, slot_chunk) in slots.chunks_mut(chunk_size).enumerate() {
                     let base = c_idx * chunk_size;
-                    s.spawn(move || {
-                        for (off, dst) in slot_chunk.iter_mut().enumerate() {
-                            *dst = Some(decode_slot(base + off));
-                        }
-                    });
+                    if std::thread::Builder::new()
+                        .spawn_scoped(s, move || {
+                            for (off, dst) in slot_chunk.iter_mut().enumerate() {
+                                *dst = Some(decode_slot(base + off));
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
             });
             slots

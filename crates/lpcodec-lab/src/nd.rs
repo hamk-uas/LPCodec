@@ -5058,7 +5058,13 @@ fn encode_one_subchunk(
                     } else {
                         *r & dtype.width_mask()
                     };
-                    *r = clamp_raw_to_valid_range(dtype, bitround_raw(dtype, rc, *keepbits), valid_range);
+                    let cand = clamp_raw_to_valid_range(dtype, bitround_raw(dtype, rc, *keepbits), valid_range)
+                        & dtype.width_mask();
+                    *r = if !exact_policy.is_forbidden_recon(dtype, config.nodata, cand) {
+                        cand
+                    } else {
+                        clamp_raw_to_valid_range(dtype, rc, valid_range) & dtype.width_mask()
+                    };
                 }
             }
         } else if matches!(config.tolerance, Tolerance::LosslessUnsignedZero) || canon_neg_zero_for_vr
@@ -6729,7 +6735,7 @@ fn encode_array_inner(
         }
         out_tiles
     } else {
-        let n_workers = config.num_threads.min(num_tiles);
+        let n_workers = config.num_threads.min(num_tiles).min(256);
         let chunk_sz = num_tiles.div_ceil(n_workers);
         std::thread::scope(|s| {
             let mut handles = Vec::with_capacity(n_workers);
@@ -6744,7 +6750,7 @@ fn encode_array_inner(
                 let plan_ref = &chosen_plan;
                 let lspec_ref = lossy_spec.as_ref();
                 let cdict_ref = cat_dict.as_ref();
-                handles.push(s.spawn(move || {
+                let h_res = std::thread::Builder::new().spawn_scoped(s, move || {
                     let mut part = Vec::with_capacity(t1 - t0);
                     for ti in t0..t1 {
                         let (origin, clipped) = grid_ref.tile_at(ti);
@@ -6776,11 +6782,46 @@ fn encode_array_inner(
                         ));
                     }
                     part
-                }));
+                });
+                handles.push((t0, t1, h_res));
             }
             let mut merged = Vec::with_capacity(num_tiles);
-            for h in handles {
-                merged.extend(h.join().expect("LPCodecD worker thread panicked"));
+            for (t0, t1, h_res) in handles {
+                if let Ok(h) = h_res
+                    && let Ok(part) = h.join()
+                {
+                    merged.extend(part);
+                } else {
+                    for ti in t0..t1 {
+                        let (origin, clipped) = grid.tile_at(ti);
+                        let raw = extract_subchunk_raw(
+                            data,
+                            dtype,
+                            shape,
+                            &full_strides,
+                            &origin,
+                            &clipped,
+                        );
+                        merged.push(encode_one_subchunk(
+                            &raw,
+                            &origin,
+                            &clipped,
+                            shape,
+                            &full_strides,
+                            &chosen_plan,
+                            dtype,
+                            config,
+                            chunk_key,
+                            chunk_int_mult,
+                            lossy_spec.as_ref(),
+                            cat_dict.as_ref(),
+                            reencode_exact,
+                            resolved_valid_range,
+                            err_map,
+                            None,
+                        ));
+                    }
+                }
             }
             merged
         })
@@ -8036,10 +8077,11 @@ fn decode_array_from_parsed_header(
             );
         }
     } else {
-        let n_workers = num_threads.min(num_tiles);
+        let n_workers = num_threads.min(num_tiles).min(256);
         let chunk_sz = num_tiles.div_ceil(n_workers);
         let decoded_tiles: Result<Vec<Vec<u64>>, LpcodecError> = std::thread::scope(|s| {
             let mut handles = Vec::with_capacity(n_workers);
+            let mut serial_from: Option<usize> = None;
             for w_idx in 0..n_workers {
                 let t0 = w_idx * chunk_sz;
                 let t1 = ((w_idx + 1) * chunk_sz).min(num_tiles);
@@ -8050,25 +8092,50 @@ fn decode_array_from_parsed_header(
                 let grid_ref = &grid;
                 let strides_ref = &full_strides;
                 let hdr_ref = &hdr;
-                handles.push(s.spawn(move || -> Result<Vec<Vec<u64>>, LpcodecError> {
-                    let mut part = Vec::with_capacity(t1 - t0);
-                    for ti in t0..t1 {
-                        let (off, len) = dir_ref[ti];
-                        let (origin, clipped) = grid_ref.tile_at(ti);
-                        part.push(decode_one_subchunk_slice(
-                            &encoded[off..off + len],
-                            &origin,
-                            &clipped,
-                            strides_ref,
-                            hdr_ref,
-                        )?);
+                match std::thread::Builder::new().spawn_scoped(
+                    s,
+                    move || -> Result<Vec<Vec<u64>>, LpcodecError> {
+                        let mut part = Vec::with_capacity(t1 - t0);
+                        for ti in t0..t1 {
+                            let (off, len) = dir_ref[ti];
+                            let (origin, clipped) = grid_ref.tile_at(ti);
+                            part.push(decode_one_subchunk_slice(
+                                &encoded[off..off + len],
+                                &origin,
+                                &clipped,
+                                strides_ref,
+                                hdr_ref,
+                            )?);
+                        }
+                        Ok(part)
+                    },
+                ) {
+                    Ok(h) => handles.push(h),
+                    Err(_) => {
+                        serial_from = Some(t0);
+                        break;
                     }
-                    Ok(part)
-                }));
+                }
             }
             let mut all = Vec::with_capacity(num_tiles);
             for h in handles {
-                all.extend(h.join().expect("LPCodecD decode worker panicked")?);
+                let part = h.join().map_err(|_| {
+                    LpcodecError::InvalidHeader("LPCodecD decode worker panicked")
+                })??;
+                all.extend(part);
+            }
+            if let Some(start_ti) = serial_from {
+                for ti in start_ti..num_tiles {
+                    let (off, len) = dir[ti];
+                    let (origin, clipped) = grid.tile_at(ti);
+                    all.push(decode_one_subchunk_slice(
+                        &encoded[off..off + len],
+                        &origin,
+                        &clipped,
+                        &full_strides,
+                        &hdr,
+                    )?);
+                }
             }
             Ok(all)
         });
@@ -8724,10 +8791,11 @@ pub fn gather_box_partial_decode_as_with_threads(
         }
         vecs
     } else {
-        let n_workers = num_threads.min(n_tiles);
+        let n_workers = num_threads.min(n_tiles).min(256);
         let chunk_sz = n_tiles.div_ceil(n_workers);
         let res: Result<Vec<Vec<u64>>, LpcodecError> = std::thread::scope(|s| {
             let mut handles = Vec::with_capacity(n_workers);
+            let mut serial_from: Option<usize> = None;
             for w_idx in 0..n_workers {
                 let i0 = w_idx * chunk_sz;
                 let i1 = ((w_idx + 1) * chunk_sz).min(n_tiles);
@@ -8737,34 +8805,68 @@ pub fn gather_box_partial_decode_as_with_threads(
                 let tiles_slice = &plan.tiles[i0..i1];
                 let strides_ref = &full_strides;
                 let hdr_ref = &dir.hdr;
-                handles.push(s.spawn(move || -> Result<Vec<Vec<u64>>, LpcodecError> {
-                    let mut part = Vec::with_capacity(tiles_slice.len());
-                    for t in tiles_slice {
-                        let slice = &range_slices[t.range_idx]
-                            [t.offset_in_range..t.offset_in_range + t.byte_len];
-                        let (raw_orig, wide_orig) = decode_one_subchunk_slice_ext(
-                            slice,
-                            &t.origin,
-                            &t.clipped,
-                            strides_ref,
-                            hdr_ref,
-                            want_wide,
-                        )?;
-                        part.push(cast_tile_elements(
-                            hdr_ref.dtype,
-                            hdr_ref.nodata,
-                            dst_spec,
-                            t.tile_id,
-                            &raw_orig,
-                            wide_orig.as_deref(),
-                        )?);
+                match std::thread::Builder::new().spawn_scoped(
+                    s,
+                    move || -> Result<Vec<Vec<u64>>, LpcodecError> {
+                        let mut part = Vec::with_capacity(tiles_slice.len());
+                        for t in tiles_slice {
+                            let slice = &range_slices[t.range_idx]
+                                [t.offset_in_range..t.offset_in_range + t.byte_len];
+                            let (raw_orig, wide_orig) = decode_one_subchunk_slice_ext(
+                                slice,
+                                &t.origin,
+                                &t.clipped,
+                                strides_ref,
+                                hdr_ref,
+                                want_wide,
+                            )?;
+                            part.push(cast_tile_elements(
+                                hdr_ref.dtype,
+                                hdr_ref.nodata,
+                                dst_spec,
+                                t.tile_id,
+                                &raw_orig,
+                                wide_orig.as_deref(),
+                            )?);
+                        }
+                        Ok(part)
+                    },
+                ) {
+                    Ok(h) => handles.push(h),
+                    Err(_) => {
+                        serial_from = Some(i0);
+                        break;
                     }
-                    Ok(part)
-                }));
+                }
             }
             let mut merged = Vec::with_capacity(n_tiles);
             for h in handles {
-                merged.extend(h.join().expect("LPCodecD partial decode worker panicked")?);
+                let part = h.join().map_err(|_| {
+                    LpcodecError::InvalidHeader("LPCodecD partial decode worker panicked")
+                })??;
+                merged.extend(part);
+            }
+            if let Some(start_i) = serial_from {
+                for t in &plan.tiles[start_i..] {
+                    let slice = &range_slices[t.range_idx]
+                        [t.offset_in_range..t.offset_in_range + t.byte_len];
+                    let (raw_orig, wide_orig) = decode_one_subchunk_slice_ext(
+                        slice,
+                        &t.origin,
+                        &t.clipped,
+                        &full_strides,
+                        &dir.hdr,
+                        want_wide,
+                    )?;
+                    merged.push(cast_tile_elements(
+                        dir.hdr.dtype,
+                        dir.hdr.nodata,
+                        dst_spec,
+                        t.tile_id,
+                        &raw_orig,
+                        wide_orig.as_deref(),
+                    )?);
+                }
             }
             Ok(merged)
         });
@@ -8905,10 +9007,11 @@ pub fn decode_array_as_with_threads(
             );
         }
     } else {
-        let n_workers = num_threads.min(dir.num_tiles);
+        let n_workers = num_threads.min(dir.num_tiles).min(256);
         let chunk_sz = dir.num_tiles.div_ceil(n_workers);
         let decoded_tiles: Result<Vec<Vec<u64>>, LpcodecError> = std::thread::scope(|s| {
             let mut handles = Vec::with_capacity(n_workers);
+            let mut serial_from: Option<usize> = None;
             for w_idx in 0..n_workers {
                 let t0 = w_idx * chunk_sz;
                 let t1 = ((w_idx + 1) * chunk_sz).min(dir.num_tiles);
@@ -8919,34 +9022,68 @@ pub fn decode_array_as_with_threads(
                 let grid_ref = &grid;
                 let strides_ref = &full_strides;
                 let hdr_ref = &dir.hdr;
-                handles.push(s.spawn(move || -> Result<Vec<Vec<u64>>, LpcodecError> {
-                    let mut part = Vec::with_capacity(t1 - t0);
-                    for ti in t0..t1 {
-                        let (off, len) = ranges_ref[ti];
-                        let (origin, clipped) = grid_ref.tile_at(ti);
-                        let (raw_orig, wide_orig) = decode_one_subchunk_slice_ext(
-                            &encoded[off..off + len],
-                            &origin,
-                            &clipped,
-                            strides_ref,
-                            hdr_ref,
-                            want_wide,
-                        )?;
-                        part.push(cast_tile_elements(
-                            hdr_ref.dtype,
-                            hdr_ref.nodata,
-                            dst_spec,
-                            ti,
-                            &raw_orig,
-                            wide_orig.as_deref(),
-                        )?);
+                match std::thread::Builder::new().spawn_scoped(
+                    s,
+                    move || -> Result<Vec<Vec<u64>>, LpcodecError> {
+                        let mut part = Vec::with_capacity(t1 - t0);
+                        for ti in t0..t1 {
+                            let (off, len) = ranges_ref[ti];
+                            let (origin, clipped) = grid_ref.tile_at(ti);
+                            let (raw_orig, wide_orig) = decode_one_subchunk_slice_ext(
+                                &encoded[off..off + len],
+                                &origin,
+                                &clipped,
+                                strides_ref,
+                                hdr_ref,
+                                want_wide,
+                            )?;
+                            part.push(cast_tile_elements(
+                                hdr_ref.dtype,
+                                hdr_ref.nodata,
+                                dst_spec,
+                                ti,
+                                &raw_orig,
+                                wide_orig.as_deref(),
+                            )?);
+                        }
+                        Ok(part)
+                    },
+                ) {
+                    Ok(h) => handles.push(h),
+                    Err(_) => {
+                        serial_from = Some(t0);
+                        break;
                     }
-                    Ok(part)
-                }));
+                }
             }
             let mut all = Vec::with_capacity(dir.num_tiles);
             for h in handles {
-                all.extend(h.join().expect("LPCodecD decode_as worker panicked")?);
+                let part = h.join().map_err(|_| {
+                    LpcodecError::InvalidHeader("LPCodecD decode_as worker panicked")
+                })??;
+                all.extend(part);
+            }
+            if let Some(start_ti) = serial_from {
+                for ti in start_ti..dir.num_tiles {
+                    let (off, len) = dir.tile_ranges[ti];
+                    let (origin, clipped) = grid.tile_at(ti);
+                    let (raw_orig, wide_orig) = decode_one_subchunk_slice_ext(
+                        &encoded[off..off + len],
+                        &origin,
+                        &clipped,
+                        &full_strides,
+                        &dir.hdr,
+                        want_wide,
+                    )?;
+                    all.push(cast_tile_elements(
+                        dir.hdr.dtype,
+                        dir.hdr.nodata,
+                        dst_spec,
+                        ti,
+                        &raw_orig,
+                        wide_orig.as_deref(),
+                    )?);
+                }
             }
             Ok(all)
         });

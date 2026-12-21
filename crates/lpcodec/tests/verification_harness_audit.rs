@@ -662,19 +662,23 @@ fn audit_single_source_file(
 
     // 5. In `lib.rs`, all internal modules MUST be `pub(crate) mod` (never `pub mod`),
     //    `pub(crate) mod theorem_audit;` must have zero preceding `#[...]` attributes,
-    //    and every `pub use <mod>::...` must come from `public_api_files`.
+    //    and every `pub use [crate::]<mod>::...` must come from `public_api_files`.
     if file_name == "lib.rs" {
-        let mut prev_nonempty = "";
+        let mut prev_nonempty = String::new();
         let mut saw_unattributed_theorem_audit = false;
-        for line in code.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
+        for stmt in code.split(';') {
+            let norm_stmt = normalize_ws(stmt);
+            if norm_stmt.is_empty() {
                 continue;
             }
-            if trimmed.starts_with("pub mod ") {
-                return Err(format!("`lib.rs` must not expose `pub mod`: found `{trimmed}`"));
+            if contains_ident(&norm_stmt, "pub") && norm_stmt.contains("pub mod ") {
+                return Err(format!("`lib.rs` must not expose `pub mod`: found `{norm_stmt}`"));
             }
-            if let Some(rest_use) = trimmed.strip_prefix("pub use ") {
+            if let Some(idx_use) = norm_stmt.find("pub use ") {
+                let mut rest_use = &norm_stmt[idx_use + "pub use ".len()..];
+                if let Some(stripped) = rest_use.strip_prefix("crate::") {
+                    rest_use = stripped;
+                }
                 let mod_name: String = rest_use
                     .chars()
                     .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
@@ -686,61 +690,103 @@ fn audit_single_source_file(
                     ));
                 }
             }
-            if trimmed == "pub(crate) mod theorem_audit;" {
-                if prev_nonempty.starts_with("#[") {
+            if norm_stmt.ends_with("pub(crate) mod theorem_audit") {
+                let prefix = norm_stmt.trim_end_matches("pub(crate) mod theorem_audit").trim();
+                if prefix.contains("#[") || prev_nonempty.ends_with(']') {
                     return Err(format!(
-                        "`pub(crate) mod theorem_audit;` in `lib.rs` must not carry attributes: preceded by `{prev_nonempty}`"
+                        "`pub(crate) mod theorem_audit;` in `lib.rs` must not carry attributes: `{norm_stmt}` / `{prev_nonempty}`"
                     ));
                 }
                 saw_unattributed_theorem_audit = true;
             }
-            prev_nonempty = trimmed;
+            prev_nonempty = norm_stmt;
         }
         if !saw_unattributed_theorem_audit {
             return Err("`lib.rs` must include unattributed `pub(crate) mod theorem_audit;`!".into());
         }
     }
 
-    // 6. EVERY `pub fn` and `pub const fn` across ALL files in `src/` MUST sit strictly inside
-    //    a `verus! { ... }` block (so Verus never silently skips an exported function), AND in
-    //    `public_api_files` MUST have ZERO erased `requires` preconditions!
+    // 6. EVERY non-restricted `pub ... fn` (arbitrary whitespace/tabs/newlines, `const`, `async`, `extern`)
+    //    across ALL files in `src/` MUST sit strictly inside a `verus! { ... }` block, AND in
+    //    `public_api_files` MUST have ZERO erased `requires` preconditions (unless `spec`/`proof`)!
     let verus_spans = extract_verus_block_spans(&code);
-    let mut pos = 0usize;
-    while pos < code.len() {
-        let rem = &code[pos..];
-        let next_pub_fn = rem.find("pub fn ");
-        let next_pub_const = rem.find("pub const fn ");
-        let (off, kw_len) = match (next_pub_fn, next_pub_const) {
-            (Some(a), Some(b)) => {
-                if a <= b {
-                    (a, "pub fn ".len())
-                } else {
-                    (b, "pub const fn ".len())
-                }
+    let bytes = code.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let is_id_start = bytes[i].is_ascii_alphabetic() || bytes[i] == b'_';
+        if !is_id_start {
+            i += 1;
+            continue;
+        }
+        let id_start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+            i += 1;
+        }
+        if &code[id_start..i] != "pub" {
+            continue;
+        }
+        let mut p = i;
+        while p < bytes.len() && bytes[p].is_ascii_whitespace() {
+            p += 1;
+        }
+        // Skip restricted visibilities like `pub(crate)`, `pub(super)`, `pub(in ...)`.
+        if p < bytes.len() && bytes[p] == b'(' {
+            continue;
+        }
+        // Scan subsequent qualifiers up to `;`, `{`, or `fn`.
+        let mut is_spec_or_proof = false;
+        let mut fn_after: Option<usize> = None;
+        let mut q = p;
+        while q < bytes.len() {
+            if bytes[q].is_ascii_whitespace() {
+                q += 1;
+                continue;
             }
-            (Some(a), None) => (a, "pub fn ".len()),
-            (None, Some(b)) => (b, "pub const fn ".len()),
-            (None, None) => break,
-        };
-        let idx = pos + off;
-        let line_ok =
-            idx == 0 || code.as_bytes()[idx - 1] == b'\n' || code.as_bytes()[idx - 1] == b' ';
-        if line_ok {
-            let after_fn = &code[idx + kw_len..];
+            if bytes[q] == b'"' {
+                // Skip `extern "C"` ABI string (already blanked by `strip_comments_and_strings`).
+                q += 1;
+                while q < bytes.len() && bytes[q] != b'"' {
+                    q += 1;
+                }
+                if q < bytes.len() {
+                    q += 1;
+                }
+                continue;
+            }
+            if !(bytes[q].is_ascii_alphabetic() || bytes[q] == b'_') {
+                break;
+            }
+            let kw_s = q;
+            while q < bytes.len() && (bytes[q].is_ascii_alphanumeric() || bytes[q] == b'_') {
+                q += 1;
+            }
+            let kw = &code[kw_s..q];
+            if matches!(kw, "spec" | "proof" | "open" | "closed" | "broadcast") {
+                is_spec_or_proof = true;
+            } else if kw == "fn" {
+                fn_after = Some(q);
+                break;
+            } else if matches!(kw, "const" | "async" | "extern") {
+                continue;
+            } else {
+                break;
+            }
+        }
+        if let Some(after_fn_idx) = fn_after {
+            let after_fn = &code[after_fn_idx..];
             let (sig, _body) = split_fn_sig_and_body(after_fn);
-            let inside_verus = verus_spans.iter().any(|&(s, e)| s <= idx && idx < e);
+            let inside_verus = verus_spans.iter().any(|&(s, e)| s <= id_start && id_start < e);
             if !inside_verus {
                 return Err(format!(
                     "`pub fn` in `{file_name}` sits OUTSIDE `verus! {{ ... }}` (silently unverified!):\n{sig}"
                 ));
             }
-            if public_api_files.contains(file_name) && contains_ident(sig, "requires") {
+            if !is_spec_or_proof && public_api_files.contains(file_name) && contains_ident(sig, "requires") {
                 return Err(format!(
-                    "Public function in `{file_name}` has an erased Verus `requires` precondition:\n{sig}"
+                    "Public exec function in `{file_name}` has an erased Verus `requires` precondition:\n{sig}"
                 ));
             }
         }
-        pos = idx + kw_len;
     }
 
     Ok(())
@@ -865,6 +911,9 @@ fn tcb_and_verification_loophole_audit() {
         "cf_scale_is_valid_f64_spec",
         "rel_db_ceil_f64_bits_spec",
         "canonicalize_float_zero_raw_spec",
+        "cat_and_valid_range_elem_ok",
+        "elem_in_valid_range_output_spec",
+        "seq_contains_u64_spec",
         "shape_prod_spec",
         "le_bytes_to_u64_spec",
     ];
@@ -883,8 +932,10 @@ fn tcb_and_verification_loophole_audit() {
         "audit_corrupt_input_decoder_no_panic",
         "audit_e2e_partial_decode",
         "audit_e2e_box_partial_decode",
+        "audit_e2e_reencode_zero_additional_error",
         "audit_e2e_decode_as_and_tile_decode",
         "audit_e2e_dither_no_undithered_fallback",
+        "audit_e2e_valid_range_and_categorical",
     ] {
         let marker = format!("fn {sentinel}(");
         let idx = audit_src
@@ -935,6 +986,11 @@ fn tcb_and_verification_loophole_audit() {
                     "`audit_corrupt_input_decoder_no_panic` must exercise `{dec_fn}`!"
                 );
             }
+        } else if sentinel == "audit_e2e_reencode_zero_additional_error" {
+            assert!(
+                body.matches(".unwrap()").count() >= 4,
+                "Sentinel `{sentinel}` must have >= 4 `.unwrap()` calls!"
+            );
         } else {
             assert!(
                 !contains_ident(body, "Err") && !contains_ident(sig, "Option"),
@@ -1012,6 +1068,14 @@ fn loophole_scanner_catches_adversarial_bypasses() {
         (
             "pub fn with erased requires",
             "verus! { pub fn bad_pub(x: u8) requires x > 0 {} }",
+        ),
+        (
+            "tab-indented multi-space pub fn outside verus!",
+            "\tpub   fn sneaky_tab(x: u8) -> u8 { x }",
+        ),
+        (
+            "multiline pub fn with erased requires",
+            "verus! {\npub\nfn sneaky_nl(x: u8) requires x > 0 {}\n}",
         ),
         (
             "broadcast axiom",

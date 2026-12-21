@@ -1541,16 +1541,25 @@ pub fn resolve_chunk_categorical_dict(
                     if b0 >= b1 {
                         break;
                     }
-                    handles.push(s.spawn(move || {
+                    let h_res = std::thread::Builder::new().spawn_scoped(s, move || {
                         ranges_ref[b0..b1]
                             .iter()
                             .map(|&(i0, i1)| scan_ref(i0, i1))
                             .collect::<Vec<_>>()
-                    }));
+                    });
+                    handles.push((b0, b1, h_res));
                 }
                 let mut merged = Vec::with_capacity(nb);
-                for h in handles {
-                    merged.extend(h.join().expect("categorical scan worker panicked"));
+                for (b0, b1, h_res) in handles {
+                    if let Ok(h) = h_res
+                        && let Ok(part) = h.join()
+                    {
+                        merged.extend(part);
+                    } else {
+                        for &(i0, i1) in &ranges[b0..b1] {
+                            merged.push(scan_block(i0, i1));
+                        }
+                    }
                 }
                 merged
             })

@@ -41,12 +41,14 @@ from ._types import (
     Dither,
     Rounding,
     Tolerance,
+    ValidRange,
     array_to_le_bytes,
     copy_into_out_array,
     error_map_to_f64_le_bytes,
     le_bytes_to_array,
     max_subchunk_shape_to_rust,
     normalize_decode_options,
+    resolve_categorical_values,
     resolve_exact_special_bits,
     scalar_to_nodata_args,
     validate_bool_flag,
@@ -89,6 +91,9 @@ def encode_with_stats(
     preserve_zero_in_lossy: bool = False,
     exact_value: Any = None,
     exact_special_bits: int | None = None,
+    valid_range: ValidRange | dict[str, Any] | str | tuple[float | None, float | None] | None = None,
+    categorical_values: Sequence[Any] | None = None,
+    categorical_bits: Sequence[int] | None = None,
     num_threads: int = 0,
 ) -> tuple[bytes, EncodeStats]:
     """Encode an ND NumPy array into a self-describing `LPCodecD` chunk plus `EncodeStats`.
@@ -178,6 +183,9 @@ def encode_with_stats(
     psz = validate_bool_flag(preserve_signed_zero, "preserve_signed_zero")
     pzl = validate_bool_flag(preserve_zero_in_lossy, "preserve_zero_in_lossy")
     spec_bits = resolve_exact_special_bits(lp_dtype, exact_value, exact_special_bits)
+    vr = ValidRange.coerce(valid_range)
+    vr_mode, vr_min, vr_max = vr.to_rust_args()
+    cat_bits = resolve_categorical_values(lp_dtype, categorical_values, categorical_bits)
     target = validate_subchunk_target_elems(subchunk_target_elems)
     sc = validate_subchunk_shape(subchunk_shape)
     msc = validate_max_subchunk_shape(max_subchunk_shape)
@@ -211,6 +219,10 @@ def encode_with_stats(
         preserve_signed_zero=psz,
         preserve_zero_in_lossy=pzl,
         exact_special_bits=spec_bits,
+        valid_range_mode=vr_mode,
+        valid_range_min=vr_min,
+        valid_range_max=vr_max,
+        categorical_values=cat_bits,
         num_threads=threads,
         max_error_map_f64_le=err_map_bytes,
         max_error_map_shape=err_map_shape,
@@ -240,6 +252,9 @@ def encode(
     preserve_zero_in_lossy: bool = False,
     exact_value: Any = None,
     exact_special_bits: int | None = None,
+    valid_range: ValidRange | dict[str, Any] | str | tuple[float | None, float | None] | None = None,
+    categorical_values: Sequence[Any] | None = None,
+    categorical_bits: Sequence[int] | None = None,
     num_threads: int = 0,
 ) -> bytes:
     """Encode an ND NumPy array into a self-describing `LPCodecD` chunk."""
@@ -261,6 +276,9 @@ def encode(
         preserve_zero_in_lossy=preserve_zero_in_lossy,
         exact_value=exact_value,
         exact_special_bits=exact_special_bits,
+        valid_range=valid_range,
+        categorical_values=categorical_values,
+        categorical_bits=categorical_bits,
         num_threads=num_threads,
     )
     return encoded
@@ -719,6 +737,7 @@ __all__ = [
     "Tolerance",
     "TruncatedInputError",
     "VALID_ROUNDING_MODES",
+    "ValidRange",
     "decode",
     "decode_one_subchunk",
     "derive_chunk_key",

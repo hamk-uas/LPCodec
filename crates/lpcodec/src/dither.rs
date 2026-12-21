@@ -2562,7 +2562,8 @@ pub(crate) proof fn lemma_float_rel_dither_step_ok(
             && 2u64 <= crate::quant::float_exp_spec(dtype, wire_r)
             && add(crate::quant::float_exp_spec(dtype, wire_r), 1u64) < exp_mask
             && (recon & dtype.width_mask_spec()) == recon
-            && crate::quant::float_rel_elem_ok(dtype, nodata, r, recon, keepbits)
+            && crate::quant::float_exp_spec(dtype, recon) < exp_mask
+            && crate::quant::bitround_rel_bound_ok(dtype, r, recon, keepbits)
         }),
 {
     let w = dtype.bit_width_spec();
@@ -3098,6 +3099,30 @@ pub(crate) fn float_rel_dither_elem_exec(
         lemma_float_rel_dither_step_ok(dtype, nodata, r_in, keepbits, r64);
     }
     let recon = float_rel_dither_recon(dtype, nodata, wire_r, drop_dith, r64);
+    proof {
+        if matches!(nodata, NodataValue::None | NodataValue::FloatNaN) {
+            let r_exp: u64 = (recon >> m) & exp_mask;
+            assert(r_exp < exp_mask);
+            match dtype {
+                Dtype::F16 => {
+                    assert((((recon >> 10u32) & 0x1Fu64) < 0x1Fu64) ==> (recon & 0x7C00u64) != 0x7C00u64) by (bit_vector);
+                }
+                Dtype::BF16 => {
+                    assert((((recon >> 7u32) & 0xFFu64) < 0xFFu64) ==> (recon & 0x7F80u64) != 0x7F80u64) by (bit_vector);
+                }
+                Dtype::F32 => {
+                    assert((((recon >> 23u32) & 0xFFu64) < 0xFFu64) ==> (recon & 0x7F80_0000u64) != 0x7F80_0000u64) by (bit_vector);
+                }
+                _ => {
+                    assert((((recon >> 52u32) & 0x7FFu64) < 0x7FFu64) ==> (recon & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64) by (bit_vector);
+                }
+            }
+            assert(!nodata.is_nodata_raw_spec(dtype, recon));
+        }
+    }
+    if nodata.is_nodata_raw(dtype, recon) {
+        return r_in;
+    }
     proof {
         assert(recon == float_rel_dither_recon_spec(
             dtype, nodata, wire_r, drop_dith, dither_u64_at_spec(chunk_key, global_idx as nat),
