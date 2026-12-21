@@ -367,13 +367,15 @@ Table~\ref{tab:global_vol_77} compares formally verified \texttt{LPCodecD} (\tex
 
 \begin{table}[t]
 \centering
-\caption{Full 77-array head-to-head storage compression $\big(\sum_i w_i c_i\big)^{-1}$ comparing formally verified \texttt{LPCodecD} (\texttt{D}) against \texttt{LPCodec1 v0.5.0} (\texttt{1}~\cite{lpcodec1v17}) across thirteen worldwide scientific archive volume strata.}\label{tab:global_vol_77}
+\caption{Full 77-array head-to-head storage compression $\big(\sum_i w_i c_i\big)^{-1}$ comparing formally verified \texttt{LPCodecD} against first-generation \texttt{LPCodec1 v0.5.0}~\cite{lpcodec1v17} across thirteen worldwide scientific archive volume strata.}\label{tab:global_vol_77}
 \scriptsize
-\setlength{\tabcolsep}{2.9pt}
+\setlength{\tabcolsep}{2.6pt}
 \renewcommand{\arraystretch}{1.08}
-\begin{tabular}{@{}lrrccccccr@{}}
+\sbox0{\begin{tabular}{@{}lrrccccccr@{}}
 \toprule
-\textbf{Worldwide Scientific Archive Stratum} & \textbf{Share} & \textbf{Arr.} & \textbf{D:Loss} & \textbf{1:Loss} & \textbf{D:$.25\sigma$} & \textbf{1:$.25\sigma$} & \textbf{D:$1.0\sigma$} & \textbf{D:VQXo} & \textbf{1:VQXo} \\
+ & & & \multicolumn{2}{c}{\textbf{Lossless}} & \multicolumn{2}{c}{\textbf{$\pm 0.25\sigma$}} & \textbf{$\pm 1.00\sigma$} & \multicolumn{2}{c}{\textbf{VQ Cross-Over}} \\
+\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-8}\cmidrule(l){9-10}
+\textbf{Worldwide Scientific Archive Stratum} & \textbf{Share} & \textbf{Arrays} & \textbf{LPCodecD} & \textbf{LPCodec1} & \textbf{LPCodecD} & \textbf{LPCodec1} & \textbf{LPCodecD} & \textbf{LPCodecD} & \textbf{LPCodec1} \\
 \midrule
 Weather NWP, Climate Reanalysis \& Ocean Grids & $27.5\%$ & $11$ & $\mathbf{2.83\times}$ & $2.56\times$ & $\mathbf{7.99\times}$ & $7.69\times$ & $12.11\times$ & $\mathbf{20.43\times}$ & $16.68\times$ \\
 Spaceborne \& Airborne SAR (SLC, RTC, Velocity) & $15.5\%$ & $3$ & $1.48\times$ & $1.48\times$ & $\mathbf{5.71\times}$ & $4.24\times$ & $8.37\times$ & $\mathbf{15.58\times}$ & $8.77\times$ \\
@@ -391,7 +393,8 @@ Geospatial Foundation-Model Embeddings & $0.5\%$ & $4$ & $1.54\times$ & $1.54\ti
 \midrule
 \textbf{Total \texttt{GLOBAL-VOL} Expected Archive Storage} & $\mathbf{100\%}$ & $\mathbf{77}$ & $\mathbf{2.23\times}$ & $2.15\times$ & $\mathbf{6.72\times}$ & $5.37\times$ & $\mathbf{9.87\times}$ & $\mathbf{17.28\times}$ & $9.09\times$ \\
 \bottomrule
-\end{tabular}
+\end{tabular}}
+\ifdim\wd0>\textwidth\resizebox{\textwidth}{!}{\usebox0}\else\usebox0\fi
 \end{table}
 
 \begin{figure}[t]
