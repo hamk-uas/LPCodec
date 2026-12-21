@@ -26762,7 +26762,27 @@ pub(crate) mod quant {
         if k == 0 {
             1
         } else {
-            (2 * k + 1).min(wm)
+            let st0 = (2 * k + 1).min(wm);
+            if dtype.is_unsigned_int() {
+                let max_u = wm as u128;
+                let s0 = st0 as u128;
+                let q0 = (max_u + (s0 / 2)) / s0;
+                if (q0 & (q0 + 1)) == 0 {
+                    let mp1 = q0 + 1;
+                    if mp1 > max_u {
+                        return 1;
+                    }
+                    let denom = 2 * mp1 - 1;
+                    let k1 = (((max_u - mp1) / denom) as u64).min(st0 / 2);
+                    let st1 = 2 * k1 + 1;
+                    if st1 <= 1 {
+                        return 1;
+                    }
+                    let q1 = (max_u + ((st1 / 2) as u128)) / (st1 as u128);
+                    return if (q1 & (q1 + 1)) != 0 { st1 } else { 1 };
+                }
+            }
+            st0
         }
     }
 

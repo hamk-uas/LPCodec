@@ -1,0 +1,269 @@
+{
+  "scene": "hsi_paviau_3d_rgb_2x2_128x128",
+  "results": {
+    "lpcodecd": [
+      {
+        "target_bpe": 0.7,
+        "achieved_bpe": 0.7,
+        "compression_ratio": 22.86,
+        "param": 2354.0315,
+        "rmse": 1151.43,
+        "psnr_db": 16.84,
+        "chunk_seam_jump_ratio": 1.063,
+        "pixel_ac1": 0.0194
+      },
+      {
+        "target_bpe": 1.0,
+        "achieved_bpe": 1.0,
+        "compression_ratio": 16.0,
+        "param": 680.0947,
+        "rmse": 380.57,
+        "psnr_db": 26.45,
+        "chunk_seam_jump_ratio": 1.019,
+        "pixel_ac1": 0.0056
+      },
+      {
+        "target_bpe": 2.0,
+        "achieved_bpe": 2.007,
+        "compression_ratio": 7.97,
+        "param": 126.3469,
+        "rmse": 72.9,
+        "psnr_db": 40.81,
+        "chunk_seam_jump_ratio": 1.018,
+        "pixel_ac1": -0.0
+      },
+      {
+        "target_bpe": 3.5,
+        "achieved_bpe": 3.496,
+        "compression_ratio": 4.58,
+        "param": 31.1467,
+        "rmse": 18.14,
+        "psnr_db": 52.89,
+        "chunk_seam_jump_ratio": 0.991,
+        "pixel_ac1": -0.0012
+      }
+    ],
+    "dct5d_lpcodecd": [
+      {
+        "target_bpe": 0.7,
+        "achieved_bpe": 0.7,
+        "compression_ratio": 22.86,
+        "param": 5.4424,
+        "rmse": 446.23,
+        "psnr_db": 25.07,
+        "chunk_seam_jump_ratio": 1.086,
+        "pixel_ac1": 0.1024,
+        "dct_max_rel_bound": 0.99984,
+        "dct_mean_rel_bias": 0.00357,
+        "dct_ac1": -0.00131
+      },
+      {
+        "target_bpe": 1.0,
+        "achieved_bpe": 1.0,
+        "compression_ratio": 16.01,
+        "param": 4.8339,
+        "rmse": 283.51,
+        "psnr_db": 29.01,
+        "chunk_seam_jump_ratio": 1.045,
+        "pixel_ac1": 0.065,
+        "dct_max_rel_bound": 0.99985,
+        "dct_mean_rel_bias": 0.00399,
+        "dct_ac1": -0.00133
+      },
+      {
+        "target_bpe": 2.0,
+        "achieved_bpe": 2.0,
+        "compression_ratio": 8.0,
+        "param": 3.5288,
+        "rmse": 93.79,
+        "psnr_db": 38.62,
+        "chunk_seam_jump_ratio": 0.995,
+        "pixel_ac1": -0.0313,
+        "dct_max_rel_bound": 0.9996,
+        "dct_mean_rel_bias": 0.00102,
+        "dct_ac1": -0.00341
+      },
+      {
+        "target_bpe": 3.5,
+        "achieved_bpe": 3.5,
+        "compression_ratio": 4.57,
+        "param": 2.3271,
+        "rmse": 29.08,
+        "psnr_db": 48.79,
+        "chunk_seam_jump_ratio": 0.821,
+        "pixel_ac1": -0.1158,
+        "dct_max_rel_bound": 0.99973,
+        "dct_mean_rel_bias": -0.00027,
+        "dct_ac1": -0.00225
+      }
+    ],
+    "geozl_linear": [
+      {
+        "target_bpe": 0.7,
+        "achieved_bpe": 0.7,
+        "compression_ratio": 22.86,
+        "param": 922.5481,
+        "rmse": 570.71,
+        "psnr_db": 22.93,
+        "chunk_seam_jump_ratio": 0.97,
+        "pixel_ac1": 0.5565
+      },
+      {
+        "target_bpe": 1.0,
+        "achieved_bpe": 1.001,
+        "compression_ratio": 15.99,
+        "param": 463.9708,
+        "rmse": 275.33,
+        "psnr_db": 29.26,
+        "chunk_seam_jump_ratio": 1.011,
+        "pixel_ac1": 0.3487
+      },
+      {
+        "target_bpe": 2.0,
+        "achieved_bpe": 1.997,
+        "compression_ratio": 8.01,
+        "param": 128.4131,
+        "rmse": 73.96,
+        "psnr_db": 40.68,
+        "chunk_seam_jump_ratio": 0.989,
+        "pixel_ac1": 0.0607
+      },
+      {
+        "target_bpe": 3.5,
+        "achieved_bpe": 3.49,
+        "compression_ratio": 4.58,
+        "param": 37.2468,
+        "rmse": 21.39,
+        "psnr_db": 51.46,
+        "chunk_seam_jump_ratio": 1.03,
+        "pixel_ac1": 0.0024
+      }
+    ],
+    "sperr": [
+      {
+        "target_bpe": 0.7,
+        "achieved_bpe": 0.7,
+        "compression_ratio": 22.86,
+        "param": 0.6928,
+        "rmse": 150.86,
+        "psnr_db": 34.49,
+        "chunk_seam_jump_ratio": 1.533,
+        "pixel_ac1": 0.2588
+      },
+      {
+        "target_bpe": 1.0,
+        "achieved_bpe": 1.0,
+        "compression_ratio": 16.0,
+        "param": 0.9927,
+        "rmse": 114.78,
+        "psnr_db": 36.86,
+        "chunk_seam_jump_ratio": 1.319,
+        "pixel_ac1": 0.2238
+      },
+      {
+        "target_bpe": 2.0,
+        "achieved_bpe": 2.0,
+        "compression_ratio": 8.0,
+        "param": 1.9928,
+        "rmse": 57.39,
+        "psnr_db": 42.89,
+        "chunk_seam_jump_ratio": 1.156,
+        "pixel_ac1": 0.0767
+      },
+      {
+        "target_bpe": 3.5,
+        "achieved_bpe": 3.5,
+        "compression_ratio": 4.57,
+        "param": 3.4927,
+        "rmse": 22.86,
+        "psnr_db": 50.88,
+        "chunk_seam_jump_ratio": 1.065,
+        "pixel_ac1": 0.0292
+      }
+    ],
+    "zfp": [
+      {
+        "target_bpe": 0.7,
+        "achieved_bpe": 0.69,
+        "compression_ratio": 23.18,
+        "param": 0.5094,
+        "rmse": 422.18,
+        "psnr_db": 25.55,
+        "chunk_seam_jump_ratio": 2.024,
+        "pixel_ac1": 0.4269
+      },
+      {
+        "target_bpe": 1.0,
+        "achieved_bpe": 1.003,
+        "compression_ratio": 15.96,
+        "param": 0.7543,
+        "rmse": 332.63,
+        "psnr_db": 27.62,
+        "chunk_seam_jump_ratio": 1.869,
+        "pixel_ac1": 0.3769
+      },
+      {
+        "target_bpe": 2.0,
+        "achieved_bpe": 2.003,
+        "compression_ratio": 7.99,
+        "param": 1.502,
+        "rmse": 189.7,
+        "psnr_db": 32.5,
+        "chunk_seam_jump_ratio": 1.346,
+        "pixel_ac1": 0.0772
+      },
+      {
+        "target_bpe": 3.5,
+        "achieved_bpe": 3.503,
+        "compression_ratio": 4.57,
+        "param": 2.6234,
+        "rmse": 107.56,
+        "psnr_db": 37.43,
+        "chunk_seam_jump_ratio": 1.017,
+        "pixel_ac1": -0.0058
+      }
+    ],
+    "jpegxl": [
+      {
+        "target_bpe": 0.7,
+        "achieved_bpe": 0.7,
+        "compression_ratio": 22.86,
+        "param": 1.7121,
+        "rmse": 134.93,
+        "psnr_db": 35.46,
+        "chunk_seam_jump_ratio": 1.392,
+        "pixel_ac1": 0.1446
+      },
+      {
+        "target_bpe": 1.0,
+        "achieved_bpe": 1.0,
+        "compression_ratio": 15.99,
+        "param": 1.0583,
+        "rmse": 109.07,
+        "psnr_db": 37.31,
+        "chunk_seam_jump_ratio": 1.239,
+        "pixel_ac1": 0.0676
+      },
+      {
+        "target_bpe": 2.0,
+        "achieved_bpe": 2.0,
+        "compression_ratio": 8.0,
+        "param": 0.325,
+        "rmse": 65.78,
+        "psnr_db": 41.7,
+        "chunk_seam_jump_ratio": 0.913,
+        "pixel_ac1": -0.1586
+      },
+      {
+        "target_bpe": 3.5,
+        "achieved_bpe": 3.5,
+        "compression_ratio": 4.57,
+        "param": 0.1002,
+        "rmse": 35.09,
+        "psnr_db": 47.16,
+        "chunk_seam_jump_ratio": 0.836,
+        "pixel_ac1": -0.2423
+      }
+    ]
+  }
+}
