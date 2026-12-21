@@ -125,9 +125,31 @@ def tex_escape(text: str) -> str:
         ("_", "\\_"),
         ("{", "\\{"),
         ("}", "\\}"),
+        ("~", "\\textasciitilde{}"),
     ):
         out = out.replace(ch, rep)
+    out = re.sub(r"(\d+)\^(\d+)", r"$\1^{\2}$", out)
+    out = out.replace("^", "\\textasciicircum{}")
+    out = out.replace("\u00b5", "$\\mu$").replace("\u03bc", "$\\mu$")
     return out
+
+
+def tex_format_provenance(text: str) -> str:
+    """Format provenance/license text into clean LaTeX, turning `code` and snake_case tokens into \\texttt{...}."""
+    parts = text.split("`")
+    out_parts: list[str] = []
+    for idx, seg in enumerate(parts):
+        if idx % 2 == 1:
+            out_parts.append(f"\\texttt{{{tex_escape(seg)}}}")
+        else:
+            # Wrap bare identifier tokens containing `_` (e.g. `L2__CO`, `ITS_LIVE`, `grid_0.15_52.25`) in `\texttt{}`
+            tokens = re.split(r"([A-Za-z0-9][A-Za-z0-9._-]*_[A-Za-z0-9._-]*)", seg)
+            for ti, tok in enumerate(tokens):
+                if ti % 2 == 1:
+                    out_parts.append(f"\\texttt{{{tex_escape(tok)}}}")
+                else:
+                    out_parts.append(tex_escape(tok))
+    return "".join(out_parts)
 
 
 def tex_codeid_arg(name: str) -> str:
@@ -187,145 +209,307 @@ def is_fullwidth_vq_dataset(ds: dict[str, Any]) -> bool:
     return False
 
 
-def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path) -> None:
-    full_w = is_fullwidth_vq_dataset(ds)
-    if full_w:
-        fig, ax = plt.subplots(figsize=(9.25, 2.50))
-        fig.subplots_adjust(left=0.088, right=0.992, top=0.900, bottom=0.180)
-    else:
-        fig, ax = plt.subplots(figsize=(4.55, 2.55))
-        fig.subplots_adjust(left=0.165, right=0.985, top=0.905, bottom=0.175)
+def has_varying_sigmap(ds: dict[str, Any]) -> bool:
+    curves = ds.get("rd_curves") or {}
+    return bool(ds.get("sigma_is_varying")) and bool(curves.get("lpcodecd_sigmap"))
 
-    has_lossy = ds["has_lossy"] and bool(ds["rd_curves"].get("lpcodecd"))
-    ll_map = ds["lossless"]
 
-    if has_lossy:
-        curves = ds["rd_curves"]
-        has_sigmap = bool(curves.get("lpcodecd_sigmap")) and any(
-            p.get("z_rmse") is not None for p in (curves.get("lpcodecd_sigmap") or [])
+def is_fullwidth_dataset(ds: dict[str, Any]) -> bool:
+    return has_varying_sigmap(ds) or is_fullwidth_vq_dataset(ds)
+
+
+def _populate_rd_axis(
+    ax: Any,
+    curves: dict[str, list[dict[str, Any]]],
+    ll_map: dict[str, Any],
+    *,
+    allowed_rd_keys: set[str],
+    label_overrides: dict[str, str],
+    point_dist_fn: Any,
+    sigma_ref: float | None,
+    ylab: str,
+    title: str,
+    shared_xlim: tuple[float, float] | None = None,
+    shared_max_pos: float | None = None,
+) -> tuple[list[Any], list[str]]:
+    pos_rmses: list[float] = []
+    all_bpe: list[float] = []
+    plotted_rd_keys: set[str] = set()
+
+    for key, _lbl, _c, _ls, _mk, _lw, _z in CURVE_STYLES:
+        if key not in allowed_rd_keys:
+            continue
+        for p in curves.get(key) or []:
+            bpe = p.get("bpe", 0.0)
+            rm = point_dist_fn(p)
+            if bpe > 0.0 and rm is not None and math.isfinite(rm) and rm >= 0.0:
+                all_bpe.append(bpe)
+                if rm > 0.0:
+                    pos_rmses.append(rm)
+
+    for ll_key, _lbl, _c, _mk, _sz, _skip_rd in LL_POINT_STYLES:
+        if ll_key in ll_map and ll_map[ll_key]["bpe"] > 0.0:
+            all_bpe.append(ll_map[ll_key]["bpe"])
+
+    min_pos = min(pos_rmses) if pos_rmses else 1e-3
+    max_pos = shared_max_pos if (shared_max_pos is not None and shared_max_pos > 0.0) else (max(pos_rmses) if pos_rmses else 1.0)
+    linthresh = min_pos * 0.55
+    ax.set_yscale("symlog", linthresh=linthresh, linscale=0.32)
+
+    ax.axhline(0.0, color="#15803d", linestyle="-", linewidth=0.95, alpha=0.55, zorder=1)
+
+    handles: list[Any] = []
+    labels: list[str] = []
+
+    for key, default_lbl, color, ls, marker, lw, zord in CURVE_STYLES:
+        if key not in allowed_rd_keys:
+            continue
+        pts = curves.get(key) or []
+        valid_pts = []
+        for p in pts:
+            bpe = p.get("bpe", 0.0)
+            rm = point_dist_fn(p)
+            if bpe > 0.0 and rm is not None and math.isfinite(rm) and rm >= 0.0:
+                valid_pts.append((bpe, rm))
+        if not valid_pts:
+            continue
+        plotted_rd_keys.add(key)
+        xs = [pt[0] for pt in valid_pts]
+        ys = [pt[1] for pt in valid_pts]
+        mfc = "none" if key in ("lpcodecd_undith", "lpcodecd_sigmap_undith") else color
+        lbl = label_overrides.get(key, default_lbl)
+        (ln,) = ax.plot(
+            xs,
+            ys,
+            linestyle=ls,
+            marker=marker,
+            markersize=3.5,
+            markerfacecolor=mfc,
+            markeredgewidth=0.9,
+            color=color,
+            linewidth=lw,
+            zorder=zord,
+            alpha=0.93,
+            label=lbl,
         )
-        dist_field = "z_rmse" if has_sigmap else "rmse"
-        pos_rmses: list[float] = []
-        all_bpe: list[float] = []
-        plotted_rd_keys: set[str] = set()
+        handles.append(ln)
+        labels.append(lbl)
 
-        for key, _lbl, _c, _ls, _mk, _lw, _z in CURVE_STYLES:
-            pts = curves.get(key) or []
-            for p in pts:
-                bpe = p.get("bpe", 0.0)
-                rm = p.get(dist_field) if p.get(dist_field) is not None else p.get("rmse")
-                if bpe > 0.0 and rm is not None and math.isfinite(rm) and rm >= 0.0:
-                    all_bpe.append(bpe)
-                    if rm > 0.0:
-                        pos_rmses.append(rm)
-
-        for ll_key, _lbl, _c, _mk, _sz, skip_rd in LL_POINT_STYLES:
-            if ll_key in ll_map and ll_map[ll_key]["bpe"] > 0.0:
-                all_bpe.append(ll_map[ll_key]["bpe"])
-
-        min_pos = min(pos_rmses) if pos_rmses else 1e-3
-        max_pos = max(pos_rmses) if pos_rmses else 1.0
-        linthresh = min_pos * 0.55
-        ax.set_yscale("symlog", linthresh=linthresh, linscale=0.32)
-
-        # Baseline highlight at RMSE = 0 (Lossless)
-        ax.axhline(0.0, color="#15803d", linestyle="-", linewidth=0.95, alpha=0.55, zorder=1)
-
-        # Plot dual/lossy RD curves in STRICT parameter (`tau`) order (no sorting by bpe!)
-        for key, lbl, color, ls, marker, lw, zord in CURVE_STYLES:
-            pts = curves.get(key) or []
-            valid_pts = []
-            for p in pts:
-                bpe = p.get("bpe", 0.0)
-                rm = p.get(dist_field) if p.get(dist_field) is not None else p.get("rmse")
-                if bpe > 0.0 and rm is not None and math.isfinite(rm) and rm >= 0.0:
-                    valid_pts.append((bpe, rm))
-            if not valid_pts:
-                continue
-            plotted_rd_keys.add(key)
-            xs = [pt[0] for pt in valid_pts]
-            ys = [pt[1] for pt in valid_pts]
-            mfc = "none" if key in ("lpcodecd_undith", "lpcodecd_sigmap_undith") else color
-            ax.plot(
-                xs,
-                ys,
-                linestyle=ls,
+    for ll_key, lbl, color, marker, msz, skip_rd in LL_POINT_STYLES:
+        if skip_rd and skip_rd in plotted_rd_keys:
+            continue
+        if ll_key in ll_map and ll_map[ll_key]["bpe"] > 0.0:
+            bx = ll_map[ll_key]["bpe"]
+            (ln,) = ax.plot(
+                [bx],
+                [0.0],
+                linestyle="None",
                 marker=marker,
-                markersize=3.6,
-                markerfacecolor=mfc,
-                markeredgewidth=0.9,
+                markersize=msz,
+                markerfacecolor=color,
+                markeredgecolor="#111827",
+                markeredgewidth=0.45,
                 color=color,
-                linewidth=lw,
-                zorder=zord,
-                alpha=0.93,
+                zorder=10,
                 label=lbl,
             )
+            handles.append(ln)
+            labels.append(lbl)
 
-        # Plot lossless-only codecs directly on `RMSE = 0 (LL)`
-        for ll_key, lbl, color, marker, msz, skip_rd in LL_POINT_STYLES:
-            if skip_rd and skip_rd in plotted_rd_keys:
-                continue
+    if sigma_ref and sigma_ref > 0.0 and min_pos * 0.12 <= sigma_ref <= max_pos * 6.0:
+        ln_sig = ax.axhline(
+            sigma_ref,
+            color="#1d4ed8",
+            linestyle=":",
+            linewidth=1.05,
+            alpha=0.70,
+            zorder=2,
+            label="1.0σ noise",
+        )
+        handles.append(ln_sig)
+        labels.append("1.0σ noise")
+
+    e_lo = int(math.floor(math.log10(max(min_pos, 1e-300))))
+    e_hi = int(math.ceil(math.log10(max(max_pos, min_pos * 1.01, 1e-300))))
+    step_e = max(1, (e_hi - e_lo + 3) // 4)
+    pow_exps = [
+        e
+        for e in range(e_lo, e_hi + 1, step_e)
+        if min_pos * 0.65 <= (10.0**e) <= max_pos * 1.6
+    ]
+    if sigma_ref == 1.0 and min_pos * 0.65 <= 1.0 <= max_pos * 1.6 and 0 not in pow_exps:
+        pow_exps = [e for e in pow_exps if abs(e) > 1 or step_e == 1]
+        pow_exps.append(0)
+        pow_exps.sort()
+    pow_ticks = [10.0**e for e in pow_exps]
+    if not pow_ticks:
+        pow_ticks = [min_pos, max_pos] if max_pos > min_pos * 1.2 else [min_pos]
+    yticks = [0.0, *pow_ticks]
+    ax.yaxis.set_major_locator(FixedLocator(yticks))
+    ax.yaxis.set_minor_locator(NullLocator())
+    ax.set_yticklabels([format_pow10_tick(v) for v in yticks], fontsize=7.0)
+    ax.set_ylim(-linthresh * 0.22, max_pos * 1.45)
+
+    if shared_xlim is not None:
+        ax.set_xlim(*shared_xlim)
+    elif all_bpe:
+        xmin, xmax = min(all_bpe), max(all_bpe)
+        span = max(xmax - xmin, 0.25)
+        ax.set_xlim(max(0.0, xmin - 0.06 * span), xmax + 0.06 * span)
+
+    ax.set_xlabel("Average bits / element", fontsize=7.6, labelpad=2.5)
+    ax.set_ylabel(ylab, fontsize=7.6, labelpad=3.0)
+    ax.set_title(title, fontsize=8.0, fontweight="bold", pad=3.8)
+    ax.tick_params(axis="x", labelsize=7.0)
+    ax.grid(True, which="major", linestyle=":", linewidth=0.55, alpha=0.55)
+    return handles, labels
+
+
+def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path) -> None:
+    has_lossy = ds["has_lossy"] and bool(ds["rd_curves"].get("lpcodecd"))
+    ll_map = ds["lossless"]
+    curves = ds.get("rd_curves") or {}
+
+    if has_lossy and has_varying_sigmap(ds):
+        sigma_scalar = float(ds.get("sigma_scalar") or 1.0)
+        if sigma_scalar <= 0.0 or not math.isfinite(sigma_scalar):
+            sigma_scalar = 1.0
+
+        keys_a = {k for k, *_ in CURVE_STYLES if k not in ("lpcodecd_sigmap", "lpcodecd_sigmap_undith")}
+        keys_b = {k for k, *_ in CURVE_STYLES if k not in ("lpcodecd", "lpcodecd_undith")}
+        lbl_ovr = {
+            "lpcodecd": "LPCodecD (no σ-map, dithered)",
+            "lpcodecd_undith": "LPCodecD (no σ-map, undithered)",
+            "lpcodecd_sigmap": "LPCodecD (with σ-map, dithered)",
+            "lpcodecd_sigmap_undith": "LPCodecD (with σ-map, undithered)",
+        }
+
+        all_bpes: list[float] = []
+        pos_all: list[float] = []
+        for key, *_ in CURVE_STYLES:
+            for p in curves.get(key) or []:
+                bpe = p.get("bpe", 0.0)
+                if bpe > 0.0:
+                    all_bpes.append(bpe)
+                if key in keys_a and p.get("rmse") is not None and p["rmse"] > 0.0:
+                    pos_all.append(p["rmse"] / sigma_scalar)
+                if key in keys_b and p.get("z_rmse") is not None and p["z_rmse"] > 0.0:
+                    pos_all.append(p["z_rmse"])
+        for ll_key, *_ in LL_POINT_STYLES:
             if ll_key in ll_map and ll_map[ll_key]["bpe"] > 0.0:
-                bx = ll_map[ll_key]["bpe"]
-                ax.plot(
-                    [bx],
-                    [0.0],
-                    linestyle="None",
-                    marker=marker,
-                    markersize=msz,
-                    markerfacecolor=color,
-                    markeredgecolor="#111827",
-                    markeredgewidth=0.45,
-                    color=color,
-                    zorder=10,
-                    label=lbl,
-                )
+                all_bpes.append(ll_map[ll_key]["bpe"])
 
-        sigma_ref = 1.0 if has_sigmap else ds.get("sigma_scalar", 0.0)
-        if sigma_ref and sigma_ref > 0.0 and min_pos * 0.12 <= sigma_ref <= max_pos * 6.0:
-            ax.axhline(
-                sigma_ref,
-                color="#1d4ed8",
-                linestyle=":",
-                linewidth=1.05,
-                alpha=0.70,
-                zorder=2,
-                label="1.0σ noise",
-            )
+        xmin, xmax = (min(all_bpes), max(all_bpes)) if all_bpes else (0.0, 16.0)
+        span = max(xmax - xmin, 0.25)
+        shared_xlim = (max(0.0, xmin - 0.055 * span), xmax + 0.055 * span)
+        shared_max_pos = max(pos_all) if pos_all else 1.0
 
-        # Build clean y-ticks: `0 (LL)` + powers of 10 spanning [min_pos, max_pos]
-        e_lo = int(math.floor(math.log10(max(min_pos, 1e-300))))
-        e_hi = int(math.ceil(math.log10(max(max_pos, min_pos * 1.01, 1e-300))))
-        step_e = max(1, (e_hi - e_lo + 3) // 4)
-        pow_ticks = [
-            10.0**e
-            for e in range(e_lo, e_hi + 1, step_e)
-            if min_pos * 0.65 <= (10.0**e) <= max_pos * 1.6
-        ]
-        if not pow_ticks:
-            pow_ticks = [min_pos, max_pos] if max_pos > min_pos * 1.2 else [min_pos]
-        yticks = [0.0, *pow_ticks]
-        ax.yaxis.set_major_locator(FixedLocator(yticks))
-        ax.yaxis.set_minor_locator(NullLocator())
-        ax.set_yticklabels([format_pow10_tick(v) for v in yticks], fontsize=7.0)
-        ax.set_ylim(-linthresh * 0.22, max_pos * 1.45)
+        # Estimate legend item count so top header strip never overlaps titles
+        active_curve_count = sum(1 for k, *_ in CURVE_STYLES if curves.get(k))
+        est_items = active_curve_count + 3
+        ncol = 5 if est_items > 8 else 4
+        n_rows = max(1, math.ceil(est_items / ncol))
+        fig_h = 2.98 if n_rows <= 2 else 3.22
+        top_y = 0.800 if n_rows <= 2 else 0.752
 
-        if all_bpe:
-            xmin, xmax = min(all_bpe), max(all_bpe)
-            span = max(xmax - xmin, 0.25)
-            ax.set_xlim(max(0.0, xmin - 0.06 * span), xmax + 0.06 * span)
-        ax.set_xlabel("Average bits / element", fontsize=7.6, labelpad=2.0)
-        if has_sigmap:
-            ylab = "Empirical RMSE / σ"
-            mode_s = "Rate–RMSE / σ"
-        elif ds.get("is_multiplicative"):
+        fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(9.25, fig_h))
+        fig.subplots_adjust(left=0.106, right=0.986, top=top_y, bottom=0.156, wspace=0.295)
+
+        ha, la = _populate_rd_axis(
+            ax_a,
+            curves,
+            ll_map,
+            allowed_rd_keys=keys_a,
+            label_overrides=lbl_ovr,
+            point_dist_fn=lambda p: (p["rmse"] / sigma_scalar) if p.get("rmse") is not None else None,
+            sigma_ref=1.0,
+            ylab="Empirical RMSE / σ",
+            title="(a) Without σ-Map: Uniform Rate–RMSE / σ",
+            shared_xlim=shared_xlim,
+            shared_max_pos=shared_max_pos,
+        )
+        hb, lb = _populate_rd_axis(
+            ax_b,
+            curves,
+            ll_map,
+            allowed_rd_keys=keys_b,
+            label_overrides=lbl_ovr,
+            point_dist_fn=lambda p: p.get("z_rmse"),
+            sigma_ref=1.0,
+            ylab="Empirical RMS(E / σ)",
+            title="(b) With σ-Map: Elementwise Rate–RMS(E / σ)",
+            shared_xlim=shared_xlim,
+            shared_max_pos=shared_max_pos,
+        )
+
+        # Merge handles in canonical order (`LPCodecD no σ-map`, `LPCodecD with σ-map`, external codecs, `1.0σ noise`)
+        by_lbl: dict[str, Any] = {}
+        for h, l in zip(ha, la):
+            by_lbl.setdefault(l, h)
+        for h, l in zip(hb, lb):
+            by_lbl.setdefault(l, h)
+        ordered_labels: list[str] = []
+        for key, def_lbl, *_ in CURVE_STYLES:
+            cand = lbl_ovr.get(key, def_lbl)
+            if cand in by_lbl and cand not in ordered_labels:
+                ordered_labels.append(cand)
+        for _k, ll_lbl, *_ in LL_POINT_STYLES:
+            if ll_lbl in by_lbl and ll_lbl not in ordered_labels:
+                ordered_labels.append(ll_lbl)
+        if "1.0σ noise" in by_lbl:
+            ordered_labels.append("1.0σ noise")
+        merged_handles = [by_lbl[l] for l in ordered_labels]
+
+        fig.legend(
+            merged_handles,
+            ordered_labels,
+            loc="upper center",
+            bbox_to_anchor=(0.548, 0.992),
+            ncol=ncol,
+            fontsize=6.3,
+            frameon=True,
+            framealpha=0.92,
+            facecolor="#ffffff",
+            edgecolor="#d1d5db",
+            handlelength=1.8,
+            columnspacing=0.90,
+            labelspacing=0.25,
+            borderpad=0.32,
+        )
+        out_pdf.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(out_pdf)
+        plt.close(fig)
+        return
+
+    full_w = is_fullwidth_vq_dataset(ds)
+    if has_lossy:
+        if full_w:
+            fig, ax = plt.subplots(figsize=(9.25, 2.55))
+            fig.subplots_adjust(left=0.108, right=0.986, top=0.900, bottom=0.180)
+        else:
+            fig, ax = plt.subplots(figsize=(4.60, 2.60))
+            fig.subplots_adjust(left=0.220, right=0.974, top=0.900, bottom=0.180)
+
+        keys_single = {k for k, *_ in CURVE_STYLES if k not in ("lpcodecd_sigmap", "lpcodecd_sigmap_undith")}
+        if ds.get("is_multiplicative"):
             ylab = "Empirical Rel. RMSE"
             mode_s = "Rate–Rel-RMSE"
+            sigma_ref = None
         else:
             ylab = "Empirical RMSE"
             mode_s = "Rate–RMSE"
-        ax.set_ylabel(ylab, fontsize=7.6, labelpad=2.0)
-        ax.set_title(mode_s, fontsize=8.1, fontweight="bold", pad=3.5)
+            sigma_ref = ds.get("sigma_scalar", 0.0)
+        _populate_rd_axis(
+            ax,
+            curves,
+            ll_map,
+            allowed_rd_keys=keys_single,
+            label_overrides={},
+            point_dist_fn=lambda p: p.get("rmse"),
+            sigma_ref=sigma_ref,
+            ylab=ylab,
+            title=mode_s,
+        )
         ax.legend(
             loc="best",
             fontsize=6.5 if full_w else 5.8,
@@ -340,7 +524,8 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path) -> None:
             borderpad=0.3,
         )
     else:
-        # Strictly lossless discrete classification / segmentation / monotonic timestamp dataset
+        fig, ax = plt.subplots(figsize=(4.60, 2.45))
+        fig.subplots_adjust(left=0.230, right=0.974, top=0.895, bottom=0.185)
         bars: list[tuple[str, float, str]] = []
         for k, disp in LL_DISPLAY_NAMES:
             if k in ll_map and ll_map[k]["bpe"] > 0.0:
@@ -356,11 +541,11 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path) -> None:
         ax.set_xlim(0.0, xmax)
         for yp, v in zip(y_pos, vals):
             ax.text(v + xmax * 0.018, yp, f"{v:.2f} b/el", va="center", ha="left", fontsize=6.6)
-        ax.set_xlabel("Lossless bits / element (smaller is better)", fontsize=7.6, labelpad=2.0)
+        ax.set_xlabel("Lossless bits / element (smaller is better)", fontsize=7.6, labelpad=2.5)
         ax.set_title("Lossless Codec Comparison (Discrete / Clock)", fontsize=8.1, fontweight="bold", pad=3.5)
+        ax.tick_params(axis="x", labelsize=7.0)
+        ax.grid(True, which="major", linestyle=":", linewidth=0.55, alpha=0.55)
 
-    ax.tick_params(axis="x", labelsize=7.0)
-    ax.grid(True, which="major", linestyle=":", linewidth=0.55, alpha=0.55)
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_pdf)
     plt.close(fig)
@@ -421,7 +606,7 @@ def main() -> None:
         "\\appendix",
         "\\section{Per-Dataset Visual Profiles, Rate--Distortion Curves, and Producer Guidance}\\label{sec:appendix-corpus}",
         "",
-        f"This appendix documents all {data['num_datasets']} arrays in the ten-domain open development corpus (Sections~\\ref{{sec:app-dom-eo}}--\\allowbreak\\ref{{sec:app-dom-embeddings}}). Each domain section opens with an autogenerated numerical summary table and then interleaves a dedicated, self-contained profile for every dataset combining: (1)~its three-panel visual diagnostic banner (representative spatial/spectral/waveform views, uncertainty or zoom slice, value histogram, and per-axis lag-1 neighbor correlations), (2)~its neutral multi-codec Rate--RMSE curve comparing both subtractively dithered and undithered \\texttt{{LPCodecD}} (reporting noise-normalized $\\mathrm{{RMSE}}/\\sigma$ on datasets carrying a spatial or per-channel companion uncertainty map, relative $\\mathrm{{RMSE}}$ on multiplicative multi-decade fields, and lossless bits per element at $\\mathrm{{RMSE}} = 0$, marked \\texttt{{0 (lossless)}} on a symmetric-logarithmic vertical axis) against general scientific array codecs, domain-specific codecs such as \\texttt{{FLAC}} (audio, bioacoustics, and ocean hydrophones), \\texttt{{JPEG~2000}} (\\texttt{{OpenJPEG}}, medical radiology and Earth-observation imagery), \\texttt{{JPEG-LS}}, and \\texttt{{PNG}}, and self-contained per-chunk vector quantizers (\\texttt{{FAISS}} \\texttt{{ResidualQuantizer}} and \\texttt{{ProductQuantizer}}~\\cite{{douze2025faiss,jegou2011pq,babenko2014aq}}, plus \\texttt{{Tessera-VQ}}~\\cite{{samar2026tesseravq}} on geospatial foundation-model embeddings) with exact codebook bytes counted inside each chunk, and (3)~dataset-specific archive configuration guidance for data producers. Across all $77$ arrays weighted by thirteen worldwide scientific archive strata, formally verified \\texttt{{LPCodecD}} achieves ${gv_d[0]:.2f}\\times$ lossless storage compression, ${gv_d[1]:.2f}\\times$ dithered (${gv_u[1]:.2f}\\times$ undithered) at $\\pm 0.25\\sigma$, ${gv_d[2]:.2f}\\times$ (${gv_u[2]:.2f}\\times$) at $\\pm 0.50\\sigma$, ${gv_d[3]:.2f}\\times$ (${gv_u[3]:.2f}\\times$) at $\\pm 1.00\\sigma$, and ${gv_d[4]:.2f}\\times$ (${gv_u[4]:.2f}\\times$) at the vector-quantization cross-over (\\texttt{{VQ-Xovr}}).",
+        f"This appendix documents all {data['num_datasets']} arrays in the ten-domain open development corpus (Sections~\\ref{{sec:app-dom-eo}}--\\allowbreak\\ref{{sec:app-dom-embeddings}}). Each domain section opens with an autogenerated numerical summary table and then interleaves a dedicated, self-contained profile for every dataset combining: (1)~its three-panel visual diagnostic banner (representative spatial/spectral/waveform views, uncertainty or zoom slice, value histogram, and per-axis lag-1 neighbor correlations); (2)~its neutral multi-codec Rate--RMSE figure comparing subtractively dithered and undithered \\texttt{{LPCodecD}} against general scientific array codecs, domain-specific codecs such as \\texttt{{FLAC}} (audio, bioacoustics, and ocean hydrophones), \\texttt{{JPEG~2000}} (\\texttt{{OpenJPEG}}, medical radiology and Earth-observation imagery), \\texttt{{JPEG-LS}}, and \\texttt{{PNG}}, and self-contained per-chunk vector quantizers (\\texttt{{FAISS}} \\texttt{{ResidualQuantizer}} and \\texttt{{ProductQuantizer}}~\\cite{{douze2025faiss,jegou2011pq,babenko2014aq}}, plus \\texttt{{Tessera-VQ}}~\\cite{{samar2026tesseravq}} on geospatial foundation-model embeddings, counting exact codebook bytes inside each chunk)---where on the $29$ datasets carrying a spatially, spectrally, or channel-varying companion uncertainty map $\\sigma_i$ (the $30$th companion file, \\codeid{{argo\\_socean\\_temp\\_2d}}, carries a uniform $0.002\\,^\\circ\\text{{C}}$ quality-controlled error across all valid samples), a full-width two-panel figure compares (a)~unweighted empirical $\\mathrm{{RMSE}}/\\sigma$ for \\texttt{{LPCodecD}} (dithered and undithered) \\emph{{without}} a $\\sigma$-map against all external codecs and (b)~per-element noise-weighted empirical $\\mathrm{{RMS}}(E/\\sigma) = \\sqrt{{\\frac{{1}}{{N}}\\sum_i ((\\hat{{x}}_i - x_i)/\\sigma_i)^2}}$ for \\texttt{{LPCodecD}} (dithered and undithered) \\emph{{with}} its $\\sigma$-map against all external codecs, with lossless bits per element plotted at \\texttt{{0 (lossless)}} on a symmetric-logarithmic vertical axis; and (3)~source and license attribution plus dataset-specific archive configuration guidance for data producers. Across all $77$ arrays weighted by thirteen worldwide scientific archive strata, formally verified \\texttt{{LPCodecD}} achieves ${gv_d[0]:.2f}\\times$ lossless storage compression, ${gv_d[1]:.2f}\\times$ dithered (${gv_u[1]:.2f}\\times$ undithered) at $\\pm 0.25\\sigma$, ${gv_d[2]:.2f}\\times$ (${gv_u[2]:.2f}\\times$) at $\\pm 0.50\\sigma$, ${gv_d[3]:.2f}\\times$ (${gv_u[3]:.2f}\\times$) at $\\pm 1.00\\sigma$, and ${gv_d[4]:.2f}\\times$ (${gv_u[4]:.2f}\\times$) at the vector-quantization cross-over (\\texttt{{VQ-Xovr}}).",
         "",
     ]
 
@@ -529,7 +714,17 @@ def main() -> None:
             else:
                 tier_line = "\\textbf{Operating regime:} Strictly lossless discrete classification, segmentation, or clock series."
 
-            if is_fullwidth_vq_dataset(ds):
+            src_raw = str(ds.get("source_name") or "").strip()
+            lic_raw = str(ds.get("license") or "").strip()
+            mod_note = ""
+            if any(tok in lic_raw for tok in ("CC BY", "Copernicus")) and "modified" not in lic_raw.lower() and "derived" not in lic_raw.lower():
+                mod_note = "; spatial/temporal subset"
+            credit_line = (
+                f"\\textbf{{Source \\& license:}} {tex_format_provenance(src_raw)} "
+                f"({tex_format_provenance(lic_raw)}{mod_note})."
+            )
+
+            if is_fullwidth_dataset(ds):
                 lines.extend([
                     "\\noindent\\begin{minipage}{\\textwidth}",
                     "\\vspace{3pt}",
@@ -541,9 +736,8 @@ def main() -> None:
                     f"{{\\centering\\includegraphics[width=0.99\\textwidth]{{appendix_rd/{nm}.pdf}}\\par}}",
                     "\\vspace{2pt}",
                     "{\\scriptsize\\setlength{\\parskip}{2pt}",
-                    f"\\emph{{{tex_escape(g['summary'])}}} ",
-                    f"\\textbf{{Lossless (bits/el):}} {', '.join(ll_parts)}. ",
-                    f"{tier_line}\\par",
+                    f"\\emph{{{tex_escape(g['summary'])}}} {credit_line}\\par",
+                    f"\\textbf{{Lossless (bits/el):}} {', '.join(ll_parts)}. {tier_line}\\par",
                     f"\\textbf{{Producer guidance:}} {tex_escape(g['guidance'])}\\par}}",
                     "\\vspace{4pt}",
                     "\\end{minipage}\\par\\medskip",
@@ -563,8 +757,8 @@ def main() -> None:
                     f"\\includegraphics[width=\\linewidth]{{appendix_rd/{nm}.pdf}}",
                     "\\end{minipage}\\hfill",
                     "\\begin{minipage}[t]{0.505\\textwidth}",
-                    "\\vspace{1pt}\\scriptsize\\raggedright\\setlength{\\parskip}{2.5pt}",
-                    f"\\emph{{{tex_escape(g['summary'])}}}\\par",
+                    "\\vspace{1pt}\\scriptsize\\raggedright\\setlength{\\parskip}{2.2pt}",
+                    f"\\emph{{{tex_escape(g['summary'])}}} {credit_line}\\par",
                     f"\\textbf{{Lossless (bits/el):}} {', '.join(ll_parts)}.\\par",
                     f"{tier_line}\\par",
                     f"\\textbf{{Producer guidance:}} {tex_escape(g['guidance'])}\\par",

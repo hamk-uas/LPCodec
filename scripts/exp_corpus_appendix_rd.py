@@ -868,6 +868,12 @@ def main() -> None:
             else:
                 rd_with_ll[rkey] = pts
 
+        sigma_is_varying = False
+        if sigma_bcast is not None:
+            pos_s = sigma_bcast[np.isfinite(sigma_bcast) & (sigma_bcast > 0.0)]
+            if pos_s.size > 0 and float(np.percentile(pos_s, 99)) > float(np.percentile(pos_s, 1)) * 1.001:
+                sigma_is_varying = True
+
         tol_entry = tol_by_name.get(name, {})
         out_datasets.append({
             "name": name,
@@ -884,10 +890,11 @@ def main() -> None:
             "is_multiplicative": is_mult,
             "has_lossy": bool(rds["has_lossy"]),
             "sigma_scalar": float(rds["sigma_scalar"]),
+            "sigma_is_varying": sigma_is_varying,
             "vq_crossover_max_error": float(rds["vq_crossover_max_error"]),
             "standard_error": meta.get("standard_error"),
-            "source_name": meta.get("source", ""),
-            "license": meta.get("license", ""),
+            "source_name": meta.get("source_name", meta.get("source", "")),
+            "license": meta.get("license_or_origin", meta.get("license", "")),
             "tolerance_tiers": {
                 "lpcodecd_ratios": tol_entry.get("lpcodecd_ratios", []),
                 "lpcodecd_undith_ratios": tol_entry.get("lpcodecd_undith_ratios", []),
