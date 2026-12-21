@@ -269,7 +269,7 @@ def main() -> None:
         ("LPCodecD\n(Pixel Undithered)", "lpcodecd_undith", 1.0, 6500.0, True, codec_lpcodecd_undith),
         ("DCT + LPCodecD\n(5D Dithered)", "dct5d_lpcodecd", 1.2, 7.0, True, codec_dct5d_lpcodecd),
         ("sRGB+DCT+LPCodecD\n(5D Undithered)", "srgb_dct5d_undith", 0.4, 3.8, True, codec_srgb_dct5d_undith),
-        ("GeoZL-Linear\n(Undithered Quant)", "geozl_linear", 1.0, 4500.0, True, codec_geozl_linear),
+        ("GeoZL-Linear\n(Undithered)", "geozl_linear", 1.0, 4500.0, True, codec_geozl_linear),
         ("SPERR 3D\n(Wavelet)", "sperr", 0.08, 6.0, False, codec_sperr),
         ("ZFP 3D\n(4x4x4 Transform)", "zfp", 0.20, 3.50, False, codec_zfp),
         ("JPEG XL\n(Perceptual DCT)", "jpegxl", 0.05, 25.0, True, codec_jpegxl),
@@ -336,7 +336,7 @@ def main() -> None:
     cell_in = 2.05
     gap_in = 0.24
     left_in, right_in = 0.88, 0.10
-    bottom_in, top_in = 0.10, 0.90
+    bottom_in, top_in = 0.10, 1.16
     fig_w = left_in + ncols * cell_in + (ncols - 1) * gap_in + right_in
     fig_h = bottom_in + nrows * cell_in + (nrows - 1) * gap_in + top_in
     fig, axes = plt.subplots(nrows, ncols, figsize=(fig_w, fig_h), dpi=220)
@@ -389,7 +389,7 @@ def main() -> None:
         ax0.set_yticklabels([])
         ax0.tick_params(axis="both", which="both", length=3.2, width=1.1, color="#dc2626", top=True, right=True)
         ax0.set_ylabel(
-            f"~{tbpe:.2f} bits/el\n(~{16.0/tbpe:.1f}× comp.)",
+            f"~{tbpe:.2f} bits/el\n(~{16.0/tbpe:.1f}×)",
             fontsize=8.8,
             fontweight="bold",
             labelpad=6,

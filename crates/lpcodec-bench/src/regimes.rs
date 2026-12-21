@@ -835,6 +835,15 @@ pub fn run_regimes_study(
             let lpd_stats = compute_error_stats(&orig, &recon_lpd, &valid, &ds.arr.shape, e_max);
             let lpd_bpe = (enc.len() as f64 * 8.0) / (n_elems as f64);
 
+            // Undithered LPCodecD (`DitherMode::None`):
+            let mut cfg_u = cfg.clone();
+            cfg_u.dither_mode = DitherMode::None;
+            let (enc_u, _) = encode_array(&ds.arr.data, ds.arr.dtype, &ds.arr.shape, &cfg_u).unwrap();
+            let dec_u = decode_array(&enc_u, n_elems).unwrap();
+            let (recon_u, _) = decode_to_f64_vec(&dec_u.data, ds.arr.dtype, ds.nodata, n_elems);
+            let lpdu_stats = compute_error_stats(&orig, &recon_u, &valid, &ds.arr.shape, e_max);
+            let lpdu_bpe = (enc_u.len() as f64 * 8.0) / (n_elems as f64);
+
             // Post-decoding 3x3 Wiener shrinkage on `recon_lpd`:
             let noise_var = (2.0 * e_max).powi(2) / 12.0;
             let recon_pw = apply_post_wiener_3x3(&recon_lpd, &valid, &ds.arr.shape, noise_var);
@@ -852,6 +861,7 @@ pub fn run_regimes_study(
 
             for (m_label, bpe, st) in [
                 ("LPCodecD (White)", lpd_bpe, lpd_stats),
+                ("LPCodecD (Undithered)", lpdu_bpe, lpdu_stats),
                 ("LPD + PostWiener", lpd_bpe, pw_stats),
                 ("D4-Lattice (L2)", d4_l2_bpe, d4_l2_stats),
                 ("D4-Lattice (Linf)", d4_li_bpe, d4_li_stats),
@@ -1195,11 +1205,10 @@ pub fn run_regimes_study(
         for sh in shapes {
             let ndim = sh.len();
             let closed_form = if dt.is_sub_byte_or_non_byte_aligned() {
-                // 64b MAGIC + 10b dtype + 4b ndim + 1b chunk_is_raw = 79 bits -> ceil(79/8) = 10 bytes + 4*ndim?
-                // Wait: BitWriter::write_aligned_bytes aligns to byte boundary before writing `shape`? No: `shape` is written via `w.write_bits(d, 32)`, then `write_aligned_bytes` aligns `79 + 32*ndim` bits to bytes = `10 + 4*ndim` bytes!
-                10 + 4 * ndim
+                // 64b MAGIC + 1b has_ext + 1b packed_dtype + 10b dtype + 4b ndim + 1b chunk_is_raw = 81 bits + 32*ndim bits -> ceil((81 + 32*ndim)/8) = `11 + 4*ndim` bytes.
+                11 + 4 * ndim
             } else {
-                // 64b MAGIC + 4b dtype + 4b ndim + 1b chunk_is_raw = 73 bits + 32*ndim bits -> ceil((73 + 32*ndim)/8) = `10 + 4*ndim` bytes!
+                // 64b MAGIC + 1b has_ext + 1b packed_dtype + 4b dtype + 4b ndim + 1b chunk_is_raw = 75 bits + 32*ndim bits -> ceil((75 + 32*ndim)/8) = `10 + 4*ndim` bytes.
                 10 + 4 * ndim
             };
             let cfg = EncodeConfig::lpcodecd_with_threads(18);

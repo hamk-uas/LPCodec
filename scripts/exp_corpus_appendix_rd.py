@@ -16,6 +16,8 @@ Writes complete unified archive to `docs/experiments/corpus_appendix_rd.json`.
 from __future__ import annotations
 
 import ctypes
+import importlib.util
+import io
 import json
 import math
 import os
@@ -25,6 +27,7 @@ from typing import Any
 
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 
+import faiss
 import imagecodecs
 import lpcodec
 from lpcodec import Tolerance
@@ -164,57 +167,25 @@ def run_png_lossless(arr: np.ndarray) -> int | None:
         return None
 
 
-# High-dimensional per-pixel vector datasets (`N_px >= 16,384`, `D >= 64`) -> `(vector_axis, stages)`
-VQ_VECTOR_DATASETS: dict[str, tuple[int, tuple[int, ...]]] = {
-    "tessera_embeddings_4d": (1, (1, 2, 4, 8, 12, 16)),
-    "tessera_v2_matryoshka_4d": (1, (1, 2, 4, 8, 14, 22)),
-    "tessera_v2_matryoshka_int8_4d": (1, (1, 2, 4, 8, 14, 22)),
-    "aviris_cuprite_3d": (2, (1, 2, 4, 8, 16, 24)),
-    "hsi_indian_pines_3d": (0, (1, 2, 4, 8, 16, 24)),
-    "hsi_paviau_3d": (0, (1, 2, 4, 8, 14, 20)),
-    "hsi_salinas_3d": (0, (1, 2, 4, 8, 16, 24)),
+# High-dimensional per-pixel vector datasets (`N_px >= 16,384`, `D >= 103`) ->
+# `(vector_axis, rq_stages, pq_subspaces, is_tessera)`
+VQ_VECTOR_DATASETS: dict[str, tuple[int, tuple[int, ...], tuple[int, ...], bool]] = {
+    "tessera_embeddings_4d": (3, (1, 2, 4, 8, 12, 16), (2, 4, 8, 16, 32, 64), True),
+    "tessera_v2_matryoshka_4d": (1, (1, 2, 4, 8, 12), (2, 4, 8, 16, 32, 64), True),
+    "tessera_v2_matryoshka_int8_4d": (1, (1, 2, 4, 8, 12), (2, 4, 8, 16, 32, 64), True),
+    "aviris_cuprite_3d": (2, (1, 2, 4, 8, 12), (2, 4, 8, 16, 28, 56), False),
+    "hsi_indian_pines_3d": (0, (1, 2, 4, 8, 12), (2, 4, 8, 10, 20, 40), False),
+    "hsi_paviau_3d": (0, (1, 2, 4, 8, 14), (2, 4, 8, 13, 26, 52), False),
+    "hsi_salinas_3d": (0, (1, 2, 4, 8, 14), (2, 4, 6, 12, 17, 34), False),
 }
 
 
-def _blas_assign_nearest(vecs: np.ndarray, cb: np.ndarray, batch: int = 8192) -> np.ndarray:
-    n = vecs.shape[0]
-    c_norm2 = np.sum(cb * cb, axis=1)[None, :]
-    idx = np.empty(n, dtype=np.uint8)
-    for s in range(0, n, batch):
-        xb = vecs[s : s + batch]
-        dists = c_norm2 - 2.0 * (xb @ cb.T)
-        idx[s : s + batch] = np.argmin(dists, axis=1).astype(np.uint8)
-    return idx
-
-
-def _fit_kmeans_256(train_vecs: np.ndarray, k: int, seed: int, n_iter: int = 14) -> np.ndarray:
-    rng = np.random.default_rng(seed)
-    n, d = train_vecs.shape
-    k_eff = min(k, n)
-    cb = train_vecs[rng.choice(n, size=k_eff, replace=False)].copy()
-    for _ in range(n_iter):
-        asgn = _blas_assign_nearest(train_vecs, cb)
-        counts = np.bincount(asgn, minlength=k_eff)
-        sums = np.zeros((k_eff, d), dtype=np.float32)
-        np.add.at(sums, asgn, train_vecs)
-        non_empty = counts > 0
-        cb[non_empty] = sums[non_empty] / counts[non_empty, None]
-        if not np.all(non_empty):
-            cb[~non_empty] = train_vecs[rng.choice(n, size=int(np.sum(~non_empty)), replace=False)]
-    return cb
-
-
-def run_multistage_rvq(
+def _prepare_vq_vectors(
     arr: np.ndarray,
     vec_axis: int,
-    stages: tuple[int, ...],
     nodata,
-    is_mult: bool,
     sigma_bcast: np.ndarray | None,
-    bpe_denom: int,
-) -> list[dict[str, Any]]:
-    """Multi-stage k=256 Residual Vector Quantization (`sk818/tessera-vq` style: Zstd-compressed
-    codebooks + spatial uint8 index planes), ordered from finest (largest S) to coarsest (S=1)."""
+) -> tuple[np.ndarray, tuple[int, ...], np.ndarray, np.ndarray, np.ndarray]:
     moved = np.moveaxis(arr, vec_axis, -1)
     sp_shape = moved.shape[:-1]
     d = moved.shape[-1]
@@ -224,75 +195,224 @@ def run_multistage_rvq(
     elif nodata is not None:
         valid_px = np.all(flat != nodata, axis=1)
     else:
-        valid_px = np.all(np.isfinite(flat), axis=1) if arr.dtype.kind == "f" else np.ones(flat.shape[0], dtype=bool)
-
-    x_val = flat[valid_px].astype(np.float32)
-    n_val = x_val.shape[0]
-    if n_val < 32:
-        return []
-
-    # When a per-channel companion uncertainty map is present (e.g. Matryoshka weights or HSI band noise),
-    # whiten along the vector axis by `1 / ch_sigma` so RVQ minimizes the exact same `RMSE / sigma` objective!
+        valid_px = (
+            np.all(np.isfinite(flat), axis=1)
+            if arr.dtype.kind == "f"
+            else np.ones(flat.shape[0], dtype=bool)
+        )
+    x_val = np.ascontiguousarray(flat[valid_px], dtype=np.float32)
     ch_scale = np.ones(d, dtype=np.float32)
-    if sigma_bcast is not None:
+    if sigma_bcast is not None and x_val.shape[0] > 0:
         sig_moved = np.moveaxis(sigma_bcast, vec_axis, -1).reshape(-1, d)[valid_px]
         med_c = np.nanmedian(np.where(sig_moved > 0, sig_moved, np.nan), axis=0)
         if np.all(np.isfinite(med_c)) and np.all(med_c > 0):
             ch_scale = (med_c / np.median(med_c)).astype(np.float32)
+    return flat, sp_shape, valid_px, x_val, ch_scale
 
-    cur_res = x_val / ch_scale[None, :]
-    # Deterministic subsample up to 8,192 vectors for fast Lloyd centroid updates
+
+def run_faiss_vq_curves(
+    arr: np.ndarray,
+    vec_axis: int,
+    rq_stages: tuple[int, ...],
+    pq_subspaces: tuple[int, ...],
+    nodata,
+    is_mult: bool,
+    sigma_bcast: np.ndarray | None,
+    bpe_denom: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Self-contained per-chunk Vector Quantization using Meta AI's `faiss` library
+    (Douze et al., 2025): `faiss.ResidualQuantizer` (Babenko & Lempitsky, CVPR 2014) and
+    `faiss.ProductQuantizer` (Jégou, Douze & Schmid, IEEE TPAMI 2011), storing trained
+    codebooks + uint8 index streams inside each Zstd-3-compressed chunk."""
+    flat, sp_shape, valid_px, x_val, ch_scale = _prepare_vq_vectors(
+        arr, vec_axis, nodata, sigma_bcast
+    )
+    n_val, d = x_val.shape
+    if n_val < 256:
+        return [], []
+
+    x_norm = np.ascontiguousarray(x_val / ch_scale[None, :], dtype=np.float32)
     rng_sub = np.random.default_rng(20261221)
-    sub_idx = rng_sub.choice(n_val, size=min(n_val, 8192), replace=False)
-
+    x_train = np.ascontiguousarray(
+        x_norm[rng_sub.choice(n_val, size=min(n_val, 16384), replace=False)],
+        dtype=np.float32,
+    )
     cctx = zstd.ZstdCompressor(level=3, write_checksum=False)
     mask_bytes = cctx.compress(np.packbits(~valid_px).tobytes()) if not np.all(valid_px) else b""
-    max_s = max(stages)
-    stage_set = set(stages)
-    cbs_bytes: list[bytes] = []
-    idx_planes: list[np.ndarray] = []
-    rec_val = np.zeros_like(cur_res, dtype=np.float32)
-    out_pts: list[dict[str, Any]] = []
+    moved_shape = (*sp_shape, d)
 
-    for si in range(1, max_s + 1):
-        cb = _fit_kmeans_256(cur_res[sub_idx], 256, seed=42 + si, n_iter=12)
-        # Quantize codebook to float32 (exact scale-restored) and compress with Zstd-3
-        cb_phys = (cb * ch_scale[None, :]).astype(np.float32)
-        cb_eff = cb_phys / ch_scale[None, :]
-        asgn = _blas_assign_nearest(cur_res, cb_eff)
-        cur_res = cur_res - cb_eff[asgn]
-        rec_val = rec_val + cb_phys[asgn]
+    def _eval_recon(rec_norm: np.ndarray, cb_f32: np.ndarray, codes: np.ndarray) -> tuple[int, float, float | None]:
+        full_codes = np.zeros((flat.shape[0], codes.shape[1]), dtype=np.uint8)
+        full_codes[valid_px] = codes
+        # Store codebooks + spatial code planes compressed in-chunk with Zstd-3
+        payload = (
+            cb_f32.astype(np.float32).tobytes()
+            + ch_scale.tobytes()
+            + np.moveaxis(full_codes.reshape((*sp_shape, codes.shape[1])), -1, 0).tobytes()
+        )
+        tot_bytes = 16 + len(mask_bytes) + len(cctx.compress(payload))
+        rec_phys = rec_norm * ch_scale[None, :]
+        rec_flat = flat.copy()
+        if arr.dtype.kind in ("i", "u"):
+            info = np.iinfo(arr.dtype)
+            rec_flat[valid_px] = np.clip(np.rint(rec_phys), info.min, info.max).astype(arr.dtype)
+        else:
+            rec_flat[valid_px] = rec_phys.astype(arr.dtype)
+        rec_arr = np.moveaxis(rec_flat.reshape(moved_shape), -1, vec_axis)
+        rm, zm = compute_empirical_distortion(arr, rec_arr, nodata, is_mult, sigma_bcast)
+        return tot_bytes, rm, zm
 
-        full_idx = np.zeros(flat.shape[0], dtype=np.uint8)
-        full_idx[valid_px] = asgn
-        idx_planes.append(full_idx.reshape(sp_shape))
-        cbs_bytes.append(cb_phys.tobytes())
+    # 1. FAISS ResidualQuantizer (train once at max(rq_stages) with greedy/beam encoding, slice prefixes!)
+    rq_pts: list[dict[str, Any]] = []
+    max_rq = max(rq_stages)
+    rq = faiss.ResidualQuantizer(d, max_rq, 8)
+    rq.max_beam_size = 4
+    rq.train(x_train)
+    rq_codes_all = rq.compute_codes(x_norm)
+    rq_cb_all = faiss.vector_to_array(rq.codebooks).reshape(max_rq, 256, d)
+    for m_st in sorted(rq_stages, reverse=True):
+        rq_sub = faiss.ResidualQuantizer(d, m_st, 8)
+        faiss.copy_array_to_vector(rq_cb_all[:m_st].ravel(), rq_sub.codebooks)
+        rq_sub.is_trained = True
+        codes_m = np.ascontiguousarray(rq_codes_all[:, :m_st])
+        rec_m = rq_sub.decode(codes_m)
+        tb, rm, zm = _eval_recon(rec_m, rq_cb_all[:m_st], codes_m)
+        rq_pts.append({
+            "stages": m_st,
+            "bytes": int(tb),
+            "bpe": (tb * 8.0) / bpe_denom,
+            "rmse": rm,
+            "z_rmse": zm,
+        })
 
-        if si in stage_set:
-            payload = (
-                b"".join(cbs_bytes)
-                + np.stack(idx_planes, axis=0).tobytes()
-            )
-            tot_bytes = 16 + len(mask_bytes) + len(cctx.compress(payload))
-            rec_flat = flat.copy()
-            if arr.dtype.kind in ("i", "u"):
-                info = np.iinfo(arr.dtype)
-                rec_flat[valid_px] = np.clip(np.rint(rec_val), info.min, info.max).astype(arr.dtype)
-            else:
-                rec_flat[valid_px] = rec_val.astype(arr.dtype)
-            rec_arr = np.moveaxis(rec_flat.reshape(moved.shape), -1, vec_axis)
-            rmse_v, z_rmse_v = compute_empirical_distortion(arr, rec_arr, nodata, is_mult, sigma_bcast)
-            out_pts.append({
-                "stages": si,
-                "bytes": int(tot_bytes),
-                "bpe": (tot_bytes * 8.0) / bpe_denom,
-                "rmse": rmse_v,
-                "z_rmse": z_rmse_v,
-            })
+    # 2. FAISS ProductQuantizer across subspace counts M
+    pq_pts: list[dict[str, Any]] = []
+    for m_sub in sorted(pq_subspaces, reverse=True):
+        rem = d % m_sub
+        d_pad = d if rem == 0 else d + (m_sub - rem)
+        if d_pad == d:
+            xt_p, xv_p = x_train, x_norm
+        else:
+            xt_p = np.ascontiguousarray(np.pad(x_train, ((0, 0), (0, d_pad - d))), dtype=np.float32)
+            xv_p = np.ascontiguousarray(np.pad(x_norm, ((0, 0), (0, d_pad - d))), dtype=np.float32)
+        pq = faiss.ProductQuantizer(d_pad, m_sub, 8)
+        pq.train(xt_p)
+        codes_p = pq.compute_codes(xv_p)
+        rec_p = pq.decode(codes_p)[:, :d]
+        cb_p = faiss.vector_to_array(pq.centroids)
+        tb, rm, zm = _eval_recon(rec_p, cb_p, codes_p)
+        pq_pts.append({
+            "subspaces": m_sub,
+            "bytes": int(tb),
+            "bpe": (tb * 8.0) / bpe_denom,
+            "rmse": rm,
+            "z_rmse": zm,
+        })
 
-    # Order from finest (most stages, lowest RMSE) -> coarsest (1 stage, lowest bpe) to match tau-increasing order
-    out_pts.reverse()
-    return out_pts
+    return rq_pts, pq_pts
+
+
+def run_tessera_vq_official(
+    arr: np.ndarray,
+    vec_axis: int,
+    nodata,
+    is_mult: bool,
+    sigma_bcast: np.ndarray | None,
+    bpe_denom: int,
+) -> list[dict[str, Any]]:
+    """Upstream `sk818/tessera-vq` + `sk818/blockwise-kmeans` (Keshav, 2026) two-stage
+    per-tile RVQ (`k1=20, k2=256`, uint8-quantized codebooks + compressed NPZ tile archive)
+    across tile sizes `p in (128, 64, 32)`."""
+    bkm_dir = ROOT / "tmp" / "blockwise_kmeans" / "src"
+    tvq_cb = ROOT / "tmp" / "tessera_vq" / "tessera_vq" / "codebook_codec.py"
+    if not bkm_dir.is_dir() or not tvq_cb.is_file():
+        return []
+    if str(bkm_dir) not in sys.path:
+        sys.path.insert(0, str(bkm_dir))
+    from blockwise_kmeans import assign_blocked, kmeans_fit  # type: ignore
+
+    spec = importlib.util.spec_from_file_location("tvq_cb", str(tvq_cb))
+    assert spec is not None and spec.loader is not None
+    cc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cc)
+
+    # Orient array to `[T, H, W, D]`
+    moved = np.moveaxis(arr, vec_axis, -1)
+    assert moved.ndim == 4, moved.shape
+    t_len, h_len, w_len, d = moved.shape
+    ch_scale = np.ones(d, dtype=np.float32)
+    if sigma_bcast is not None:
+        sm = np.moveaxis(sigma_bcast, vec_axis, -1).reshape(-1, d)
+        med_c = np.nanmedian(np.where(sm > 0, sm, np.nan), axis=0)
+        if np.all(np.isfinite(med_c)) and np.all(med_c > 0):
+            ch_scale = (med_c / np.median(med_c)).astype(np.float32)
+
+    pts: list[dict[str, Any]] = []
+    seen_p: set[int] = set()
+    for p_req in (32, 64, 128):
+        ph, pw = min(p_req, h_len), min(p_req, w_len)
+        if (ph, pw) in seen_p:
+            continue
+        seen_p.add((ph, pw))
+        tot_b = 0
+        rec_4d = moved.copy()
+        for t in range(t_len):
+            for r0 in range(0, h_len, ph):
+                for c0 in range(0, w_len, pw):
+                    tile = moved[t, r0 : r0 + ph, c0 : c0 + pw]
+                    th, tw, _ = tile.shape
+                    if nodata == "nan":
+                        vmask = np.all(np.isfinite(tile), axis=-1)
+                    elif nodata is not None:
+                        vmask = np.all(tile != nodata, axis=-1)
+                    else:
+                        vmask = np.ones((th, tw), dtype=bool)
+                    if not np.any(vmask):
+                        continue
+                    xv = tile[vmask].astype(np.float32) / ch_scale[None, :]
+                    cb1 = kmeans_fit(xv, min(20, xv.shape[0]), seed=42, n_iter=25)
+                    i1_v = assign_blocked(xv, cb1)
+                    res_v = (xv - cb1[i1_v]).astype(np.float32)
+                    cb2 = kmeans_fit(res_v, min(256, xv.shape[0]), seed=43, n_iter=25)
+                    i2_v = assign_blocked(res_v, cb2)
+
+                    idx1 = np.zeros((th, tw), dtype=np.uint8)
+                    idx2 = np.zeros((th, tw), dtype=np.uint8)
+                    idx1[vmask] = i1_v.astype(np.uint8)
+                    idx2[vmask] = i2_v.astype(np.uint8)
+                    q1, lo1, hi1 = cc.quantize_codebook_uint8(cb1[None])
+                    q2, lo2, hi2 = cc.quantize_codebook_uint8(cb2[None])
+                    cb1_r = cc.dequantize_codebook_uint8(q1, lo1, hi1)[0]
+                    cb2_r = cc.dequantize_codebook_uint8(q2, lo2, hi2)[0]
+                    rt = ((cb1_r[idx1] + cb2_r[idx2]) * ch_scale[None, None, :]).astype(np.float32)
+                    if arr.dtype.kind in ("i", "u"):
+                        info = np.iinfo(arr.dtype)
+                        rt_cast = np.clip(np.rint(rt), info.min, info.max).astype(arr.dtype)
+                    else:
+                        rt_cast = rt.astype(arr.dtype)
+                    out_tile = tile.copy()
+                    out_tile[vmask] = rt_cast[vmask]
+                    rec_4d[t, r0 : r0 + ph, c0 : c0 + pw] = out_tile
+
+                    buf = io.BytesIO()
+                    kw: dict[str, Any] = {
+                        "c1": q1, "l1": lo1, "h1": hi1, "i1": idx1,
+                        "c2": q2, "l2": lo2, "h2": hi2, "i2": idx2,
+                    }
+                    if not np.all(vmask):
+                        kw["vm"] = np.packbits(vmask.ravel())
+                    np.savez_compressed(buf, **kw)
+                    tot_b += len(buf.getvalue())
+        rec_orig_ax = np.moveaxis(rec_4d, -1, vec_axis)
+        rm, zm = compute_empirical_distortion(arr, rec_orig_ax, nodata, is_mult, sigma_bcast)
+        pts.append({
+            "tile_p": p_req,
+            "bytes": int(tot_b),
+            "bpe": (tot_b * 8.0) / bpe_denom,
+            "rmse": rm,
+            "z_rmse": zm,
+        })
+    return pts
 
 DEV_DIR = ROOT / "tmp" / "sample_data"
 RUST_RD_JSON = ROOT / "tmp" / "lpcodec_appendix_rd_rust.json"
@@ -589,18 +709,29 @@ def main() -> None:
                 if pts:
                     ext_rd[cid] = pts
 
-        # Multi-stage Residual Vector Quantization (`RVQ`, k=256) + ultra-coarse LPCodecD points on high-D vector cubes
+        # Citable off-the-shelf Vector Quantization (`FAISS ResidualQuantizer`, `FAISS ProductQuantizer`,
+        # and `Tessera-VQ` on TESSERA cubes) + ultra-coarse LPCodecD points on high-D vector cubes
         lp_d_list = list(rds["lpcodecd_rd"])
+        lp_du_list = list(rds.get("lpcodecd_undith_rd", []))
         lp_sm_list = list(rds["lpcodecd_sigmap_rd"])
+        lp_smu_list = list(rds.get("lpcodecd_sigmap_undith_rd", []))
         if name in VQ_VECTOR_DATASETS and not is_complex:
-            vec_ax, vq_stages = VQ_VECTOR_DATASETS[name]
-            rvq_pts = run_multistage_rvq(
-                work_arr, vec_ax, vq_stages, nd_work, is_mult, sigma_bcast, bpe_denom
+            vec_ax, rq_stages, pq_subs, is_tess = VQ_VECTOR_DATASETS[name]
+            rq_pts, pq_pts = run_faiss_vq_curves(
+                work_arr, vec_ax, rq_stages, pq_subs, nd_work, is_mult, sigma_bcast, bpe_denom
             )
-            if rvq_pts:
-                ext_rd["rvq"] = rvq_pts
+            if rq_pts:
+                ext_rd["faiss_rq"] = rq_pts
+            if pq_pts:
+                ext_rd["faiss_pq"] = pq_pts
+            if is_tess:
+                tvq_pts = run_tessera_vq_official(
+                    work_arr, vec_ax, nd_work, is_mult, sigma_bcast, bpe_denom
+                )
+                if tvq_pts:
+                    ext_rd["tessera_vq"] = tvq_pts
 
-            # Extend LPCodecD (and LPCodecD sigma-map) into the sub-1-b/el VQ crossover zone (`2x`, `4x`, `8x` vq_emax)
+            # Extend LPCodecD dithered & undithered (and sigma-map) into the sub-1-b/el VQ crossover zone (`2x`, `4x`, `8x` vq_emax)
             vq_e0 = float(rds["vq_crossover_max_error"])
             if vq_e0 > 0.0:
                 nd_arg = "nan" if nd_work == "nan" else nd_work
@@ -626,6 +757,26 @@ def main() -> None:
                             "bpe": (len(eb_c) * 8.0) / bpe_denom,
                             "rmse": rm_c,
                             "z_rmse": zm_c,
+                        })
+
+                    ebu_c = lpcodec.encode(
+                        work_arr,
+                        nodata=nd_arg,
+                        tolerance=Tolerance.absolute(tau_c),
+                        dither="none",
+                        num_threads=0,
+                    )
+                    decu_c = lpcodec.decode(ebu_c, num_threads=0)
+                    rmu_c, zmu_c = compute_empirical_distortion(
+                        work_arr, decu_c, nd_work, is_mult, sigma_bcast
+                    )
+                    if rmu_c > 0.0:
+                        lp_du_list.append({
+                            "tau": tau_c,
+                            "bytes": len(ebu_c),
+                            "bpe": (len(ebu_c) * 8.0) / bpe_denom,
+                            "rmse": rmu_c,
+                            "z_rmse": zmu_c,
                         })
                 if sig_file and (DEV_DIR / sig_file).is_file():
                     sig_arr = np.load(DEV_DIR / sig_file)
@@ -654,15 +805,41 @@ def main() -> None:
                                 "z_rmse": zm_m,
                             })
 
+                        ebu_m = lpcodec.encode(
+                            work_arr,
+                            nodata=nd_arg,
+                            noise_sigma_map=sig_arr,
+                            step_over_sigma=2.0 * mc,
+                            nan_sigma_policy="lossless",
+                            dither="none",
+                            num_threads=0,
+                        )
+                        decu_m = lpcodec.decode(ebu_m, num_threads=0)
+                        rmu_m, zmu_m = compute_empirical_distortion(
+                            work_arr, decu_m, nd_work, is_mult, sigma_bcast
+                        )
+                        if rmu_m > 0.0:
+                            lp_smu_list.append({
+                                "sigma_mult": mc,
+                                "bytes": len(ebu_m),
+                                "bpe": (len(ebu_m) * 8.0) / bpe_denom,
+                                "rmse": rmu_m,
+                                "z_rmse": zmu_m,
+                            })
+
         # Prepend exact lossless (tau=0, rmse=0, z_rmse=0) point onto every applicable dual lossy+lossless RD curve!
         raw_rd: dict[str, list[dict[str, Any]]] = {
             "lpcodecd": lp_d_list,
+            "lpcodecd_undith": lp_du_list,
             "lpcodecd_sigmap": lp_sm_list,
+            "lpcodecd_sigmap_undith": lp_smu_list,
             **ext_rd,
         }
         ll_pairing = {
             "lpcodecd": "lpcodecd",
+            "lpcodecd_undith": "lpcodecd",
             "lpcodecd_sigmap": "lpcodecd",
+            "lpcodecd_sigmap_undith": "lpcodecd",
             "geozl_linear": "geozl",
             "quant_pco": "pco8",
             "lerc": "lerc",
@@ -713,18 +890,21 @@ def main() -> None:
             "license": meta.get("license", ""),
             "tolerance_tiers": {
                 "lpcodecd_ratios": tol_entry.get("lpcodecd_ratios", []),
+                "lpcodecd_undith_ratios": tol_entry.get("lpcodecd_undith_ratios", []),
                 "vq_xovr_bits_per_el": tol_entry.get("vq_xovr_bits_per_el", 0.0),
+                "vq_xovr_undith_bits_per_el": tol_entry.get("vq_xovr_undith_bits_per_el", 0.0),
             },
             "lossless": ll_map,
             "rd_curves": rd_with_ll,
         })
-        print(f"  merged {name:32s} | LL codecs={len(ll_map)} | RD families={1 + len(ext_rd) if rds['lpcodecd_rd'] else 0}")
+        print(f"  merged {name:32s} | LL codecs={len(ll_map)} | RD families={2 + len(ext_rd) if rds['lpcodecd_rd'] else 0}")
 
     tol_full = json.loads(TOL_JSON.read_text(encoding="utf-8"))
     out = {
         "host": rust_rd["host"],
         "num_datasets": len(out_datasets),
         "global_vol_lpcodecd_ratios": tol_full.get("global_vol_storage_lpcodecd_ratios", []),
+        "global_vol_lpcodecd_undith_ratios": tol_full.get("global_vol_storage_lpcodecd_undith_ratios", []),
         "global_vol_lpcodec1_ratios": tol_full.get("global_vol_storage_lpcodec1_ratios", []),
         "datasets": out_datasets,
     }

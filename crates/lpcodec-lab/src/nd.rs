@@ -23,7 +23,8 @@ use crate::lossy_subchunk::{
     try_encode_lossy_subchunk,
 };
 use crate::step_map::{
-    AxisKnotMode, ChunkLossySpec, resolve_chunk_lossy_spec, resolve_chunk_lossy_spec_with_threads,
+    AxisKnotMode, ChunkLossySpec, adjust_spec_for_undithered_nodata_collision,
+    resolve_chunk_lossy_spec, resolve_chunk_lossy_spec_with_threads,
 };
 use crate::mask::{MaskCoding, decode_mask, encode_mask};
 use crate::ols::{Ar1Gram, Ar2Gram, fit_arma2_fibers, fit_cross_gain_and_r2};
@@ -5338,6 +5339,13 @@ fn encode_one_subchunk(
                 None,
             );
         };
+        let scalar_max_abs_err = match config.tolerance {
+            Tolerance::Absolute { max_error } => Some(max_error),
+            Tolerance::AbsAndRel { max_abs_error, .. } if max_abs_error > 0.0 => {
+                Some(max_abs_error)
+            }
+            _ => None,
+        };
         if let Some((lossy_body, recon_perm)) = try_encode_lossy_subchunk(
             &raw_perm,
             &valid,
@@ -5353,6 +5361,7 @@ fn encode_one_subchunk(
             valid_range,
             exact_policy,
             err_perm.as_deref(),
+            scalar_max_abs_err,
             reencode_exact,
             config.mask_coding,
             config.dominant_bg,
@@ -6555,6 +6564,20 @@ fn encode_array_inner(
             }
             _ => {}
         }
+    }
+    if !reencode_exact && matches!(config.dither_mode, DitherMode::None) {
+        lossy_spec = lossy_spec.map(|sp| {
+            adjust_spec_for_undithered_nodata_collision(
+                sp,
+                data,
+                dtype,
+                shape,
+                config.nodata,
+                sem_cat_dict,
+                config.tolerance,
+                err_map.map(|em| (em.le_bytes, em.shape, em.scale)),
+            )
+        });
     }
     let lossy_enabled = lossy_spec.is_some();
 
