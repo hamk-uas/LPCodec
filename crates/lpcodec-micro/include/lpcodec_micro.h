@@ -760,7 +760,7 @@ static inline int lpc_micro_write_single_chunk_hdr(
     lpc_micro_bw_put16(&bw, 0u, 2u); /* nodata_kind = None */
     if (lossy) {
         lpc_micro_bw_put16(&bw, 1u, 1u); /* lossy_enabled = 1 */
-        lpc_micro_bw_put16(&bw, 0u, 2u); /* has_chunk_key = 0, valid_range = None */
+        lpc_micro_bw_put16(&bw, 0u, 3u); /* has_chunk_key = 0, valid_range = None, lossy_is_exact = 0 */
     } else {
         lpc_micro_bw_put16(&bw, 0u, 2u); /* lossy_enabled = 0, has_chunk_int_mult = 0 */
     }

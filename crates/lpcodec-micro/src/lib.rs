@@ -1498,6 +1498,7 @@ pub fn write_chunk_header(
         if lossy_enabled {
             w.write_bit(false); // has_chunk_key = 0
             w.write_bit(false); // valid_range = None
+            w.write_bit(false); // lossy_is_exact = 0
         } else {
             w.write_bit(false); // has_chunk_int_mult = 0
         }

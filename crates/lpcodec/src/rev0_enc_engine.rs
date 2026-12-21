@@ -19301,8 +19301,8 @@ pub(crate) mod nd {
         // or `valid_range` lower-bounds at `+0.0`) and/or pre-apply deterministic `BitRound` (+ `valid_range` clamp)
         // when undithered `Relative*` is requested.
         if dtype.is_float() {
-            let canon_neg_zero_for_vr = (lossy_enabled && valid_range.min_raw == Some(0))
-                || config.preserve_signed_zero == Some(false);
+            let canon_neg_zero_for_vr =
+                valid_range.min_raw == Some(0) || config.preserve_signed_zero == Some(false);
             if let Some(ChunkLossySpec::FloatRel {
                 keepbits,
                 unsigned_zero,
@@ -19392,7 +19392,7 @@ pub(crate) mod nd {
                 && (matches!(
                     config.tolerance,
                     Tolerance::LosslessUnsignedZero | Tolerance::RelativeUnsignedZero { .. }
-                ) || (lossy_enabled && valid_range.min_raw == Some(0))
+                ) || valid_range.min_raw == Some(0)
                     || config.preserve_signed_zero == Some(false));
             for (i, &r) in raw_o.iter().enumerate() {
                 let rc = if config.nodata.is_nodata_raw(dtype, r)
@@ -19405,7 +19405,7 @@ pub(crate) mod nd {
                     } else {
                         r
                     };
-                    if lossy_enabled {
+                    if !valid_range.is_none() {
                         clamp_raw_to_valid_range(dtype, r1, valid_range)
                     } else {
                         r1
@@ -20624,13 +20624,53 @@ pub(crate) mod nd {
         Ok(w.finish())
     }
 
+    fn chunk_has_at_least_8_distinct_nonzero_values(
+        data: &[u8],
+        dtype: Dtype,
+        num_elems: usize,
+        nodata: NodataValue,
+        sem_cat_dict: Option<&ChunkCategoricalDict>,
+    ) -> bool {
+        if num_elems < 8 {
+            return false;
+        }
+        let width_mask = dtype.width_mask();
+        let flt_mag_mask = width_mask >> 1;
+        let is_flt = dtype.is_float();
+        let mut seen = [0u64; 8];
+        let mut n_seen = 0usize;
+        for i in 0..num_elems {
+            let r = read_raw_element(data, dtype, i) & width_mask;
+            if nodata.is_nodata_raw(dtype, r)
+                || sem_cat_dict.is_some_and(|sd| sd.contains(dtype, r))
+            {
+                continue;
+            }
+            if is_flt {
+                if (r & flt_mag_mask) == 0 || !super::dtype::raw_float_is_finite(dtype, r) {
+                    continue;
+                }
+            } else if r == 0 {
+                continue;
+            }
+            if !seen[..n_seen].contains(&r) {
+                seen[n_seen] = r;
+                n_seen += 1;
+                if n_seen >= 8 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     fn encode_array_inner(
         data: &[u8],
         dtype: Dtype,
         shape: &[usize],
         config: &EncodeConfig,
         err_map: Option<ErrorMapSpec<'_>>,
-        forced_lossy_spec: Option<(ChunkLossySpec, bool)>,
+        forced_lossy_spec: Option<(Option<ChunkLossySpec>, bool, Option<[u32; 4]>)>,
         mut entropy_acc: Option<&mut EvalAcc>,
     ) -> Result<(Vec<u8>, EncodeStats), LpcodecError> {
         let dtype = dtype.canonicalize()?;
@@ -20767,24 +20807,27 @@ pub(crate) mod nd {
         let grid = SubchunkGrid::new(shape, &sc_shape)?;
         let num_tiles = grid.total_tiles();
 
-        let (mut lossy_spec, reencode_exact): (Option<ChunkLossySpec>, bool) =
-            if let Some((sp, rex)) = forced_lossy_spec {
-                (Some(sp), rex)
-            } else if is_pure_cat_chunk && sem_cat_dict.is_some() {
-                (None, false)
-            } else {
-                let sp = resolve_chunk_lossy_spec_with_threads(
-                    data,
-                    dtype,
-                    shape,
-                    config.nodata,
-                    sem_cat_dict,
-                    config.tolerance,
-                    err_map.map(|em| (em.le_bytes, em.shape, em.scale)),
-                    config.num_threads,
-                )?;
-                (sp, false)
-            };
+        let (mut lossy_spec, reencode_exact, forced_env_key): (
+            Option<ChunkLossySpec>,
+            bool,
+            Option<Option<[u32; 4]>>,
+        ) = if let Some((sp_opt, rex, fk)) = forced_lossy_spec {
+            (sp_opt, rex, Some(fk))
+        } else if is_pure_cat_chunk && sem_cat_dict.is_some() {
+            (None, false, None)
+        } else {
+            let sp = resolve_chunk_lossy_spec_with_threads(
+                data,
+                dtype,
+                shape,
+                config.nodata,
+                sem_cat_dict,
+                config.tolerance,
+                err_map.map(|em| (em.le_bytes, em.shape, em.scale)),
+                config.num_threads,
+            )?;
+            (sp, false, None)
+        };
         let rel_dither_requested = matches!(
             config.dither_mode,
             DitherMode::AutoWithRelative | DitherMode::SeededWithRelative(_)
@@ -20941,19 +20984,41 @@ pub(crate) mod nd {
         };
         chosen_plan.validate(ndim)?;
 
-        let chunk_key = if let Some(ref lspec) = lossy_spec
-            && num_elems > 0
-        {
-            let is_rel_only = matches!(lspec, ChunkLossySpec::FloatRel { .. });
+        let is_rel_tol_or_spec = matches!(lossy_spec, Some(ChunkLossySpec::FloatRel { .. }))
+            || (lossy_spec.is_none()
+                && err_map.is_none()
+                && matches!(
+                    config.tolerance,
+                    Tolerance::Relative { .. } | Tolerance::RelativeUnsignedZero { .. }
+                ));
+        let requested_dither_key = if prelim_lossy_requested && num_elems > 0 {
             match config.dither_mode {
                 DitherMode::None => None,
-                DitherMode::Auto => (!is_rel_only).then(super::dither::auto_chunk_key_independent),
-                DitherMode::Seeded(k) => (!is_rel_only).then_some(k),
-                DitherMode::AutoWithRelative => Some(super::dither::auto_chunk_key_independent()),
+                DitherMode::Auto => {
+                    (!is_rel_tol_or_spec).then(super::dither::auto_chunk_key_independent)
+                }
+                DitherMode::Seeded(k) => (!is_rel_tol_or_spec).then_some(k),
+                DitherMode::AutoWithRelative => stats_rel_dither_passthrough_key
+                    .or_else(|| Some(super::dither::auto_chunk_key_independent())),
                 DitherMode::SeededWithRelative(k) => Some(k),
             }
         } else {
             None
+        };
+        let lossy_envelope = lossy_enabled
+            || forced_env_key.is_some()
+            || (prelim_lossy_requested && !resolved_valid_range.is_none());
+        let chunk_key = if let Some(fk) = forced_env_key {
+            if num_elems > 0 { fk } else { None }
+        } else if lossy_envelope {
+            requested_dither_key
+        } else {
+            None
+        };
+        let active_valid_range = if lossy_envelope {
+            resolved_valid_range
+        } else {
+            ResolvedValidRange::default()
         };
 
         let chunk_int_mult: Option<u64> = if !lossy_enabled
@@ -20989,7 +21054,7 @@ pub(crate) mod nd {
                     lossy_spec.as_ref(),
                     cat_dict.as_ref(),
                     reencode_exact,
-                    resolved_valid_range,
+                    active_valid_range,
                     err_map,
                     entropy_acc.as_deref_mut(),
                 ));
@@ -21037,7 +21102,7 @@ pub(crate) mod nd {
                                 lspec_ref,
                                 cdict_ref,
                                 reencode_exact,
-                                resolved_valid_range,
+                                active_valid_range,
                                 err_map,
                                 None,
                             ));
@@ -21077,7 +21142,7 @@ pub(crate) mod nd {
                                 lossy_spec.as_ref(),
                                 cat_dict.as_ref(),
                                 reencode_exact,
-                                resolved_valid_range,
+                                active_valid_range,
                                 err_map,
                                 None,
                             ));
@@ -21105,10 +21170,11 @@ pub(crate) mod nd {
             &chosen_plan,
             config.nodata,
             lab_ovr,
+            lossy_envelope,
             lossy_spec.as_ref(),
             chunk_key,
             allow_lossy_bg,
-            resolved_valid_range,
+            active_valid_range,
             chunk_int_mult,
             cat_dict.as_ref(),
             num_tiles,
@@ -21126,10 +21192,56 @@ pub(crate) mod nd {
             out_bytes.extend_from_slice(b);
         }
 
+        let is_active_rel_dith =
+            rel_dither_requested && matches!(lossy_spec, Some(ChunkLossySpec::FloatRel { .. }));
+        if !reencode_exact
+            && forced_env_key.is_none()
+            && lossy_enabled
+            && !is_active_rel_dith
+            && entropy_acc.is_none()
+            && lab_ovr.is_none()
+            && num_elems > 0
+            && out_bytes.len() > 16
+            && (chunk_key.is_none()
+                || chunk_has_at_least_8_distinct_nonzero_values(
+                    data,
+                    dtype,
+                    num_elems,
+                    config.nodata,
+                    sem_cat_dict,
+                ))
+        {
+            let mut ll_cfg = config.clone();
+            if matches!(
+                config.tolerance,
+                Tolerance::LosslessUnsignedZero | Tolerance::RelativeUnsignedZero { .. }
+            ) || config.preserve_signed_zero == Some(false)
+            {
+                ll_cfg.tolerance = Tolerance::LosslessUnsignedZero;
+            } else {
+                ll_cfg.tolerance = Tolerance::Lossless;
+            }
+            let forced_ll_env = if !resolved_valid_range.is_none() {
+                Some((None, false, chunk_key))
+            } else {
+                ll_cfg.dither_mode = DitherMode::None;
+                None
+            };
+            if let Ok((ll_bytes, mut ll_stats)) =
+                encode_array_inner(data, dtype, shape, &ll_cfg, None, forced_ll_env, None)
+                && ll_bytes.len() < out_bytes.len()
+            {
+                if ll_stats.dither_chunk_key.is_none() {
+                    ll_stats.dither_chunk_key = requested_dither_key;
+                }
+                return Ok((ll_bytes, ll_stats));
+            }
+        }
+
         // Chunk-level `CHUNK_MODE_RAW` worst-case expansion guard!
         if num_elems > 0
             && chunk_key.is_none()
-            && (!lossy_enabled || resolved_valid_range.is_none())
+            && (!lossy_envelope || active_valid_range.is_none())
             && sem_cat_dict.is_none()
             && lab_ovr.is_none()
             && out_bytes.len() > 8 + data.len()
@@ -21141,7 +21253,7 @@ pub(crate) mod nd {
                 num_elems,
                 config.nodata,
                 config.tolerance,
-                resolved_valid_range,
+                active_valid_range,
             )?;
             let prefer_raw = if matches!(config.nodata, NodataValue::None) {
                 raw_pkt.len() < out_bytes.len()
@@ -21179,7 +21291,9 @@ pub(crate) mod nd {
             subchunk_shape: sc_shape,
             num_subchunks: num_tiles,
             chunk_raw_bypass: false,
-            dither_chunk_key: chunk_key.or(stats_rel_dither_passthrough_key),
+            dither_chunk_key: chunk_key
+                .or(requested_dither_key)
+                .or(stats_rel_dither_passthrough_key),
             mode_all_nodata: 0,
             mode_constant: 0,
             mode_palette: 0,
@@ -21429,6 +21543,7 @@ pub(crate) mod nd {
         plan: &DimPlan,
         nodata: NodataValue,
         lab_ovr: Option<LabResearchOverrides>,
+        lossy_envelope: bool,
         lossy_spec: Option<&ChunkLossySpec>,
         chunk_key: Option<[u32; 4]>,
         allow_lossy_bg: bool,
@@ -21440,7 +21555,8 @@ pub(crate) mod nd {
         extra_cap_bytes: usize,
     ) -> Result<Vec<u8>, LpcodecError> {
         let ndim = shape.len();
-        let lossy_enabled = lossy_spec.is_some();
+        let lossy_enabled = lossy_envelope || lossy_spec.is_some();
+        let lossy_is_exact = lossy_enabled && lossy_spec.is_none();
         let mut hdr = BitWriter::with_capacity_bytes(32 + extra_cap_bytes);
         if let Some(ovr) = lab_ovr {
             hdr.write_aligned_bytes(&LAB_ABLATION_MAGIC);
@@ -21474,6 +21590,15 @@ pub(crate) mod nd {
                 hdr.write_bit(false);
             }
             valid_range.write(&mut hdr, dtype);
+            hdr.write_bit(lossy_is_exact);
+            if lossy_is_exact && !dtype.is_float() {
+                if let Some(cm) = chunk_int_mult {
+                    hdr.write_bit(true);
+                    write_unsigned_subexp(&mut hdr, cm - 2, 4, 64);
+                } else {
+                    hdr.write_bit(false);
+                }
+            }
         } else if !dtype.is_float() {
             if let Some(cm) = chunk_int_mult {
                 hdr.write_bit(true);
@@ -21686,32 +21811,44 @@ pub(crate) mod nd {
         }
         let b_after_nodata_lossy = reader.bits_read();
 
-        let (chunk_key, allow_lossy_bg, valid_range, chunk_int_mult) = if lossy_enabled {
-            let (ck, allow_bg) = if reader.read_bit()? {
-                let k0 = reader.read_bits(32)? as u32;
-                let k1 = reader.read_bits(32)? as u32;
-                let k2 = reader.read_bits(32)? as u32;
-                let k3 = reader.read_bits(32)? as u32;
-                let abg = reader.read_bit()?;
-                (Some([k0, k1, k2, k3]), abg)
+        let (chunk_key, allow_lossy_bg, valid_range, lossy_is_exact, chunk_int_mult) =
+            if lossy_enabled {
+                let (ck, allow_bg) = if reader.read_bit()? {
+                    let k0 = reader.read_bits(32)? as u32;
+                    let k1 = reader.read_bits(32)? as u32;
+                    let k2 = reader.read_bits(32)? as u32;
+                    let k3 = reader.read_bits(32)? as u32;
+                    let abg = reader.read_bit()?;
+                    (Some([k0, k1, k2, k3]), abg)
+                } else {
+                    (None, true)
+                };
+                let vr = ResolvedValidRange::read(&mut reader, dtype)?;
+                let is_exact = reader.read_bit()?;
+                let cm = if is_exact && !dtype.is_float() && reader.read_bit()? {
+                    let m_off = read_unsigned_subexp(&mut reader, 4, 64)?;
+                    Some(
+                        m_off
+                            .checked_add(2)
+                            .ok_or(LpcodecError::InvalidHeader("chunk int_mult overflow"))?,
+                    )
+                } else {
+                    None
+                };
+                (ck, allow_bg, vr, is_exact, cm)
             } else {
-                (None, true)
+                let cm = if !dtype.is_float() && reader.read_bit()? {
+                    let m_off = read_unsigned_subexp(&mut reader, 4, 64)?;
+                    Some(
+                        m_off
+                            .checked_add(2)
+                            .ok_or(LpcodecError::InvalidHeader("chunk int_mult overflow"))?,
+                    )
+                } else {
+                    None
+                };
+                (None, false, ResolvedValidRange::default(), false, cm)
             };
-            let vr = ResolvedValidRange::read(&mut reader, dtype)?;
-            (ck, allow_bg, vr, None)
-        } else {
-            let cm = if !dtype.is_float() && reader.read_bit()? {
-                let m_off = read_unsigned_subexp(&mut reader, 4, 64)?;
-                Some(
-                    m_off
-                        .checked_add(2)
-                        .ok_or(LpcodecError::InvalidHeader("chunk int_mult overflow"))?,
-                )
-            } else {
-                None
-            };
-            (None, false, ResolvedValidRange::default(), cm)
-        };
         let b_after_key_vr = reader.bits_read();
 
         let mut shape = Vec::with_capacity(ndim);
@@ -21766,7 +21903,7 @@ pub(crate) mod nd {
         let grid = SubchunkGrid::new(&shape, &sc_shape)?;
         let num_tiles = grid.total_tiles();
 
-        let (mut lossy_spec, knot_pkt_len_opt) = if lossy_enabled {
+        let (mut lossy_spec, knot_pkt_len_opt) = if lossy_enabled && !lossy_is_exact {
             let (sp, klen) = ChunkLossySpec::read_header_meta(&mut reader, dtype, &shape)?;
             (Some(sp), klen)
         } else {
@@ -23517,6 +23654,7 @@ pub(crate) mod nd {
             &plan,
             config.nodata,
             lab_ovr,
+            lossy_enabled,
             lossy_spec.as_ref(),
             chunk_key,
             allow_lossy_bg,
@@ -23612,6 +23750,7 @@ pub(crate) mod nd {
             &h0.plan,
             h0.nodata,
             h0.lab_ovr,
+            h0.lossy_enabled,
             h0.lossy_spec.as_ref(),
             h0.chunk_key,
             h0.allow_lossy_bg,
@@ -23689,7 +23828,18 @@ pub(crate) mod nd {
                 &dec.shape,
                 &cfg,
                 None,
-                Some((orig_spec, true)),
+                Some((Some(orig_spec), true, orig_hdr.chunk_key)),
+                None,
+            )
+        } else if orig_hdr.lossy_enabled {
+            cfg.tolerance = Tolerance::Lossless;
+            encode_array_inner(
+                &dec.data,
+                dec.dtype,
+                &dec.shape,
+                &cfg,
+                None,
+                Some((None, true, orig_hdr.chunk_key)),
                 None,
             )
         } else {
@@ -29341,19 +29491,21 @@ pub(crate) mod step_map {
             return spec;
         }
 
-        let check_int_step = |st: u64, slice_filter: Option<usize>| -> Option<u64> {
-            if st < 5 {
-                return None;
+        let eval_int_step_ok = |st_cand: u64, slice_filter: Option<usize>| -> bool {
+            if st_cand < 5 {
+                return true;
             }
             let nd_m = nd_raw_bits & width_mask;
-            let q_nd = super::dither::quantize_int_odd_step(dtype, nd_m, st, 0);
-            if (super::dither::int_dither_recon(dtype, q_nd, st, 0) & width_mask) != nd_m {
-                return None;
+            let q_nd = super::dither::quantize_int_odd_step(dtype, nd_m, st_cand, 0);
+            if (super::dither::int_dither_recon(dtype, q_nd, st_cand, 0) & width_mask) != nd_m {
+                return true;
             }
             let rh_m1 =
-                super::dither::int_dither_recon(dtype, q_nd.saturating_sub(1), st, 0) & width_mask;
+                super::dither::int_dither_recon(dtype, q_nd.saturating_sub(1), st_cand, 0)
+                    & width_mask;
             let rh_p1 =
-                super::dither::int_dither_recon(dtype, q_nd.saturating_add(1), st, 0) & width_mask;
+                super::dither::int_dither_recon(dtype, q_nd.saturating_add(1), st_cand, 0)
+                    & width_mask;
             let ok_m1 = !nodata.is_nodata_raw(dtype, rh_m1)
                 && !sem_active.is_some_and(|sd| sd.contains(dtype, rh_m1));
             let ok_p1 = !nodata.is_nodata_raw(dtype, rh_p1)
@@ -29374,7 +29526,8 @@ pub(crate) mod step_map {
                     continue;
                 }
                 n_val += 1;
-                if ei >= 1.0 && super::dither::quantize_int_odd_step(dtype, r0, st, 0) == q_nd {
+                if ei >= 1.0 && super::dither::quantize_int_odd_step(dtype, r0, st_cand, 0) == q_nd
+                {
                     let cov_m1 = ok_m1 && int_err(rh_m1, r0) <= ei;
                     let cov_p1 = ok_p1 && int_err(rh_p1, r0) <= ei;
                     if !cov_m1 && !cov_p1 {
@@ -29382,62 +29535,111 @@ pub(crate) mod step_map {
                     }
                 }
             }
-            if n_val > 0 && n_fail * (bw_bits + 8) > n_val {
-                let half_st = (st - 1) / 2;
-                let st_new = int_odd_step_for_max_error((half_st / 2) as f64, dtype);
-                if st_new >= 3 && st_new < st {
-                    return Some(st_new);
+            !(n_val > 0 && n_fail * (bw_bits + 12) > n_val)
+        };
+        let check_int_step = |st: u64, slice_filter: Option<usize>| -> Option<u64> {
+            if st < 5 || eval_int_step_ok(st, slice_filter) {
+                return None;
+            }
+            let half_st = (st - 1) / 2;
+            if half_st <= 32 {
+                let mut m = half_st - 1;
+                while m >= 1 {
+                    let s_cand = 2 * m + 1;
+                    if eval_int_step_ok(s_cand, slice_filter) {
+                        return Some(s_cand);
+                    }
+                    m -= 1;
+                }
+                return Some(3);
+            }
+            let mut lo = 1u64;
+            let mut hi = half_st - 1;
+            let mut best = 3u64;
+            while lo <= hi {
+                let mid = lo + (hi - lo) / 2;
+                let s_cand = 2 * mid + 1;
+                if eval_int_step_ok(s_cand, slice_filter) {
+                    best = s_cand;
+                    lo = mid + 1;
+                } else if mid == 0 {
+                    break;
+                } else {
+                    hi = mid - 1;
                 }
             }
-            None
+            (best < st).then_some(best)
         };
 
+        let eval_flt_scale_ok = |sb: u64, bb: u32, slice_filter: Option<usize>| -> bool {
+            let v_nd = raw_float_to_f64(dtype, nd_raw_bits);
+            let step = raw_float_to_f64(dtype, sb) * (2.0 * ((1u64 << bb) as f64));
+            if !(step > 0.0) || !step.is_finite() {
+                return true;
+            }
+            let qf_nd = (v_nd / step).round();
+            if !qf_nd.is_finite() || qf_nd.abs() > 1e15 {
+                return true;
+            }
+            let q_nd = qf_nd as i64;
+            let rh_nd = soft_ieee_mul_i64(q_nd << (bb + 1), sb, dtype) & width_mask;
+            if !nodata.is_nodata_raw(dtype, rh_nd) {
+                return true;
+            }
+            let rh_m1 = soft_ieee_mul_i64((q_nd - 1) << (bb + 1), sb, dtype) & width_mask;
+            let rh_p1 = soft_ieee_mul_i64((q_nd + 1) << (bb + 1), sb, dtype) & width_mask;
+            let xm1 = raw_float_to_f64(dtype, rh_m1);
+            let xp1 = raw_float_to_f64(dtype, rh_p1);
+            let ok_m1 = raw_float_is_finite(dtype, rh_m1)
+                && !nodata.is_nodata_raw(dtype, rh_m1)
+                && !sem_active.is_some_and(|sd| sd.contains(dtype, rh_m1));
+            let ok_p1 = raw_float_is_finite(dtype, rh_p1)
+                && !nodata.is_nodata_raw(dtype, rh_p1)
+                && !sem_active.is_some_and(|sd| sd.contains(dtype, rh_p1));
+            let mut n_val = 0usize;
+            let mut n_fail = 0usize;
+            for &(sc_c, r0, ei) in &samples {
+                if slice_filter.is_some_and(|f| f != sc_c) {
+                    continue;
+                }
+                n_val += 1;
+                let x = raw_float_to_f64(dtype, r0);
+                let qf = (x / step).round();
+                if qf.is_finite() && (qf as i64) == q_nd {
+                    let cov_m1 = ok_m1 && (xm1 - x).abs() <= ei;
+                    let cov_p1 = ok_p1 && (xp1 - x).abs() <= ei;
+                    if !cov_m1 && !cov_p1 {
+                        n_fail += 1;
+                    }
+                }
+            }
+            !(n_val > 0 && n_fail * (bw_bits + 12) > n_val)
+        };
         let check_flt_scale =
             |sb: u64, bb: u32, slice_filter: Option<usize>| -> Option<(u64, u32)> {
-                let v_nd = raw_float_to_f64(dtype, nd_raw_bits);
+                if eval_flt_scale_ok(sb, bb, slice_filter) {
+                    return None;
+                }
                 let step = raw_float_to_f64(dtype, sb) * (2.0 * ((1u64 << bb) as f64));
                 if !(step > 0.0) || !step.is_finite() {
                     return None;
                 }
-                let qf_nd = (v_nd / step).round();
-                if !qf_nd.is_finite() || qf_nd.abs() > 1e15 {
-                    return None;
-                }
-                let q_nd = qf_nd as i64;
-                let rh_nd = soft_ieee_mul_i64(q_nd << (bb + 1), sb, dtype) & width_mask;
-                if !nodata.is_nodata_raw(dtype, rh_nd) {
-                    return None;
-                }
-                let rh_m1 = soft_ieee_mul_i64((q_nd - 1) << (bb + 1), sb, dtype) & width_mask;
-                let rh_p1 = soft_ieee_mul_i64((q_nd + 1) << (bb + 1), sb, dtype) & width_mask;
-                let xm1 = raw_float_to_f64(dtype, rh_m1);
-                let xp1 = raw_float_to_f64(dtype, rh_p1);
-                let ok_m1 = raw_float_is_finite(dtype, rh_m1)
-                    && !nodata.is_nodata_raw(dtype, rh_m1)
-                    && !sem_active.is_some_and(|sd| sd.contains(dtype, rh_m1));
-                let ok_p1 = raw_float_is_finite(dtype, rh_p1)
-                    && !nodata.is_nodata_raw(dtype, rh_p1)
-                    && !sem_active.is_some_and(|sd| sd.contains(dtype, rh_p1));
-                let mut n_val = 0usize;
-                let mut n_fail = 0usize;
-                for &(sc_c, r0, ei) in &samples {
-                    if slice_filter.is_some_and(|f| f != sc_c) {
-                        continue;
-                    }
-                    n_val += 1;
-                    let x = raw_float_to_f64(dtype, r0);
-                    let qf = (x / step).round();
-                    if qf.is_finite() && (qf as i64) == q_nd {
-                        let cov_m1 = ok_m1 && (xm1 - x).abs() <= ei;
-                        let cov_p1 = ok_p1 && (xp1 - x).abs() <= ei;
-                        if !cov_m1 && !cov_p1 {
-                            n_fail += 1;
-                        }
+                for mult in [
+                    0.42044820762685725,
+                    0.3535533905932738,
+                    0.29730177875068026,
+                    0.25,
+                    0.1767766952966369,
+                    0.125,
+                ] {
+                    if let Some((sb2, bb2, st2)) = select_float_dither_scale(dtype, mult * step)
+                        && st2 < step
+                        && eval_flt_scale_ok(sb2, bb2, slice_filter)
+                    {
+                        return Some((sb2, bb2));
                     }
                 }
-                if n_val > 0
-                    && n_fail * (bw_bits + 8) > n_val
-                    && let Some((sb2, bb2, st2)) = select_float_dither_scale(dtype, 0.25 * step)
+                if let Some((sb2, bb2, st2)) = select_float_dither_scale(dtype, 0.125 * step)
                     && st2 < step
                 {
                     return Some((sb2, bb2));

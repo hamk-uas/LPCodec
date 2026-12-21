@@ -2832,7 +2832,12 @@ fn float_rel_dither_octave_crossings_no_fallback_sigma_policy_and_max_subchunk_s
     let mut h_sigma = Vec::with_capacity(128 * 8);
     for t in 0..2usize {
         for x in 0..64usize {
-            let val: f32 = if x < 8 { f32::NAN } else { 1850.0 + (x as f32) * 0.25 };
+            let fine_jitter = (((x * 7919 + t * 104729 + 17) % 997) as f32 - 498.0) * 1e-4;
+            let val: f32 = if x < 8 {
+                f32::NAN
+            } else {
+                1850.0 + (x as f32) * 0.25 + fine_jitter
+            };
             let sig: f64 = if x < 8 {
                 f64::NAN // NaN sigma at NaN data -> ignored on BOTHtiles!
             } else if t == 0 && x == 20 {
@@ -3135,3 +3140,138 @@ fn encode_config_feature_toggles_emit_compressed_rev0_streams() {
         assert_eq!(dec_arr.data, f32_bytes);
     }
 }
+
+#[test]
+fn lossy_is_exact_lossless_cap_and_monotonic_nodata_step_selection() {
+    // 1. Sub-ULP / finer-than-grid lossy requests cap size at lossless (`lossy_is_exact = 1`
+    //    when dithered or `ValidRange`-clamped, preserving `chunk_key` & `ValidRange` on the wire):
+    let shape_f = [16usize, 32];
+    let n_f = 16 * 32;
+    let mut prequant_f32 = Vec::with_capacity(n_f * 4);
+    for y in 0..16usize {
+        for x in 0..32usize {
+            // Bit-rounded / `1/32` binary grid (`0.03125 * k`), like `cmip6_ocean_thetao_bitround_4d`:
+            let k = (y as i32) * 5 + (x as i32) * 3 + (((x * 13 + y * 7) % 5) as i32);
+            let v = (k as f32) * 0.03125f32;
+            prequant_f32.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let cfg_ll = EncodeConfig::default();
+    let (enc_ll, _) = encode_array(&prequant_f32, Dtype::F32, &shape_f, &cfg_ll).unwrap();
+
+    // Undithered sub-grid lossy (`max_error = 1e-5` on `0.03125` grid) matches lossless size & exact bytes:
+    let cfg_sub_undith = EncodeConfig {
+        tolerance: Tolerance::Absolute { max_error: 1e-5 },
+        dither: lpcodec::DitherMode::None,
+        ..EncodeConfig::default()
+    };
+    let (enc_su, st_su) =
+        encode_array(&prequant_f32, Dtype::F32, &shape_f, &cfg_sub_undith).unwrap();
+    assert!(
+        enc_su.len() <= enc_ll.len(),
+        "undithered sub-grid lossy ({} B) must not exceed lossless ({} B)",
+        enc_su.len(),
+        enc_ll.len()
+    );
+    assert_eq!(st_su.mode_dithered, 0);
+    assert_eq!(decode_array(&enc_su, n_f).unwrap().data, prequant_f32);
+
+    // Dithered sub-grid lossy (`Seeded` + `ValidRange::NonNegative`) uses `lossy_is_exact = 1`,
+    // staying within 24 header bytes of lossless while preserving `chunk_key` and `ValidRange`
+    // across BOTH `max_error = 1e-5` (decimal prequant) and `max_error = 3e-5` (lossless-size cap):
+    let seed_key = [0x1122_3344u32, 0x5566_7788, 0x99AA_BBCC, 0xDDEE_FF00];
+    for &me in &[1e-5f64, 3e-5f64] {
+        let cfg_sub_dith = EncodeConfig {
+            tolerance: Tolerance::Absolute { max_error: me },
+            dither: lpcodec::DitherMode::Seeded(seed_key),
+            valid_range: lpcodec::ValidRange::NonNegative,
+            ..EncodeConfig::default()
+        };
+        let (enc_sd, st_sd) =
+            encode_array(&prequant_f32, Dtype::F32, &shape_f, &cfg_sub_dith).unwrap();
+        assert!(
+            enc_sd.len() <= enc_ll.len() + 24,
+            "dithered sub-grid lossy me={me} ({} B) must cap via lossy_is_exact near lossless ({} B)",
+            enc_sd.len(),
+            enc_ll.len()
+        );
+        assert_eq!(st_sd.dither_chunk_key, Some(seed_key));
+        let dir_sd = parse_chunk_directory(&enc_sd, n_f).unwrap();
+        assert_eq!(dir_sd.chunk_dither_key(), Some(seed_key));
+        assert_eq!(decode_array(&enc_sd, n_f).unwrap().data, prequant_f32);
+        let (reenc_sd, re_st) = lpcodec::reencode_preserving_dither(
+            &enc_sd,
+            n_f,
+            &EncodeConfig {
+                subchunk_shape: Some(vec![8, 16]),
+                ..EncodeConfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(re_st.dither_chunk_key, Some(seed_key));
+        assert_eq!(
+            parse_chunk_directory(&reenc_sd, n_f)
+                .unwrap()
+                .chunk_dither_key(),
+            Some(seed_key)
+        );
+        assert_eq!(decode_array(&reenc_sd, n_f).unwrap().data, prequant_f32);
+    }
+
+    // 2. Monotonic undithered `nodata = 0` collision step selection across `tau = 1..=8`
+    //    (regression test for `openneuro_mri_t1w_3d` `tau = 3 -> 4` non-monotonic jump):
+    let shape_mri = [8usize, 32, 32];
+    let n_mri = 8 * 32 * 32;
+    let mut mri_u16 = Vec::with_capacity(n_mri * 2);
+    for z in 0..8usize {
+        for y in 0..32usize {
+            for x in 0..32usize {
+                let idx = z * 1024 + y * 32 + x;
+                let v: u16 = if x < 10 {
+                    0 // background nodata = 0
+                } else if x == 10 {
+                    // ~4.5% of valid pixels sit at boundary values 1..=4 adjacent to `nodata = 0`:
+                    ((idx % 4) + 1) as u16
+                } else {
+                    150 + ((z * 17 + y * 9 + x * 5 + (idx * 37 % 19)) as u16)
+                };
+                mri_u16.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+    let mut prev_rmse = 0.0f64;
+    for tau in 1..=8u16 {
+        let cfg_m = EncodeConfig {
+            nodata: NodataValue::Bits(0),
+            tolerance: Tolerance::Absolute {
+                max_error: tau as f64,
+            },
+            dither: lpcodec::DitherMode::None,
+            ..EncodeConfig::default()
+        };
+        let (enc_m, _) = encode_array(&mri_u16, Dtype::U16, &shape_mri, &cfg_m).unwrap();
+        let dec_m = decode_array(&enc_m, n_mri).unwrap();
+        let mut sq = 0.0f64;
+        let mut cnt = 0usize;
+        for i in 0..n_mri {
+            let a = u16::from_le_bytes(mri_u16[i * 2..i * 2 + 2].try_into().unwrap());
+            let b = u16::from_le_bytes(dec_m.data[i * 2..i * 2 + 2].try_into().unwrap());
+            if a == 0 {
+                assert_eq!(b, 0);
+            } else {
+                assert_ne!(b, 0);
+                assert!(a.abs_diff(b) <= tau);
+                let d = (b as f64) - (a as f64);
+                sq += d * d;
+                cnt += 1;
+            }
+        }
+        let rmse = (sq / (cnt as f64)).sqrt();
+        assert!(
+            rmse + 1e-9 >= prev_rmse,
+            "undithered RMSE dropped non-monotonically from {prev_rmse:.4} to {rmse:.4} at tau={tau}"
+        );
+        prev_rmse = rmse;
+    }
+}
+

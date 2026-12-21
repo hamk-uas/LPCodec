@@ -382,6 +382,7 @@ fn systematic_truncation_bitflip_splice_and_adversarial_fuzz_no_panics() {
     outer.write_bit(true); // lossy_enabled = 1
     outer.write_bit(false); // has_chunk_key = 0
     outer.write_bit(false); // valid_range = None
+    outer.write_bit(false); // lossy_is_exact = 0
     write_unsigned_subexp(&mut outer, 32, 10, 32); // shape = [32]
     outer.write_bit(true); // single_tile = 1
     outer.write_bits(6, 3); // SPEC_TAG_SMOOTH_KNOT_INT = 6
