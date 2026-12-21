@@ -2303,17 +2303,19 @@ pub fn adjust_spec_for_undithered_nodata_collision(
         return spec;
     }
 
-    let check_int_step = |st: u64, slice_filter: Option<usize>| -> Option<u64> {
-        if st < 5 {
-            return None;
+    let eval_int_step_ok = |st_cand: u64, slice_filter: Option<usize>| -> bool {
+        if st_cand < 5 {
+            return true;
         }
         let nd_m = nd_raw_bits & width_mask;
-        let q_nd = crate::dither::quantize_int_odd_step(dtype, nd_m, st, 0);
-        if (crate::dither::int_dither_recon(dtype, q_nd, st, 0) & width_mask) != nd_m {
-            return None;
+        let q_nd = crate::dither::quantize_int_odd_step(dtype, nd_m, st_cand, 0);
+        if (crate::dither::int_dither_recon(dtype, q_nd, st_cand, 0) & width_mask) != nd_m {
+            return true;
         }
-        let rh_m1 = crate::dither::int_dither_recon(dtype, q_nd.saturating_sub(1), st, 0) & width_mask;
-        let rh_p1 = crate::dither::int_dither_recon(dtype, q_nd.saturating_add(1), st, 0) & width_mask;
+        let rh_m1 =
+            crate::dither::int_dither_recon(dtype, q_nd.saturating_sub(1), st_cand, 0) & width_mask;
+        let rh_p1 =
+            crate::dither::int_dither_recon(dtype, q_nd.saturating_add(1), st_cand, 0) & width_mask;
         let ok_m1 = !nodata.is_nodata_raw(dtype, rh_m1)
             && !sem_active.is_some_and(|sd| sd.contains(dtype, rh_m1));
         let ok_p1 = !nodata.is_nodata_raw(dtype, rh_p1)
@@ -2334,7 +2336,7 @@ pub fn adjust_spec_for_undithered_nodata_collision(
                 continue;
             }
             n_val += 1;
-            if ei >= 1.0 && crate::dither::quantize_int_odd_step(dtype, r0, st, 0) == q_nd {
+            if ei >= 1.0 && crate::dither::quantize_int_odd_step(dtype, r0, st_cand, 0) == q_nd {
                 let cov_m1 = ok_m1 && int_err(rh_m1, r0) <= ei;
                 let cov_p1 = ok_p1 && int_err(rh_p1, r0) <= ei;
                 if !cov_m1 && !cov_p1 {
@@ -2342,30 +2344,56 @@ pub fn adjust_spec_for_undithered_nodata_collision(
                 }
             }
         }
-        if n_val > 0 && n_fail * (bw_bits + 8) > n_val {
-            let half_st = (st - 1) / 2;
-            let st_new = int_odd_step_for_max_error((half_st / 2) as f64, dtype);
-            if st_new >= 3 && st_new < st {
-                return Some(st_new);
+        !(n_val > 0 && n_fail * (bw_bits + 12) > n_val)
+    };
+    let check_int_step = |st: u64, slice_filter: Option<usize>| -> Option<u64> {
+        if st < 5 || eval_int_step_ok(st, slice_filter) {
+            return None;
+        }
+        let half_st = (st - 1) / 2;
+        if half_st <= 32 {
+            let mut m = half_st - 1;
+            while m >= 1 {
+                let s_cand = 2 * m + 1;
+                if eval_int_step_ok(s_cand, slice_filter) {
+                    return Some(s_cand);
+                }
+                m -= 1;
+            }
+            return Some(3);
+        }
+        let mut lo = 1u64;
+        let mut hi = half_st - 1;
+        let mut best = 3u64;
+        while lo <= hi {
+            let mid = lo + (hi - lo) / 2;
+            let s_cand = 2 * mid + 1;
+            if eval_int_step_ok(s_cand, slice_filter) {
+                best = s_cand;
+                lo = mid + 1;
+            } else if mid == 0 {
+                break;
+            } else {
+                hi = mid - 1;
             }
         }
-        None
+        (best < st).then_some(best)
     };
 
-    let check_flt_scale = |sb: u64, bb: u32, slice_filter: Option<usize>| -> Option<(u64, u32)> {
+    let eval_flt_scale_ok = |sb: u64, bb: u32, slice_filter: Option<usize>| -> bool {
         let v_nd = raw_float_to_f64(dtype, nd_raw_bits);
         let step = raw_float_to_f64(dtype, sb) * (2.0 * ((1u64 << bb) as f64));
         if !(step > 0.0) || !step.is_finite() {
-            return None;
+            return true;
         }
         let qf_nd = (v_nd / step).round();
         if !qf_nd.is_finite() || qf_nd.abs() > 1e15 {
-            return None;
+            return true;
         }
         let q_nd = qf_nd as i64;
         let rh_nd = soft_ieee_mul_i64(q_nd << (bb + 1), sb, dtype) & width_mask;
         if !nodata.is_nodata_raw(dtype, rh_nd) {
-            return None;
+            return true;
         }
         let rh_m1 = soft_ieee_mul_i64((q_nd - 1) << (bb + 1), sb, dtype) & width_mask;
         let rh_p1 = soft_ieee_mul_i64((q_nd + 1) << (bb + 1), sb, dtype) & width_mask;
@@ -2394,9 +2422,32 @@ pub fn adjust_spec_for_undithered_nodata_collision(
                 }
             }
         }
-        if n_val > 0
-            && n_fail * (bw_bits + 8) > n_val
-            && let Some((sb2, bb2, st2)) = select_float_dither_scale(dtype, 0.25 * step)
+        !(n_val > 0 && n_fail * (bw_bits + 12) > n_val)
+    };
+    let check_flt_scale = |sb: u64, bb: u32, slice_filter: Option<usize>| -> Option<(u64, u32)> {
+        if eval_flt_scale_ok(sb, bb, slice_filter) {
+            return None;
+        }
+        let step = raw_float_to_f64(dtype, sb) * (2.0 * ((1u64 << bb) as f64));
+        if !(step > 0.0) || !step.is_finite() {
+            return None;
+        }
+        for mult in [
+            0.42044820762685725,
+            0.3535533905932738,
+            0.29730177875068026,
+            0.25,
+            0.1767766952966369,
+            0.125,
+        ] {
+            if let Some((sb2, bb2, st2)) = select_float_dither_scale(dtype, mult * step)
+                && st2 < step
+                && eval_flt_scale_ok(sb2, bb2, slice_filter)
+            {
+                return Some((sb2, bb2));
+            }
+        }
+        if let Some((sb2, bb2, st2)) = select_float_dither_scale(dtype, 0.125 * step)
             && st2 < step
         {
             return Some((sb2, bb2));

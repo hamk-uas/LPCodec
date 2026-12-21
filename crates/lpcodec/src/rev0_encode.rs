@@ -2248,7 +2248,9 @@ pub(crate) fn encode_array_int_abs_rev0(
                 if need_abs_dith && !lossy_wire_active && cand_stats.dither_chunk_key.is_none() {
                     cand_stats.dither_chunk_key = resolve_abs_dither_key_exec(config.dither, num_elems);
                 }
-                let wire_key_ok: bool = if !need_abs_dith || !lossy_wire_active {
+                let wire_key_ok: bool = if !need_abs_dith
+                    || (!lossy_wire_active && dir.chunk_dither_key().is_none())
+                {
                     true
                 } else {
                     dir.chunk_dither_key() == cand_stats.dither_chunk_key
@@ -2573,7 +2575,9 @@ pub(crate) fn encode_array_float_abs_rev0(
                 if need_abs_dith && !lossy_wire_active && cand_stats.dither_chunk_key.is_none() {
                     cand_stats.dither_chunk_key = resolve_abs_dither_key_exec(config.dither, num_elems);
                 }
-                let wire_key_ok: bool = if !need_abs_dith || !lossy_wire_active {
+                let wire_key_ok: bool = if !need_abs_dith
+                    || (!lossy_wire_active && dir.chunk_dither_key().is_none())
+                {
                     true
                 } else {
                     dir.chunk_dither_key() == cand_stats.dither_chunk_key
@@ -3267,7 +3271,9 @@ pub(crate) fn encode_array_hetero_rev0(
                 if need_abs_dith && !lossy_wire_active && cand_stats.dither_chunk_key.is_none() {
                     cand_stats.dither_chunk_key = resolve_abs_dither_key_exec(config.dither, num_elems);
                 }
-                let wire_key_ok: bool = if !need_abs_dith || !lossy_wire_active {
+                let wire_key_ok: bool = if !need_abs_dith
+                    || (!lossy_wire_active && dir.chunk_dither_key().is_none())
+                {
                     true
                 } else {
                     dir.chunk_dither_key() == cand_stats.dither_chunk_key

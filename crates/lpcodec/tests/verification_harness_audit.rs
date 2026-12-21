@@ -360,10 +360,10 @@ fn lpcodecd_rev0_golden_wire_compatibility() {
     .unwrap();
     assert_eq!(dec_raw_sc, &[0x1234u64, 0x5678u64]);
 
-    // 6. Pinned `ChunkLossySpec::IntUniform { step: 5 }` + `PIPE` closed-loop dither on `[64]` `I16` (38 B):
+    // 6. Pinned `ChunkLossySpec::IntUniform { step: 5 }` + `PIPE` closed-loop dither on `[64]` `I16` (36 B):
     const GOLDEN_DITHER_INT_ABS: &[u8] = &[
         76, 80, 67, 111, 100, 101, 99, 68, 18, 48, 209, 140, 72, 4, 226, 157, 89, 21, 243, 174,
-        106, 38, 192, 191, 123, 55, 128, 8, 1, 48, 134, 15, 80, 0, 191, 14,
+        106, 38, 192, 191, 123, 55, 0, 17, 2, 48, 134, 15, 80, 0, 191, 14,
     ];
     const GOLDEN_DITHER_INT_ABS_DEC: [i16; 64] = [
         1, 5, 11, 15, 22, 27, 32, 33, 40, 47, 51, 57, 62, 66, 70, 75, 82, 87, 91, 94, 101, 104,
@@ -381,10 +381,10 @@ fn lpcodecd_rev0_golden_wire_compatibility() {
     assert_eq!(dec_d6.data, expected_d6_bytes);
 
     // 7. Pinned `ChunkLossySpec::FloatRel` (`keepbits = 10` -> `k_wire = 11`, `drop_dith = 12`)
-    //    crossing `16.0` octave boundary on `[4, 8]` `F32` (60 B):
+    //    crossing `16.0` octave boundary on `[4, 8]` `F32` (59 B):
     const GOLDEN_DITHER_FLOAT_REL: &[u8] = &[
         76, 80, 67, 111, 100, 101, 99, 68, 40, 48, 209, 140, 72, 4, 226, 157, 89, 21, 243, 174,
-        106, 38, 192, 191, 123, 55, 8, 128, 64, 1, 18, 161, 5, 12, 223, 35, 0, 145, 32, 8, 127,
+        106, 38, 192, 191, 123, 55, 16, 0, 129, 2, 36, 66, 11, 12, 223, 35, 0, 145, 32, 8, 127,
         223, 191, 233, 109, 204, 90, 81, 91, 103, 104, 38, 54, 20, 42, 128, 131, 23, 96,
     ];
     const GOLDEN_DITHER_FLOAT_REL_DEC_U32: [u32; 32] = [

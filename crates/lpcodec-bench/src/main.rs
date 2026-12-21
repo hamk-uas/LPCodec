@@ -4771,8 +4771,49 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
         let vq_mult = se_opt.and_then(|s| s.vq_crossover_sigma_mult).unwrap_or(0.0);
         let base_scale = if sig_scalar > 0.0 { sig_scalar } else { vq_emax };
 
+        // Compute 1-ULP floor at the 75th-percentile magnitude so float RD sweeps never probe
+        // sub-ULP steps that lie below IEEE 754 mantissa resolution on the upper quartile of values.
+        let float_ulp_floor: f64 = if dt.is_float() && !is_mult && n_el > 0 {
+            let mut mags = Vec::with_capacity(n_el.min(8192));
+            let thresh = if n_el <= 8192 {
+                u64::MAX
+            } else {
+                ((8192.0 / (n_el as f64)) * (u64::MAX as f64)) as u64
+            };
+            for i in 0..n_el {
+                if (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) > thresh {
+                    continue;
+                }
+                let r0 = lpcodec_lab::read_raw_element_checked(&ds.arr.data, dt, i).unwrap();
+                if nd.is_nodata_raw(dt, r0) {
+                    continue;
+                }
+                let v = lpcodec_lab::raw_float_to_f64(dt, r0).abs();
+                if v.is_finite() && v > 0.0 {
+                    mags.push(v);
+                }
+            }
+            if mags.is_empty() {
+                0.0
+            } else {
+                mags.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                let p75 = mags[(mags.len() * 3 / 4).min(mags.len() - 1)];
+                let exp2 = p75.log2().floor() as i32;
+                let mbits = match pd {
+                    lpcodec::Dtype::F16 => 10,
+                    lpcodec::Dtype::BF16 => 7,
+                    lpcodec::Dtype::F32 => 23,
+                    lpcodec::Dtype::F64 => 52,
+                    _ => 23,
+                };
+                2.0f64.powi(exp2 - mbits)
+            }
+        } else {
+            0.0
+        };
+
         // Build dense scalar error budget sequence `taus` bridging smoothly from lossless
-        // (`1 ULP` / `1 LSB`) through the high-rate knee into `0.125..4.0 * sigma` and `VQ-Xovr`!
+        // (`>= 1 ULP` / `1 LSB`) through the high-rate knee into `0.125..4.0 * sigma` and `VQ-Xovr`!
         let mut taus: Vec<f64> = Vec::new();
         if has_lossy && base_scale > 0.0 {
             if is_mult {
@@ -4815,6 +4856,9 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
                 taus.push(if dt.is_float() { vq_emax } else { vq_emax.floor() });
             }
         }
+        if float_ulp_floor > 0.0 {
+            taus.retain(|&t| t >= float_ulp_floor);
+        }
         taus.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         taus.dedup_by(|a, b| (*a - *b).abs() <= 0.18 * a.abs().max(b.abs()).max(1e-300));
 
@@ -4822,7 +4866,7 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
         let mut d_rd = Vec::new();
         let mut du_rd = Vec::new();
         let mut v1_rd = Vec::new();
-        for &tau in &taus {
+        let mut eval_one_tau = |tau: f64| -> Option<f64> {
             let tol_d = if is_mult {
                 lpcodec::Tolerance::relative_max_error(tau)
             } else {
@@ -4853,13 +4897,14 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
                 is_mult,
             );
             if rmse_d <= 0.0 {
-                continue;
+                return None;
             }
+            let d_bpe = (enc_d.len() as f64 * 8.0) / bpe_denom;
             valid_taus.push(tau);
             d_rd.push(serde_json::json!({
                 "tau": tau,
                 "bytes": enc_d.len(),
-                "bpe": (enc_d.len() as f64 * 8.0) / bpe_denom,
+                "bpe": d_bpe,
                 "rmse": rmse_d,
                 "z_rmse": z_rmse_d,
             }));
@@ -4931,6 +4976,28 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
                     "z_rmse": z_rmse_1,
                 }));
             }
+            Some(d_bpe)
+        };
+        let mut n_valid = 0usize;
+        for &tau in &taus {
+            if eval_one_tau(tau).is_some() {
+                n_valid += 1;
+            }
+        }
+        // On ultra-smooth integer trajectories (e.g. `jason3_altitude_1d` where lossless is 2.45 b/el
+        // and beats lossy across `1..=16`), extend `tau` into the coarse regime until lossy activates.
+        if has_lossy && !dt.is_float() && n_valid < 6 {
+            let mut extra = taus.last().copied().unwrap_or(16.0);
+            while n_valid < 8 && extra < 65_536.0 {
+                let nxt = (extra * 1.75).floor();
+                extra = if nxt <= extra { extra + 1.0 } else { nxt };
+                if let Some(bpe) = eval_one_tau(extra) {
+                    n_valid += 1;
+                    if bpe < 0.85 {
+                        break;
+                    }
+                }
+            }
         }
         let taus = valid_taus;
 
@@ -4964,6 +5031,22 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
             mults.extend_from_slice(&[0.125f64, 0.25, 0.50, 1.00, 2.00, 4.00]);
             if vq_mult > 0.0 {
                 mults.push(vq_mult);
+            }
+            if float_ulp_floor > 0.0 {
+                let mut pos_sigs: Vec<f64> = map
+                    .values
+                    .iter()
+                    .copied()
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .collect();
+                if !pos_sigs.is_empty() {
+                    pos_sigs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                    let med_s = pos_sigs[pos_sigs.len() / 2];
+                    if med_s > 0.0 {
+                        let min_m = float_ulp_floor / med_s;
+                        mults.retain(|&m| m >= min_m);
+                    }
+                }
             }
             mults.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             mults.dedup_by(|a, b| (*a - *b).abs() <= 0.18 * a.abs().max(b.abs()).max(1e-300));

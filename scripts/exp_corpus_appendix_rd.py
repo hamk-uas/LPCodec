@@ -739,6 +739,8 @@ def main() -> None:
                     tau_c = vq_e0 * mult_c
                     if work_arr.dtype.kind in ("i", "u"):
                         tau_c = math.floor(tau_c)
+                    if any(abs(tau_c - float(p["tau"])) <= 0.18 * max(abs(tau_c), abs(float(p["tau"])), 1e-300) for p in lp_d_list):
+                        continue
                     eb_c = lpcodec.encode(
                         work_arr,
                         nodata=nd_arg,
@@ -778,11 +780,15 @@ def main() -> None:
                             "rmse": rmu_c,
                             "z_rmse": zmu_c,
                         })
+                lp_d_list.sort(key=lambda p: float(p["tau"]))
+                lp_du_list.sort(key=lambda p: float(p["tau"]))
                 if sig_file and (DEV_DIR / sig_file).is_file():
                     sig_arr = np.load(DEV_DIR / sig_file)
                     vq_m0 = float(se_meta.get("vq_crossover_sigma_mult") or 4.0)
                     for mult_c in (2.0, 4.0, 8.0):
                         mc = vq_m0 * mult_c
+                        if any(abs(mc - float(p["sigma_mult"])) <= 0.18 * max(abs(mc), abs(float(p["sigma_mult"])), 1e-300) for p in lp_sm_list):
+                            continue
                         eb_m = lpcodec.encode(
                             work_arr,
                             nodata=nd_arg,
@@ -826,6 +832,8 @@ def main() -> None:
                                 "rmse": rmu_m,
                                 "z_rmse": zmu_m,
                             })
+                    lp_sm_list.sort(key=lambda p: float(p["sigma_mult"]))
+                    lp_smu_list.sort(key=lambda p: float(p["sigma_mult"]))
 
         # Prepend exact lossless (tau=0, rmse=0, z_rmse=0) point onto every applicable dual lossy+lossless RD curve!
         raw_rd: dict[str, list[dict[str, Any]]] = {

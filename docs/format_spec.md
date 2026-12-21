@@ -99,13 +99,16 @@ When `chunk_is_raw == 0`:
    - If `lossy_enabled == 1`:
      - `has_chunk_key` (`1` bit): if `1`, read four 32-bit little-endian words `chunk_key[0..4]` (`128` bits for `Threefry-4x32-12` subtractive dithering) followed by `1`-bit `allow_lossy_bg` (`1` only when exact-zero background preservation is enabled alongside dithering; when `has_chunk_key == 0`, `allow_lossy_bg` is implicitly `true`).
      - `valid_range`: `0` (`1` bit) if unbounded, else `1` + `2`-bit `(has_min, has_max)` mask (`1..=3`) + `min_raw` / `max_raw` (`bit_width` bits each), clamping every reconstructed finite non-categorical sample into `[min, max]` using integer comparisons.
+     - `lossy_is_exact` (`1` bit):
+       - `0`: Standard lossy chunk — §3.3.4 reads `ChunkLossySpec` after `plan`.
+       - `1`: **Exact lossless payload inside the lossy envelope** (`lossy_spec = None`, emitted automatically whenever lossless tile coding uses fewer bytes than the lossy candidate while preserving `chunk_key` and `valid_range` in the chunk header). If `dtype` is an integer type, also read `1`-bit `has_chunk_int_mult` (plus `chunk_int_mult = unsigned_subexp(k = 4, W = 64) + 2` if `1`), matching `lossy_enabled == 0`.
    - If `lossy_enabled == 0` and `dtype` is an integer type:
      - `has_chunk_int_mult` (`1` bit): if `1`, read `chunk_int_mult = unsigned_subexp(k = 4, W = 64) + 2`, an optional chunk-wide greatest-common-divisor factor (such as `1,000` or `1,000,000` on nanosecond timestamps) that tiles can reference in `1` bit instead of repeating a 36-bit factor header.
 3. **Compact `shape`, `sc_shape`, and Axis Plan (`plan`):**
    - `shape[0..m]`: each $D_d$ encoded via `unsigned_subexp(D_d, k = 10, W = 32)` (`11` bits for dimensions `< 1,024`, `17` bits for `< 32,768`).
    - `single_tile` (`1` bit): if `1`, `sc_shape = shape` (`1` tile covers the entire chunk, spending **0 bits** on `sc_shape`). If `0`, read `sc_shape[0..m]` via `unsigned_subexp(S_d - 1, k = 8, W = 32)`.
    - `plan`: if $m \le 1$, the axis plan is implicitly identity (`0` bits). If $m \ge 2$, read `1`-bit `is_canonical_plan`: `1` means identity axis order `[0, 1, ..., m-1]` with unflattened groups `[1, ..., 1]`; `0` reads `perm[0..m]` (`4` bits each), `num_groups` (`4` bits), and `groups[0..num_groups]` (`4` bits each, summing to $m$).
-4. **`ChunkLossySpec` (present iff `lossy_enabled == 1`, `3`-bit tag):**
+4. **`ChunkLossySpec` (present iff `lossy_enabled == 1` and `lossy_is_exact == 0`, `3`-bit tag):**
    - `0` (`IntUniform`): uniform odd integer step `step = 2 * (unsigned_subexp(k = 2, W = 63) + 1) + 1` (`|x̂ - x| <= (step - 1)/2`).
    - `1` (`FloatAbsUniform`): dyadic float sub-step `scale_sub_bits` (`bit_width` bits) + `4`-bit `b_bits - 1` (`step = 2^{b_bits + 1} * scale_sub`).
    - `2` (`FloatRel`): `6`-bit `keepbits` + `1`-bit `unsigned_zero` (`|x̂ - x| <= |x| / (2^{keepbits + 1} + 1)`).

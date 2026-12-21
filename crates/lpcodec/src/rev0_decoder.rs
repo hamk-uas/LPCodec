@@ -1435,10 +1435,39 @@ pub struct Rev0NodataLossyFlags {
     pub nodata_bits_wire: u64,
     pub nodata: NodataValue,
     pub lossy_enabled: bool,
+    pub lossy_is_exact: bool,
     pub chunk_key: Option<[u32; 4]>,
     pub allow_lossy_bg: bool,
     pub valid_range: ResolvedValidRange,
     pub chunk_int_mult: Option<u64>,
+}
+
+pub open spec fn decode_chunk_int_mult_opt_spec(
+    bb: Seq<nat>,
+    pos: int,
+    dtype: Rev0Dtype,
+) -> Option<(Option<u64>, int)> {
+    if !dtype.is_float_spec() {
+        if pos < 0 || pos + 1 > bb.len() {
+            None
+        } else if bb[pos] != 0 {
+            match decode_unsigned_subexp_spec(bb, pos + 1, 4, 64) {
+                None => None,
+                Some((m_off, p2)) => {
+                    let cm_nat: nat = (m_off as nat) + 2;
+                    if cm_nat > u64::MAX as nat {
+                        None
+                    } else {
+                        Some((Some(cm_nat as u64), p2))
+                    }
+                }
+            }
+        } else {
+            Some((None, pos + 1))
+        }
+    } else {
+        Some((None, pos))
+    }
 }
 
 #[verifier::opaque]
@@ -1490,69 +1519,82 @@ pub open spec fn decode_rev0_nodata_and_lossy_flags_spec(
                             Option<[u32; 4]>,
                             bool,
                             ResolvedValidRange,
+                            bool,
                             Option<u64>,
                             int,
                         )> = if lossy_enabled {
-                            if p1 + 2 > bb.len() {
-                                None
-                            } else if bb[p1 + 1] != 0 {
-                                if p1 + 131 > bb.len() {
+                            let kv_opt: Option<(Option<[u32; 4]>, bool, ResolvedValidRange, int)> =
+                                if p1 + 2 > bb.len() {
                                     None
-                                } else {
-                                    let k0 = wbits(bb, p1 + 2, 32nat) as u32;
-                                    let k1 = wbits(bb, p1 + 34, 32nat) as u32;
-                                    let k2 = wbits(bb, p1 + 66, 32nat) as u32;
-                                    let k3 = wbits(bb, p1 + 98, 32nat) as u32;
-                                    let abg = bb[p1 + 130] != 0;
-                                    match decode_valid_range_spec(bb, p1 + 131, dtype) {
-                                        Some((vr, p2)) => {
-                                            Some((Some([k0, k1, k2, k3]), abg, vr, None, p2))
+                                } else if bb[p1 + 1] != 0 {
+                                    if p1 + 131 > bb.len() {
+                                        None
+                                    } else {
+                                        let k0 = wbits(bb, p1 + 2, 32nat) as u32;
+                                        let k1 = wbits(bb, p1 + 34, 32nat) as u32;
+                                        let k2 = wbits(bb, p1 + 66, 32nat) as u32;
+                                        let k3 = wbits(bb, p1 + 98, 32nat) as u32;
+                                        let abg = bb[p1 + 130] != 0;
+                                        match decode_valid_range_spec(bb, p1 + 131, dtype) {
+                                            Some((vr, p_vr)) => {
+                                                Some((Some([k0, k1, k2, k3]), abg, vr, p_vr))
+                                            }
+                                            None => None,
                                         }
+                                    }
+                                } else {
+                                    match decode_valid_range_spec(bb, p1 + 2, dtype) {
+                                        Some((vr, p_vr)) => Some((None, true, vr, p_vr)),
                                         None => None,
                                     }
-                                }
-                            } else {
-                                match decode_valid_range_spec(bb, p1 + 2, dtype) {
-                                    Some((vr, p2)) => Some((None, true, vr, None, p2)),
-                                    None => None,
-                                }
-                            }
-                        } else if !dtype.is_float_spec() {
-                            if p1 + 2 > bb.len() {
-                                None
-                            } else if bb[p1 + 1] != 0 {
-                                match decode_unsigned_subexp_spec(bb, p1 + 2, 4, 64) {
-                                    None => None,
-                                    Some((m_off, p2)) => {
-                                        let cm_nat: nat = (m_off as nat) + 2;
-                                        if cm_nat > u64::MAX as nat {
-                                            None
+                                };
+                            match kv_opt {
+                                None => None,
+                                Some((ck, abg, vr, p_vr)) => {
+                                    if p_vr < 0 || p_vr + 1 > bb.len() {
+                                        None
+                                    } else {
+                                        let lossy_is_exact = bb[p_vr] != 0;
+                                        if lossy_is_exact {
+                                            match decode_chunk_int_mult_opt_spec(
+                                                bb,
+                                                p_vr + 1,
+                                                dtype,
+                                            ) {
+                                                Some((cm, p2)) => {
+                                                    Some((ck, abg, vr, true, cm, p2))
+                                                }
+                                                None => None,
+                                            }
                                         } else {
-                                            Some((
-                                                None,
-                                                false,
-                                                vr_none,
-                                                Some(cm_nat as u64),
-                                                p2,
-                                            ))
+                                            Some((ck, abg, vr, false, None, p_vr + 1))
                                         }
                                     }
                                 }
-                            } else {
-                                Some((None, false, vr_none, None, p1 + 2))
                             }
                         } else {
-                            Some((None, false, vr_none, None, p1 + 1))
+                            match decode_chunk_int_mult_opt_spec(bb, p1 + 1, dtype) {
+                                Some((cm, p2)) => Some((None, false, vr_none, false, cm, p2)),
+                                None => None,
+                            }
                         };
                         match lm_opt {
                             None => None,
-                            Some((chunk_key, allow_lossy_bg, valid_range, chunk_int_mult, p2)) => {
+                            Some((
+                                chunk_key,
+                                allow_lossy_bg,
+                                valid_range,
+                                lossy_is_exact,
+                                chunk_int_mult,
+                                p2,
+                            )) => {
                                 Some((
                                     Rev0NodataLossyFlags {
                                         nodata_kind,
                                         nodata_bits_wire,
                                         nodata,
                                         lossy_enabled,
+                                        lossy_is_exact,
                                         chunk_key,
                                         allow_lossy_bg,
                                         valid_range,
@@ -1670,6 +1712,7 @@ fn read_rev0_nodata_and_lossy_flags_exec(
         max_raw: None,
     };
     proof { assert(valid_range.wf(dtype)); }
+    let mut lossy_is_exact = false;
     let mut chunk_int_mult: Option<u64> = None;
 
     if lossy_enabled {
@@ -1696,6 +1739,17 @@ fn read_rev0_nodata_and_lossy_flags_exec(
             allow_lossy_bg = true;
         }
         valid_range = read_valid_range(reader, dtype)?;
+        lossy_is_exact = reader.read_bit()?;
+        if lossy_is_exact && !dtype.is_float() {
+            if reader.read_bit()? {
+                let m_off = read_unsigned_subexp(reader, 4, 64)?;
+                let cm = match m_off.checked_add(2) {
+                    Some(v) => v,
+                    None => return Err(LpcodecError::InvalidHeader("chunk int_mult overflow")),
+                };
+                chunk_int_mult = Some(cm);
+            }
+        }
     } else if !dtype.is_float() {
         if reader.read_bit()? {
             let m_off = read_unsigned_subexp(reader, 4, 64)?;
@@ -1712,6 +1766,7 @@ fn read_rev0_nodata_and_lossy_flags_exec(
         nodata_bits_wire,
         nodata,
         lossy_enabled,
+        lossy_is_exact,
         chunk_key,
         allow_lossy_bg,
         valid_range,
@@ -1837,7 +1892,7 @@ pub open spec fn parse_chunk_header_base_rev0_spec(
                                                                     Option<Rev0LossySpecView>,
                                                                     Option<usize>,
                                                                     int,
-                                                                )> = if fl.lossy_enabled {
+                                                                )> = if fl.lossy_enabled && !fl.lossy_is_exact {
                                                                     match decode_lossy_spec_header_meta_spec(
                                                                         bb, p5, dtype, shape,
                                                                     ) {
@@ -2060,6 +2115,7 @@ pub(crate) fn parse_chunk_header_base_rev0(
     let nodata_bits_wire = fl.nodata_bits_wire;
     let nodata = fl.nodata;
     let lossy_enabled = fl.lossy_enabled;
+    let lossy_is_exact = fl.lossy_is_exact;
     let chunk_key = fl.chunk_key;
     let allow_lossy_bg = fl.allow_lossy_bg;
     let valid_range = fl.valid_range;
@@ -2094,7 +2150,7 @@ pub(crate) fn parse_chunk_header_base_rev0(
 
     let lossy_spec: Option<Rev0LossySpec>;
     let knot_pkt_len: Option<usize>;
-    if lossy_enabled {
+    if lossy_enabled && !lossy_is_exact {
         let ls_pair = read_lossy_spec_header_meta(&mut reader, dtype, shape.as_slice())?;
         lossy_spec = Some(ls_pair.0);
         knot_pkt_len = ls_pair.1;
@@ -3493,15 +3549,24 @@ proof fn lemma_nodata_and_lossy_flags_prefix_agree(
     assert(vr_none.wf(dt));
     if lossy_enabled {
         assert(bb_e[p1 + 1] == bb_p[p1 + 1]);
-        if bb_p[p1 + 1] != 0 {
+        let p_vr = if bb_p[p1 + 1] != 0 {
             lemma_wbits_prefix_agree(bb_p, bb_e, p1 + 2, 32);
             lemma_wbits_prefix_agree(bb_p, bb_e, p1 + 34, 32);
             lemma_wbits_prefix_agree(bb_p, bb_e, p1 + 66, 32);
             lemma_wbits_prefix_agree(bb_p, bb_e, p1 + 98, 32);
             assert(bb_e[p1 + 130] == bb_p[p1 + 130]);
             lemma_valid_range_prefix_agree(bb_p, bb_e, p1 + 131, dt);
+            decode_valid_range_spec(bb_p, p1 + 131, dt).unwrap().1
         } else {
             lemma_valid_range_prefix_agree(bb_p, bb_e, p1 + 2, dt);
+            decode_valid_range_spec(bb_p, p1 + 2, dt).unwrap().1
+        };
+        assert(bb_e[p_vr] == bb_p[p_vr]);
+        if bb_p[p_vr] != 0 && !dt.is_float_spec() {
+            assert(bb_e[p_vr + 1] == bb_p[p_vr + 1]);
+            if bb_p[p_vr + 1] != 0 {
+                lemma_unsigned_subexp_prefix_agree(bb_p, bb_e, p_vr + 2, 4, 64);
+            }
         }
     } else if !dt.is_float_spec() {
         assert(bb_e[p1 + 1] == bb_p[p1 + 1]);
@@ -4187,7 +4252,7 @@ pub(crate) proof fn lemma_parse_ready_header_rev0_prefix_agree(
         lemma_rev0_plan_prefix_agree(bb_p, bb_e, p4, ndim);
         let p5 = decode_rev0_plan_spec(bb_p, p4, ndim).unwrap().2;
         let num_tiles = count_grid_tiles_checked_spec(shape, sc_shape).unwrap().1;
-        let p6 = if fl.lossy_enabled {
+        let p6 = if fl.lossy_enabled && !fl.lossy_is_exact {
             lemma_lossy_spec_header_meta_prefix_agree(bb_p, bb_e, p5, dtype, shape);
             decode_lossy_spec_header_meta_spec(bb_p, p5, dtype, shape).unwrap().2
         } else {
@@ -4286,7 +4351,7 @@ pub(crate) proof fn lemma_parse_ready_header_rev0_props(
         lemma_rev0_plan_prefix_agree(bb, bb, p4, ndim);
         let p5 = decode_rev0_plan_spec(bb, p4, ndim).unwrap().2;
         let num_tiles = count_grid_tiles_checked_spec(shape, sc_shape).unwrap().1;
-        let p6 = if fl.lossy_enabled {
+        let p6 = if fl.lossy_enabled && !fl.lossy_is_exact {
             lemma_lossy_spec_header_meta_prefix_agree(bb, bb, p5, dtype, shape);
             decode_lossy_spec_header_meta_spec(bb, p5, dtype, shape).unwrap().2
         } else {
