@@ -146,12 +146,12 @@ export interface EncodeOptions {
   wasmInput?: WasmInitInput;
 }
 
-/** Canonical Zarr v3 codec identifier (`"lpcodec"`). */
-export declare const LPCODEC_V3_NAME: "lpcodec";
-/** Canonical Zarr v3 extension URI (`"https://github.com/OlliNiemitalo/LPCodec#lpcodec-v1"`). */
-export declare const LPCODEC_V3_URI: "https://github.com/OlliNiemitalo/LPCodec#lpcodec-v1";
-/** 8-byte wire magic prefix (`"LPCodec1"`). */
-export declare const MAGIC: "LPCodec1";
+/** Canonical Zarr v3 codec identifier (`"lpcodec-dev"`). */
+export declare const LPCODEC_V3_NAME: "lpcodec-dev";
+/** Canonical Zarr v3 extension URI (`"https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev"`). */
+export declare const LPCODEC_V3_URI: "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev";
+/** 8-byte wire magic prefix (`"LPCodecD"`). */
+export declare const MAGIC: "LPCodecD";
 /** Default anti-zip-bomb element cap (`268_435_456` elements). */
 export declare const DEFAULT_MAX_ELEMENTS: number;
 

@@ -1,12 +1,10 @@
 //! Formally verified ND sub-chunk tile extraction, scattering, and global-to-tile partition
-//! bijection for `LPCodec1` (Link 2).
+//! bijection for `"LPCodecD"` Revision-0.
 
 use crate::dtype::{Dtype, read_raw_element, write_raw_element};
 #[cfg(verus_only)]
 use crate::dtype::{le_bytes_to_u64_spec, shape_prod_spec};
 use crate::error::LpcodecError;
-#[cfg(verus_only)]
-use crate::framing_proof::{lemma_le_bytes_frame, lemma_tile_coord_disjoint, lemma_tile_coord_partition};
 #[cfg(verus_only)]
 use crate::order::{
     coord_at, dot_from, lemma_coord_at_row_col, lemma_dot_from_add, lemma_dot_from_term_le,
@@ -18,6 +16,118 @@ use crate::order::{
 use vstd::prelude::*;
 
 verus! {
+
+pub open spec fn tile_origin_at(tc: Seq<nat>, sc: Seq<usize>, d: int) -> nat {
+    tc[d] * (sc[d] as nat)
+}
+
+pub open spec fn tile_clipped_at(full: Seq<usize>, tc: Seq<nat>, sc: Seq<usize>, d: int) -> nat {
+    let o = tile_origin_at(tc, sc, d);
+    let rem = (full[d] as nat - o) as nat;
+    if rem < sc[d] as nat { rem } else { sc[d] as nat }
+}
+
+pub proof fn lemma_tile_coord_partition(full: Seq<usize>, sc: Seq<usize>, grid: Seq<usize>, c: Seq<nat>)
+    requires
+        sc.len() == full.len(),
+        grid.len() == full.len(),
+        c.len() == full.len(),
+        forall|d: int| 0 <= d < full.len() ==> (
+            full[d] >= 1
+            && 1 <= sc[d] <= full[d]
+            && grid[d] as nat == ((full[d] - 1) as nat) / (sc[d] as nat) + 1
+            && c[d] < full[d]
+        ),
+    ensures
+        forall|d: int| #![trigger c[d]] 0 <= d < full.len() ==> ({
+            let tc_d: nat = c[d] / (sc[d] as nat);
+            let lc_d: nat = c[d] % (sc[d] as nat);
+            let o_d: nat = tc_d * (sc[d] as nat);
+            let rem_d: nat = (full[d] as nat - o_d) as nat;
+            let clip_d: nat = if rem_d < sc[d] as nat { rem_d } else { sc[d] as nat };
+            tc_d < grid[d]
+                && lc_d < clip_d
+                && o_d + lc_d == c[d]
+        }),
+{
+    assert forall|d: int| #![trigger c[d]] 0 <= d < full.len() implies ({
+        let tc_d: nat = c[d] / (sc[d] as nat);
+        let lc_d: nat = c[d] % (sc[d] as nat);
+        let o_d: nat = tc_d * (sc[d] as nat);
+        let rem_d: nat = (full[d] as nat - o_d) as nat;
+        let clip_d: nat = if rem_d < sc[d] as nat { rem_d } else { sc[d] as nat };
+        tc_d < grid[d]
+            && lc_d < clip_d
+            && o_d + lc_d == c[d]
+    }) by {
+        let f: nat = full[d] as nat;
+        let s: nat = sc[d] as nat;
+        let g: nat = grid[d] as nat;
+        let cd: nat = c[d];
+        let tc_d: nat = cd / s;
+        let lc_d: nat = cd % s;
+        assert(cd == tc_d * s + lc_d && lc_d < s) by (nonlinear_arith)
+            requires s >= 1, tc_d == cd / s, lc_d == cd % s;
+        assert(tc_d <= ((f - 1) as nat) / s) by (nonlinear_arith)
+            requires s >= 1, f >= 1, cd <= f - 1, tc_d == cd / s;
+        assert(tc_d < g);
+        assert(tc_d * s + lc_d < f);
+        assert(lc_d < f - tc_d * s);
+    };
+}
+
+pub proof fn lemma_tile_coord_disjoint(
+    sc: Seq<usize>,
+    tc1: Seq<nat>,
+    lc1: Seq<nat>,
+    tc2: Seq<nat>,
+    lc2: Seq<nat>,
+    d: int,
+)
+    requires
+        0 <= d < sc.len(),
+        sc[d] >= 1,
+        tc1.len() == sc.len(),
+        lc1.len() == sc.len(),
+        tc2.len() == sc.len(),
+        lc2.len() == sc.len(),
+        lc1[d] < sc[d],
+        lc2[d] < sc[d],
+        tc1[d] * (sc[d] as nat) + lc1[d] == tc2[d] * (sc[d] as nat) + lc2[d],
+    ensures
+        tc1[d] == tc2[d] && lc1[d] == lc2[d],
+{
+    let s: nat = sc[d] as nat;
+    let v: nat = tc1[d] * s + lc1[d];
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(v as int, s as int, tc1[d] as int, lc1[d] as int);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(v as int, s as int, tc2[d] as int, lc2[d] as int);
+}
+
+pub proof fn lemma_le_bytes_frame(
+    a: Seq<u8>,
+    b: Seq<u8>,
+    dtype: Dtype,
+    index: int,
+    mod_lo: int,
+    mod_hi: int,
+)
+    requires
+        a.len() == b.len(),
+        0 <= index,
+        index * dtype.byte_width_spec() + dtype.byte_width_spec() <= a.len(),
+        index * dtype.byte_width_spec() + dtype.byte_width_spec() <= mod_lo
+            || mod_hi <= index * dtype.byte_width_spec(),
+        forall|k: int| 0 <= k < a.len() && (k < mod_lo || k >= mod_hi) ==> a[k] == b[k],
+    ensures
+        le_bytes_to_u64_spec(a, dtype, index * dtype.byte_width_spec())
+            == le_bytes_to_u64_spec(b, dtype, index * dtype.byte_width_spec()),
+{
+    let bw = dtype.byte_width_spec();
+    let off = index * bw;
+    assert forall|d: int| #![trigger a[off + d]] 0 <= d < bw implies a[off + d] == b[off + d] by {
+        assert(off + d < mod_lo || off + d >= mod_hi);
+    };
+}
 
 /// Deterministic clamped sub-chunk shape `sc[d].max(1).min(full[d])` for non-empty `full`.
 pub open spec fn clamped_sc_spec(full_shape: Seq<usize>, sc_shape: Seq<usize>) -> Seq<usize> {

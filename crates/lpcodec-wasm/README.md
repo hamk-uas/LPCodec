@@ -1,8 +1,8 @@
 # lpcodec-wasm
 
-Zero-dependency WebAssembly (`wasm32-unknown-unknown`) package and [`zarrita`](https://github.com/manzt/zarrita.js) Zarr v3 plugin for **`LPCodec1`** — enabling browser-based scientific Zarr v3 viewers, Web Workers, and Node/Deno/Bun apps to decode (including HTTP range-request sub-chunk partial reads) and encode `LPCodec1` chunks.
+Zero-dependency WebAssembly (`wasm32-unknown-unknown`) package and [`zarrita`](https://github.com/manzt/zarrita.js) Zarr v3 plugin for **`"LPCodecD"`** (`"lpcodec-dev"`) — enabling browser-based scientific Zarr v3 viewers, Web Workers, and Node/Deno/Bun apps to decode (including HTTP range-request sub-chunk partial reads) and encode `"LPCodecD"` chunks.
 
-> **Warning — Evaluation Only (Upcoming Format Deprecation):** The `LPCodec1` format (`b"LPCodec1"`) will be **deprecated in a future implementation version** due to projected significant lossy-mode improvements in a near-term **`LPCodec2`** format. `LPCodec1` can be used in **evaluation and benchmarking**, but **should not be used in production**.
+> **Development Format Notice (`"LPCodecD"` / `"lpcodec-dev"`):** On the `lpcodec2` branch, bitstreams carry the 8-byte development magic `b"LPCodecD"` and register in Zarr v3 under `"lpcodec-dev"` (`https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev`). For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f).
 
 ## Quick Start with `zarrita` (Browser / Vite / Next.js / Node)
 

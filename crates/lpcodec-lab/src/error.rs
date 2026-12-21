@@ -11,10 +11,8 @@ pub enum LpcodecError {
     ShapeMismatch { expected: usize, actual: usize },
     ElementLimitExceeded { requested: usize, limit: usize },
     UnsupportedDtype,
-    /// Stream requires a newer monotonic `LPCodec` reader revision than this software supports.
-    UnsupportedRevision { required: u32, supported: u32 },
-    /// Stream contains an unknown `must_understand` critical chunk extension block.
-    UnsupportedExtension { tag: u8 },
+    /// Stream sets the reserved `has_ext = 1` chunk-header bit (reserved for future `LPCodec` format revisions).
+    UnsupportedExtension,
     /// Stream uses a reserved/future wire codepoint not supported by this reader revision.
     UnsupportedFeature(&'static str),
 }
@@ -36,16 +34,9 @@ impl fmt::Display for LpcodecError {
                 write!(f, "decoded element count {requested} exceeds limit {limit}")
             }
             Self::UnsupportedDtype => write!(f, "unsupported dtype"),
-            Self::UnsupportedRevision {
-                required,
-                supported,
-            } => write!(
+            Self::UnsupportedExtension => write!(
                 f,
-                "unsupported LPCodec format revision {required} (this reader supports up to revision {supported}; upgrade lpcodec)"
-            ),
-            Self::UnsupportedExtension { tag } => write!(
-                f,
-                "unsupported critical LPCodec extension block 0x{tag:02x} (upgrade lpcodec)"
+                "unsupported LPCodec format extension (`has_ext = 1`; upgrade lpcodec)"
             ),
             Self::UnsupportedFeature(msg) => {
                 write!(f, "unsupported LPCodec feature ({msg}; upgrade lpcodec)")

@@ -1908,7 +1908,8 @@ proof fn lemma_mant_mask_pow2(dtype: Dtype)
     vstd::arithmetic::power2::lemma2_to64_rest();
 }
 
-#[verifier::rlimit(50)]
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(80))]
 pub proof fn lemma_bitround_rel_bound_ok(dtype: Dtype, raw: u64, keepbits: u32)
     requires
         (raw & dtype.width_mask_spec()) == raw,
@@ -2985,9 +2986,6 @@ pub(crate) fn int_abs_elem_check_exec(
     if nodata.is_nodata_raw(dtype, raw) {
         return recon == raw;
     }
-    if raw == 0 && recon != 0 {
-        return false;
-    }
     let half: i128 = (int_step / 2) as i128;
     let v0: i128 = if dtype.is_unsigned_int() {
         raw as i128
@@ -3126,8 +3124,53 @@ pub open spec fn int_abs_elem_ok(
     && (!nodata.is_nodata_raw_spec(dtype, raw) ==> (
         -((int_step / 2) as int) <= int_raw_math_val_spec(dtype, recon) - int_raw_math_val_spec(dtype, raw)
         && int_raw_math_val_spec(dtype, recon) - int_raw_math_val_spec(dtype, raw) <= ((int_step / 2) as int)
-        && (raw == 0u64 ==> recon == 0u64)
     ))
+}
+
+/// Pure-integer runtime verifier for `float_abs_elem_ok`.
+#[inline]
+pub(crate) fn float_abs_elem_check_exec(
+    dtype: Dtype,
+    nodata: NodataValue,
+    raw: u64,
+    recon: u64,
+    max_err_f64_bits: u64,
+) -> (ok: bool)
+    requires
+        dtype.is_float_spec(),
+        (raw & dtype.width_mask_spec()) == raw,
+        (recon & dtype.width_mask_spec()) == recon,
+        float_is_finite_spec(Dtype::F64, max_err_f64_bits),
+        !float_sign_bit_spec(Dtype::F64, max_err_f64_bits),
+    ensures
+        ok ==> float_abs_elem_ok(dtype, nodata, raw, recon, max_err_f64_bits),
+{
+    if nodata.is_nodata_raw(dtype, raw) {
+        return recon == raw;
+    }
+    float_abs_error_check_exec(dtype, raw, recon, max_err_f64_bits)
+}
+
+/// Pure-integer runtime verifier for `float_rel_elem_ok`.
+#[inline]
+pub(crate) fn float_rel_elem_check_exec(
+    dtype: Dtype,
+    nodata: NodataValue,
+    raw: u64,
+    recon: u64,
+    keepbits: u32,
+) -> (ok: bool)
+    requires
+        dtype.is_float_spec(),
+        (raw & dtype.width_mask_spec()) == raw,
+        (recon & dtype.width_mask_spec()) == recon,
+    ensures
+        ok ==> float_rel_elem_ok(dtype, nodata, raw, recon, keepbits),
+{
+    if nodata.is_nodata_raw(dtype, raw) {
+        return recon == raw;
+    }
+    float_rel_bound_check_exec(dtype, raw, recon, keepbits)
 }
 
 /// Per-element verified accuracy predicate for float `Tolerance::Absolute` with `max_err_f64_bits`.
@@ -3154,6 +3197,27 @@ pub open spec fn float_rel_elem_ok(
     (recon & dtype.width_mask_spec()) == recon
     && (nodata.is_nodata_raw_spec(dtype, raw) ==> recon == raw)
     && (!nodata.is_nodata_raw_spec(dtype, raw) ==> bitround_rel_bound_ok(dtype, raw, recon, keepbits))
+}
+
+pub(crate) proof fn lemma_float_rel_elem_ok_refl(
+    dtype: Dtype,
+    nodata: NodataValue,
+    raw: u64,
+    keepbits: u32,
+)
+    requires
+        dtype.is_float_spec(),
+        (raw & dtype.width_mask_spec()) == raw,
+    ensures
+        float_rel_elem_ok(dtype, nodata, raw, raw, keepbits),
+{
+    if !nodata.is_nodata_raw_spec(dtype, raw)
+        && float_is_finite_spec(dtype, raw)
+        && !float_is_zero_spec(dtype, raw)
+    {
+        let p = vstd::arithmetic::power2::pow2((keepbits + 1) as nat) + 1nat;
+        assert(0nat * p == 0nat) by (nonlinear_arith);
+    }
 }
 
 /// Pre-round a floating-point byte buffer to `keepbits` mantissa bits while preserving `nodata` bit-exact.
@@ -4992,6 +5056,70 @@ pub open spec fn hetero_abs_elem_with_policy_ok(
         recon,
         effective_hetero_err_bits_spec(err_f64_bits, policy),
     )
+}
+
+/// Pure-integer runtime verifier for `hetero_abs_elem_with_policy_ok`.
+#[inline]
+pub(crate) fn hetero_abs_elem_check_exec(
+    dtype: Dtype,
+    nodata: NodataValue,
+    raw: u64,
+    recon: u64,
+    err_f64_bits: u64,
+    policy: InvalidMapEntryPolicy,
+) -> (ok: bool)
+    requires
+        (raw & dtype.width_mask_spec()) == raw,
+        (recon & dtype.width_mask_spec()) == recon,
+    ensures
+        ok ==> hetero_abs_elem_with_policy_ok(dtype, nodata, raw, recon, err_f64_bits, policy),
+{
+    if nodata.is_nodata_raw(dtype, raw) {
+        return recon == raw;
+    }
+    let eff_bits: u64 = match policy {
+        InvalidMapEntryPolicy::Error => err_f64_bits,
+        InvalidMapEntryPolicy::Lossless => {
+            if f64_bits_nonneg_finite_exec(err_f64_bits) {
+                err_f64_bits
+            } else {
+                0u64
+            }
+        }
+    };
+    if dtype.is_float() {
+        let m = mantissa_bits(dtype);
+        let exp_mask: u64 = match dtype {
+            Dtype::F16 => 0x1Fu64,
+            Dtype::BF16 | Dtype::F32 => 0xFFu64,
+            _ => 0x7FFu64,
+        };
+        let exp_raw = (raw >> m) & exp_mask;
+        if exp_raw == exp_mask {
+            return recon == raw;
+        }
+        if !f64_bits_nonneg_finite_exec(eff_bits) {
+            return false;
+        }
+        let clean = eff_bits & 0x7FFF_FFFF_FFFF_FFFFu64;
+        proof {
+            assert(clean < 0x7FF0_0000_0000_0000u64
+                ==> ((clean >> 52u32) & 0x7FFu64) < 0x7FFu64
+                    && (clean & (1u64 << 63u32)) == 0u64)
+                by (bit_vector);
+        }
+        float_abs_error_check_exec(dtype, raw, recon, clean)
+    } else {
+        if !f64_bits_nonneg_finite_exec(eff_bits) {
+            return false;
+        }
+        let clean = eff_bits & 0x7FFF_FFFF_FFFF_FFFFu64;
+        let step = int_step_from_f64_bits(clean, dtype);
+        proof {
+            lemma_int_step_from_f64_bits_sound(clean, dtype);
+        }
+        int_abs_elem_check_exec(dtype, nodata, raw, recon, step)
+    }
 }
 
 pub(crate) proof fn lemma_float_abs_elem_ok_monotone(

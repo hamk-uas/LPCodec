@@ -50,24 +50,11 @@ use crate::subexp::{
 };
 
 pub const MAGIC: [u8; 8] = *b"LPCodecD";
-/// Baseline monotonic format revision supported by this reader (`0` = initial `LPCodecD` / `LPCodec2` baseline).
-pub const FORMAT_REV: u32 = 0;
-const EXT_TAG_LAB_RESEARCH: u8 = 0x7F;
+/// Internal lab-only header magic used strictly when `lpcodec-bench` ablation modes override Phase-1A
+/// research flags (`coef_shift != 4`, `kalman_ma != Off`, etc.), keeping `b"LPCodecD"` 100% pure Revision 0.
+const LAB_ABLATION_MAGIC: [u8; 8] = *b"LPCodecA";
 const MAX_CHANNEL_SLICES: usize = 32;
 const MAX_PER_SLICE_K: usize = 256;
-
-/// Length-delimited chunk header extension block (`tag in 0..=127`).
-///
-/// - `must_understand == false`: ancillary metadata (e.g., integrity checksum, provenance, spatial min/max
-///   summary); readers that do not recognize `tag` deterministically skip `payload` without error.
-/// - `must_understand == true`: critical decoding capability; readers that do not recognize `tag`
-///   deterministically fail with [`LpcodecError::UnsupportedExtension`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChunkExtensionBlock {
-    pub tag: u8,
-    pub must_understand: bool,
-    pub payload: Vec<u8>,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DirWidth {
@@ -329,8 +316,6 @@ pub struct EncodeConfig {
     pub effort: Effort,
     /// Number of worker threads (`1` = single-threaded; `> 1` = deterministic scoped thread pool, byte-identical to `1`).
     pub num_threads: usize,
-    /// Optional forward-extendability TLV blocks written into the chunk header (`tag in 0..=126`).
-    pub custom_extensions: Vec<ChunkExtensionBlock>,
 }
 
 impl Default for EncodeConfig {
@@ -374,7 +359,6 @@ impl Default for EncodeConfig {
             valid_range: ValidRange::None,
             effort: Effort::Default,
             num_threads: 1,
-            custom_extensions: Vec::new(),
         }
     }
 }
@@ -603,8 +587,41 @@ fn mad_rho_from_samples(global_vals: &mut [f64], axis_diffs: &mut [Vec<f64>]) ->
     rhos
 }
 
-/// Fast strided robust lag-1 correlation probe (median absolute difference ratio) to guide
-/// correlation-aware sub-chunk shaping without being distorted by unmasked clouds or absorption lines.
+fn gcd_usize_probe(mut a: usize, mut b: usize) -> usize {
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
+/// Deterministic golden-ratio coprime step so `k * step mod num_elems` visits `MAX_PROBES`
+/// distinct indices uniformly across every axis without power-of-two / composite-stride aliasing.
+fn coprime_golden_step(num_elems: usize) -> usize {
+    if num_elems <= 2 {
+        return 1;
+    }
+    let approx = ((num_elems as f64) * 0.618_033_988_749_894_9).round() as usize;
+    let base = approx.clamp(1, num_elems - 1);
+    if gcd_usize_probe(base, num_elems) == 1 {
+        return base;
+    }
+    let mut delta = 1usize;
+    while delta < num_elems {
+        if base + delta < num_elems && gcd_usize_probe(base + delta, num_elems) == 1 {
+            return base + delta;
+        }
+        if base > delta && gcd_usize_probe(base - delta, num_elems) == 1 {
+            return base - delta;
+        }
+        delta += 1;
+    }
+    1
+}
+
+/// Fast strided robust lag-1 correlation probe (60th-percentile / MAD ratio) to guide
+/// correlation-aware sub-chunk shaping without power-of-two stride aliasing.
 fn probe_axis_correlations(
     data: &[u8],
     dtype: Dtype,
@@ -620,11 +637,16 @@ fn probe_axis_correlations(
     }
 
     const MAX_PROBES: usize = 4096;
-    let step = (num_elems / MAX_PROBES).max(1);
+    let n_probes = MAX_PROBES.min(num_elems);
+    let step = if num_elems <= MAX_PROBES {
+        1
+    } else {
+        coprime_golden_step(num_elems)
+    };
 
-    let mut global_vals: Vec<f64> = Vec::with_capacity(MAX_PROBES.min(num_elems));
+    let mut global_vals: Vec<f64> = Vec::with_capacity(n_probes);
     let mut axis_diffs: Vec<Vec<f64>> = (0..ndim)
-        .map(|_| Vec::with_capacity(MAX_PROBES.min(num_elems)))
+        .map(|_| Vec::with_capacity(n_probes))
         .collect();
 
     let want_mag = mag_corr_probe && dtype.is_float();
@@ -634,13 +656,13 @@ fn probe_axis_correlations(
         0
     };
     let mut global_mags: Vec<f64> = if want_mag {
-        Vec::with_capacity(MAX_PROBES.min(num_elems))
+        Vec::with_capacity(n_probes)
     } else {
         Vec::new()
     };
     let mut axis_mag_diffs: Vec<Vec<f64>> = if want_mag {
         (0..ndim)
-            .map(|_| Vec::with_capacity(MAX_PROBES.min(num_elems)))
+            .map(|_| Vec::with_capacity(n_probes))
             .collect()
     } else {
         Vec::new()
@@ -665,8 +687,9 @@ fn probe_axis_correlations(
     };
 
     let mut coord = vec![0usize; ndim];
+    let mut probe = 0usize;
     let mut idx = 0usize;
-    while idx < num_elems {
+    while probe < n_probes {
         if let Some((x, mx)) = read_val_and_mag(idx) {
             global_vals.push(x);
             if want_mag {
@@ -693,7 +716,11 @@ fn probe_axis_correlations(
                 }
             }
         }
+        probe += 1;
         idx += step;
+        if idx >= num_elems {
+            idx -= num_elems;
+        }
     }
 
     let mut rhos = mad_rho_from_samples(&mut global_vals, &mut axis_diffs);
@@ -715,7 +742,7 @@ pub fn compute_subchunk_shape_corr_aware(
     nodata: NodataValue,
     target_elems: usize,
 ) -> Vec<usize> {
-    compute_subchunk_shape_corr_aware_inner(data, dtype, shape, nodata, target_elems, false)
+    compute_subchunk_shape_corr_aware_inner(data, dtype, shape, nodata, target_elems, false, None)
 }
 
 fn compute_subchunk_shape_corr_aware_inner(
@@ -725,14 +752,23 @@ fn compute_subchunk_shape_corr_aware_inner(
     nodata: NodataValue,
     target_elems: usize,
     mag_corr_probe: bool,
+    max_sc: Option<&[usize]>,
 ) -> Vec<usize> {
     let ndim = shape.len();
-    if ndim <= 1 || target_elems == usize::MAX || shape.contains(&0) {
-        return compute_subchunk_shape(shape, target_elems);
+    let mut init_sc = shape.to_vec();
+    if let Some(ms) = max_sc {
+        for (d, slot) in init_sc.iter_mut().enumerate() {
+            if d < ms.len() && ms[d] >= 1 && *slot > ms[d] {
+                *slot = ms[d];
+            }
+        }
     }
-    let total: u128 = shape.iter().map(|&d| d as u128).product();
+    if ndim <= 1 || target_elems == usize::MAX || shape.contains(&0) {
+        return compute_subchunk_shape(&init_sc, target_elems);
+    }
+    let total: u128 = init_sc.iter().map(|&d| d as u128).product();
     if total <= target_elems.max(1) as u128 {
-        return shape.to_vec();
+        return init_sc;
     }
 
     let strides = compute_strides(shape);
@@ -752,7 +788,7 @@ fn compute_subchunk_shape_corr_aware_inner(
     }
 
     let target = target_elems.max(1) as u128;
-    let mut sc = shape.to_vec();
+    let mut sc = init_sc;
     loop {
         let prod: u128 = sc.iter().map(|&d| d as u128).product();
         if prod <= target {
@@ -6266,7 +6302,6 @@ fn build_chunk_raw_packet(
     nodata: NodataValue,
     tol: Tolerance,
     valid_range: ResolvedValidRange,
-    custom_exts: &[ChunkExtensionBlock],
 ) -> Result<Vec<u8>, LpcodecError> {
     let hdr_bytes = 12 + 5 * shape.len();
     let mut w = BitWriter::with_capacity_bytes(hdr_bytes + data.len());
@@ -6274,7 +6309,7 @@ fn build_chunk_raw_packet(
     dtype.write_header(&mut w)?;
     w.write_bits(shape.len() as u64, 4);
     w.write_bit(true); // chunk_is_raw = 1
-    write_extension_envelope(&mut w, custom_exts, None)?;
+    w.write_bit(false); // has_ext = 0 (reserved for future revisions)
     for &d in shape {
         if d > u32::MAX as usize {
             return Err(LpcodecError::InvalidConfig("dimension exceeds u32::MAX"));
@@ -6392,6 +6427,11 @@ fn encode_array_inner(
     }
 
     let ndim = shape.len();
+    if let Some(max_sc) = &config.max_subchunk_shape
+        && max_sc.len() != ndim
+    {
+        return Err(LpcodecError::InvalidConfig("invalid max_subchunk_shape"));
+    }
     let mut sc_shape = match &config.subchunk_shape {
         Some(s) => {
             if s.len() != ndim || (num_elems > 0 && s.iter().any(|&d| d == 0)) {
@@ -6400,7 +6440,17 @@ fn encode_array_inner(
             s.clone()
         }
         None => match config.subchunk_policy {
-            SubchunkPolicy::Symmetric => compute_subchunk_shape(shape, config.subchunk_target_elems),
+            SubchunkPolicy::Symmetric => {
+                let mut capped = shape.to_vec();
+                if let Some(max_sc) = &config.max_subchunk_shape {
+                    for d in 0..ndim {
+                        if max_sc[d] >= 1 {
+                            capped[d] = capped[d].min(max_sc[d]);
+                        }
+                    }
+                }
+                compute_subchunk_shape(&capped, config.subchunk_target_elems)
+            }
             SubchunkPolicy::CorrelationAware => {
                 if is_pure_cat_chunk && !cat_p_eq.is_empty() {
                     compute_equality_subchunk_shape(
@@ -6417,17 +6467,17 @@ fn encode_array_inner(
                         config.nodata,
                         config.subchunk_target_elems,
                         config.mag_corr_probe,
+                        config.max_subchunk_shape.as_deref(),
                     )
                 }
             }
         },
     };
-    if let Some(max_sc) = &config.max_subchunk_shape {
-        if max_sc.len() != ndim || (num_elems > 0 && max_sc.iter().any(|&d| d == 0)) {
-            return Err(LpcodecError::InvalidConfig("invalid max_subchunk_shape"));
-        }
-        if config.subchunk_shape.is_none() {
-            for d in 0..ndim {
+    if let Some(max_sc) = &config.max_subchunk_shape
+        && config.subchunk_shape.is_none()
+    {
+        for d in 0..ndim {
+            if max_sc[d] >= 1 {
                 sc_shape[d] = sc_shape[d].min(max_sc[d]);
             }
         }
@@ -6441,7 +6491,7 @@ fn encode_array_inner(
     let grid = SubchunkGrid::new(shape, &sc_shape)?;
     let num_tiles = grid.total_tiles();
 
-    let (lossy_spec, reencode_exact): (Option<ChunkLossySpec>, bool) =
+    let (mut lossy_spec, reencode_exact): (Option<ChunkLossySpec>, bool) =
         if let Some((sp, rex)) = forced_lossy_spec {
             (Some(sp), rex)
         } else if is_pure_cat_chunk && sem_cat_dict.is_some() {
@@ -6459,6 +6509,53 @@ fn encode_array_inner(
             )?;
             (sp, false)
         };
+    let rel_dither_requested = matches!(
+        config.dither_mode,
+        DitherMode::AutoWithRelative | DitherMode::SeededWithRelative(_)
+    );
+    let mut stats_rel_dither_passthrough_key: Option<[u32; 4]> = None;
+    if !reencode_exact && rel_dither_requested {
+        match lossy_spec {
+            Some(ChunkLossySpec::FloatRel {
+                keepbits,
+                unsigned_zero,
+            }) => {
+                let m = dtype.mantissa_bits();
+                if keepbits <= 50 && keepbits + 2 <= m {
+                    let k_wire = if keepbits == 0 { 2 } else { keepbits + 1 };
+                    lossy_spec = Some(ChunkLossySpec::FloatRel {
+                        keepbits: k_wire,
+                        unsigned_zero,
+                    });
+                } else {
+                    if num_elems > 0 {
+                        stats_rel_dither_passthrough_key = match config.dither_mode {
+                            DitherMode::AutoWithRelative => {
+                                Some(crate::dither::auto_chunk_key_independent())
+                            }
+                            DitherMode::SeededWithRelative(k) => Some(k),
+                            _ => None,
+                        };
+                    }
+                    lossy_spec = None;
+                }
+            }
+            None if matches!(
+                config.tolerance,
+                Tolerance::Relative { .. } | Tolerance::RelativeUnsignedZero { .. }
+            ) && num_elems > 0 =>
+            {
+                stats_rel_dither_passthrough_key = match config.dither_mode {
+                    DitherMode::AutoWithRelative => {
+                        Some(crate::dither::auto_chunk_key_independent())
+                    }
+                    DitherMode::SeededWithRelative(k) => Some(k),
+                    _ => None,
+                };
+            }
+            _ => {}
+        }
+    }
     let lossy_enabled = lossy_spec.is_some();
 
     let chosen_plan = if num_elems == 0 {
@@ -6682,7 +6779,6 @@ fn encode_array_inner(
         &sc_shape,
         &chosen_plan,
         config.nodata,
-        &config.custom_extensions,
         lab_ovr,
         lossy_spec.as_ref(),
         chunk_key,
@@ -6710,7 +6806,6 @@ fn encode_array_inner(
         && chunk_key.is_none()
         && (!lossy_enabled || resolved_valid_range.is_none())
         && sem_cat_dict.is_none()
-        && config.custom_extensions.is_empty()
         && lab_ovr.is_none()
         && out_bytes.len() > 8 + data.len()
     {
@@ -6722,16 +6817,20 @@ fn encode_array_inner(
             config.nodata,
             config.tolerance,
             resolved_valid_range,
-            &config.custom_extensions,
         )?;
-        if raw_pkt.len() < out_bytes.len() {
+        let prefer_raw = if matches!(config.nodata, NodataValue::None) {
+            raw_pkt.len() < out_bytes.len()
+        } else {
+            out_bytes.len() > (11 + 7 * ndim).saturating_add(data.len()) && raw_pkt.len() < out_bytes.len()
+        };
+        if prefer_raw {
             let raw_hdr_bytes = raw_pkt.len().saturating_sub(data.len());
             let stats = EncodeStats {
                 chosen_plan,
                 subchunk_shape: sc_shape,
                 num_subchunks: 1,
                 chunk_raw_bypass: true,
-                dither_chunk_key: None,
+                dither_chunk_key: stats_rel_dither_passthrough_key,
                 mode_all_nodata: 0,
                 mode_constant: 0,
                 mode_palette: 0,
@@ -6754,7 +6853,7 @@ fn encode_array_inner(
         subchunk_shape: sc_shape,
         num_subchunks: num_tiles,
         chunk_raw_bypass: false,
-        dither_chunk_key: chunk_key,
+        dither_chunk_key: chunk_key.or(stats_rel_dither_passthrough_key),
         mode_all_nodata: 0,
         mode_constant: 0,
         mode_palette: 0,
@@ -7011,83 +7110,6 @@ fn append_tile_directory<I: IntoIterator<Item = usize>>(
     }
 }
 
-fn write_extension_envelope(
-    writer: &mut BitWriter,
-    custom_exts: &[ChunkExtensionBlock],
-    lab_ovr: Option<LabResearchOverrides>,
-) -> Result<(), LpcodecError> {
-    let total_blocks = custom_exts.len() + usize::from(lab_ovr.is_some());
-    if total_blocks == 0 {
-        writer.write_bit(false);
-        return Ok(());
-    }
-    if total_blocks > 64 {
-        return Err(LpcodecError::InvalidConfig("at most 64 chunk extension blocks allowed"));
-    }
-    for blk in custom_exts {
-        if blk.tag >= 0x7F {
-            return Err(LpcodecError::InvalidConfig(
-                "custom extension tag must be in 0..=126",
-            ));
-        }
-    }
-    writer.write_bit(true);
-    write_unsigned_subexp(writer, FORMAT_REV as u64, 2, 16);
-    write_unsigned_subexp(writer, (total_blocks - 1) as u64, 2, 6);
-    for blk in custom_exts {
-        let hdr_byte = (blk.tag << 1) | u8::from(blk.must_understand);
-        writer.write_bits(hdr_byte as u64, 8);
-        write_unsigned_subexp(writer, blk.payload.len() as u64, 4, 32);
-        writer.write_aligned_bytes(&blk.payload);
-    }
-    if let Some(ovr) = lab_ovr {
-        let hdr_byte = (EXT_TAG_LAB_RESEARCH << 1) | 1;
-        writer.write_bits(hdr_byte as u64, 8);
-        let bytes = ovr.to_bytes();
-        write_unsigned_subexp(writer, bytes.len() as u64, 4, 32);
-        writer.write_aligned_bytes(&bytes);
-    }
-    Ok(())
-}
-
-fn read_extension_envelope(
-    reader: &mut BitReader<'_>,
-) -> Result<(Vec<ChunkExtensionBlock>, LabResearchOverrides), LpcodecError> {
-    let mut ovr = LabResearchOverrides::default();
-    if !reader.read_bit()? {
-        return Ok((Vec::new(), ovr));
-    }
-    let min_rev = read_unsigned_subexp(reader, 2, 16)? as u32;
-    if min_rev > FORMAT_REV {
-        return Err(LpcodecError::UnsupportedRevision {
-            required: min_rev,
-            supported: FORMAT_REV,
-        });
-    }
-    let num_blocks = (read_unsigned_subexp(reader, 2, 6)? as usize) + 1;
-    let mut custom = Vec::with_capacity(num_blocks);
-    for _ in 0..num_blocks {
-        let hdr_byte = reader.read_bits(8)? as u8;
-        let must_understand = (hdr_byte & 1) != 0;
-        let tag = hdr_byte >> 1;
-        let byte_len = read_unsigned_subexp(reader, 4, 32)? as usize;
-        let _ = reader.align_zero_padded()?;
-        let payload = reader.read_aligned_bytes(byte_len)?.to_vec();
-        if tag == EXT_TAG_LAB_RESEARCH {
-            ovr = LabResearchOverrides::from_bytes(&payload)?;
-        } else if must_understand {
-            return Err(LpcodecError::UnsupportedExtension { tag });
-        } else {
-            custom.push(ChunkExtensionBlock {
-                tag,
-                must_understand: false,
-                payload,
-            });
-        }
-    }
-    Ok((custom, ovr))
-}
-
 #[allow(clippy::too_many_arguments)]
 fn write_chunk_header_and_knot(
     dtype: Dtype,
@@ -7095,7 +7117,6 @@ fn write_chunk_header_and_knot(
     sc_shape: &[usize],
     plan: &DimPlan,
     nodata: NodataValue,
-    custom_exts: &[ChunkExtensionBlock],
     lab_ovr: Option<LabResearchOverrides>,
     lossy_spec: Option<&ChunkLossySpec>,
     chunk_key: Option<[u32; 4]>,
@@ -7110,11 +7131,16 @@ fn write_chunk_header_and_knot(
     let ndim = shape.len();
     let lossy_enabled = lossy_spec.is_some();
     let mut hdr = BitWriter::with_capacity_bytes(32 + extra_cap_bytes);
-    hdr.write_aligned_bytes(&MAGIC);
+    if let Some(ovr) = lab_ovr {
+        hdr.write_aligned_bytes(&LAB_ABLATION_MAGIC);
+        hdr.write_aligned_bytes(&ovr.to_bytes());
+    } else {
+        hdr.write_aligned_bytes(&MAGIC);
+    }
     dtype.write_header(&mut hdr)?;
     hdr.write_bits(ndim as u64, 4);
     hdr.write_bit(false); // chunk_is_raw = 0
-    write_extension_envelope(&mut hdr, custom_exts, lab_ovr)?;
+    hdr.write_bit(false); // has_ext = 0 (reserved for future revisions)
 
     match nodata {
         NodataValue::None => hdr.write_bits(0, 2),
@@ -7195,7 +7221,6 @@ struct ParsedChunkHeader {
     dtype: Dtype,
     ndim: usize,
     chunk_is_raw: bool,
-    extensions: Vec<ChunkExtensionBlock>,
     lab_ovr: Option<LabResearchOverrides>,
     nodata: NodataValue,
     coef_shift: u32,
@@ -7254,16 +7279,23 @@ fn parse_chunk_header_ext(
 ) -> Result<ParsedChunkHeader, LpcodecError> {
     let mut reader = BitReader::new(encoded);
     let magic = reader.read_aligned_bytes(8)?;
-    if magic != MAGIC {
+    let (ovr, lab_ovr) = if magic == MAGIC {
+        (LabResearchOverrides::default(), None)
+    } else if magic == LAB_ABLATION_MAGIC {
+        let raw_ovr = reader.read_aligned_bytes(4)?;
+        let parsed = LabResearchOverrides::from_bytes(raw_ovr)?;
+        (parsed, Some(parsed))
+    } else {
         return Err(LpcodecError::InvalidHeader("bad magic"));
-    }
+    };
     let dtype = Dtype::read_header(&mut reader)?;
     let ndim = reader.read_bits(4)? as usize;
     let chunk_is_raw = reader.read_bit()?;
     let b_before_ext = reader.bits_read();
-    let (extensions, ovr) = read_extension_envelope(&mut reader)?;
+    if reader.read_bit()? {
+        return Err(LpcodecError::UnsupportedExtension);
+    }
     let b_after_ext = reader.bits_read();
-    let lab_ovr = (ovr != LabResearchOverrides::default()).then_some(ovr);
 
     if chunk_is_raw {
         let b_sh0 = reader.bits_read();
@@ -7297,7 +7329,6 @@ fn parse_chunk_header_ext(
             dtype,
             ndim,
             chunk_is_raw: true,
-            extensions,
             lab_ovr,
             nodata: NodataValue::None,
             coef_shift: 4,
@@ -7513,7 +7544,6 @@ fn parse_chunk_header_ext(
         dtype,
         ndim,
         chunk_is_raw: false,
-        extensions,
         lab_ovr,
         nodata,
         coef_shift: ovr.coef_shift,
@@ -9079,7 +9109,6 @@ pub fn encode_subchunk_frame_at_index(
         &frame_shape,
         &plan,
         config.nodata,
-        &config.custom_extensions,
         lab_ovr,
         lossy_spec.as_ref(),
         chunk_key,
@@ -9139,7 +9168,6 @@ pub fn mux_subchunk_frames(frames: &[&[u8]]) -> Result<Vec<u8>, LpcodecError> {
             || hf.sc_shape != h0.sc_shape
             || hf.nodata != h0.nodata
             || hf.lab_ovr != h0.lab_ovr
-            || hf.extensions != h0.extensions
             || hf.lossy_enabled != h0.lossy_enabled
             || hf.allow_lossy_bg != h0.allow_lossy_bg
             || hf.chunk_int_mult != h0.chunk_int_mult
@@ -9176,7 +9204,6 @@ pub fn mux_subchunk_frames(frames: &[&[u8]]) -> Result<Vec<u8>, LpcodecError> {
         &h0.sc_shape,
         &h0.plan,
         h0.nodata,
-        &h0.extensions,
         h0.lab_ovr,
         h0.lossy_spec.as_ref(),
         h0.chunk_key,
@@ -9198,12 +9225,6 @@ pub fn mux_subchunk_frames(frames: &[&[u8]]) -> Result<Vec<u8>, LpcodecError> {
         out.extend_from_slice(s);
     }
     Ok(out)
-}
-
-/// Inspect any ancillary `ChunkExtensionBlock`s (`must_understand == false`) stored in an `LPCodecD` header.
-pub fn inspect_chunk_extensions(encoded: &[u8]) -> Result<Vec<ChunkExtensionBlock>, LpcodecError> {
-    let hdr = parse_chunk_header(encoded, usize::MAX)?;
-    Ok(hdr.extensions)
 }
 
 /// Read the 128-bit `chunk_key` stored in an `LPCodecD` chunk header (`None` for lossless/undithered chunks).

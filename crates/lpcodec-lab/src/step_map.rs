@@ -226,7 +226,17 @@ pub fn compand_dither_recon_raw(
             0
         };
         let excess = abs_num - knee_num;
-        let mag_add = ((excess << drop) >> (b_bits + 1)).min(max_finite_mag as u128) as u64;
+        let sh_b1 = b_bits + 1;
+        let mag_add = if drop >= sh_b1 {
+            let lsh = drop - sh_b1;
+            if excess > (max_finite_mag as u128) >> lsh {
+                max_finite_mag
+            } else {
+                (excess << lsh) as u64
+            }
+        } else {
+            (excess >> (sh_b1 - drop)).min(max_finite_mag as u128) as u64
+        };
         sign | x_knee_raw.saturating_add(mag_add).min(max_finite_mag)
     }
 }
@@ -1051,6 +1061,94 @@ pub fn resolve_chunk_lossy_spec(
     resolve_chunk_lossy_spec_with_threads(data, dtype, shape, nodata, None, tol, err_map, 1)
 }
 
+fn chunk_is_prequantized_decimal_grid_ge(
+    data: &[u8],
+    dtype: Dtype,
+    n: usize,
+    nodata: NodataValue,
+    sem_cat_dict: Option<&ChunkCategoricalDict>,
+    min_grid: f64,
+) -> bool {
+    if !matches!(dtype, Dtype::F32 | Dtype::F64) || n < 16 || !(min_grid > 0.0) || min_grid > 0.25 {
+        return false;
+    }
+    // Strictly non-dyadic decimal sensor grids (`10^-k`, `2*10^-k`, `5*10^-k`, `2.5*10^-k` for `<= 0.2`):
+    // excludes `1.0`, `0.5`, and `0.25` so integer-valued or binary-dyadic constant arrays (`2.5f32`, `200.0f32`)
+    // always receive active subtractive dithering.
+    const DEC_GRIDS: &[f64] = &[
+        1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 2e-4, 2.5e-4, 5e-4, 1e-3, 2e-3, 2.5e-3, 5e-3, 1e-2, 2e-2,
+        2.5e-2, 5e-2, 1e-1, 2e-1,
+    ];
+    let step_probe = (n / 64).max(1);
+    let mut cand_grids: Vec<(f64, u64)> = Vec::new();
+    for &g in DEC_GRIDS {
+        if g >= min_grid {
+            let sbits = if dtype == Dtype::F32 {
+                (g as f32).to_bits() as u64
+            } else {
+                g.to_bits()
+            };
+            cand_grids.push((g, sbits));
+        }
+    }
+    if cand_grids.is_empty() {
+        return false;
+    }
+
+    let mut distinct_probe_raw: Vec<u64> = Vec::with_capacity(16);
+    let mut idx = 0usize;
+    while idx < n && !cand_grids.is_empty() {
+        let r = read_raw_element(data, dtype, idx);
+        if !nodata.is_nodata_raw(dtype, r) && !sem_cat_dict.is_some_and(|sd| sd.contains(dtype, r)) {
+            let f = raw_float_to_f64(dtype, r);
+            if f.is_finite() {
+                if f != 0.0 && distinct_probe_raw.len() < 8 && !distinct_probe_raw.contains(&r) {
+                    distinct_probe_raw.push(r);
+                }
+                cand_grids.retain(|&(g, sbits)| {
+                    let qf = (f / g).round();
+                    if !qf.is_finite() || qf.abs() > ((i64::MAX / 4) as f64) {
+                        return false;
+                    }
+                    let q = qf as i64;
+                    if q == 0 {
+                        return f == 0.0;
+                    }
+                    let approx = crate::float_map::soft_ieee_mul_i64(q, sbits, dtype);
+                    r.abs_diff(approx) <= 1
+                });
+            }
+        }
+        idx += step_probe;
+    }
+    // Require >= 8 distinct non-zero grid values so constant or binary-valued arrays never skip dither:
+    if distinct_probe_raw.len() < 8 || cand_grids.is_empty() {
+        return false;
+    }
+
+    // Confirm on the full chunk so any non-grid value still uses active dithered FloatAbsUniform:
+    let (g, sbits) = cand_grids[0];
+    for i in 0..n {
+        let r = read_raw_element(data, dtype, i);
+        if nodata.is_nodata_raw(dtype, r) || sem_cat_dict.is_some_and(|sd| sd.contains(dtype, r)) {
+            continue;
+        }
+        let f = raw_float_to_f64(dtype, r);
+        if !f.is_finite() || f == 0.0 {
+            continue;
+        }
+        let qf = (f / g).round();
+        if !qf.is_finite() || qf.abs() > ((i64::MAX / 4) as f64) {
+            return false;
+        }
+        let approx = crate::float_map::soft_ieee_mul_i64(qf as i64, sbits, dtype);
+        if r.abs_diff(approx) > 1 {
+            return false;
+        }
+    }
+    true
+}
+
 /// Resolve the chunk-global `ChunkLossySpec` deterministically (`1T == MT` bit-exact across `num_threads`).
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_chunk_lossy_spec_with_threads(
@@ -1089,6 +1187,16 @@ pub fn resolve_chunk_lossy_spec_with_threads(
                 return Ok(None);
             }
             if dtype.is_float() {
+                if chunk_is_prequantized_decimal_grid_ge(
+                    data,
+                    dtype,
+                    n,
+                    nodata,
+                    sem_cat_dict,
+                    2.0 * max_error,
+                ) {
+                    return Ok(None);
+                }
                 Ok(select_float_dither_scale(dtype, max_error).map(|(sbits, b_bits, _)| {
                     ChunkLossySpec::FloatAbsUniform {
                         scale_sub_bits: sbits,

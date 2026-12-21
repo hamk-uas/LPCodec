@@ -22,16 +22,16 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes, PySequence};
 
-/// Zarr v3 codec identifier for the frozen `LPCodec1` bitstream (matches `crates/lpcodec-zarrs`).
-pub const LPCODEC_V3_NAME: &str = "lpcodec";
-/// URI alias for `LPCodec1` in Zarr v3 metadata (matches `crates/lpcodec-zarrs`).
-pub const LPCODEC_V3_URI: &str = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-v1";
+/// Zarr v3 codec identifier for the in-development `"LPCodecD"` bitstream (matches `crates/lpcodec-zarrs`).
+pub const LPCODEC_V3_NAME: &str = "lpcodec-dev";
+/// URI alias for `"LPCodecD"` in Zarr v3 metadata (matches `crates/lpcodec-zarrs`).
+pub const LPCODEC_V3_URI: &str = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev";
 
 create_exception!(
     _lpcodec,
     TruncatedInputError,
     PyValueError,
-    "Raised when an LPCodec1 byte slice or HTTP Range prefix ends before the header/directory completes."
+    "Raised when an LPCodecD byte slice or HTTP Range prefix ends before the header/directory completes."
 );
 
 fn map_lpcodec_err(err: LpcodecError) -> PyErr {
@@ -326,14 +326,8 @@ fn build_decode_spec(
     })
 }
 
-fn read_standalone_sc_dither_key(sc_bytes: &[u8]) -> Option<u128> {
-    if sc_bytes.len() >= 36 && sc_bytes[0] == 0xA6 {
-        let mut raw = [0u8; 16];
-        raw.copy_from_slice(&sc_bytes[4..20]);
-        Some(u128::from_le_bytes(raw))
-    } else {
-        None
-    }
+fn dir_dither_key_u128(dir: &ChunkDirectory) -> Option<u128> {
+    dir.chunk_dither_key().map(pack_key_u128)
 }
 
 fn resolve_worker_threads(num_threads: usize) -> usize {
@@ -713,7 +707,7 @@ impl PyBoxPartialDecodePlan {
     dither_mode = "auto",
     dither_key = None,
     preserve_signed_zero = true,
-    preserve_zero_in_lossy = true,
+    preserve_zero_in_lossy = false,
     exact_special_bits = None,
     num_threads = 0,
     max_error_map_f64_le = None,
@@ -1235,7 +1229,7 @@ fn py_decode_tile_batch<'py>(
                 }
                 &raw_slice[meta.byte_offset..end]
             };
-            let dkey = read_standalone_sc_dither_key(sc_slice);
+            let dkey = dir_dither_key_u128(dir_ref);
             let tcoords = compute_tile_coords(&meta.origin, clamped_sc);
             let data = dir_ref.decode_tile_as_le(sc_slice, tile_id, spec)?;
             Ok((
@@ -1341,7 +1335,7 @@ fn py_decode_box_slot_batch<'py>(
                 .checked_add(idx)
                 .ok_or(LpcodecError::InvalidHeader("slot index overflow"))?;
             let sc_bytes = slices[idx];
-            let dkey = read_standalone_sc_dither_key(sc_bytes);
+            let dkey = dir_dither_key_u128(dir_ref);
             let (ov, data) =
                 dir_ref.decode_box_slot_overlap_as_le(plan_ref, slot, sc_bytes, spec)?;
             let tcoords = compute_tile_coords(&ov.tile_origin, clamped_sc);
@@ -1392,18 +1386,39 @@ fn py_decode_box_slot_batch<'py>(
 }
 
 #[pyfunction]
+#[pyo3(signature = (sc_bytes, clipped, dir, tile_index = None))]
 fn py_decode_one_subchunk<'py>(
     py: Python<'py>,
     sc_bytes: &Bound<'py, PyAny>,
     clipped: Vec<usize>,
     dir: &PyChunkDirectory,
+    tile_index: Option<usize>,
 ) -> PyResult<Bound<'py, PyByteArray>> {
     let raw = extract_bytes(py, sc_bytes)?;
-    let dtype = dir.inner.dtype();
-    let nodata = dir.inner.nodata();
-    let plan = dir.inner.plan();
+    let dir_ref = &dir.inner;
     let out = py
         .detach(|| -> Result<Vec<u8>, LpcodecError> {
+            if let Some(tid) = tile_index {
+                let meta = dir_ref.tile_meta(tid)?;
+                if meta.shape != clipped {
+                    return Err(LpcodecError::InvalidConfig(
+                        "clipped_shape does not match tile_index shape",
+                    ));
+                }
+                return dir_ref.decode_tile_le(raw.as_ref(), tid);
+            }
+            if dir_ref.chunk_dither_key().is_none() {
+                for tid in 0..dir_ref.sc_lens().len() {
+                    if let Ok(meta) = dir_ref.tile_meta(tid)
+                        && meta.shape == clipped
+                    {
+                        return dir_ref.decode_tile_le(raw.as_ref(), tid);
+                    }
+                }
+            }
+            let dtype = dir_ref.dtype();
+            let nodata = dir_ref.nodata();
+            let plan = dir_ref.plan();
             let vals = decode_one_subchunk(raw.as_ref(), &clipped, plan, dtype, nodata)?;
             let bw = dtype.byte_width();
             let mut bytes = Vec::with_capacity(vals.len().saturating_mul(bw));
@@ -1535,7 +1550,7 @@ fn py_effective_max_rel_error(
     max_subchunk_shape = None,
     dim_order = None,
     preserve_signed_zero = true,
-    preserve_zero_in_lossy = true,
+    preserve_zero_in_lossy = false,
     exact_special_bits = None,
     num_threads = 0,
 ))]
@@ -1630,6 +1645,30 @@ fn py_reencode_bytes<'py>(
     Ok((PyBytes::new(py, &reencoded), PyEncodeStats::from(stats)))
 }
 
+#[pyfunction]
+fn py_mux_subchunk_frames<'py>(
+    py: Python<'py>,
+    frames: &Bound<'py, PySequence>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let n = frames.len()?;
+    if n == 0 {
+        return Err(PyValueError::new_err("frames must be non-empty"));
+    }
+    let mut items: Vec<Bound<'py, PyAny>> = Vec::with_capacity(n);
+    for i in 0..n {
+        items.push(frames.get_item(i)?);
+    }
+    let mut cows: Vec<Cow<'_, [u8]>> = Vec::with_capacity(n);
+    for item in &items {
+        cows.push(extract_bytes(py, item)?);
+    }
+    let slices: Vec<&[u8]> = cows.iter().map(|c| c.as_ref()).collect();
+    let muxed = py
+        .detach(|| lpcodec::mux_subchunk_frames(&slices))
+        .map_err(map_lpcodec_err)?;
+    Ok(PyBytes::new(py, &muxed))
+}
+
 #[pymodule]
 fn _lpcodec(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("MAGIC", PyBytes::new(py, &MAGIC))?;
@@ -1658,5 +1697,6 @@ fn _lpcodec(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_resolved_keepbits, m)?)?;
     m.add_function(wrap_pyfunction!(py_effective_max_rel_error, m)?)?;
     m.add_function(wrap_pyfunction!(py_reencode_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(py_mux_subchunk_frames, m)?)?;
     Ok(())
 }

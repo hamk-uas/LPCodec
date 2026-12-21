@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 documentation = "https://docs.rs/lpcodec-zarrs"
 readme = "README.md"
-description = "Zarr v3 (zarrs) ArrayToBytes and sub-chunk partial-decode codec adapter for LPCodec1"
+description = "Zarr v3 (zarrs) ArrayToBytes and sub-chunk partial-decode codec adapter for LPCodecD (lpcodec-dev)"
 keywords = ["zarr", "compression", "codec", "zarrs", "scientific"]
 categories = ["compression", "encoding", "science"]
 

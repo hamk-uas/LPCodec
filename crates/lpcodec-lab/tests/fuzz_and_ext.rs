@@ -1,15 +1,15 @@
-//! Forward-extendability (`has_ext` critical/ancillary TLV + `min_reader_rev`) and adversarial /
-//! mutation fuzz-hardening suite for `LPCodecD` Revision-0 (`crates/lpcodec-lab`).
+//! Reserved `has_ext` future-proofing gate (`has_ext == 0` required in Revision 0; `1` ->
+//! `LpcodecError::UnsupportedExtension`) and adversarial / mutation fuzz-hardening suite for
+//! `LPCodecD` Revision-0 (`crates/lpcodec-lab`).
 
 use lpcodec_lab::bitstream::BitWriter;
 use lpcodec_lab::subexp::write_unsigned_subexp;
 use lpcodec_lab::{
-    ChunkExtensionBlock, DecodeOutputSpec, DitherMode, Dtype, Effort, EncodeConfig, FORMAT_REV,
-    InvalidMapEntryPolicy, LpcodecError, MAGIC, NodataValue, RoundingMode, Tolerance, ValidRange,
-    decode_array, decode_array_as, decode_array_with_threads, decode_subchunks_box, encode_array,
-    encode_array_noise_sigma_map_with_policy, encode_subchunk_frame_at_index,
-    inspect_chunk_extensions, mux_subchunk_frames, parse_chunk_directory,
-    parse_chunk_directory_prefix, reencode_preserving_dither,
+    DecodeOutputSpec, DitherMode, Dtype, Effort, EncodeConfig, InvalidMapEntryPolicy, LpcodecError,
+    MAGIC, NodataValue, RoundingMode, Tolerance, ValidRange, decode_array, decode_array_as,
+    decode_array_with_threads, decode_subchunks_box, encode_array,
+    encode_array_noise_sigma_map_with_policy, encode_subchunk_frame_at_index, mux_subchunk_frames,
+    parse_chunk_directory, parse_chunk_directory_prefix, reencode_preserving_dither,
 };
 
 #[derive(Clone, Copy)]
@@ -34,7 +34,7 @@ impl SplitMix64 {
 }
 
 #[test]
-fn forward_extendability_ancillary_skip_mux_retile_and_critical_errors() {
+fn reserved_has_ext_gate_mux_retile_and_clean_rejection() {
     let shape = [24usize, 32];
     let n = shape[0] * shape[1];
     let mut raw = Vec::with_capacity(n * 4);
@@ -43,7 +43,7 @@ fn forward_extendability_ancillary_skip_mux_retile_and_critical_errors() {
         raw.extend_from_slice(&v.to_le_bytes());
     }
 
-    // 1. Baseline Revision-0 stream (`custom_extensions` empty -> `has_ext == 0` = 1 bit):
+    // 1. Baseline Revision-0 stream writes `has_ext == 0` (bit 9 of byte 8..9 after MAGIC):
     let base_cfg = EncodeConfig {
         subchunk_target_elems: 256,
         tolerance: Tolerance::Absolute { max_error: 0.05 },
@@ -51,102 +51,76 @@ fn forward_extendability_ancillary_skip_mux_retile_and_critical_errors() {
         ..EncodeConfig::lpcodecd_default()
     };
     let (enc_base, _) = encode_array(&raw, Dtype::F32, &shape, &base_cfg).unwrap();
-    assert!(inspect_chunk_extensions(&enc_base).unwrap().is_empty());
+    // Standard 4-bit dtype (`F32 = 8`) + 4-bit ndim (`2`) fill byte 8; bit 0 of byte 9 is `chunk_is_raw = 0`,
+    // and bit 1 of byte 9 is `has_ext = 0`:
+    assert_eq!(&enc_base[..8], &MAGIC);
+    assert_eq!(enc_base[9] & 0b10, 0, "Revision-0 encoder must write has_ext = 0");
     let dec_base = decode_array(&enc_base, n).unwrap();
 
-    // 2. Attach multiple ancillary metadata TLV blocks (`must_understand = false`: empty 0-byte,
-    //    simulated 4-byte CRC32C, and 200-byte provenance metadata):
-    let exts = vec![
-        ChunkExtensionBlock {
-            tag: 0x01,
-            must_understand: false,
-            payload: vec![0xDE, 0xAD, 0xBE, 0xEF],
-        },
-        ChunkExtensionBlock {
-            tag: 0x00,
-            must_understand: false,
-            payload: Vec::new(),
-        },
-        ChunkExtensionBlock {
-            tag: 0x3A,
-            must_understand: false,
-            payload: b"{\"instrument\":\"AudioMoth\",\"site\":\"LIFEPLAN-042\"}".to_vec(),
-        },
-    ];
-    let mut ext_cfg = base_cfg.clone();
-    ext_cfg.custom_extensions = exts.clone();
-    let (enc_ext, _) = encode_array(&raw, Dtype::F32, &shape, &ext_cfg).unwrap();
-    assert_eq!(inspect_chunk_extensions(&enc_ext).unwrap(), exts);
-
-    // Ancillary blocks are deterministically skipped without altering a single decoded bit!
-    let dec_ext = decode_array_with_threads(&enc_ext, n, 4).unwrap();
-    assert_eq!(dec_ext.data, dec_base.data);
-    let box_ext = decode_subchunks_box(&enc_ext, &[4, 8], &[20, 24], n).unwrap();
-    let box_base = decode_subchunks_box(&enc_base, &[4, 8], &[20, 24], n).unwrap();
-    assert_eq!(box_ext.data, box_base.data);
-
-    // Zero-generation-loss re-tiling across ancillary-tagged chunks preserves exact decoded values:
+    // Zero-generation-loss re-tiling and streaming frame muxing preserve `has_ext = 0` and exact values:
     let mut retile_cfg = EncodeConfig::lpcodecd_default().with_effort(Effort::Best);
     retile_cfg.subchunk_shape = Some(vec![12, 16]);
-    let (reenc, _) = reencode_preserving_dither(&enc_ext, &retile_cfg, n).unwrap();
+    let (reenc, _) = reencode_preserving_dither(&enc_base, &retile_cfg, n).unwrap();
+    assert_eq!(reenc[9] & 0b10, 0);
     assert_eq!(decode_array(&reenc, n).unwrap().data, dec_base.data);
 
-    // Streaming frame muxing preserves identical ancillary extensions:
-    let f0 = encode_subchunk_frame_at_index(&raw[..32 * 4], Dtype::F32, &[32], 0, &ext_cfg).unwrap();
+    let f0 =
+        encode_subchunk_frame_at_index(&raw[..32 * 4], Dtype::F32, &[32], 0, &base_cfg).unwrap();
     let f1 =
-        encode_subchunk_frame_at_index(&raw[32 * 4..64 * 4], Dtype::F32, &[32], 1, &ext_cfg)
+        encode_subchunk_frame_at_index(&raw[32 * 4..64 * 4], Dtype::F32, &[32], 1, &base_cfg)
             .unwrap();
     let muxed = mux_subchunk_frames(&[&f0, &f1]).unwrap();
-    assert_eq!(inspect_chunk_extensions(&muxed).unwrap(), exts);
+    assert_eq!(muxed[9] & 0b10, 0);
     assert_eq!(decode_array(&muxed, 64).unwrap().shape, vec![2, 32]);
 
-    // 3. Unknown critical extension (`must_understand = true`) fails fast with `UnsupportedExtension`:
-    let mut crit_cfg = base_cfg.clone();
-    crit_cfg.custom_extensions = vec![ChunkExtensionBlock {
-        tag: 0x2A,
-        must_understand: true,
-        payload: vec![1, 2, 3],
-    }];
-    let (enc_crit, _) = encode_array(&raw, Dtype::F32, &shape, &crit_cfg).unwrap();
+    // 2. Flipping `has_ext` to `1` on tiled, raw, and sub-byte streams deterministically fails fast
+    //    with `LpcodecError::UnsupportedExtension` across every reader entry point:
+    let mut flipped = enc_base.clone();
+    flipped[9] |= 0b10; // set `has_ext = 1`
     assert_eq!(
-        decode_array(&enc_crit, n),
-        Err(LpcodecError::UnsupportedExtension { tag: 0x2A })
+        decode_array(&flipped, n),
+        Err(LpcodecError::UnsupportedExtension)
+    );
+    assert_eq!(
+        parse_chunk_directory(&flipped, n).unwrap_err(),
+        LpcodecError::UnsupportedExtension
+    );
+    assert_eq!(
+        parse_chunk_directory_prefix(&flipped[..12], Some(flipped.len()), n).unwrap_err(),
+        LpcodecError::UnsupportedExtension
+    );
+    assert_eq!(
+        mux_subchunk_frames(&[&flipped]),
+        Err(LpcodecError::UnsupportedExtension)
     );
 
-    // 4. Future monotonic `min_reader_rev > FORMAT_REV` fails fast with `UnsupportedRevision`:
-    let mut w_rev = BitWriter::new();
-    w_rev.write_aligned_bytes(&MAGIC);
-    w_rev.write_bits(Dtype::I16.to_id() as u64, 4);
-    w_rev.write_bits(1, 4); // ndim = 1
-    w_rev.write_bit(false); // chunk_is_raw = 0
-    w_rev.write_bit(true); // has_ext = 1
-    write_unsigned_subexp(&mut w_rev, (FORMAT_REV + 3) as u64, 2, 16);
-    let future_bytes = w_rev.finish();
+    // 3. Minimal crafted `chunk_is_raw = 1, has_ext = 1` and narrow `IntBits(4)` (`10`-bit dtype)
+    //    streams with `has_ext = 1` also return `UnsupportedExtension`:
+    for &is_raw in &[false, true] {
+        let mut w = BitWriter::new();
+        w.write_aligned_bytes(&MAGIC);
+        w.write_bits(Dtype::I16.to_id() as u64, 4);
+        w.write_bits(1, 4); // ndim = 1
+        w.write_bit(is_raw);
+        w.write_bit(true); // has_ext = 1
+        w.write_aligned_bytes(&[0xDE, 0xAD, 0xBE, 0xEF]);
+        let bytes = w.finish();
+        assert_eq!(
+            decode_array(&bytes, 1024),
+            Err(LpcodecError::UnsupportedExtension)
+        );
+    }
+    let mut w_sub = BitWriter::new();
+    w_sub.write_aligned_bytes(&MAGIC);
+    w_sub.write_bits(12, 4); // IntBits escape
+    w_sub.write_bits(3, 6); // width - 1 = 3 -> IntBits(4)
+    w_sub.write_bits(2, 4); // ndim = 2
+    w_sub.write_bit(false); // chunk_is_raw = 0
+    w_sub.write_bit(true); // has_ext = 1
     assert_eq!(
-        decode_array(&future_bytes, 1024),
-        Err(LpcodecError::UnsupportedRevision {
-            required: FORMAT_REV + 3,
-            supported: FORMAT_REV,
-        })
+        decode_array(&w_sub.finish(), 1024),
+        Err(LpcodecError::UnsupportedExtension)
     );
-
-    // 5. Non-zero padding bits before an extension payload are rejected (`InvalidHeader`):
-    let mut w_badpad = BitWriter::new();
-    w_badpad.write_aligned_bytes(&MAGIC);
-    w_badpad.write_bits(Dtype::I16.to_id() as u64, 4);
-    w_badpad.write_bits(1, 4);
-    w_badpad.write_bit(false);
-    w_badpad.write_bit(true); // has_ext = 1
-    write_unsigned_subexp(&mut w_badpad, 0, 2, 16); // min_rev = 0
-    write_unsigned_subexp(&mut w_badpad, 0, 2, 6); // num_blocks = 1
-    w_badpad.write_bits(0x02, 8); // tag = 1, must_understand = 0
-    write_unsigned_subexp(&mut w_badpad, 2, 4, 32); // byte_len = 2
-    w_badpad.write_bit(true); // Dirty non-zero padding bit before byte alignment!
-    w_badpad.write_aligned_bytes(&[0xAA, 0xBB]);
-    assert!(matches!(
-        decode_array(&w_badpad.finish(), 1024),
-        Err(LpcodecError::InvalidHeader(_))
-    ));
 }
 
 /// Build a diverse corpus of valid `LPCodecD` bitstreams exercising every major wire path:
@@ -304,7 +278,6 @@ fn exercise_all_reader_entrypoints(buf: &[u8], max_elems: usize) {
         },
         max_elems,
     );
-    let _ = inspect_chunk_extensions(buf);
     if let Ok(dir) = parse_chunk_directory(buf, max_elems) {
         let ndim = dir.shape().len();
         let start = vec![0usize; ndim];

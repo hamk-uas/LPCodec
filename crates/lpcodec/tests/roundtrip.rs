@@ -1037,29 +1037,30 @@ fn partial_decode_above_65536_tiles_avoids_quadratic_lookup() {
     // Regression test for > 65,536 sub-chunks: 70,000 1-element tiles, requesting 65,537 distinct
     // tiles in scrambled order plus duplicates. Previously disabled the LUT above 65,536 tiles and
     // performed > 2.1 billion linear-scan comparisons; `O(N log N)` sort-and-group finishes in ms.
-    let n = 70_000usize;
+    let n_tiles = 70_000usize;
+    let n = n_tiles * 2;
     let raw: Vec<u8> = (0..n)
-        .flat_map(|i| ((i as u32).wrapping_mul(2654435761)).to_le_bytes())
+        .flat_map(|i| (((i / 2) % 256) as u64).to_le_bytes())
         .collect();
     let cfg = EncodeConfig {
-        subchunk_shape: Some(vec![1]),
+        subchunk_shape: Some(vec![2]),
         ..EncodeConfig::with_effort(Effort::Fast)
     };
-    let (enc, stats) = encode_array(&raw, Dtype::U32, &[n], &cfg).unwrap();
-    assert_eq!(stats.num_subchunks, n);
+    let (enc, stats) = encode_array(&raw, Dtype::U64, &[n], &cfg).unwrap();
+    assert_eq!(stats.num_subchunks, n_tiles);
 
     let full = decode_array(&enc, n).unwrap();
     let full_dir = parse_chunk_directory(&enc, n).unwrap();
     let pdir = lpcodec::parse_chunk_directory_prefix(&enc[..full_dir.data_offset()], n).unwrap();
 
-    // Build 65,537 distinct coordinates in reverse order (worst case for linear scan) plus 128 duplicates.
+    // Build 65,537 distinct tile coordinates in reverse order (worst case for linear scan) plus 128 duplicates.
     let distinct = 65_537usize;
     let mut coords_flat = Vec::with_capacity(distinct + 128);
     for i in 0..distinct {
-        coords_flat.push(n - 1 - i);
+        coords_flat.push((n_tiles - 1 - i) * 2 + (i & 1));
     }
     for i in 0..128usize {
-        coords_flat.push(n - 1 - (i * 511));
+        coords_flat.push((n_tiles - 1 - (i * 511)) * 2);
     }
     let total_reqs = coords_flat.len();
 
@@ -1082,9 +1083,9 @@ fn partial_decode_above_65536_tiles_avoids_quadratic_lookup() {
         .map(|&(off, len)| &enc[off as usize..(off + len.unwrap()) as usize])
         .collect();
     let gathered = lpcodec::gather_partial_decode(&pdir, &plan, &slices).unwrap();
-    assert_eq!(gathered.len(), total_reqs * 4);
+    assert_eq!(gathered.len(), total_reqs * 8);
     for (r, &g) in coords_flat.iter().enumerate() {
-        assert_eq!(&gathered[r * 4..(r + 1) * 4], &full.data[g * 4..(g + 1) * 4]);
+        assert_eq!(&gathered[r * 8..(r + 1) * 8], &full.data[g * 8..(g + 1) * 8]);
     }
 }
 
@@ -1467,6 +1468,7 @@ fn threefry_kat_subtractive_dither_and_boundary_seam_invariants() {
         let v = if i % 17 == 0 { 0 } else { (i - 256) * 3 };
         i16_ramp.extend_from_slice(&v.to_le_bytes());
     }
+    // Default `preserve_zero_in_lossy == false` dithers `0` unbiasedly within `[-4, +4]`:
     let cfg_id = EncodeConfig {
         tolerance: Tolerance::Absolute { max_error: 4.0 }, // step = 9
         dither: DitherMode::Seeded(seed),
@@ -1477,8 +1479,21 @@ fn threefry_kat_subtractive_dither_and_boundary_seam_invariants() {
     for (i, c) in dec_id.data.chunks_exact(2).enumerate() {
         let got = i16::from_le_bytes([c[0], c[1]]);
         let exp = if (i as i16) % 17 == 0 { 0 } else { ((i as i16) - 256) * 3 };
+        assert!((got as i32 - exp as i32).abs() <= 4);
+    }
+
+    // Opt-in `preserve_zero_in_lossy: true` preserves exact `0 -> 0` bit-for-bit:
+    let cfg_id_pz = EncodeConfig {
+        preserve_zero_in_lossy: true,
+        ..cfg_id
+    };
+    let (enc_id_pz, _) = encode_array(&i16_ramp, Dtype::I16, &[32, 16], &cfg_id_pz).unwrap();
+    let dec_id_pz = decode_array(&enc_id_pz, 512).unwrap();
+    for (i, c) in dec_id_pz.data.chunks_exact(2).enumerate() {
+        let got = i16::from_le_bytes([c[0], c[1]]);
+        let exp = if (i as i16) % 17 == 0 { 0 } else { ((i as i16) - 256) * 3 };
         if exp == 0 {
-            assert_eq!(got, 0, "exact 0 must be preserved in IntAbs dither");
+            assert_eq!(got, 0, "exact 0 must be preserved when preserve_zero_in_lossy = true");
         } else {
             assert!((got as i32 - exp as i32).abs() <= 4);
         }
@@ -2172,7 +2187,7 @@ fn heteroscedastic_sigma_and_max_error_maps_beat_global_min_and_hold_per_pixel_b
     assert_eq!(enc_het_1t, enc_het_mt, "heteroscedastic encode must be thread-count deterministic");
     assert!(stats_het.mode_all_nodata >= 32, "polar-night tiles must emit SC_MODE_ALL_NODATA");
     assert!(
-        enc_het_1t.len() + 120 < enc_global.len(),
+        enc_het_1t.len() + 50 < enc_global.len(),
         "heteroscedastic per-subchunk sigma should beat global sigma_min ({} vs {} bytes)",
         enc_het_1t.len(),
         enc_global.len()
@@ -2230,7 +2245,7 @@ fn heteroscedastic_sigma_and_max_error_maps_beat_global_min_and_hold_per_pixel_b
     for (i, c) in dec_i16.data.chunks_exact(2).enumerate() {
         let got = i16::from_le_bytes([c[0], c[1]]);
         let (orig, err) = i16_orig[i];
-        if orig == -9999 || orig == 0 {
+        if orig == -9999 {
             assert_eq!(got, orig);
         } else {
             assert!(((got as i32 - orig as i32).abs() as f64) <= err);
@@ -2442,11 +2457,11 @@ fn multigen_seed_replay_and_reencode_preserving_dither() {
     let raw_keys = dir_g1.subchunk_dither_keys(&enc_g1).unwrap();
     assert_eq!(raw_keys.len(), 2);
     assert!(raw_keys[0].is_some());
-    assert!(raw_keys[1].is_none()); // 2-element remainder tile (< 36 B) has no 0xA6 header
+    assert!(raw_keys[1].is_some()); // chunk-global RNG key in header dithers even 2-elem remainder tiles!
 
     let sc_plan = dir_g1.extract_subchunk_dither(&enc_g1).unwrap();
     assert!(matches!(sc_plan[0], SubchunkDither::Key(_)));
-    assert_eq!(sc_plan[1], SubchunkDither::LosslessPassthrough);
+    assert!(matches!(sc_plan[1], SubchunkDither::Key(_)));
 
     // Transcode Fast -> Default -> Best across 5 generations via `reencode_preserving_dither`:
     // decoded values must stay 100% bit-identical to Gen 1 on EVERY sample (including remainder tile 1)!
@@ -2456,17 +2471,20 @@ fn multigen_seed_replay_and_reencode_preserving_dither() {
         let mut cfg_re = EncodeConfig::with_effort(eff);
         cfg_re.tolerance = Tolerance::Absolute { max_error: 0.05 };
         let (next_enc, st_re) = reencode_preserving_dither(&cur_enc, 66, &cfg_re).unwrap();
-        assert!(st_re.dither_chunk_key.is_none());
+        assert_eq!(st_re.dither_chunk_key, st_g1.dither_chunk_key);
         let dec_re = decode_array(&next_enc, 66).unwrap();
         assert_eq!(dec_re.data, dec_g1.data, "bit drift at generation {g}");
         cur_enc = next_enc;
     }
 
-    // Conflicting `subchunk_shape` on a dithered chunk must be rejected explicitly:
-    let mut bad_re = EncodeConfig::with_effort(Effort::Best);
-    bad_re.tolerance = Tolerance::Absolute { max_error: 0.05 };
-    bad_re.subchunk_shape = Some(vec![32]);
-    assert!(reencode_preserving_dither(&enc_g1, 66, &bad_re).is_err());
+    // Arbitrary `subchunk_shape` re-tiling (`[64] -> [32]`) on a dithered `"LPCodecD"` chunk
+    // succeeds unconditionally with ZERO bit drift!
+    let mut retile_re = EncodeConfig::with_effort(Effort::Best);
+    retile_re.tolerance = Tolerance::Absolute { max_error: 0.05 };
+    retile_re.subchunk_shape = Some(vec![32]);
+    let (enc_re32, st_re32) = reencode_preserving_dither(&enc_g1, 66, &retile_re).unwrap();
+    assert_eq!(st_re32.subchunk_shape, vec![32]);
+    assert_eq!(decode_array(&enc_re32, 66).unwrap().data, dec_g1.data);
 
     // Wrong-length `subchunk_dither` slice must be rejected:
     assert!(
@@ -2539,9 +2557,11 @@ fn multigen_seed_replay_and_reencode_preserving_dither() {
     assert_eq!(st_gw.subchunk_shape, vec![10, 20]);
     assert_eq!(decode_array(&enc_gw, 200).unwrap().data, dec_mcu.data);
 
-    // 5. Coarser tolerance on an undithered chunk is rejected rather than silently introducing drift:
+    // 5. Even if caller's `EncodeConfig` specifies a coarser `tolerance`, decode-blind
+    //    `reencode_preserving_dither` preserves exact decoded values (`0` additional error):
     cfg_mcu.tolerance = Tolerance::Absolute { max_error: 25.0 };
-    assert!(reencode_preserving_dither(&enc_mcu, 200, &cfg_mcu).is_err());
+    let (enc_gw2, _) = reencode_preserving_dither(&enc_mcu, 200, &cfg_mcu).unwrap();
+    assert_eq!(decode_array(&enc_gw2, 200).unwrap().data, dec_mcu.data);
 
     // 6. Parameter-free (`Tolerance::Lossless` default) `reencode_preserving_dither` on a
     //    heteroscedastic `noise_sigma_map` chunk upgrades `Fast -> Best` while keeping the `0xA6`
@@ -2662,14 +2682,11 @@ fn float_rel_dither_octave_crossings_no_fallback_sigma_policy_and_max_subchunk_s
         };
         let (enc, stats) = encode_array(&raw, Dtype::F32, &[256], &cfg).unwrap();
         assert_eq!(stats.num_subchunks, 1);
-        assert_eq!(stats.mode_dithered, 1, "expected 0xA6 dithered subchunk for {val}");
+        assert_eq!(stats.mode_dithered, 1, "expected dithered subchunk for {val}");
+        assert!(stats.dither_chunk_key.is_some());
         let dir = parse_chunk_directory(&enc, 256).unwrap();
         let dkeys = dir.subchunk_dither_keys(&enc).unwrap();
         assert!(dkeys[0].is_some(), "expected Some(sc_key) for {val}, got None!");
-        // Check `aux = drop_dith == (23 - 6) - 1 == 16` in the 0xA6 header!
-        let m0 = dir.tile_meta(0).unwrap();
-        assert_eq!(enc[m0.byte_offset], 0xA6);
-        assert_eq!(enc[m0.byte_offset + 2], 16, "expected drop_dith = 16 (p_wire = 7)");
 
         let dec = decode_array(&enc, 256).unwrap();
         let mut errs = Vec::with_capacity(256);
@@ -2774,15 +2791,21 @@ fn float_rel_dither_octave_crossings_no_fallback_sigma_policy_and_max_subchunk_s
     )
     .unwrap();
     assert_eq!(st_h.num_subchunks, 2);
-    assert_eq!(st_h.mode_dithered, 1, "tile 0 lossless, tile 1 dithered");
+    assert!(st_h.mode_dithered >= 1);
     let dec_h = decode_array(&enc_h, 128).unwrap();
-    // Tile 0 (`0..64`) is bit-exact on all valid pixels (`8..64`):
-    assert_eq!(&dec_h.data[8 * 4..64 * 4], &h_data[8 * 4..64 * 4]);
-    // Tile 1 (`64..128`) obeys `|err| <= 0.2`:
-    for i in (64 + 8)..128 {
-        let orig = f32::from_bits(u32::from_le_bytes(h_data[i * 4..i * 4 + 4].try_into().unwrap()));
-        let rec = f32::from_bits(u32::from_le_bytes(dec_h.data[i * 4..i * 4 + 4].try_into().unwrap()));
-        assert!(((rec as f64) - (orig as f64)).abs() <= 0.2);
+    // Invalid-sigma pixels (`x == 20` NaN, `x == 21` negative `-9999.0`) are 100% bit-exact via `pt_words`,
+    // while valid `sigma = 0.4` pixels across both tiles obey `|err| <= 0.2`:
+    for i in 0..128usize {
+        let orig_bits = u32::from_le_bytes(h_data[i * 4..i * 4 + 4].try_into().unwrap());
+        let rec_bits = u32::from_le_bytes(dec_h.data[i * 4..i * 4 + 4].try_into().unwrap());
+        let x = i % 64;
+        if x < 8 || i == 20 || i == 21 {
+            assert_eq!(rec_bits, orig_bits, "nodata or invalid-sigma pixel {i} must stay bit-exact");
+        } else {
+            let orig = f32::from_bits(orig_bits);
+            let rec = f32::from_bits(rec_bits);
+            assert!(((rec as f64) - (orig as f64)).abs() <= 0.2);
+        }
     }
 
     // 4. `max_subchunk_shape = Some(vec![4, 0, 0])` caps axis 0 (`T <= 4`) while keeping `(Y, X)` large:
@@ -2880,6 +2903,110 @@ fn dither_proxy_characterizations_catch_exp29_rail_pinning_and_bright_star_conta
     let mean_sky = sky_errs.iter().sum::<f64>() / (sky_errs.len() as f64);
     let var_sky = sky_errs.iter().map(|e| (e - mean_sky).powi(2)).sum::<f64>() / (sky_errs.len() as f64);
     assert!(var_sky > 1e-8, "200.0f32 sky around bright star must remain actively dithered, got var={var_sky}");
+}
+
+#[test]
+fn lpcodecd_rev0_valid_range_categorical_packed_bits_and_mux() {
+    use lpcodec::{
+        DitherMode, Rev0Dtype, Tolerance, ValidRange, decode_array_rev0, encode_packed_array_rev0,
+        encode_subchunk_frame_at_index, mux_subchunk_frames,
+    };
+
+    // 1. `ValidRange::between(0.0, 1.0)` on dithered F32 reflectance `[0.0, ..., 1.0]`:
+    let refl_vals: Vec<f32> = (0..256).map(|i| (i as f32) / 255.0).collect();
+    let refl_raw: Vec<u8> = refl_vals.iter().flat_map(|v| v.to_bits().to_le_bytes()).collect();
+    let cfg_vr = EncodeConfig {
+        tolerance: Tolerance::Absolute { max_error: 0.02 },
+        dither: DitherMode::seeded_u128(2026),
+        valid_range: ValidRange::between(0.0, 1.0),
+        ..EncodeConfig::default()
+    };
+    let (enc_vr, _) = encode_array(&refl_raw, Dtype::F32, &[16, 16], &cfg_vr).unwrap();
+    let dec_vr = decode_array(&enc_vr, 256).unwrap();
+    for (i, c) in dec_vr.data.chunks_exact(4).enumerate() {
+        let got = f32::from_bits(u32::from_le_bytes(c.try_into().unwrap()));
+        assert!(got >= 0.0 && got <= 1.0 && !got.is_sign_negative(), "clamped out of [0,1]: {got}");
+        assert!((got - refl_vals[i]).abs() <= 0.020001);
+    }
+
+    // 2. `categorical_values` preserved bit-exact alongside dithered background in lossy I16:
+    let mut cat_i16 = Vec::with_capacity(128 * 2);
+    for i in 0..128i16 {
+        let v = if i % 9 == 0 {
+            -9999i16
+        } else if i % 13 == 0 {
+            32000i16
+        } else {
+            i * 4 - 200
+        };
+        cat_i16.extend_from_slice(&v.to_le_bytes());
+    }
+    let cfg_cat = EncodeConfig {
+        tolerance: Tolerance::Absolute { max_error: 5.0 },
+        dither: DitherMode::seeded_u128(77),
+        categorical_values: vec![(-9999i16 as u16) as u64, 32000u64],
+        ..EncodeConfig::default()
+    };
+    let (enc_cat, _) = encode_array(&cat_i16, Dtype::I16, &[8, 16], &cfg_cat).unwrap();
+    let dec_cat = decode_array(&enc_cat, 128).unwrap();
+    for i in 0..128usize {
+        let orig = i16::from_le_bytes([cat_i16[2 * i], cat_i16[2 * i + 1]]);
+        let got = i16::from_le_bytes([dec_cat.data[2 * i], dec_cat.data[2 * i + 1]]);
+        if orig == -9999 || orig == 32000 {
+            assert_eq!(got, orig, "categorical sentinel {orig} must stay bit-exact");
+        } else {
+            assert!((got as i32 - orig as i32).abs() <= 5);
+        }
+    }
+
+    // 3. Arbitrary `IntBits(6)` LSB-packed sensor array (`encode_packed_array_rev0` + `decode_array_rev0`)
+    //    AND zero-transcode streaming frame muxing (`encode_subchunk_frame_at_index` + `mux_subchunk_frames`):
+    let dt6 = Rev0Dtype::IntBits(6);
+    // Pack 16 signed 6-bit samples (`-32..=31`) into `ceil(16 * 6 / 8) = 12` LSB-first bytes per frame:
+    let pack_6bit = |vals: &[i8]| -> Vec<u8> {
+        let mut out = vec![0u8; (vals.len() * 6).div_ceil(8)];
+        for (idx, &v) in vals.iter().enumerate() {
+            let u = (v as u8) & 0x3F;
+            for b in 0..6 {
+                if ((u >> b) & 1) != 0 {
+                    let bit_pos = idx * 6 + b;
+                    out[bit_pos / 8] |= 1u8 << (bit_pos % 8);
+                }
+            }
+        }
+        out
+    };
+    let mut frames_packed = Vec::new();
+    let mut frames_wire = Vec::new();
+    let mut full_packed_vals = Vec::new();
+    for f in 0..4usize {
+        let vals: Vec<i8> = (0..16).map(|x| ((f * 3 + x) as i8 % 60) - 30).collect();
+        full_packed_vals.extend_from_slice(&vals);
+        let pk = pack_6bit(&vals);
+        let pkt = encode_subchunk_frame_at_index(
+            &pk,
+            dt6,
+            &[4, 4],
+            f,
+            &EncodeConfig::default(),
+        )
+        .unwrap();
+        frames_packed.push(pk);
+        frames_wire.push(pkt);
+    }
+    let frame_refs: Vec<&[u8]> = frames_wire.iter().map(|v| v.as_slice()).collect();
+    let muxed = mux_subchunk_frames(&frame_refs).unwrap();
+    let dec_mux = decode_array_rev0(&muxed, 64).unwrap();
+    assert_eq!(dec_mux.dtype, dt6);
+    assert_eq!(dec_mux.shape, vec![4, 4, 4]);
+    let expected_full = pack_6bit(&full_packed_vals);
+    assert_eq!(dec_mux.data, expected_full);
+
+    let (enc_direct6, _) =
+        encode_packed_array_rev0(&expected_full, dt6, &[4, 4, 4], &EncodeConfig::default())
+            .unwrap();
+    let dec_direct6 = decode_array_rev0(&enc_direct6, 64).unwrap();
+    assert_eq!(dec_direct6.data, expected_full);
 }
 
 

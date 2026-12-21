@@ -7,7 +7,7 @@
       "soft_div64_symbols": 0,
       "soft_float_symbols": 0,
       "target": "riscv32imac-unknown-none-elf",
-      "text_bytes": 11344
+      "text_bytes": 12685
     },
     "lpsram_i16_delta1": {
       "bss_bytes": 0,
@@ -16,7 +16,7 @@
       "soft_div64_symbols": 0,
       "soft_float_symbols": 0,
       "target": "riscv32imac-unknown-none-elf",
-      "text_bytes": 4068
+      "text_bytes": 4946
     }
   },
   "streams": [
@@ -24,7 +24,7 @@
       "byteshuf_zstd3_pkt_ratio": 2.2,
       "channels": 2,
       "full_lpcodecd_ratio": 3.68,
-      "host_x86_enc_mbs": 53.5,
+      "host_x86_enc_mbs": 51.7,
       "int_step": 1,
       "label": "PMS5003 Air Quality (128x2 i16, 512 B/pkt)",
       "lec_wsn_pkt_ratio": 3.23,
@@ -45,7 +45,7 @@
       "byteshuf_zstd3_pkt_ratio": 1.824,
       "channels": 1,
       "full_lpcodecd_ratio": 11.699,
-      "host_x86_enc_mbs": 129.7,
+      "host_x86_enc_mbs": 128.2,
       "int_step": 1,
       "label": "Jason-3 Altimeter Orbit (256x1 i32, 1.02 KB/pkt)",
       "lec_wsn_pkt_ratio": 1.416,
@@ -66,7 +66,7 @@
       "byteshuf_zstd3_pkt_ratio": 1.524,
       "channels": 1,
       "full_lpcodecd_ratio": 1.901,
-      "host_x86_enc_mbs": 130.9,
+      "host_x86_enc_mbs": 122.6,
       "int_step": 1,
       "label": "Jason-3 Ocean Range Lossless (256x1 i32, 1.02 KB/pkt)",
       "lec_wsn_pkt_ratio": 1.251,
@@ -86,8 +86,8 @@
     {
       "byteshuf_zstd3_pkt_ratio": null,
       "channels": 1,
-      "full_lpcodecd_ratio": 5.358,
-      "host_x86_enc_mbs": 109.7,
+      "full_lpcodecd_ratio": 5.355,
+      "host_x86_enc_mbs": 106.1,
       "int_step": 1915,
       "label": "Jason-3 Ocean Range 0.5sigma (256x1 i32, step=1915)",
       "lec_wsn_pkt_ratio": null,
@@ -108,7 +108,7 @@
       "byteshuf_zstd3_pkt_ratio": 1.671,
       "channels": 4,
       "full_lpcodecd_ratio": 3.43,
-      "host_x86_enc_mbs": 47.5,
+      "host_x86_enc_mbs": 45.6,
       "int_step": 1,
       "label": "GOES-18 Radiometer 4-ch (48x4 i16, 384 B/pkt)",
       "lec_wsn_pkt_ratio": 2.803,
@@ -129,7 +129,7 @@
       "byteshuf_zstd3_pkt_ratio": 1.433,
       "channels": 1,
       "full_lpcodecd_ratio": 1.755,
-      "host_x86_enc_mbs": 66.0,
+      "host_x86_enc_mbs": 61.1,
       "int_step": 1,
       "label": "AudioMoth 48 kHz Bird PAM (512x1 i16, 1.02 KB/pkt)",
       "lec_wsn_pkt_ratio": 1.287,
@@ -150,7 +150,7 @@
       "byteshuf_zstd3_pkt_ratio": 1.016,
       "channels": 2,
       "full_lpcodecd_ratio": 1.807,
-      "host_x86_enc_mbs": 68.1,
+      "host_x86_enc_mbs": 65.6,
       "int_step": 1,
       "label": "Stereo Acoustic Stream (256x2 i16, 1.02 KB/pkt)",
       "lec_wsn_pkt_ratio": 1.144,

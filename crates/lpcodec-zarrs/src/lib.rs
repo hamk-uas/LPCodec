@@ -1,8 +1,8 @@
-//! Zarr v3 (`zarrs`) `ArrayToBytes` codec adapter for `LPCodec1`.
+//! Zarr v3 (`zarrs`) `ArrayToBytes` codec adapter for `"LPCodecD"` (`"lpcodec-dev"`).
 //!
 //! Features:
-//! - Automatic `zarrs` plugin registration under V3 name `"lpcodec"` (and URI alias
-//!   `"https://github.com/OlliNiemitalo/LPCodec#lpcodec-v1"`), so `Array::open` automatically
+//! - Automatic `zarrs` plugin registration under V3 name `"lpcodec-dev"` (and URI alias
+//!   `"https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev"`), so `Array::open` automatically
 //!   instantiates `LpcodecCodec` from Zarr v3 metadata.
 //! - Supports all 12 scalar LPCodec dtypes (`int8..uint64`, `float16`, `bfloat16`, `float32`,
 //!   `float64`) plus `complex64` and `complex128` via a zero-copy trailing `(..., 2)` component axis.
@@ -21,16 +21,17 @@ use std::sync::Arc;
 pub use lpcodec::{
     BoxPartialDecodePlan, BoxTileOverlap, ChunkDirectory, DecodeOutputSpec, DimPlan, DitherMode,
     Dtype, Effort, EncodeConfig, InvalidMapEntryPolicy, MAX_PARTIAL_DECODE_REQS, NodataValue,
-    OrderStrategy, PartialDecodePlan, RoundingMode, SubchunkTileMeta, Tolerance, cast_raw_element,
-    decode_array, decode_array_as, decode_array_as_with_threads, decode_array_with_threads,
-    derive_chunk_key, derive_subchunk_key, encode_array, encode_array_heteroscedastic,
-    encode_array_heteroscedastic_with_policy, encode_array_noise_sigma_map,
-    encode_array_noise_sigma_map_with_policy, gather_box_partial_decode,
-    gather_box_partial_decode_as, gather_box_partial_decode_as_with_threads,
-    gather_box_partial_decode_with_threads, gather_partial_decode, gather_partial_decode_as,
-    gather_partial_decode_as_with_threads, gather_partial_decode_with_threads, pack_key_u128,
-    parse_chunk_directory, parse_chunk_directory_prefix, plan_box_partial_decode,
-    plan_partial_decode, threefry4x32_12,
+    OrderStrategy, PartialDecodePlan, RoundingMode, SubchunkTileMeta, Tolerance, ValidRange,
+    cast_raw_element, decode_array, decode_array_as, decode_array_as_with_threads,
+    decode_array_with_threads, derive_chunk_key, derive_subchunk_key, encode_array,
+    encode_array_heteroscedastic, encode_array_heteroscedastic_with_policy,
+    encode_array_noise_sigma_map, encode_array_noise_sigma_map_with_policy,
+    gather_box_partial_decode, gather_box_partial_decode_as,
+    gather_box_partial_decode_as_with_threads, gather_box_partial_decode_with_threads,
+    gather_partial_decode, gather_partial_decode_as, gather_partial_decode_as_with_threads,
+    gather_partial_decode_with_threads, mux_subchunk_frames, pack_key_u128, parse_chunk_directory,
+    parse_chunk_directory_prefix, plan_box_partial_decode, plan_partial_decode,
+    reencode_preserving_dither, threefry4x32_12,
 };
 use serde::{Deserialize, Serialize};
 use zarrs::array::codec::array_to_bytes::sharding::ShardingIndexLocation;
@@ -54,10 +55,10 @@ use zarrs_codec::{
     PartialDecoderCapability, PartialEncoderCapability, RecommendedConcurrency,
 };
 
-/// Zarr v3 codec identifier for the frozen `LPCodec1` bitstream.
-pub const LPCODEC_V3_NAME: &str = "lpcodec";
-/// URI alias for `LPCodec1` in Zarr v3 metadata.
-pub const LPCODEC_V3_URI: &str = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-v1";
+/// Zarr v3 codec identifier for the in-development `"LPCodecD"` bitstream.
+pub const LPCODEC_V3_NAME: &str = "lpcodec-dev";
+/// URI alias for `"LPCodecD"` in Zarr v3 metadata.
+pub const LPCODEC_V3_URI: &str = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev";
 
 /// Encoder effort level in Zarr v3 JSON metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -129,7 +130,7 @@ impl From<InvalidMapEntryPolicy> for LpcodecNanSigmaPolicy {
 /// Accuracy / bounded-error tolerance in Zarr v3 JSON metadata.
 ///
 /// Unknown future encoder-only `tolerance` modes deserialize cleanly into `UnknownEncoderMode`
-/// so read-only `Array::open` and full/partial decoding of future `LPCodec1` stores always succeed
+/// so read-only `Array::open` and full/partial decoding of future `"LPCodecD"` stores always succeed
 /// (failing only if encoding is attempted with an unrecognized mode).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum LpcodecToleranceConfig {
@@ -140,7 +141,7 @@ pub enum LpcodecToleranceConfig {
     Absolute { max_error: f64 },
     /// Per-axis absolute maximum error `|x_hat[..., c, ...] - x[..., c, ...]| <= max_errors[c]`
     /// along logical chunk dimension `axis` (e.g., Matryoshka-graded embedding channels or
-    /// multi-band instrument noise floors). Decoded chunks remain 100% self-describing `LPCodec1`.
+    /// multi-band instrument noise floors). Decoded chunks remain 100% self-describing `"LPCodecD"`.
     PerAxisAbsolute {
         axis: usize,
         max_errors: Vec<f64>,
@@ -654,6 +655,40 @@ impl LpcodecDitherConfig {
     }
 }
 
+/// Optional physical/domain clamping bounds enforced in bounded-error modes (`ValidRange`).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum LpcodecValidRangeConfig {
+    #[default]
+    None,
+    NonNegative,
+    StrictlyPositive,
+    Bounds {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<f64>,
+    },
+}
+
+impl LpcodecValidRangeConfig {
+    pub fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    pub fn to_valid_range(&self) -> ValidRange {
+        match *self {
+            Self::None => ValidRange::None,
+            Self::NonNegative => ValidRange::NonNegative,
+            Self::StrictlyPositive => ValidRange::StrictlyPositive,
+            Self::Bounds { min, max } => ValidRange::BoundsBits {
+                min_f64_bits: min.map(f64::to_bits),
+                max_f64_bits: max.map(f64::to_bits),
+            },
+        }
+    }
+}
+
 /// JSON configuration for `LpcodecCodec` in Zarr v3 metadata.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -685,12 +720,18 @@ pub struct LpcodecCodecConfiguration {
     /// Whether floating-point `-0.0` vs `+0.0` sign bits are preserved (default: `true`).
     #[serde(default = "default_true")]
     pub preserve_signed_zero: bool,
-    /// Whether exact `0` / `±0.0` values are kept un-dithered in float `Absolute` dither (default: `true`).
-    #[serde(default = "default_true")]
+    /// Whether exact `0` / `+0.0` values are kept un-dithered via background masking in lossy modes (default: `false` for unbiased white dither).
+    #[serde(default)]
     pub preserve_zero_in_lossy: bool,
     /// Optional non-`nodata` special scalar raw bit pattern kept 100% bit-exact in lossy modes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exact_special_bits: Option<u64>,
+    /// Optional list of categorical / sentinel raw bit patterns (`1..=4096`) preserved bit-exact in lossy modes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categorical_values: Vec<u64>,
+    /// Optional FPU-free `[min, max]` domain range enforced on valid finite outputs in lossy modes.
+    #[serde(default, skip_serializing_if = "LpcodecValidRangeConfig::is_none")]
+    pub valid_range: LpcodecValidRangeConfig,
 }
 
 impl Default for LpcodecCodecConfiguration {
@@ -705,15 +746,17 @@ impl Default for LpcodecCodecConfiguration {
             dim_order: None,
             dither: LpcodecDitherConfig::Auto,
             preserve_signed_zero: true,
-            preserve_zero_in_lossy: true,
+            preserve_zero_in_lossy: false,
             exact_special_bits: None,
+            categorical_values: Vec::new(),
+            valid_range: LpcodecValidRangeConfig::None,
         }
     }
 }
 
 type HeteroChunkOverride<'a> = (&'a [u8], &'a [usize], bool, f64, InvalidMapEntryPolicy);
 
-/// Zarr v3 `ArrayToBytes` codec wrapping the formally verified `LPCodec1` engine.
+/// Zarr v3 `ArrayToBytes` codec wrapping the formally verified `"LPCodecD"` engine.
 #[derive(Debug, Clone)]
 pub struct LpcodecCodec {
     config: LpcodecCodecConfiguration,
@@ -755,6 +798,34 @@ impl LpcodecCodec {
         if let Some(ref perm) = config.dim_order {
             DimPlan::from_perm(perm.clone())
                 .map_err(|e| PluginCreateError::Other(format!("invalid dim_order: {e}")))?;
+        }
+        if let LpcodecValidRangeConfig::Bounds { min, max } = config.valid_range {
+            if min.is_none() && max.is_none() {
+                return Err(PluginCreateError::Other(
+                    "valid_range bounds must specify at least min or max".into(),
+                ));
+            }
+            if let Some(lo) = min
+                && !lo.is_finite()
+            {
+                return Err(PluginCreateError::Other(
+                    "valid_range min must be finite".into(),
+                ));
+            }
+            if let Some(hi) = max
+                && !hi.is_finite()
+            {
+                return Err(PluginCreateError::Other(
+                    "valid_range max must be finite".into(),
+                ));
+            }
+            if let (Some(lo), Some(hi)) = (min, max)
+                && lo > hi
+            {
+                return Err(PluginCreateError::Other(
+                    "valid_range min must be <= max".into(),
+                ));
+            }
         }
         let (tolerance, per_axis_errors) = match config.tolerance {
             LpcodecToleranceConfig::PerAxisAbsolute {
@@ -835,6 +906,8 @@ impl LpcodecCodec {
         cfg.preserve_signed_zero = Some(self.config.preserve_signed_zero);
         cfg.preserve_zero_in_lossy = self.config.preserve_zero_in_lossy;
         cfg.exact_special_bits = self.config.exact_special_bits;
+        cfg.categorical_values = self.config.categorical_values.clone();
+        cfg.valid_range = self.config.valid_range.to_valid_range();
         cfg.subchunk_target_elems = if is_complex {
             self.config.subchunk_target_elems.saturating_mul(2)
         } else {
@@ -1393,7 +1466,7 @@ fn is_prefix_past_eof_error(err: &CodecError) -> bool {
     }
 }
 
-/// Fetch and parse only the `LPCodec1` header + sub-chunk byte-length directory using bounded prefix reads.
+/// Fetch and parse only the `"LPCodecD"` header + sub-chunk byte-length directory using bounded prefix reads.
 ///
 /// If a chunk is smaller than the speculative prefix window on a strict `ByteRange` store (such as
 /// `FilesystemStore` or `MemoryStore`), falls back cleanly to a single full-chunk read and returns
@@ -1464,7 +1537,7 @@ fn fetch_chunk_directory(
     Ok(Some(FetchedDirectory { dir, cached_full }))
 }
 
-/// True sub-chunk partial decoder for `LPCodec1` chunks in `zarrs`.
+/// True sub-chunk partial decoder for `"LPCodecD"` chunks in `zarrs`.
 ///
 /// After the initial header-window prefix read in `fetch_chunk_directory`, delegates tile
 /// planning, intersecting sub-chunk decoding, and element gathering to `lpcodec`'s Verus-verified
@@ -2037,7 +2110,7 @@ pub fn extract_array_lpcodec_config<TStorage: ?Sized>(
 
 /// Read an axis-aligned `subset` from a Zarr v3 `Array` (unsharded or `sharding_indexed`) directly
 /// into `out_spec.out_dtype` native-endian bytes (`Vec<u8>`), fetching ONLY intersecting shards,
-/// chunks, and `LPCodec1` ND sub-chunks via byte-range requests and converting inside L1 scratch
+/// chunks, and `"LPCodecD"` ND sub-chunks via byte-range requests and converting inside L1 scratch
 /// without allocating full-chunk source-dtype buffers.
 pub fn retrieve_subset_as<TStorage: ?Sized + ReadableStorageTraits + 'static>(
     array: &Array<TStorage>,
@@ -2129,7 +2202,7 @@ pub fn retrieve_subset_as<TStorage: ?Sized + ReadableStorageTraits + 'static>(
 
     // Fast path for `sharding_indexed` Zarr v3 arrays backed by inner `LpcodecCodec`:
     // uses `ArrayShardedReadableExtCache` to read each shard index once and byte-range-slices
-    // only intersecting inner `LPCodec1` chunks and sub-chunks!
+    // only intersecting inner `"LPCodecD"` chunks and sub-chunks!
     if let Some((inner_lp_codec, inner_chunk_shape)) = sharded_lp {
         let subchunk_grid = array.subchunk_grid();
         let Some(inner_chunks) = subchunk_grid
@@ -2285,7 +2358,7 @@ pub fn retrieve_subset_as<TStorage: ?Sized + ReadableStorageTraits + 'static>(
 /// Error returned by [`decode_chunk_subchunks_with`] and [`decode_chunk_subchunks_as_with`].
 #[derive(Debug, PartialEq, Eq)]
 pub enum SubchunkVisitError<E> {
-    /// Failed to parse or decode the `LPCodec1` chunk or sub-chunk.
+    /// Failed to parse or decode the `"LPCodecD"` chunk or sub-chunk.
     Codec(lpcodec::LpcodecError),
     /// User visitor callback returned `Err(E)`.
     Callback(E),
@@ -2309,7 +2382,7 @@ impl<E: std::error::Error + 'static> std::error::Error for SubchunkVisitError<E>
     }
 }
 
-/// Stream every decoded ND sub-chunk of an `LPCodec1` chunk (in stored wire `dtype`) to visitor `f`
+/// Stream every decoded ND sub-chunk of an `"LPCodecD"` chunk (in stored wire `dtype`) to visitor `f`
 /// `(tile_index, origin, shape, tile_le_bytes)` using up to `num_threads` worker threads
 /// (`0` = automatic `available_parallelism()`, `1` = single-threaded).
 pub fn decode_chunk_subchunks_with<E, F>(
@@ -2331,7 +2404,7 @@ where
     )
 }
 
-/// Stream every decoded ND sub-chunk of an `LPCodec1` chunk converted into `out_spec.out_dtype`
+/// Stream every decoded ND sub-chunk of an `"LPCodecD"` chunk converted into `out_spec.out_dtype`
 /// to visitor `f` `(tile_index, origin, shape, tile_le_bytes)` using up to `num_threads` threads.
 pub fn decode_chunk_subchunks_as_with<E, F>(
     encoded: &[u8],

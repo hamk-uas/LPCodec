@@ -1,13 +1,13 @@
 /**
- * Zero-dependency WebAssembly bindings for the Verus-verified `LPCodec1` N-D array codec.
+ * Zero-dependency WebAssembly bindings for the Verus-verified `LPCodecD` N-D array codec.
  * Works in modern browsers, Web Workers, Vite/Rollup/Webpack, Node.js (>=20), Deno, and Bun.
  */
 
 import { readFileUrl } from "#file-loader";
 
-export const LPCODEC_V3_NAME = "lpcodec";
-export const LPCODEC_V3_URI = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-v1";
-export const MAGIC = "LPCodec1";
+export const LPCODEC_V3_NAME = "lpcodec-dev";
+export const LPCODEC_V3_URI = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev";
+export const MAGIC = "LPCodecD";
 export const DEFAULT_MAX_ELEMENTS = 268_435_455; // (isize::MAX / 8) on 32-bit wasm32
 
 const LPW_OK = 0;
@@ -118,7 +118,7 @@ export function leBytesToTypedArray(leBytes, dtype) {
 }
 
 export class TruncatedInputError extends Error {
-  constructor(message = "truncated LPCodec1 bitstream") {
+  constructor(message = "truncated LPCodecD bitstream") {
     super(message);
     this.name = "TruncatedInputError";
   }
@@ -1216,7 +1216,7 @@ export function encodeSync(data, dtype, shape, options = {}) {
   if (effortId === undefined) throw new Error(`Invalid effort: ${options.effort}`);
 
   const preserveSignedZero = options.preserveSignedZero ?? true;
-  const preserveZeroInLossy = options.preserveZeroInLossy ?? true;
+  const preserveZeroInLossy = options.preserveZeroInLossy ?? false;
   const hasHeteroMap = options.maxErrorMap !== undefined || options.noiseSigmaMap !== undefined;
   const tol = normalizeTolerance(options.tolerance, preserveSignedZero, isFloat, hasHeteroMap);
   const nd = scalarToNodata(dtype, options.nodata);

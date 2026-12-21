@@ -1,4 +1,4 @@
-"""Python, `numcodecs`, and Zarr v3 bindings for `LPCodec1`."""
+"""Python, `numcodecs`, and Zarr v3 bindings for `LPCodecD` (`lpcodec-dev`)."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ from ._lpcodec import (
     py_derive_chunk_key,
     py_gather_box_partial_decode,
     py_gather_partial_decode,
+    py_mux_subchunk_frames,
     py_parse_chunk_directory,
     py_parse_chunk_directory_prefix,
     py_plan_box_partial_decode,
@@ -85,12 +86,12 @@ def encode_with_stats(
     dim_order: Sequence[int] | None = None,
     dither: Dither | dict[str, Any] | int | str | bool | None = "auto",
     preserve_signed_zero: bool = True,
-    preserve_zero_in_lossy: bool = True,
+    preserve_zero_in_lossy: bool = False,
     exact_value: Any = None,
     exact_special_bits: int | None = None,
     num_threads: int = 0,
 ) -> tuple[bytes, EncodeStats]:
-    """Encode an ND NumPy array into a self-describing `LPCodec1` chunk plus `EncodeStats`.
+    """Encode an ND NumPy array into a self-describing `LPCodecD` chunk plus `EncodeStats`.
 
     Heteroscedastic per-subchunk bounded-error options (zero wire-format change; decoded by
     standard `lpcodec.decode` and Zarr v3 decoders):
@@ -236,12 +237,12 @@ def encode(
     dim_order: Sequence[int] | None = None,
     dither: Dither | dict[str, Any] | int | str | bool | None = "auto",
     preserve_signed_zero: bool = True,
-    preserve_zero_in_lossy: bool = True,
+    preserve_zero_in_lossy: bool = False,
     exact_value: Any = None,
     exact_special_bits: int | None = None,
     num_threads: int = 0,
 ) -> bytes:
-    """Encode an ND NumPy array into a self-describing `LPCodec1` chunk."""
+    """Encode an ND NumPy array into a self-describing `LPCodecD` chunk."""
     encoded, _stats = encode_with_stats(
         array,
         effort=effort,
@@ -606,13 +607,13 @@ def reencode_with_stats(
     max_subchunk_shape: Sequence[int | None] | None = None,
     dim_order: Sequence[int] | None = None,
     preserve_signed_zero: bool = True,
-    preserve_zero_in_lossy: bool = True,
+    preserve_zero_in_lossy: bool = False,
     exact_value: Any = None,
     exact_special_bits: int | None = None,
     num_threads: int = 0,
 ) -> tuple[bytes, EncodeStats]:
-    """Re-encode an `LPCodec1` chunk (e.g. `Fast -> Best` or `LPCodec-Micro` gateway streams)
-    while preserving per-subchunk dither keys and avoiding multi-generation error accumulation."""
+    """Re-encode an `LPCodecD` chunk (including arbitrary `subchunk_shape` re-tiling or `LPCodec-Micro` gateway streams)
+    while preserving chunk-global dither keys and avoiding multi-generation error accumulation."""
     eff = validate_effort(effort)
     tol = Tolerance.from_dict(tolerance)
     if tol.mode in ("per_axis_absolute", "heteroscedastic_noise_sigma", "heteroscedastic_max_error"):
@@ -659,12 +660,12 @@ def reencode(
     max_subchunk_shape: Sequence[int | None] | None = None,
     dim_order: Sequence[int] | None = None,
     preserve_signed_zero: bool = True,
-    preserve_zero_in_lossy: bool = True,
+    preserve_zero_in_lossy: bool = False,
     exact_value: Any = None,
     exact_special_bits: int | None = None,
     num_threads: int = 0,
 ) -> bytes:
-    """Re-encode an `LPCodec1` chunk preserving dither keys (`decode(reencoded) == decode(encoded)`)."""
+    """Re-encode an `LPCodecD` chunk preserving dither keys (`decode(reencoded) == decode(encoded)`)."""
     reencoded, _ = reencode_with_stats(
         encoded,
         effort=effort,
@@ -683,14 +684,21 @@ def reencode(
     return reencoded
 
 
+def mux_subchunk_frames(frames: Sequence[bytes | bytearray | memoryview]) -> bytes:
+    """Concatenate `K >= 1` pre-encoded `[1, D_1, ...]` `LPCodecD` frames into `[K, D_1, ...]` without re-encoding."""
+    return py_mux_subchunk_frames(list(frames))
+
+
 def decode_one_subchunk(
     sc_bytes: bytes | bytearray | memoryview,
     clipped_shape: Sequence[int],
     directory: ChunkDirectory,
+    *,
+    tile_index: int | None = None,
 ) -> np.ndarray[Any, Any]:
     """Decode one standalone sub-chunk byte slice into an ND NumPy array."""
     clipped = tuple(int(s) for s in clipped_shape)
-    raw_le = py_decode_one_subchunk(sc_bytes, list(clipped), directory)
+    raw_le = py_decode_one_subchunk(sc_bytes, list(clipped), directory, tile_index)
     return le_bytes_to_array(raw_le, directory.dtype, clipped)
 
 
@@ -719,6 +727,7 @@ __all__ = [
     "gather_box_partial_decode",
     "gather_partial_decode",
     "iter_subchunks",
+    "mux_subchunk_frames",
     "parse_chunk_directory",
     "parse_chunk_directory_prefix",
     "plan_box_partial_decode",

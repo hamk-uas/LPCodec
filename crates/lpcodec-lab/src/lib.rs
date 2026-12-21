@@ -40,17 +40,17 @@ pub use entropy_eval::{
     EntropyTotals, PARTITION_BLOCK_SIZES, PairTotals, PartitionTotals, evaluate_pair_group,
 };
 pub use nd::{
-    BitBreakdown, BoxPartialDecodePlan, BoxTileOverlap, ChannelMode, ChunkDirectory,
-    ChunkExtensionBlock, DecodedArray, DeltaPolicy, Effort, EncodeConfig, EncodeStats, FORMAT_REV,
-    KalmanMaMode, MAGIC, SubchunkPolicy, SubchunkTileMeta, compute_subchunk_shape,
-    compute_subchunk_shape_corr_aware, decode_array, decode_array_as,
-    decode_array_as_with_threads, decode_array_with_threads, decode_subchunks_box, encode_array,
-    encode_array_max_error_map_with_policy, encode_array_noise_sigma_map_with_policy,
-    encode_subchunk_frame_at_index, evaluate_entropy_coders, evaluate_pair_coders,
-    evaluate_partition_coders, gather_box_partial_decode, gather_box_partial_decode_as_with_threads,
-    inspect_chunk_categorical_dict, inspect_chunk_dither_key, inspect_chunk_extensions,
-    inspect_chunk_valid_range, mux_subchunk_frames, parse_chunk_directory,
-    parse_chunk_directory_prefix, plan_box_partial_decode, reencode_preserving_dither,
+    BitBreakdown, BoxPartialDecodePlan, BoxTileOverlap, ChannelMode, ChunkDirectory, DecodedArray,
+    DeltaPolicy, Effort, EncodeConfig, EncodeStats, KalmanMaMode, MAGIC, SubchunkPolicy,
+    SubchunkTileMeta, compute_subchunk_shape, compute_subchunk_shape_corr_aware, decode_array,
+    decode_array_as, decode_array_as_with_threads, decode_array_with_threads, decode_subchunks_box,
+    encode_array, encode_array_max_error_map_with_policy,
+    encode_array_noise_sigma_map_with_policy, encode_subchunk_frame_at_index,
+    evaluate_entropy_coders, evaluate_pair_coders, evaluate_partition_coders,
+    gather_box_partial_decode, gather_box_partial_decode_as_with_threads,
+    inspect_chunk_categorical_dict, inspect_chunk_dither_key, inspect_chunk_valid_range,
+    mux_subchunk_frames, parse_chunk_directory, parse_chunk_directory_prefix,
+    plan_box_partial_decode, reencode_preserving_dither,
 };
 pub use order::{DimPlan, OrderStrategy};
 pub use predictor::{ShadowMode, StartupMode, stepdown_ar2_for_mode, stepdown_ar2_to_ar1};

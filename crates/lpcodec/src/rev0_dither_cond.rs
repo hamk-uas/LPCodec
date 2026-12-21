@@ -1,0 +1,5693 @@
+//! Deductively verified Revision-0 (`b"LPCodecD"`) closed-loop `Q8` N-D dither-conditioned
+//! predictor, `EMA(1..=3)` smoother, and `PIPE` 3-band dither-distance conditional residual
+//! decoder in Verus.
+//!
+//! Key verified guarantees:
+//! 1. Total panic-freedom, overflow-freedom, and memory-bounds safety across `scalar_dc`,
+//!    `PerSliceDC`, `Zero` / Schur-Cohn `AR(2)` / `EMA(1..=3)` axis predictors, `Dense`, `PIPE`
+//!    3-band RLC/dense substreams, `PerSliceK`, `SparseMask`, and `AllZero`.
+//! 2. Exact modular wrapping inverse identity (`lemma_dither_cond_wrapping_step_inverse`):
+//!    `(q.wrapping_sub(q_hat)).wrapping_add(q_hat) == q`, guaranteeing bit-for-bit quantized
+//!    index recovery regardless of predictor rounding or `EMA` feedback.
+
+use crate::bitstream::BitReader;
+#[cfg(verus_only)]
+use crate::bitstream::{
+    bytes_bits, lemma_bytes_bits, lemma_pow2_eq_u64_shift, lemma_wbits_bound, wbits,
+};
+use crate::error::LpcodecError;
+use crate::mask::decode_mask;
+#[cfg(verus_only)]
+use crate::mask::decode_mask_spec;
+use crate::predictor::{Ar2Coefs, sat_signed};
+#[cfg(verus_only)]
+use crate::predictor::sat_signed_spec;
+use crate::rev0_categorical::ceil_log2_small;
+#[cfg(verus_only)]
+use crate::rev0_categorical::ceil_log2_small_spec;
+use crate::rev0_prim::{
+    int_raw_to_signed_rev0, int_signed_to_raw_rev0, read_dither_ar2_q4, stepdown_ar2_lut31b,
+    Rev0Dtype,
+};
+#[cfg(verus_only)]
+use crate::rev0_prim::{
+    decode_dither_ar2_q4_spec, int_raw_to_signed_rev0_spec, int_signed_to_raw_rev0_spec,
+    stepdown_ar2_lut31b_spec,
+};
+use crate::subexp::{read_rice_esc, read_signed_subexp, read_unsigned_subexp};
+#[cfg(verus_only)]
+use crate::subexp::{
+    decode_rice_esc_spec, decode_signed_subexp_spec, decode_unsigned_subexp_spec,
+};
+use vstd::prelude::*;
+
+verus! {
+
+pub const PIPE_RUN_WIDTH: u32 = 20;
+
+/// Exact 64-bit wrapping inverse theorem for `dither_cond` quantized indices:
+/// `q_hat.wrapping_add(q_true.wrapping_sub(q_hat)) == q_true`.
+pub proof fn lemma_dither_cond_wrapping_step_inverse(q_true: i64, q_hat: i64)
+    ensures
+        ({
+            let r_u: u64 = sub(q_true as u64, q_hat as u64);
+            let recon_u: u64 = add(q_hat as u64, r_u);
+            (recon_u as i64) == q_true
+        }),
+{
+    assert((add(q_hat as u64, sub(q_true as u64, q_hat as u64)) as i64) == q_true)
+        by (bit_vector);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DitherAxisPred {
+    Zero,
+    Ar2(Ar2Coefs),
+    Ema(u8),
+}
+
+#[verifier::opaque]
+pub open spec fn stepdown_dither_ar2_q4_spec(coefs: Ar2Coefs) -> i32 {
+    if coefs.c2 <= 0 && coefs.c1 + coefs.c2 == 16 {
+        16i32
+    } else {
+        stepdown_ar2_lut31b_spec(coefs)
+    }
+}
+
+#[inline]
+pub(crate) fn stepdown_dither_ar2_q4(coefs: Ar2Coefs) -> (a1: i32)
+    requires
+        -32 <= coefs.c1 <= 32,
+        -16 <= coefs.c2 <= 16,
+    ensures
+        -15 <= a1 <= 16,
+        a1 == stepdown_dither_ar2_q4_spec(coefs),
+{
+    proof { reveal(stepdown_dither_ar2_q4_spec); }
+    if coefs.c2 <= 0 && coefs.c1 + coefs.c2 == 16 {
+        return 16;
+    }
+    stepdown_ar2_lut31b(coefs)
+}
+
+#[verifier::opaque]
+pub open spec fn eval_q4_pair_sat64_spec(s1: i64, s2: i64, c1: i32, c2: i32) -> i64 {
+    let num: i128 = ((c1 as int) * (s1 as int) + (c2 as int) * (s2 as int) + 8) as i128;
+    sat_signed_spec(num >> 4u32, 64)
+}
+
+#[inline]
+pub(crate) fn eval_q4_pair_sat64(s1: i64, s2: i64, c1: i32, c2: i32) -> (res: i64)
+    requires
+        -32 <= c1 <= 32,
+        -16 <= c2 <= 16,
+    ensures
+        res == eval_q4_pair_sat64_spec(s1, s2, c1, c2),
+{
+    proof {
+        reveal(eval_q4_pair_sat64_spec);
+        assert(
+            -0x40_0000_0000_0000_0000i128 <= (c1 as i128) * (s1 as i128)
+                && (c1 as i128) * (s1 as i128) <= 0x40_0000_0000_0000_0000i128
+                && -0x20_0000_0000_0000_0000i128 <= (c2 as i128) * (s2 as i128)
+                && (c2 as i128) * (s2 as i128) <= 0x20_0000_0000_0000_0000i128
+        ) by (nonlinear_arith)
+            requires
+                -32 <= c1 <= 32,
+                -16 <= c2 <= 16,
+                i64::MIN <= s1 <= i64::MAX,
+                i64::MIN <= s2 <= i64::MAX;
+    }
+    let num: i128 = (c1 as i128) * (s1 as i128) + (c2 as i128) * (s2 as i128) + 8i128;
+    sat_signed(num >> 4u32, 64)
+}
+
+#[verifier::opaque]
+pub open spec fn eval_q4_1lag_sat64_spec(s1: i64, a1: i32) -> i64 {
+    let num: i128 = ((a1 as int) * (s1 as int) + 8) as i128;
+    sat_signed_spec(num >> 4u32, 64)
+}
+
+#[inline]
+pub(crate) fn eval_q4_1lag_sat64(s1: i64, a1: i32) -> (res: i64)
+    requires
+        -32 <= a1 <= 32,
+    ensures
+        res == eval_q4_1lag_sat64_spec(s1, a1),
+{
+    proof {
+        reveal(eval_q4_1lag_sat64_spec);
+        assert(
+            -0x40_0000_0000_0000_0000i128 <= (a1 as i128) * (s1 as i128)
+                && (a1 as i128) * (s1 as i128) <= 0x40_0000_0000_0000_0000i128
+        ) by (nonlinear_arith)
+            requires -32 <= a1 <= 32, i64::MIN <= s1 <= i64::MAX;
+    }
+    let num: i128 = (a1 as i128) * (s1 as i128) + 8i128;
+    sat_signed(num >> 4u32, 64)
+}
+
+pub open spec fn sat_add_i64_spec(a: i64, b: i64) -> i64 {
+    sat_signed_spec(((a as int) + (b as int)) as i128, 64)
+}
+
+#[inline]
+pub(crate) fn sat_add_i64(a: i64, b: i64) -> (res: i64)
+    ensures
+        res == sat_add_i64_spec(a, b),
+{
+    sat_signed((a as i128) + (b as i128), 64)
+}
+
+pub open spec fn sat_sub_i64_spec(a: i64, b: i64) -> i64 {
+    sat_signed_spec(((a as int) - (b as int)) as i128, 64)
+}
+
+#[inline]
+pub(crate) fn sat_sub_i64(a: i64, b: i64) -> (res: i64)
+    ensures
+        res == sat_sub_i64_spec(a, b),
+{
+    sat_signed((a as i128) - (b as i128), 64)
+}
+
+pub open spec fn sat_mul_256_i64_spec(a: i64) -> i64 {
+    sat_signed_spec(((a as int) * 256) as i128, 64)
+}
+
+#[inline]
+pub(crate) fn sat_mul_256_i64(a: i64) -> (res: i64)
+    ensures
+        res == sat_mul_256_i64_spec(a),
+{
+    proof {
+        assert(
+            -0x100_0000_0000_0000_0000i128 <= (a as i128) * 256i128
+                && (a as i128) * 256i128 <= 0x100_0000_0000_0000_0000i128
+        ) by (nonlinear_arith)
+            requires i64::MIN <= a <= i64::MAX;
+    }
+    sat_signed((a as i128) * 256i128, 64)
+}
+
+#[verifier::opaque]
+pub open spec fn ema_round_step_sat64_spec(prev_s: i64, cur_r: i64, m_sh: u8) -> i64 {
+    let sh: u32 = m_sh as u32;
+    let round_half: i64 = 1i64 << ((sh - 1) as u32);
+    let diff = sat_sub_i64_spec(cur_r, prev_s);
+    let rounded = sat_add_i64_spec(diff, round_half);
+    sat_add_i64_spec(prev_s, rounded >> sh)
+}
+
+#[inline]
+pub(crate) fn ema_round_step_sat64(prev_s: i64, cur_r: i64, m_sh: u8) -> (res: i64)
+    requires
+        1 <= m_sh <= 3,
+    ensures
+        res == ema_round_step_sat64_spec(prev_s, cur_r, m_sh),
+{
+    proof { reveal(ema_round_step_sat64_spec); }
+    let sh: u32 = m_sh as u32;
+    let round_half: i64 = 1i64 << (sh - 1);
+    let diff = sat_sub_i64(cur_r, prev_s);
+    let rounded = sat_add_i64(diff, round_half);
+    sat_add_i64(prev_s, rounded >> sh)
+}
+
+#[verifier::opaque]
+pub open spec fn uniform_q8_predict_q_spec(y_hat_q8: i64, u_q8_i: i64) -> (i64, u8, bool) {
+    let s_q8: i64 = sat_add_i64_spec(y_hat_q8, u_q8_i);
+    let q_hat: i64 = sat_add_i64_spec(s_q8, 128) >> 8u32;
+    let rem: int = (s_q8 as int) - ((q_hat as int) * 256);
+    let f_q8: i64 = if rem < -128 {
+        -128i64
+    } else if rem > 127 {
+        127i64
+    } else {
+        rem as i64
+    };
+    let abs_f: i64 = if f_q8 < 0 { (-f_q8 as int) as i64 } else { f_q8 };
+    let d_b: u8 = (128 - (abs_f as int)) as u8;
+    (q_hat, d_b, f_q8 < 0)
+}
+
+/// Predict `(q_hat, d_bound in 0..=128, flip_neg)` under uniform `Q8` step scaling.
+#[inline]
+pub(crate) fn uniform_q8_predict_q(y_hat_q8: i64, u_q8_i: i64) -> (res: (i64, u8, bool))
+    ensures
+        res.1 <= 128u8,
+        res == uniform_q8_predict_q_spec(y_hat_q8, u_q8_i),
+{
+    proof { reveal(uniform_q8_predict_q_spec); }
+    let s_q8: i64 = sat_add_i64(y_hat_q8, u_q8_i);
+    let q_hat: i64 = sat_add_i64(s_q8, 128) >> 8u32;
+    let rem128: i128 = (s_q8 as i128) - ((q_hat as i128) * 256i128);
+    let f_q8: i64 = if rem128 < -128i128 {
+        -128i64
+    } else if rem128 > 127i128 {
+        127i64
+    } else {
+        rem128 as i64
+    };
+    let abs_f: i64 = if f_q8 < 0 { -f_q8 } else { f_q8 };
+    let d_b: u8 = (128 - abs_f) as u8;
+    (q_hat, d_b, f_q8 < 0)
+}
+
+pub open spec fn inv_16_plus_r_q24_spec(r: usize) -> i128 {
+    match r {
+        0 => 16_777_216,
+        1 => 15_790_321,
+        2 => 14_913_081,
+        3 => 14_128_182,
+        4 => 13_421_773,
+        5 => 12_782_641,
+        6 => 12_201_612,
+        7 => 11_671_107,
+        8 => 11_184_811,
+        9 => 10_737_418,
+        10 => 10_324_441,
+        11 => 9_942_054,
+        12 => 9_586_981,
+        13 => 9_256_395,
+        14 => 8_947_849,
+        _ => 8_659_208,
+    }
+}
+
+#[inline]
+pub(crate) const fn inv_16_plus_r_q24(r: usize) -> (inv: i128)
+    requires
+        r < 16,
+    ensures
+        0 <= inv <= 0x0100_0000i128,
+        inv == inv_16_plus_r_q24_spec(r),
+{
+    match r {
+        0 => 16_777_216,
+        1 => 15_790_321,
+        2 => 14_913_081,
+        3 => 14_128_182,
+        4 => 13_421_773,
+        5 => 12_782_641,
+        6 => 12_201_612,
+        7 => 11_671_107,
+        8 => 11_184_811,
+        9 => 10_737_418,
+        10 => 10_324_441,
+        11 => 9_942_054,
+        12 => 9_586_981,
+        13 => 9_256_395,
+        14 => 8_947_849,
+        _ => 8_659_208,
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn float_q4_elem_predict_q_spec(
+    y_hat_q8: i64,
+    u_q8_i: i64,
+    f_dc: i64,
+    r0: u8,
+    q4_level: u8,
+) -> (i64, u8, bool) {
+    let u: u32 = ((r0 as int) + (q4_level as int)) as u32;
+    let k: u32 = u >> 4u32;
+    let r: usize = (u & 15u32) as usize;
+    let fine_q8: int = (f_dc as int) * 256 + (y_hat_q8 as int);
+    let sh: u32 = (24 + (k as int)) as u32;
+    let half: i128 = 1i128 << ((sh - 1) as u32);
+    let inv: int = inv_16_plus_r_q24_spec(r) as int;
+    let y_loc_128: i128 = if fine_q8 >= 0 {
+        (((fine_q8 * inv + (half as int)) as i128) >> sh)
+    } else {
+        let neg_f: int = -fine_q8;
+        let mag: i128 = (((neg_f * inv + (half as int)) as i128) >> sh);
+        (-(mag as int)) as i128
+    };
+    let lo_c: i128 = -0x4000_0000_0000_0000i128;
+    let hi_c: i128 = 0x3fff_ffff_ffff_ffffi128;
+    let y_loc: i64 = if y_loc_128 < lo_c {
+        lo_c as i64
+    } else if y_loc_128 > hi_c {
+        hi_c as i64
+    } else {
+        y_loc_128 as i64
+    };
+    uniform_q8_predict_q_spec(y_loc, u_q8_i)
+}
+
+#[inline]
+pub(crate) fn float_q4_elem_predict_q(
+    y_hat_q8: i64,
+    u_q8_i: i64,
+    f_dc: i64,
+    r0: u8,
+    q4_level: u8,
+) -> (res: (i64, u8, bool))
+    ensures
+        res.1 <= 128u8,
+        res == float_q4_elem_predict_q_spec(y_hat_q8, u_q8_i, f_dc, r0, q4_level),
+{
+    proof { reveal(float_q4_elem_predict_q_spec); }
+    let u: u32 = (r0 as u32) + (q4_level as u32);
+    proof {
+        assert(u <= 510u32 ==> (u >> 4u32) <= 31u32 && ((u & 15u32) < 16u32)) by (bit_vector);
+    }
+    let k: u32 = u >> 4;
+    let r: usize = (u & 15) as usize;
+    let fine_q8: i128 = (f_dc as i128) * 256i128 + (y_hat_q8 as i128);
+    let sh: u32 = 24 + k;
+    let half: i128 = 1i128 << (sh - 1);
+    let inv: i128 = inv_16_plus_r_q24(r);
+    proof {
+        assert(-0x101_0000_0000_0000_0000i128 <= fine_q8
+            && fine_q8 <= 0x101_0000_0000_0000_0000i128)
+            by (nonlinear_arith)
+            requires i64::MIN <= f_dc <= i64::MAX, i64::MIN <= y_hat_q8 <= i64::MAX,
+                     fine_q8 == (f_dc as i128) * 256i128 + (y_hat_q8 as i128);
+        assert(24u32 <= sh && sh <= 55u32
+            ==> 0i128 <= (1i128 << sub(sh, 1u32))
+                && (1i128 << sub(sh, 1u32)) <= (1i128 << 54u32))
+            by (bit_vector);
+        assert((1i128 << 54u32) == 0x0040_0000_0000_0000i128) by (bit_vector);
+        assert(
+            -0x200_0000_0000_0000_0000_0000_0000i128 <= fine_q8 * inv
+                && fine_q8 * inv <= 0x200_0000_0000_0000_0000_0000_0000i128
+        ) by (nonlinear_arith)
+            requires
+                -0x101_0000_0000_0000_0000i128 <= fine_q8 <= 0x101_0000_0000_0000_0000i128,
+                0 <= inv <= 0x0100_0000i128;
+    }
+    let y_loc_128: i128 = if fine_q8 >= 0 {
+        (fine_q8 * inv + half) >> sh
+    } else {
+        let neg_f: i128 = -fine_q8;
+        proof {
+            assert(0 <= neg_f * inv <= 0x200_0000_0000_0000_0000_0000_0000i128) by (nonlinear_arith)
+                requires
+                    0 <= neg_f <= 0x101_0000_0000_0000_0000i128,
+                    0 <= inv <= 0x0100_0000i128;
+        }
+        let num_pos: i128 = neg_f * inv + half;
+        let mag: i128 = num_pos >> sh;
+        proof {
+            assert(0 <= num_pos);
+            assert(0i128 <= num_pos && 24u32 <= sh && sh <= 55u32 && mag == (num_pos >> sh)
+                ==> 0i128 <= mag && mag <= (1i128 << 104u32))
+                by (bit_vector);
+            assert((1i128 << 104u32) == 0x100_0000_0000_0000_0000_0000_0000i128) by (bit_vector);
+        }
+        0i128 - mag
+    };
+    let lo_c: i128 = -0x4000_0000_0000_0000i128;
+    let hi_c: i128 = 0x3fff_ffff_ffff_ffffi128;
+    let y_loc: i64 = if y_loc_128 < lo_c {
+        lo_c as i64
+    } else if y_loc_128 > hi_c {
+        hi_c as i64
+    } else {
+        y_loc_128 as i64
+    };
+    uniform_q8_predict_q(y_loc, u_q8_i)
+}
+
+#[verifier::opaque]
+pub open spec fn float_q4_elem_recon_y_q8_spec(
+    qi: i64,
+    u_q8_i: i64,
+    f_dc: i64,
+    r0: u8,
+    q4_level: u8,
+) -> i64 {
+    let u: u32 = ((r0 as int) + (q4_level as int)) as u32;
+    let k: u32 = u >> 4u32;
+    let r: int = (u & 15u32) as int;
+    let loc_q8: int = (qi as int) * 256 - (u_q8_i as int);
+    let factor: int = 16 + r;
+    let prod_f: i128 = (loc_q8 * factor) as i128;
+    let shifted: int = ((prod_f << k) >> 4u32) as int;
+    let dc_q8: int = (f_dc as int) * 256;
+    let lo_c: int = ((i64::MIN as i128) / 2) as int;
+    let hi_c: int = ((i64::MAX as i128) / 2) as int;
+    if shifted < lo_c + dc_q8 {
+        lo_c as i64
+    } else if shifted > hi_c + dc_q8 {
+        hi_c as i64
+    } else {
+        (shifted - dc_q8) as i64
+    }
+}
+
+#[inline]
+pub(crate) fn float_q4_elem_recon_y_q8(
+    qi: i64,
+    u_q8_i: i64,
+    f_dc: i64,
+    r0: u8,
+    q4_level: u8,
+) -> (res: i64)
+    ensures
+        res == float_q4_elem_recon_y_q8_spec(qi, u_q8_i, f_dc, r0, q4_level),
+{
+    proof { reveal(float_q4_elem_recon_y_q8_spec); }
+    let u: u32 = (r0 as u32) + (q4_level as u32);
+    proof {
+        assert(u <= 510u32 ==> (u >> 4u32) <= 31u32 && ((u & 15u32) < 16u32)) by (bit_vector);
+    }
+    let k: u32 = u >> 4;
+    let r: i128 = (u & 15) as i128;
+    let loc_q8: i128 = (qi as i128) * 256i128 - (u_q8_i as i128);
+    let factor: i128 = 16i128 + r;
+    proof {
+        assert(
+            -0x101_0000_0000_0000_0000i128 <= loc_q8
+                && loc_q8 <= 0x101_0000_0000_0000_0000i128
+        ) by (nonlinear_arith)
+            requires i64::MIN <= qi <= i64::MAX, i64::MIN <= u_q8_i <= i64::MAX,
+                     loc_q8 == (qi as i128) * 256i128 - (u_q8_i as i128);
+        assert(
+            -0x2000_0000_0000_0000_0000i128 <= loc_q8 * factor
+                && loc_q8 * factor <= 0x2000_0000_0000_0000_0000i128
+        ) by (nonlinear_arith)
+            requires
+                -0x101_0000_0000_0000_0000i128 <= loc_q8 <= 0x101_0000_0000_0000_0000i128,
+                16 <= factor <= 31;
+        assert(
+            -0x2000_0000_0000_0000_0000i128 <= (loc_q8 * factor)
+                && (loc_q8 * factor) <= 0x2000_0000_0000_0000_0000i128
+                && k <= 31u32
+            ==> (
+                -0x1000_0000_0000_0000_0000_0000_0000i128 <= ((mul(loc_q8, factor)) << k)
+                && ((mul(loc_q8, factor)) << k) <= 0x1000_0000_0000_0000_0000_0000_0000i128
+            )
+        ) by (bit_vector);
+    }
+    let prod_f: i128 = loc_q8 * factor;
+    let shifted: i128 = (prod_f << k) >> 4u32;
+    let dc_q8: i128 = (f_dc as i128) * 256i128;
+    let lo_c: i128 = (i64::MIN as i128) / 2;
+    let hi_c: i128 = (i64::MAX as i128) / 2;
+    if shifted < lo_c + dc_q8 {
+        lo_c as i64
+    } else if shifted > hi_c + dc_q8 {
+        hi_c as i64
+    } else {
+        (shifted - dc_q8) as i64
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn int_dither_recon_wide_rev0_spec(dt: Rev0Dtype, q: i64, step: u64, d: i64) -> i128 {
+    let w = dt.bit_width_spec();
+    let s_int: int = step as int;
+    if dt.is_unsigned_int_spec() {
+        let max_u: int = dt.width_mask_spec() as int;
+        let max_qu: int = (max_u + (s_int / 2)) / s_int;
+        let mid: int = max_qu / 2;
+        let hi_q: int = max_qu + 2;
+        let raw_qu: int = (q as int) + mid;
+        let qu: int = if raw_qu < -2 {
+            -2
+        } else if raw_qu > hi_q {
+            hi_q
+        } else {
+            raw_qu
+        };
+        (qu * s_int - (d as int)) as i128
+    } else {
+        let w1: u32 = (w - 1) as u32;
+        let half_u: int = (1u128 << w1) as int;
+        let hq_u: int = half_u / s_int;
+        let q_cap: int = hq_u + 2;
+        let qi: int = q as int;
+        let qc: int = if qi < -q_cap {
+            -q_cap
+        } else if qi > q_cap {
+            q_cap
+        } else {
+            qi
+        };
+        (qc * s_int - (d as int)) as i128
+    }
+}
+
+/// Unclipped `i128` signed reconstruction for arbitrary `1..=64`-bit integer odd-step dither.
+#[cfg_attr(verus_only, verifier::rlimit(40))]
+pub(crate) fn int_dither_recon_wide_rev0(dt: Rev0Dtype, q: i64, step: u64, d: i64) -> (res: i128)
+    requires
+        dt.is_canonical_spec(),
+        !dt.is_float_spec(),
+        step >= 1,
+    ensures
+        res == int_dither_recon_wide_rev0_spec(dt, q, step, d),
+{
+    proof { reveal(int_dither_recon_wide_rev0_spec); }
+    let w = dt.bit_width();
+    let s128: i128 = step as i128;
+    if dt.is_unsigned_int() {
+        let max_u: u128 = dt.width_mask() as u128;
+        let step_u: u128 = step as u128;
+        proof {
+            assert(max_u <= (u64::MAX as u128));
+            assert(step_u >= 1 && step_u <= (u64::MAX as u128));
+        }
+        let num_u: u128 = max_u + (step_u / 2);
+        let max_qu: u128 = num_u / step_u;
+        proof {
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(num_u as int, step_u as int);
+            assert((max_qu as int) * (step_u as int) <= (num_u as int)) by (nonlinear_arith)
+                requires
+                    num_u as int == (step_u as int) * (max_qu as int) + ((num_u as int) % (step_u as int)),
+                    ((num_u as int) % (step_u as int)) >= 0;
+            vstd::arithmetic::div_mod::lemma_div_is_ordered(
+                num_u as int,
+                0x1_8000_0000_0000_0000int,
+                step_u as int,
+            );
+            vstd::arithmetic::div_mod::lemma_div_nonincreasing(
+                0x1_8000_0000_0000_0000int,
+                step_u as int,
+            );
+            assert(max_qu <= 0x1_8000_0000_0000_0000u128);
+        }
+        let mid: i128 = (max_qu / 2) as i128;
+        let hi_q: i128 = (max_qu as i128) + 2;
+        let raw_qu: i128 = (q as i128) + mid;
+        let qu: i128 = if raw_qu < -2 {
+            -2
+        } else if raw_qu > hi_q {
+            hi_q
+        } else {
+            raw_qu
+        };
+        proof {
+            assert(
+                -0x2_0000_0000_0000_0000i128 <= qu * s128
+                && qu * s128 <= 0x4_0000_0000_0000_0000i128
+            ) by (nonlinear_arith)
+                requires
+                    -2 <= qu <= (max_qu as int) + 2,
+                    1 <= s128 <= 0x1_0000_0000_0000_0000i128,
+                    (max_qu as int) * (s128 as int) <= 0x1_8000_0000_0000_0000int;
+        }
+        (qu * s128) - (d as i128)
+    } else {
+        let w1: u32 = w - 1;
+        proof {
+            assert((1u128 << w1) <= 0x8000_0000_0000_0000u128) by (bit_vector)
+                requires w1 <= 63u32;
+        }
+        let half_u: u128 = 1u128 << w1;
+        let step_u: u128 = step as u128;
+        let hq_u: u128 = half_u / step_u;
+        let q_cap_u: u128 = hq_u + 2;
+        proof {
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(half_u as int, step_u as int);
+            assert((hq_u as int) * (step_u as int) <= (half_u as int)) by (nonlinear_arith)
+                requires
+                    half_u as int == (step_u as int) * (hq_u as int) + ((half_u as int) % (step_u as int)),
+                    ((half_u as int) % (step_u as int)) >= 0;
+            vstd::arithmetic::div_mod::lemma_div_nonincreasing(half_u as int, step_u as int);
+            assert(q_cap_u <= 0x8000_0000_0000_0002u128);
+        }
+        let q_cap: i128 = q_cap_u as i128;
+        let q128: i128 = q as i128;
+        let qc: i128 = if q128 < -q_cap {
+            -q_cap
+        } else if q128 > q_cap {
+            q_cap
+        } else {
+            q128
+        };
+        proof {
+            assert(
+                -0x3_0000_0000_0000_0000i128 <= qc * s128
+                && qc * s128 <= 0x3_0000_0000_0000_0000i128
+            ) by (nonlinear_arith)
+                requires
+                    -((hq_u as int) + 2) <= qc <= (hq_u as int) + 2,
+                    1 <= s128 <= 0x1_0000_0000_0000_0000i128,
+                    (hq_u as int) * (s128 as int) <= 0x8000_0000_0000_0000int;
+        }
+        (qc * s128) - (d as i128)
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn int_dither_recon_rev0_spec(dt: Rev0Dtype, q: i64, step: u64, d: i64) -> u64 {
+    if step <= 1 {
+        int_signed_to_raw_rev0_spec(dt, q)
+    } else {
+        let v = int_dither_recon_wide_rev0_spec(dt, q, step, d);
+        if dt.is_unsigned_int_spec() {
+            let wm = dt.width_mask_spec();
+            if v <= 0 {
+                0u64
+            } else if v >= (wm as i128) {
+                wm
+            } else {
+                (v as u64) & wm
+            }
+        } else {
+            let w1: u32 = (dt.bit_width_spec() - 1) as u32;
+            let half: int = (1u128 << w1) as int;
+            let lo_s: int = -half;
+            let hi_s: int = half - 1;
+            let clamped_s: i64 = if (v as int) <= lo_s {
+                lo_s as i64
+            } else if (v as int) >= hi_s {
+                hi_s as i64
+            } else {
+                v as i64
+            };
+            int_signed_to_raw_rev0_spec(dt, clamped_s)
+        }
+    }
+}
+
+/// Clamped native-`Rev0Dtype` (`1..=64`-bit) integer odd-step subtractive dither reconstruction.
+pub(crate) fn int_dither_recon_rev0(dt: Rev0Dtype, q: i64, step: u64, d: i64) -> (res: u64)
+    requires
+        dt.is_canonical_spec(),
+        !dt.is_float_spec(),
+    ensures
+        (res & dt.width_mask_spec()) == res,
+        res == int_dither_recon_rev0_spec(dt, q, step, d),
+{
+    proof { reveal(int_dither_recon_rev0_spec); }
+    if step <= 1 {
+        return int_signed_to_raw_rev0(dt, q);
+    }
+    let v = int_dither_recon_wide_rev0(dt, q, step, d);
+    if dt.is_unsigned_int() {
+        let wm = dt.width_mask();
+        let max_u: i128 = wm as i128;
+        let clamped_u: u64 = if v <= 0 {
+            0u64
+        } else if v >= max_u {
+            wm
+        } else {
+            #[cfg_attr(verus_only, verifier::truncate)]
+            let vu = v as u64;
+            vu & wm
+        };
+        proof {
+            assert((0u64 & wm) == 0u64 && (wm & wm) == wm && (((v as u64) & wm) & wm) == ((v as u64) & wm))
+                by (bit_vector);
+        }
+        clamped_u
+    } else {
+        let w = dt.bit_width();
+        let w1: u32 = w - 1;
+        proof {
+            assert((1u128 << w1) >= 1u128 && (1u128 << w1) <= 0x8000_0000_0000_0000u128)
+                by (bit_vector)
+                requires w1 <= 63u32;
+        }
+        let half: i128 = (1u128 << w1) as i128;
+        let lo_s: i128 = 0i128 - half;
+        let hi_s: i128 = half - 1;
+        let clamped_s: i64 = if v <= lo_s {
+            #[cfg_attr(verus_only, verifier::truncate)]
+            let r = lo_s as i64;
+            r
+        } else if v >= hi_s {
+            #[cfg_attr(verus_only, verifier::truncate)]
+            let r = hi_s as i64;
+            r
+        } else {
+            #[cfg_attr(verus_only, verifier::truncate)]
+            let r = v as i64;
+            r
+        };
+        int_signed_to_raw_rev0(dt, clamped_s)
+    }
+}
+
+pub open spec fn round_div_odd_i128_rev0_spec(num: int, odd_step: int) -> int {
+    let half = odd_step / 2;
+    if num >= 0 {
+        (num + half) / odd_step
+    } else {
+        -((-num + half) / odd_step)
+    }
+}
+
+#[inline]
+fn round_div_odd_i128_rev0(num: i128, odd_step: i128) -> (q: i128)
+    requires
+        1 <= odd_step <= (u64::MAX as i128),
+        -0x4_0000_0000_0000_0000i128 <= num <= 0x4_0000_0000_0000_0000i128,
+    ensures
+        -0x5_0000_0000_0000_0000i128 <= q <= 0x5_0000_0000_0000_0000i128,
+        q as int == round_div_odd_i128_rev0_spec(num as int, odd_step as int),
+{
+    let half = odd_step / 2;
+    if num >= 0 {
+        let sum = num + half;
+        proof {
+            vstd::arithmetic::div_mod::lemma_div_nonincreasing(sum as int, odd_step as int);
+        }
+        sum / odd_step
+    } else {
+        let neg_num = 0i128 - num;
+        let sum = neg_num + half;
+        proof {
+            vstd::arithmetic::div_mod::lemma_div_nonincreasing(sum as int, odd_step as int);
+        }
+        0i128 - (sum / odd_step)
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn quantize_int_odd_step_rev0_spec(dt: Rev0Dtype, raw: u64, step: u64, d: i64) -> i64 {
+    if step <= 1 {
+        int_raw_to_signed_rev0_spec(dt, raw)
+    } else {
+        let s_int: int = step as int;
+        if dt.is_unsigned_int_spec() {
+            let wm = dt.width_mask_spec();
+            let max_u: int = wm as int;
+            let max_qu: int = (max_u + (s_int / 2)) / s_int;
+            let mid: int = max_qu / 2;
+            let shifted: int = ((raw & wm) as int) + (d as int);
+            let qu = round_div_odd_i128_rev0_spec(shifted, s_int);
+            ((qu - mid) as i128) as i64
+        } else {
+            let x: int = int_raw_to_signed_rev0_spec(dt, raw) as int;
+            let q128 = round_div_odd_i128_rev0_spec(x + (d as int), s_int);
+            (q128 as i128) as i64
+        }
+    }
+}
+
+pub(crate) fn quantize_int_odd_step_rev0(dt: Rev0Dtype, raw: u64, step: u64, d: i64) -> (res: i64)
+    requires
+        dt.is_canonical_spec(),
+        !dt.is_float_spec(),
+    ensures
+        res == quantize_int_odd_step_rev0_spec(dt, raw, step, d),
+{
+    proof { reveal(quantize_int_odd_step_rev0_spec); }
+    if step <= 1 {
+        return int_raw_to_signed_rev0(dt, raw);
+    }
+    let s128: i128 = step as i128;
+    if dt.is_unsigned_int() {
+        let wm = dt.width_mask();
+        let max_u: u128 = wm as u128;
+        let step_u: u128 = step as u128;
+        let max_qu: u128 = (max_u + (step_u / 2)) / step_u;
+        proof {
+            vstd::arithmetic::div_mod::lemma_div_nonincreasing((max_u + (step_u / 2)) as int, step_u as int);
+        }
+        let mid: i128 = (max_qu / 2) as i128;
+        let shifted: i128 = ((raw & wm) as i128) + (d as i128);
+        let qu = round_div_odd_i128_rev0(shifted, s128);
+        let diff = qu - mid;
+        #[cfg_attr(verus_only, verifier::truncate)]
+        let res = diff as i64;
+        res
+    } else {
+        let x: i128 = int_raw_to_signed_rev0(dt, raw) as i128;
+        let q128 = round_div_odd_i128_rev0(x + (d as i128), s128);
+        #[cfg_attr(verus_only, verifier::truncate)]
+        let res = q128 as i64;
+        res
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn int_step_elem_predict_q_spec(
+    dt: Rev0Dtype,
+    y_hat_q8: i64,
+    x_dc: i64,
+    step: u64,
+    d: i64,
+) -> (i64, u8, bool) {
+    let w = dt.bit_width_spec();
+    let x_cont_q8: int = (x_dc as int) * 256 + (y_hat_q8 as int);
+    let dom_pair: (int, int) = if dt.is_unsigned_int_spec() {
+        (0, dt.width_mask_spec() as int)
+    } else {
+        let w1: u32 = (w - 1) as u32;
+        let half: int = (1u128 << w1) as int;
+        (-half, half - 1)
+    };
+    let dom_lo: int = dom_pair.0;
+    let dom_hi: int = dom_pair.1;
+    let x_num: i128 = (x_cont_q8 + 128) as i128;
+    let x_sh: int = (x_num >> 8u32) as int;
+    let x_hat: int = if x_sh < dom_lo {
+        dom_lo
+    } else if x_sh > dom_hi {
+        dom_hi
+    } else {
+        x_sh
+    };
+    let raw_pred: u64 = if dt.is_unsigned_int_spec() {
+        (x_hat as i128) as u64
+    } else {
+        int_signed_to_raw_rev0_spec(dt, (x_hat as i128) as i64)
+    };
+    let q_hat = quantize_int_odd_step_rev0_spec(dt, raw_pred, step, d);
+    if step <= 1 {
+        (q_hat, 128u8, false)
+    } else {
+        let center_math: int = int_dither_recon_wide_rev0_spec(dt, q_hat, step, d) as int;
+        let cm_safe: int = if center_math < -0x4_0000_0000_0000_0000int {
+            -0x4_0000_0000_0000_0000int
+        } else if center_math > 0x4_0000_0000_0000_0000int {
+            0x4_0000_0000_0000_0000int
+        } else {
+            center_math
+        };
+        let diff_q8: int = x_cont_q8 - cm_safe * 256;
+        let fq_raw: int = if diff_q8 >= 0 {
+            ((diff_q8 as nat) / (step as nat)) as int
+        } else {
+            -((((0 - diff_q8) as nat) / (step as nat)) as int)
+        };
+        let f_q8: i64 = if fq_raw < -128 {
+            -128i64
+        } else if fq_raw > 127 {
+            127i64
+        } else {
+            fq_raw as i64
+        };
+        let abs_f: i64 = if f_q8 < 0 { (0 - (f_q8 as int)) as i64 } else { f_q8 };
+        let d_b: u8 = (128 - (abs_f as int)) as u8;
+        (q_hat, d_b, f_q8 < 0)
+    }
+}
+
+pub(crate) fn int_step_elem_predict_q(
+    dt: Rev0Dtype,
+    y_hat_q8: i64,
+    x_dc: i64,
+    step: u64,
+    d: i64,
+) -> (res: (i64, u8, bool))
+    requires
+        dt.is_canonical_spec(),
+        !dt.is_float_spec(),
+    ensures
+        res.1 <= 128u8,
+        res == int_step_elem_predict_q_spec(dt, y_hat_q8, x_dc, step, d),
+{
+    proof { reveal(int_step_elem_predict_q_spec); }
+    let w = dt.bit_width();
+    let x_cont_q8: i128 = (x_dc as i128) * 256i128 + (y_hat_q8 as i128);
+    let (dom_lo, dom_hi): (i128, i128) = if dt.is_unsigned_int() {
+        (0i128, dt.width_mask() as i128)
+    } else {
+        let w1: u32 = w - 1;
+        proof {
+            assert((1u128 << w1) >= 1u128 && (1u128 << w1) <= 0x8000_0000_0000_0000u128)
+                by (bit_vector)
+                requires w1 <= 63u32;
+        }
+        let half: i128 = (1u128 << w1) as i128;
+        (0i128 - half, half - 1)
+    };
+    proof {
+        assert(-0x101_0000_0000_0000_0000i128 <= x_cont_q8 <= 0x101_0000_0000_0000_0000i128)
+            by (nonlinear_arith)
+            requires x_cont_q8 == (x_dc as i128) * 256i128 + (y_hat_q8 as i128);
+    }
+    let x_num: i128 = x_cont_q8 + 128i128;
+    let x_sh: i128 = x_num >> 8u32;
+    let x_hat: i128 = if x_sh < dom_lo {
+        dom_lo
+    } else if x_sh > dom_hi {
+        dom_hi
+    } else {
+        x_sh
+    };
+    let raw_pred: u64 = if dt.is_unsigned_int() {
+        #[cfg_attr(verus_only, verifier::truncate)]
+        let rp = x_hat as u64;
+        rp
+    } else {
+        #[cfg_attr(verus_only, verifier::truncate)]
+        let xs = x_hat as i64;
+        int_signed_to_raw_rev0(dt, xs)
+    };
+    let q_hat = quantize_int_odd_step_rev0(dt, raw_pred, step, d);
+    if step <= 1 {
+        return (q_hat, 128u8, false);
+    }
+    let center_math = int_dither_recon_wide_rev0(dt, q_hat, step, d);
+    let cm_safe: i128 = if center_math < -0x4_0000_0000_0000_0000i128 {
+        -0x4_0000_0000_0000_0000i128
+    } else if center_math > 0x4_0000_0000_0000_0000i128 {
+        0x4_0000_0000_0000_0000i128
+    } else {
+        center_math
+    };
+    proof {
+        assert(-0x400_0000_0000_0000_0000i128 <= cm_safe * 256i128 <= 0x400_0000_0000_0000_0000i128)
+            by (nonlinear_arith)
+            requires -0x4_0000_0000_0000_0000i128 <= cm_safe <= 0x4_0000_0000_0000_0000i128;
+    }
+    let diff_q8: i128 = x_cont_q8 - (cm_safe * 256i128);
+    let step_u128: u128 = step as u128;
+    let fq_raw: i128 = if diff_q8 >= 0 {
+        let q_pos: u128 = (diff_q8 as u128) / step_u128;
+        q_pos as i128
+    } else {
+        proof {
+            assert(0i128 <= 0i128 - diff_q8 <= 0x600_0000_0000_0000_0000i128) by (nonlinear_arith)
+                requires -0x101_0000_0000_0000_0000i128 <= x_cont_q8 <= 0x101_0000_0000_0000_0000i128,
+                         -0x400_0000_0000_0000_0000i128 <= cm_safe * 256i128 <= 0x400_0000_0000_0000_0000i128,
+                         diff_q8 == x_cont_q8 - (cm_safe * 256i128),
+                         diff_q8 < 0;
+        }
+        let neg_d: u128 = (0i128 - diff_q8) as u128;
+        let q_mag: u128 = neg_d / step_u128;
+        proof {
+            assert(q_mag <= neg_d) by (nonlinear_arith)
+                requires step_u128 >= 2u128, q_mag == neg_d / step_u128;
+        }
+        0i128 - (q_mag as i128)
+    };
+    let f_q8: i64 = if fq_raw < -128 {
+        -128i64
+    } else if fq_raw > 127 {
+        127i64
+    } else {
+        fq_raw as i64
+    };
+    let abs_f: i64 = if f_q8 < 0 { 0i64 - f_q8 } else { f_q8 };
+    let d_b: u8 = (128i64 - abs_f) as u8;
+    (q_hat, d_b, f_q8 < 0)
+}
+
+#[verifier::opaque]
+pub open spec fn int_step_elem_recon_y_q8_spec(
+    dt: Rev0Dtype,
+    qi: i64,
+    x_dc: i64,
+    step: u64,
+    d: i64,
+) -> i64 {
+    let xm: i64 = if step <= 1 {
+        if dt.is_unsigned_int_spec() {
+            int_signed_to_raw_rev0_spec(dt, qi) as i64
+        } else {
+            qi
+        }
+    } else {
+        let r = int_dither_recon_rev0_spec(dt, qi, step, d);
+        if dt.is_unsigned_int_spec() {
+            r as i64
+        } else {
+            int_raw_to_signed_rev0_spec(dt, r)
+        }
+    };
+    sat_mul_256_i64_spec(sat_sub_i64_spec(xm, x_dc))
+}
+
+pub(crate) fn int_step_elem_recon_y_q8(
+    dt: Rev0Dtype,
+    qi: i64,
+    x_dc: i64,
+    step: u64,
+    d: i64,
+) -> (res: i64)
+    requires
+        dt.is_canonical_spec(),
+        !dt.is_float_spec(),
+    ensures
+        res == int_step_elem_recon_y_q8_spec(dt, qi, x_dc, step, d),
+{
+    proof { reveal(int_step_elem_recon_y_q8_spec); }
+    let xm: i64 = if step <= 1 {
+        if dt.is_unsigned_int() {
+            #[cfg_attr(verus_only, verifier::truncate)]
+            let ru = int_signed_to_raw_rev0(dt, qi) as i64;
+            ru
+        } else {
+            qi
+        }
+    } else {
+        let r = int_dither_recon_rev0(dt, qi, step, d);
+        if dt.is_unsigned_int() {
+            #[cfg_attr(verus_only, verifier::truncate)]
+            let ru = r as i64;
+            ru
+        } else {
+            int_raw_to_signed_rev0(dt, r)
+        }
+    };
+    sat_mul_256_i64(sat_sub_i64(xm, x_dc))
+}
+
+pub enum Rev0DitherScaleSpec {
+    Uniform,
+    FloatQ4 {
+        q4_levels: Seq<u8>,
+        r0: u8,
+    },
+    IntStep {
+        dt: Rev0Dtype,
+        steps: Seq<u64>,
+        d_vec: Seq<i64>,
+    },
+}
+
+pub enum Rev0DitherScale<'a> {
+    Uniform,
+    FloatQ4 {
+        q4_levels: &'a [u8],
+        r0: u8,
+    },
+    IntStep {
+        dt: Rev0Dtype,
+        steps: &'a [u64],
+        d_vec: &'a [i64],
+    },
+}
+
+impl<'a> Copy for Rev0DitherScale<'a> {}
+impl<'a> Clone for Rev0DitherScale<'a> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<'a> Rev0DitherScale<'a> {
+    pub open spec fn spec_view(self) -> Rev0DitherScaleSpec {
+        match self {
+            Self::Uniform => Rev0DitherScaleSpec::Uniform,
+            Self::FloatQ4 { q4_levels, r0 } => Rev0DitherScaleSpec::FloatQ4 {
+                q4_levels: q4_levels@,
+                r0,
+            },
+            Self::IntStep { dt, steps, d_vec } => Rev0DitherScaleSpec::IntStep {
+                dt,
+                steps: steps@,
+                d_vec: d_vec@,
+            },
+        }
+    }
+
+    pub open spec fn wf(self, n: nat) -> bool {
+        match self {
+            Self::Uniform => true,
+            Self::FloatQ4 { q4_levels, .. } => q4_levels@.len() == n,
+            Self::IntStep { dt, steps, d_vec } => {
+                dt.is_canonical_spec()
+                    && !dt.is_float_spec()
+                    && steps@.len() == n
+                    && d_vec@.len() == n
+            }
+        }
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn eval_scale_predict_q_rev0_spec(
+    scale: Rev0DitherScaleSpec,
+    idx: int,
+    y_hat_q8: i64,
+    u_q8_i: i64,
+    elem_dc: i64,
+) -> (i64, u8, bool) {
+    match scale {
+        Rev0DitherScaleSpec::Uniform => uniform_q8_predict_q_spec(y_hat_q8, u_q8_i),
+        Rev0DitherScaleSpec::FloatQ4 { q4_levels, r0 } => {
+            float_q4_elem_predict_q_spec(y_hat_q8, u_q8_i, elem_dc, r0, q4_levels[idx])
+        }
+        Rev0DitherScaleSpec::IntStep { dt, steps, d_vec } => {
+            int_step_elem_predict_q_spec(dt, y_hat_q8, elem_dc, steps[idx], d_vec[idx])
+        }
+    }
+}
+
+#[inline]
+fn eval_scale_predict_q_rev0<'a>(
+    scale: Rev0DitherScale<'a>,
+    idx: usize,
+    n: usize,
+    y_hat_q8: i64,
+    u_q8_i: i64,
+    elem_dc: i64,
+) -> (res: (i64, u8, bool))
+    requires
+        idx < n,
+        scale.wf(n as nat),
+    ensures
+        res.1 <= 128u8,
+        res == eval_scale_predict_q_rev0_spec(scale.spec_view(), idx as int, y_hat_q8, u_q8_i, elem_dc),
+{
+    proof { reveal(eval_scale_predict_q_rev0_spec); }
+    match scale {
+        Rev0DitherScale::Uniform => uniform_q8_predict_q(y_hat_q8, u_q8_i),
+        Rev0DitherScale::FloatQ4 { q4_levels, r0 } => {
+            float_q4_elem_predict_q(y_hat_q8, u_q8_i, elem_dc, r0, q4_levels[idx])
+        }
+        Rev0DitherScale::IntStep { dt, steps, d_vec } => {
+            int_step_elem_predict_q(dt, y_hat_q8, elem_dc, steps[idx], d_vec[idx])
+        }
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn eval_scale_recon_y_q8_rev0_spec(
+    scale: Rev0DitherScaleSpec,
+    idx: int,
+    qi: i64,
+    u_q8_i: i64,
+    elem_dc: i64,
+) -> i64 {
+    match scale {
+        Rev0DitherScaleSpec::Uniform => sat_sub_i64_spec(sat_mul_256_i64_spec(qi), u_q8_i),
+        Rev0DitherScaleSpec::FloatQ4 { q4_levels, r0 } => {
+            float_q4_elem_recon_y_q8_spec(qi, u_q8_i, elem_dc, r0, q4_levels[idx])
+        }
+        Rev0DitherScaleSpec::IntStep { dt, steps, d_vec } => {
+            int_step_elem_recon_y_q8_spec(dt, qi, elem_dc, steps[idx], d_vec[idx])
+        }
+    }
+}
+
+#[inline]
+fn eval_scale_recon_y_q8_rev0<'a>(
+    scale: Rev0DitherScale<'a>,
+    idx: usize,
+    n: usize,
+    qi: i64,
+    u_q8_i: i64,
+    elem_dc: i64,
+) -> (res: i64)
+    requires
+        idx < n,
+        scale.wf(n as nat),
+    ensures
+        res == eval_scale_recon_y_q8_rev0_spec(scale.spec_view(), idx as int, qi, u_q8_i, elem_dc),
+{
+    proof { reveal(eval_scale_recon_y_q8_rev0_spec); }
+    match scale {
+        Rev0DitherScale::Uniform => sat_sub_i64(sat_mul_256_i64(qi), u_q8_i),
+        Rev0DitherScale::FloatQ4 { q4_levels, r0 } => {
+            float_q4_elem_recon_y_q8(qi, u_q8_i, elem_dc, r0, q4_levels[idx])
+        }
+        Rev0DitherScale::IntStep { dt, steps, d_vec } => {
+            int_step_elem_recon_y_q8(dt, qi, elem_dc, steps[idx], d_vec[idx])
+        }
+    }
+}
+
+pub open spec fn pipe_band_index_spec(d_bound: u8) -> usize {
+    if d_bound <= 8 {
+        0
+    } else if d_bound <= 32 {
+        1
+    } else {
+        2
+    }
+}
+
+#[inline]
+pub(crate) fn pipe_band_index(d_bound: u8) -> (b: usize)
+    ensures
+        b < 3,
+        b == pipe_band_index_spec(d_bound),
+{
+    if d_bound <= 8 {
+        0
+    } else if d_bound <= 32 {
+        1
+    } else {
+        2
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn decode_dither_scalar_dc_spec(bb: Seq<nat>, pos: int) -> Option<(i64, int)> {
+    if pos < 0 || pos + 1 > bb.len() {
+        None
+    } else if bb[pos] == 0 {
+        Some((0i64, pos + 1))
+    } else {
+        match decode_signed_subexp_spec(bb, pos + 1, 4, 64) {
+            Some((sv, p1)) => {
+                if sv == i64::MAX {
+                    None
+                } else {
+                    let v: i64 = if sv >= 0 { (sv + 1) as i64 } else { sv };
+                    Some((v, p1))
+                }
+            }
+            None => None,
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn read_dither_scalar_dc(
+    reader: &mut BitReader<'_>,
+) -> (res: Result<i64, LpcodecError>)
+    requires
+        old(reader).wf(),
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(v) => {
+                decode_dither_scalar_dc_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                ) == Some((v, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_dither_scalar_dc_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                ).is_none()
+            }
+        },
+{
+    proof {
+        reveal(decode_dither_scalar_dc_spec);
+        lemma_bytes_bits(reader.data_spec());
+    }
+    if !reader.read_bit()? {
+        Ok(0)
+    } else {
+        let sv = read_signed_subexp(reader, 4, 64)?;
+        if sv >= 0 {
+            match sv.checked_add(1) {
+                Some(v) => Ok(v),
+                None => Err(LpcodecError::InvalidHeader("scalar_dc overflow")),
+            }
+        } else {
+            Ok(sv)
+        }
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn decode_dither_eff_w_spec(bb: Seq<nat>, pos: int) -> Option<(u32, int)> {
+    match decode_unsigned_subexp_spec(bb, pos, 2, 6) {
+        Some((ew_m2, p1)) => {
+            let ew: u32 = ((ew_m2 as int) + 2) as u32;
+            if ew > 64 {
+                None
+            } else {
+                Some((ew, p1))
+            }
+        }
+        None => None,
+    }
+}
+
+#[inline]
+pub(crate) fn read_dither_eff_w(reader: &mut BitReader<'_>) -> (res: Result<u32, LpcodecError>)
+    requires
+        old(reader).wf(),
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(ew) => {
+                2 <= ew <= 64
+                && decode_dither_eff_w_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                ) == Some((ew, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_dither_eff_w_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                ).is_none()
+            }
+        },
+{
+    proof {
+        reveal(decode_dither_eff_w_spec);
+        lemma_bytes_bits(reader.data_spec());
+    }
+    let ew_m2 = read_unsigned_subexp(reader, 2, 6)?;
+    proof {
+        lemma_pow2_eq_u64_shift(6);
+        assert((1u64 << 6u32) == 64u64) by (bit_vector);
+    }
+    let ew: u32 = (ew_m2 as u32) + 2;
+    if ew > 64 {
+        return Err(LpcodecError::InvalidHeader("invalid dither residual width"));
+    }
+    Ok(ew)
+}
+
+pub open spec fn k_hdr_bits_rev0_spec(eff_w: u32) -> u32 {
+    ceil_log2_small_spec(eff_w as usize)
+}
+
+#[inline]
+pub(crate) fn k_hdr_bits_rev0(eff_w: u32) -> (kh: u32)
+    requires
+        2 <= eff_w <= 64,
+    ensures
+        1 <= kh <= 6,
+        kh == k_hdr_bits_rev0_spec(eff_w),
+{
+    ceil_log2_small(eff_w as usize)
+}
+
+pub open spec fn pipe_len_k_for_n_rev0_spec(n: usize) -> u32 {
+    if n < 32 { 3 }
+    else if n < 64 { 3 }
+    else if n < 128 { 4 }
+    else if n < 256 { 5 }
+    else if n < 512 { 6 }
+    else if n < 1024 { 7 }
+    else if n < 2048 { 8 }
+    else if n < 4096 { 9 }
+    else if n < 8192 { 10 }
+    else if n < 16384 { 11 }
+    else { 12 }
+}
+
+#[inline]
+pub(crate) fn pipe_len_k_for_n_rev0(n: usize) -> (kl: u32)
+    ensures
+        3 <= kl <= 12,
+        kl == pipe_len_k_for_n_rev0_spec(n),
+{
+    if n < 32 { 3 }
+    else if n < 64 { 3 }
+    else if n < 128 { 4 }
+    else if n < 256 { 5 }
+    else if n < 512 { 6 }
+    else if n < 1024 { 7 }
+    else if n < 2048 { 8 }
+    else if n < 4096 { 9 }
+    else if n < 8192 { 10 }
+    else if n < 16384 { 11 }
+    else { 12 }
+}
+
+#[verifier::opaque]
+pub open spec fn decode_pipe_band_len_rev0_spec(
+    bb: Seq<nat>,
+    pos: int,
+    k_len: u32,
+) -> Option<(usize, int)> {
+    if pos < 0 || pos + 1 > bb.len() {
+        None
+    } else if bb[pos] == 0 {
+        Some((0usize, pos + 1))
+    } else {
+        match decode_unsigned_subexp_spec(bb, pos + 1, k_len, 28) {
+            Some((m1, p1)) => Some((((m1 as nat) + 1) as usize, p1)),
+            None => None,
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn read_pipe_band_len_rev0(
+    reader: &mut BitReader<'_>,
+    k_len: u32,
+) -> (res: Result<usize, LpcodecError>)
+    requires
+        old(reader).wf(),
+        3 <= k_len <= 12,
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(bl) => {
+                bl <= 0x1000_0000usize
+                && decode_pipe_band_len_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    k_len,
+                ) == Some((bl, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_pipe_band_len_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    k_len,
+                ).is_none()
+            }
+        },
+{
+    proof {
+        reveal(decode_pipe_band_len_rev0_spec);
+        lemma_bytes_bits(reader.data_spec());
+    }
+    if !reader.read_bit()? {
+        Ok(0)
+    } else {
+        let m1 = read_unsigned_subexp(reader, k_len, 28)?;
+        proof {
+            lemma_pow2_eq_u64_shift(28);
+            assert((1u64 << 28u32) == 0x1000_0000u64) by (bit_vector);
+        }
+        Ok((m1 as usize) + 1)
+    }
+}
+
+pub enum PipeBandSpec {
+    AllZero,
+    Rlc {
+        pos: int,
+        end_pos: int,
+        rem_after_pending: usize,
+        zero_rem: u64,
+        has_pending: bool,
+        pending_nz: i64,
+        k_run: u32,
+        all_plus_one: bool,
+        k_mag: u32,
+        eff_w: u32,
+    },
+    Dense {
+        pos: int,
+        end_pos: int,
+        orient: bool,
+        use_rice: bool,
+        k_dense: u32,
+        eff_w: u32,
+    },
+}
+
+#[verifier::opaque]
+pub open spec fn pipe_wrap_neg_i64_spec(v: i64) -> i64 {
+    (sub(0u64, v as u64)) as i64
+}
+
+#[inline]
+fn pipe_wrap_neg_i64(v: i64) -> (res: i64)
+    ensures
+        res == pipe_wrap_neg_i64_spec(v),
+{
+    proof { reveal(pipe_wrap_neg_i64_spec); }
+    #[cfg_attr(verus_only, verifier::truncate)]
+    let vu = v as u64;
+    let ru = 0u64.wrapping_sub(vu);
+    #[cfg_attr(verus_only, verifier::truncate)]
+    let r = ru as i64;
+    proof {
+        assert((sub(0u64, vu) as int) == (((0int - (vu as int)) % 0x1_0000_0000_0000_0000int + 0x1_0000_0000_0000_0000int) % 0x1_0000_0000_0000_0000int))
+            by (bit_vector);
+    }
+    r
+}
+
+#[verifier::opaque]
+pub open spec fn pipe_band_init_spec(
+    bb: Seq<nat>,
+    start_pos: int,
+    bit_len: usize,
+    end_pos: usize,
+    eff_w: u32,
+    k_hdr: u32,
+) -> Option<PipeBandSpec> {
+    if bit_len == 0 {
+        Some(PipeBandSpec::AllZero)
+    } else if start_pos < 0 || start_pos + 1 > bb.len() {
+        None
+    } else if bb[start_pos] != 0 {
+        match decode_unsigned_subexp_spec(bb, start_pos + 1, 3, 24) {
+            None => None,
+            Some((num_nz_m1_u64, p1)) => {
+                let num_nz_m1: usize = num_nz_m1_u64 as usize;
+                match decode_unsigned_subexp_spec(bb, p1, 2, 5) {
+                    None => None,
+                    Some((kr_u64, p2)) => {
+                        let k_run: u32 = kr_u64 as u32;
+                        if k_run >= PIPE_RUN_WIDTH || p2 < 0 || p2 + 1 > bb.len() {
+                            None
+                        } else {
+                            let all_plus_one = bb[p2] != 0;
+                            let km_opt: Option<(u32, int)> = if all_plus_one {
+                                Some((0u32, p2 + 1))
+                            } else if p2 + 1 + (k_hdr as int) > bb.len() {
+                                None
+                            } else {
+                                let km = wbits(bb, p2 + 1, k_hdr as nat) as u32;
+                                if km >= eff_w {
+                                    None
+                                } else {
+                                    Some((km, p2 + 1 + (k_hdr as int)))
+                                }
+                            };
+                            match km_opt {
+                                None => None,
+                                Some((k_mag, p3)) => {
+                                    match decode_unsigned_subexp_spec(bb, p3, k_run, PIPE_RUN_WIDTH) {
+                                        None => None,
+                                        Some((first_run, p4)) => {
+                                            let fv_opt: Option<(i64, int)> = if all_plus_one {
+                                                Some((1i64, p4))
+                                            } else {
+                                                match decode_signed_subexp_spec(bb, p4, k_mag, eff_w) {
+                                                    None => None,
+                                                    Some((ev, p5)) => {
+                                                        if ev == i64::MAX {
+                                                            None
+                                                        } else {
+                                                            let fv: i64 = if ev >= 0 { (ev + 1) as i64 } else { ev };
+                                                            Some((fv, p5))
+                                                        }
+                                                    }
+                                                }
+                                            };
+                                            match fv_opt {
+                                                None => None,
+                                                Some((first_val, p5)) => {
+                                                    if p5 > (end_pos as int) {
+                                                        None
+                                                    } else {
+                                                        Some(PipeBandSpec::Rlc {
+                                                            pos: p5,
+                                                            end_pos: end_pos as int,
+                                                            rem_after_pending: num_nz_m1,
+                                                            zero_rem: first_run,
+                                                            has_pending: true,
+                                                            pending_nz: first_val,
+                                                            k_run,
+                                                            all_plus_one,
+                                                            k_mag,
+                                                            eff_w,
+                                                        })
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else if start_pos + 3 + (k_hdr as int) > bb.len() {
+        None
+    } else {
+        let orient = bb[start_pos + 1] != 0;
+        let use_rice = bb[start_pos + 2] != 0;
+        let k_dense = wbits(bb, start_pos + 3, k_hdr as nat) as u32;
+        let p_end = start_pos + 3 + (k_hdr as int);
+        if k_dense >= eff_w || p_end > (end_pos as int) {
+            None
+        } else {
+            Some(PipeBandSpec::Dense {
+                pos: p_end,
+                end_pos: end_pos as int,
+                orient,
+                use_rice,
+                k_dense,
+                eff_w,
+            })
+        }
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn pipe_band_next_spec(
+    bb: Seq<nat>,
+    st: PipeBandSpec,
+    flip_neg: bool,
+) -> Option<(i64, PipeBandSpec)> {
+    match st {
+        PipeBandSpec::AllZero => Some((0i64, PipeBandSpec::AllZero)),
+        PipeBandSpec::Rlc {
+            pos,
+            end_pos,
+            rem_after_pending,
+            zero_rem,
+            has_pending,
+            pending_nz,
+            k_run,
+            all_plus_one,
+            k_mag,
+            eff_w,
+        } => {
+            if !has_pending {
+                Some((0i64, st))
+            } else if zero_rem > 0 {
+                Some((
+                    0i64,
+                    PipeBandSpec::Rlc {
+                        pos,
+                        end_pos,
+                        rem_after_pending,
+                        zero_rem: (zero_rem - 1) as u64,
+                        has_pending,
+                        pending_nz,
+                        k_run,
+                        all_plus_one,
+                        k_mag,
+                        eff_w,
+                    },
+                ))
+            } else {
+                let v_out: i64 = if flip_neg { pipe_wrap_neg_i64_spec(pending_nz) } else { pending_nz };
+                if rem_after_pending > 0 {
+                    let next_rem: usize = (rem_after_pending - 1) as usize;
+                    match decode_unsigned_subexp_spec(bb, pos, k_run, PIPE_RUN_WIDTH) {
+                        None => None,
+                        Some((zr, p1)) => {
+                            let pnz_opt: Option<(i64, int)> = if all_plus_one {
+                                Some((1i64, p1))
+                            } else {
+                                match decode_signed_subexp_spec(bb, p1, k_mag, eff_w) {
+                                    None => None,
+                                    Some((ev, p2)) => {
+                                        if ev == i64::MAX {
+                                            None
+                                        } else {
+                                            let nv: i64 = if ev >= 0 { (ev + 1) as i64 } else { ev };
+                                            Some((nv, p2))
+                                        }
+                                    }
+                                }
+                            };
+                            match pnz_opt {
+                                None => None,
+                                Some((pnz, p2)) => {
+                                    if p2 > end_pos {
+                                        None
+                                    } else {
+                                        Some((
+                                            v_out,
+                                            PipeBandSpec::Rlc {
+                                                pos: p2,
+                                                end_pos,
+                                                rem_after_pending: next_rem,
+                                                zero_rem: zr,
+                                                has_pending: true,
+                                                pending_nz: pnz,
+                                                k_run,
+                                                all_plus_one,
+                                                k_mag,
+                                                eff_w,
+                                            },
+                                        ))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Some((
+                        v_out,
+                        PipeBandSpec::Rlc {
+                            pos,
+                            end_pos,
+                            rem_after_pending: 0usize,
+                            zero_rem: 0u64,
+                            has_pending: false,
+                            pending_nz,
+                            k_run,
+                            all_plus_one,
+                            k_mag,
+                            eff_w,
+                        },
+                    ))
+                }
+            }
+        }
+        PipeBandSpec::Dense {
+            pos,
+            end_pos,
+            orient,
+            use_rice,
+            k_dense,
+            eff_w,
+        } => {
+            let sym_opt = if use_rice {
+                decode_rice_esc_spec(bb, pos, k_dense, eff_w)
+            } else {
+                decode_signed_subexp_spec(bb, pos, k_dense, eff_w)
+            };
+            match sym_opt {
+                None => None,
+                Some((v, p1)) => {
+                    if p1 > end_pos {
+                        None
+                    } else {
+                        let v_out: i64 = if orient && flip_neg { pipe_wrap_neg_i64_spec(v) } else { v };
+                        Some((
+                            v_out,
+                            PipeBandSpec::Dense {
+                                pos: p1,
+                                end_pos,
+                                orient,
+                                use_rice,
+                                k_dense,
+                                eff_w,
+                            },
+                        ))
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub open spec fn pipe_band_finish_ok_spec(st: PipeBandSpec) -> bool {
+    match st {
+        PipeBandSpec::AllZero => true,
+        PipeBandSpec::Rlc {
+            pos,
+            end_pos,
+            rem_after_pending,
+            zero_rem,
+            has_pending,
+            ..
+        } => !has_pending && rem_after_pending == 0 && zero_rem == 0 && pos == end_pos,
+        PipeBandSpec::Dense { pos, end_pos, .. } => pos == end_pos,
+    }
+}
+
+pub struct PipeBandDecoderRev0<'a> {
+    mode: u8, // 0 = AllZero, 1 = Rlc, 2 = Dense
+    reader: BitReader<'a>,
+    end_pos: usize,
+    rem_after_pending: usize,
+    zero_rem: u64,
+    has_pending: bool,
+    pending_nz: i64,
+    k_run: u32,
+    all_plus_one: bool,
+    k_mag: u32,
+    orient: bool,
+    use_rice: bool,
+    k_dense: u32,
+    eff_w: u32,
+}
+
+impl<'a> PipeBandDecoderRev0<'a> {
+    pub closed spec fn spec_view(&self) -> PipeBandSpec {
+        if self.mode == 0 {
+            PipeBandSpec::AllZero
+        } else if self.mode == 1 {
+            PipeBandSpec::Rlc {
+                pos: self.reader.pos() as int,
+                end_pos: self.end_pos as int,
+                rem_after_pending: self.rem_after_pending,
+                zero_rem: self.zero_rem,
+                has_pending: self.has_pending,
+                pending_nz: self.pending_nz,
+                k_run: self.k_run,
+                all_plus_one: self.all_plus_one,
+                k_mag: self.k_mag,
+                eff_w: self.eff_w,
+            }
+        } else {
+            PipeBandSpec::Dense {
+                pos: self.reader.pos() as int,
+                end_pos: self.end_pos as int,
+                orient: self.orient,
+                use_rice: self.use_rice,
+                k_dense: self.k_dense,
+                eff_w: self.eff_w,
+            }
+        }
+    }
+
+    pub closed spec fn wf_for(&self, data: Seq<u8>) -> bool {
+        self.mode <= 2
+            && self.reader.wf()
+            && self.reader.data_spec() == data
+            && 2 <= self.eff_w <= 64
+            && (self.mode == 1
+                ==> self.k_run < PIPE_RUN_WIDTH && (!self.all_plus_one ==> self.k_mag < self.eff_w))
+            && (self.mode == 2 ==> self.k_dense < self.eff_w)
+    }
+
+    pub(crate) fn new(
+        reader_in: BitReader<'a>,
+        bit_len: usize,
+        end_pos: usize,
+        eff_w: u32,
+        k_hdr: u32,
+    ) -> (res: Result<Self, LpcodecError>)
+        requires
+            reader_in.wf(),
+            2 <= eff_w <= 64,
+            1 <= k_hdr <= 6,
+        ensures
+            match res {
+                Ok(d) => {
+                    d.wf_for(reader_in.data_spec())
+                    && pipe_band_init_spec(
+                        bytes_bits(reader_in.data_spec()),
+                        reader_in.pos() as int,
+                        bit_len,
+                        end_pos,
+                        eff_w,
+                        k_hdr,
+                    ) == Some(d.spec_view())
+                }
+                Err(_) => {
+                    pipe_band_init_spec(
+                        bytes_bits(reader_in.data_spec()),
+                        reader_in.pos() as int,
+                        bit_len,
+                        end_pos,
+                        eff_w,
+                        k_hdr,
+                    ).is_none()
+                }
+            },
+    {
+        let mut reader = reader_in;
+        proof {
+            reveal(pipe_band_init_spec);
+            lemma_bytes_bits(reader.data_spec());
+        }
+        let ghost orig_data = reader.data_spec();
+        if bit_len == 0 {
+            return Ok(Self {
+                mode: 0,
+                reader,
+                end_pos,
+                rem_after_pending: 0,
+                zero_rem: 0,
+                has_pending: false,
+                pending_nz: 0,
+                k_run: 0,
+                all_plus_one: false,
+                k_mag: 0,
+                orient: false,
+                use_rice: false,
+                k_dense: 0,
+                eff_w,
+            });
+        }
+        let is_rlc = reader.read_bit()?;
+        if is_rlc {
+            let num_nz_m1_u64 = read_unsigned_subexp(&mut reader, 3, 24)?;
+            proof {
+                lemma_pow2_eq_u64_shift(24);
+                assert((1u64 << 24u32) == 0x0100_0000u64) by (bit_vector);
+            }
+            let num_nz_m1: usize = num_nz_m1_u64 as usize;
+            let kr_u64 = read_unsigned_subexp(&mut reader, 2, 5)?;
+            proof {
+                lemma_pow2_eq_u64_shift(5);
+                assert((1u64 << 5u32) == 32u64) by (bit_vector);
+            }
+            let k_run: u32 = kr_u64 as u32;
+            if k_run >= PIPE_RUN_WIDTH {
+                return Err(LpcodecError::InvalidHeader("pipe k_run out of range"));
+            }
+            let all_plus_one = reader.read_bit()?;
+            let k_mag: u32 = if all_plus_one {
+                0
+            } else {
+                let ghost p0 = reader.pos() as int;
+                let km_u64 = reader.read_bits(k_hdr)?;
+                proof {
+                    lemma_wbits_bound(bytes_bits(orig_data), p0, k_hdr as nat);
+                    lemma_pow2_eq_u64_shift(k_hdr);
+                    assert(1u32 <= k_hdr && k_hdr <= 6u32 && km_u64 < (1u64 << k_hdr)
+                        ==> km_u64 < 64u64)
+                        by (bit_vector);
+                }
+                let km: u32 = km_u64 as u32;
+                if km >= eff_w {
+                    return Err(LpcodecError::InvalidHeader("pipe k_mag out of range"));
+                }
+                km
+            };
+            let first_run = read_unsigned_subexp(&mut reader, k_run, PIPE_RUN_WIDTH)?;
+            let first_val: i64 = if all_plus_one {
+                1
+            } else {
+                let ev = read_signed_subexp(&mut reader, k_mag, eff_w)?;
+                if ev >= 0 {
+                    match ev.checked_add(1) {
+                        Some(v) => v,
+                        None => return Err(LpcodecError::InvalidHeader("pipe nonzero overflow")),
+                    }
+                } else {
+                    ev
+                }
+            };
+            if reader.bits_read() > end_pos {
+                return Err(LpcodecError::TruncatedInput);
+            }
+            Ok(Self {
+                mode: 1,
+                reader,
+                end_pos,
+                rem_after_pending: num_nz_m1,
+                zero_rem: first_run,
+                has_pending: true,
+                pending_nz: first_val,
+                k_run,
+                all_plus_one,
+                k_mag,
+                orient: false,
+                use_rice: false,
+                k_dense: 0,
+                eff_w,
+            })
+        } else {
+            let orient = reader.read_bit()?;
+            let use_rice = reader.read_bit()?;
+            let ghost p0 = reader.pos() as int;
+            let kd_u64 = reader.read_bits(k_hdr)?;
+            proof {
+                lemma_wbits_bound(bytes_bits(orig_data), p0, k_hdr as nat);
+                lemma_pow2_eq_u64_shift(k_hdr);
+                assert(1u32 <= k_hdr && k_hdr <= 6u32 && kd_u64 < (1u64 << k_hdr)
+                    ==> kd_u64 < 64u64)
+                    by (bit_vector);
+            }
+            let k_dense: u32 = kd_u64 as u32;
+            if k_dense >= eff_w {
+                return Err(LpcodecError::InvalidHeader("pipe k_dense out of range"));
+            }
+            if reader.bits_read() > end_pos {
+                return Err(LpcodecError::TruncatedInput);
+            }
+            Ok(Self {
+                mode: 2,
+                reader,
+                end_pos,
+                rem_after_pending: 0,
+                zero_rem: 0,
+                has_pending: false,
+                pending_nz: 0,
+                k_run: 0,
+                all_plus_one: false,
+                k_mag: 0,
+                orient,
+                use_rice,
+                k_dense,
+                eff_w,
+            })
+        }
+    }
+
+    #[inline]
+    pub(crate) fn next_residual(
+        &mut self,
+        flip_neg: bool,
+        Ghost(data): Ghost<Seq<u8>>,
+    ) -> (res: Result<i64, LpcodecError>)
+        requires
+            old(self).wf_for(data),
+        ensures
+            final(self).wf_for(data),
+            match res {
+                Ok(v) => {
+                    pipe_band_next_spec(bytes_bits(data), old(self).spec_view(), flip_neg)
+                        == Some((v, final(self).spec_view()))
+                }
+                Err(_) => {
+                    pipe_band_next_spec(bytes_bits(data), old(self).spec_view(), flip_neg).is_none()
+                }
+            },
+    {
+        proof { reveal(pipe_band_next_spec); }
+        if self.mode == 0 {
+            return Ok(0);
+        }
+        if self.mode == 1 {
+            if !self.has_pending {
+                return Ok(0);
+            }
+            if self.zero_rem > 0 {
+                self.zero_rem -= 1;
+                return Ok(0);
+            }
+            let v_ori: i64 = self.pending_nz;
+            let v_out = if flip_neg { pipe_wrap_neg_i64(v_ori) } else { v_ori };
+            if self.rem_after_pending > 0 {
+                self.rem_after_pending -= 1;
+                let kr = self.k_run;
+                let apo = self.all_plus_one;
+                let km = self.k_mag;
+                let ew = self.eff_w;
+                let zr = read_unsigned_subexp(&mut self.reader, kr, PIPE_RUN_WIDTH)?;
+                let pnz: i64 = if apo {
+                    1
+                } else {
+                    let ev = read_signed_subexp(&mut self.reader, km, ew)?;
+                    if ev >= 0 {
+                        match ev.checked_add(1) {
+                            Some(v) => v,
+                            None => {
+                                return Err(LpcodecError::InvalidHeader(
+                                    "pipe nonzero overflow",
+                                ));
+                            }
+                        }
+                    } else {
+                        ev
+                    }
+                };
+                self.zero_rem = zr;
+                self.pending_nz = pnz;
+                if self.reader.bits_read() > self.end_pos {
+                    return Err(LpcodecError::TruncatedInput);
+                }
+            } else {
+                self.zero_rem = 0;
+                self.has_pending = false;
+            }
+            return Ok(v_out);
+        }
+        let ur = self.use_rice;
+        let kd = self.k_dense;
+        let ew = self.eff_w;
+        let ori = self.orient;
+        let v = if ur {
+            read_rice_esc(&mut self.reader, kd, ew)?
+        } else {
+            read_signed_subexp(&mut self.reader, kd, ew)?
+        };
+        if self.reader.bits_read() > self.end_pos {
+            return Err(LpcodecError::TruncatedInput);
+        }
+        Ok(if ori && flip_neg {
+            pipe_wrap_neg_i64(v)
+        } else {
+            v
+        })
+    }
+
+    #[inline]
+    pub(crate) fn finish_exact(self, Ghost(data): Ghost<Seq<u8>>) -> (res: Result<(), LpcodecError>)
+        requires
+            self.wf_for(data),
+        ensures
+            res.is_ok() <==> pipe_band_finish_ok_spec(self.spec_view()),
+    {
+        if self.mode == 0 {
+            return Ok(());
+        }
+        if self.mode == 1 {
+            if self.has_pending || self.rem_after_pending != 0 || self.zero_rem != 0 {
+                return Err(LpcodecError::InvalidHeader(
+                    "unconsumed non-zero symbols in PIPE band stream",
+                ));
+            }
+            if self.reader.bits_read() != self.end_pos {
+                return Err(LpcodecError::InvalidHeader(
+                    "trailing bits in PIPE RLC band stream",
+                ));
+            }
+            return Ok(());
+        }
+        if self.reader.bits_read() != self.end_pos {
+            return Err(LpcodecError::InvalidHeader(
+                "trailing bits in PIPE dense band stream",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[inline]
+fn stage_offset(a: usize, pos: usize, n: usize, m: usize) -> (off: usize)
+    requires
+        a < m,
+        pos < n,
+        m <= 15,
+        n <= (usize::MAX / 32),
+    ensures
+        off as nat == (a as nat) * (n as nat) + (pos as nat),
+        (off as nat) < (n as nat) * (m as nat),
+{
+    proof {
+        assert((a as nat) * (n as nat) + (pos as nat) < (m as nat) * (n as nat)
+            && (m as nat) * (n as nat) <= usize::MAX as nat)
+            by (nonlinear_arith)
+            requires a < m, pos < n, m <= 15, n <= (usize::MAX / 32);
+    }
+    a * n + pos
+}
+
+#[verifier::opaque]
+pub open spec fn wrapping_add_i64_spec(a: i64, b: i64) -> i64 {
+    (add(a as u64, b as u64)) as i64
+}
+
+#[inline]
+fn wrapping_add_i64_exec(a: i64, b: i64) -> (res: i64)
+    ensures
+        res == wrapping_add_i64_spec(a, b),
+{
+    proof { reveal(wrapping_add_i64_spec); }
+    #[cfg_attr(verus_only, verifier::truncate)]
+    let au = a as u64;
+    #[cfg_attr(verus_only, verifier::truncate)]
+    let bu = b as u64;
+    let su = au.wrapping_add(bu);
+    #[cfg_attr(verus_only, verifier::truncate)]
+    let r = su as i64;
+    proof {
+        assert((add(au, bu) as int)
+            == ((((au as int) + (bu as int)) % 0x1_0000_0000_0000_0000int
+                + 0x1_0000_0000_0000_0000int)
+                % 0x1_0000_0000_0000_0000int))
+            by (bit_vector);
+    }
+    r
+}
+
+fn make_zero_i64_vec_dither(len: usize) -> (v: Vec<i64>)
+    ensures
+        v@ == Seq::new(len as nat, |_i: int| 0i64),
+{
+    let mut v: Vec<i64> = Vec::with_capacity(len);
+    let mut i: usize = 0;
+    while i < len
+        invariant
+            0 <= i <= len,
+            v@.len() == i,
+            forall|k: int| 0 <= k < i ==> #[trigger] v@[k] == 0i64,
+        decreases len - i,
+    {
+        v.push(0);
+        i += 1;
+    }
+    proof { assert(v@ =~= Seq::new(len as nat, |_i: int| 0i64)); }
+    v
+}
+
+fn make_zero_usize_vec_dither(len: usize) -> (v: Vec<usize>)
+    ensures
+        v@ == Seq::new(len as nat, |_i: int| 0usize),
+{
+    let mut v: Vec<usize> = Vec::with_capacity(len);
+    let mut i: usize = 0;
+    while i < len
+        invariant
+            0 <= i <= len,
+            v@.len() == i,
+            forall|k: int| 0 <= k < i ==> #[trigger] v@[k] == 0usize,
+        decreases len - i,
+    {
+        v.push(0);
+        i += 1;
+    }
+    proof { assert(v@ =~= Seq::new(len as nat, |_i: int| 0usize)); }
+    v
+}
+
+#[verifier::opaque]
+pub open spec fn can_dither_perslice_loop_spec(
+    eff_shape: Seq<usize>,
+    n: usize,
+    min_per_slice: usize,
+    a: nat,
+) -> bool
+    decreases eff_shape.len() - a,
+{
+    if a >= eff_shape.len() {
+        false
+    } else {
+        let l = eff_shape[a as int];
+        if 2 <= l <= 256 && ((n as nat) / (l as nat)) >= (min_per_slice as nat) {
+            true
+        } else {
+            can_dither_perslice_loop_spec(eff_shape, n, min_per_slice, a + 1)
+        }
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn can_dither_perslice_rev0_spec(
+    eff_shape: Seq<usize>,
+    n: usize,
+    min_per_slice: usize,
+) -> bool {
+    if eff_shape.len() < 2 {
+        false
+    } else {
+        can_dither_perslice_loop_spec(eff_shape, n, min_per_slice, 0)
+    }
+}
+
+fn can_dither_perslice_rev0(
+    eff_shape: &[usize],
+    n: usize,
+    min_per_slice: usize,
+) -> (res: bool)
+    ensures
+        res == can_dither_perslice_rev0_spec(eff_shape@, n, min_per_slice),
+{
+    proof { reveal(can_dither_perslice_rev0_spec); }
+    let m = eff_shape.len();
+    if m < 2 {
+        return false;
+    }
+    let mut a: usize = 0;
+    while a < m
+        invariant
+            0 <= a <= m,
+            m == eff_shape@.len(),
+            m >= 2,
+            can_dither_perslice_rev0_spec(eff_shape@, n, min_per_slice)
+                == can_dither_perslice_loop_spec(eff_shape@, n, min_per_slice, a as nat),
+        decreases m - a,
+    {
+        proof { reveal(can_dither_perslice_loop_spec); }
+        let l = eff_shape[a];
+        if l >= 2 && l <= 256 && (n / l) >= min_per_slice {
+            return true;
+        }
+        a += 1;
+    }
+    proof { reveal(can_dither_perslice_loop_spec); }
+    false
+}
+
+pub struct DitherDcSpec {
+    pub is_perslice: bool,
+    pub scalar_dc: i64,
+    pub dc_axis: usize,
+    pub dc_slices: Seq<i64>,
+}
+
+struct DitherDcRev0 {
+    is_perslice: bool,
+    scalar_dc: i64,
+    dc_axis: usize,
+    dc_slices: Vec<i64>,
+}
+
+impl DitherDcRev0 {
+    spec fn spec_view(&self) -> DitherDcSpec {
+        DitherDcSpec {
+            is_perslice: self.is_perslice,
+            scalar_dc: self.scalar_dc,
+            dc_axis: self.dc_axis,
+            dc_slices: self.dc_slices@,
+        }
+    }
+
+    spec fn wf(&self, eff_shape: Seq<usize>) -> bool {
+        self.is_perslice ==> (
+            (self.dc_axis as int) < eff_shape.len()
+            && 2 <= eff_shape[self.dc_axis as int] <= 256
+            && self.dc_slices@.len() == eff_shape[self.dc_axis as int]
+        )
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn decode_perslice_dc_deltas_loop_spec(
+    bb: Seq<nat>,
+    pos: int,
+    ci: nat,
+    c_len: usize,
+    prev_dc: i64,
+    acc: Seq<i64>,
+) -> Option<(Seq<i64>, int)>
+    decreases (c_len as nat) - ci,
+{
+    if ci >= c_len as nat {
+        Some((acc, pos))
+    } else {
+        match decode_signed_subexp_spec(bb, pos, 2, 64) {
+            None => None,
+            Some((dq, p1)) => {
+                let s: int = (prev_dc as int) + (dq as int);
+                if s < (i64::MIN as int) || s > (i64::MAX as int) {
+                    None
+                } else {
+                    let next_dc: i64 = s as i64;
+                    decode_perslice_dc_deltas_loop_spec(
+                        bb,
+                        p1,
+                        ci + 1,
+                        c_len,
+                        next_dc,
+                        acc.push(next_dc),
+                    )
+                }
+            }
+        }
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn decode_perslice_dc_deltas_spec(
+    bb: Seq<nat>,
+    pos: int,
+    c_len: usize,
+    dc0: i64,
+) -> Option<(Seq<i64>, int)> {
+    decode_perslice_dc_deltas_loop_spec(bb, pos, 1, c_len, dc0, seq![dc0])
+}
+
+fn read_perslice_dc_deltas_exec(
+    reader: &mut BitReader<'_>,
+    c_len: usize,
+    dc0: i64,
+) -> (res: Result<Vec<i64>, LpcodecError>)
+    requires
+        old(reader).wf(),
+        2 <= c_len <= 256,
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(v) => {
+                v@.len() == c_len
+                && decode_perslice_dc_deltas_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    c_len,
+                    dc0,
+                ) == Some((v@, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_perslice_dc_deltas_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    c_len,
+                    dc0,
+                ).is_none()
+            }
+        },
+{
+    proof { reveal(decode_perslice_dc_deltas_spec); }
+    let ghost bb = bytes_bits(old(reader).data_spec());
+    let ghost p0 = old(reader).pos() as int;
+    let mut dc_slices: Vec<i64> = Vec::with_capacity(c_len);
+    dc_slices.push(dc0);
+    proof { assert(dc_slices@ =~= seq![dc0]); }
+    let mut prev_dc: i64 = dc0;
+    let mut ci: usize = 1;
+    while ci < c_len
+        invariant
+            reader.wf(),
+            reader.data_spec() == old(reader).data_spec(),
+            bb == bytes_bits(old(reader).data_spec()),
+            p0 == old(reader).pos() as int,
+            1 <= ci <= c_len <= 256,
+            dc_slices@.len() == ci,
+            decode_perslice_dc_deltas_spec(bb, p0, c_len, dc0)
+                == decode_perslice_dc_deltas_loop_spec(
+                    bb,
+                    reader.pos() as int,
+                    ci as nat,
+                    c_len,
+                    prev_dc,
+                    dc_slices@,
+                ),
+        decreases c_len - ci,
+    {
+        proof { reveal(decode_perslice_dc_deltas_loop_spec); }
+        let ghost pre_slices = dc_slices@;
+        let dq = read_signed_subexp(reader, 2, 64)?;
+        let next_dc = match prev_dc.checked_add(dq) {
+            Some(v) => v,
+            None => return Err(LpcodecError::InvalidHeader("per-slice DC overflow")),
+        };
+        dc_slices.push(next_dc);
+        proof { assert(dc_slices@ =~= pre_slices.push(next_dc)); }
+        prev_dc = next_dc;
+        ci += 1;
+    }
+    proof { reveal(decode_perslice_dc_deltas_loop_spec); }
+    Ok(dc_slices)
+}
+
+#[verifier::opaque]
+pub open spec fn decode_dither_dc_rev0_spec(
+    bb: Seq<nat>,
+    pos: int,
+    eff_shape: Seq<usize>,
+    n: usize,
+) -> Option<(DitherDcSpec, int)> {
+    let can_ps_dc = can_dither_perslice_rev0_spec(eff_shape, n, 32);
+    let ps_opt: Option<(bool, int)> = if can_ps_dc {
+        if pos < 0 || pos + 1 > bb.len() {
+            None
+        } else {
+            Some((bb[pos] != 0, pos + 1))
+        }
+    } else {
+        Some((false, pos))
+    };
+    match ps_opt {
+        None => None,
+        Some((dc_is_perslice, p1)) => {
+            if dc_is_perslice {
+                if p1 < 0 || p1 + 4 > bb.len() {
+                    None
+                } else {
+                    let ax = wbits(bb, p1, 4nat) as usize;
+                    if (ax as int) >= eff_shape.len()
+                        || eff_shape[ax as int] < 2
+                        || eff_shape[ax as int] > 256
+                    {
+                        None
+                    } else {
+                        let c_len = eff_shape[ax as int];
+                        match decode_dither_scalar_dc_spec(bb, p1 + 4) {
+                            None => None,
+                            Some((dc0, p2)) => {
+                                match decode_perslice_dc_deltas_spec(bb, p2, c_len, dc0) {
+                                    None => None,
+                                    Some((slices, p3)) => Some((
+                                        DitherDcSpec {
+                                            is_perslice: true,
+                                            scalar_dc: 0i64,
+                                            dc_axis: ax,
+                                            dc_slices: slices,
+                                        },
+                                        p3,
+                                    )),
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                match decode_dither_scalar_dc_spec(bb, p1) {
+                    None => None,
+                    Some((sdc, p2)) => Some((
+                        DitherDcSpec {
+                            is_perslice: false,
+                            scalar_dc: sdc,
+                            dc_axis: 0usize,
+                            dc_slices: Seq::empty(),
+                        },
+                        p2,
+                    )),
+                }
+            }
+        }
+    }
+}
+
+fn read_dither_dc_rev0_exec(
+    reader: &mut BitReader<'_>,
+    eff_shape: &[usize],
+    n: usize,
+) -> (res: Result<DitherDcRev0, LpcodecError>)
+    requires
+        old(reader).wf(),
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(dc) => {
+                dc.wf(eff_shape@)
+                && decode_dither_dc_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    eff_shape@,
+                    n,
+                ) == Some((dc.spec_view(), final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_dither_dc_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    eff_shape@,
+                    n,
+                ).is_none()
+            }
+        },
+{
+    proof {
+        reveal(decode_dither_dc_rev0_spec);
+        lemma_bytes_bits(reader.data_spec());
+    }
+    let m = eff_shape.len();
+    let can_ps_dc = can_dither_perslice_rev0(eff_shape, n, 32);
+    let dc_is_perslice = if can_ps_dc { reader.read_bit()? } else { false };
+    if dc_is_perslice {
+        let ghost p_ax = reader.pos() as int;
+        let ax_u64 = reader.read_bits(4)?;
+        proof {
+            lemma_wbits_bound(bytes_bits(old(reader).data_spec()), p_ax, 4);
+            lemma_pow2_eq_u64_shift(4);
+            assert((1u64 << 4u32) == 16u64) by (bit_vector);
+        }
+        let ax: usize = ax_u64 as usize;
+        if ax >= m || eff_shape[ax] < 2 || eff_shape[ax] > 256 {
+            return Err(LpcodecError::InvalidHeader("invalid per-slice DC axis"));
+        }
+        let c_len = eff_shape[ax];
+        let dc0 = read_dither_scalar_dc(reader)?;
+        let dc_slices = read_perslice_dc_deltas_exec(reader, c_len, dc0)?;
+        Ok(DitherDcRev0 {
+            is_perslice: true,
+            scalar_dc: 0,
+            dc_axis: ax,
+            dc_slices,
+        })
+    } else {
+        let scalar_dc = read_dither_scalar_dc(reader)?;
+        let empty: Vec<i64> = Vec::new();
+        proof { assert(empty@ =~= Seq::empty()); }
+        Ok(DitherDcRev0 {
+            is_perslice: false,
+            scalar_dc,
+            dc_axis: 0,
+            dc_slices: empty,
+        })
+    }
+}
+
+pub open spec fn dither_axis_pred_wf_spec(p: DitherAxisPred) -> bool {
+    match p {
+        DitherAxisPred::Zero => true,
+        DitherAxisPred::Ar2(c) => -32 <= c.c1 <= 32 && -16 <= c.c2 <= 16,
+        DitherAxisPred::Ema(sh) => 1 <= sh <= 3,
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn decode_one_dither_pred_spec(
+    bb: Seq<nat>,
+    pos: int,
+    axis_len: usize,
+    has_any_ext: bool,
+) -> Option<(DitherAxisPred, i32, int)> {
+    if axis_len < 2 {
+        Some((DitherAxisPred::Zero, 0i32, pos))
+    } else if pos < 0 || pos + 1 > bb.len() {
+        None
+    } else if bb[pos] == 0 {
+        Some((DitherAxisPred::Zero, 0i32, pos + 1))
+    } else {
+        let ext_opt: Option<(bool, int)> = if has_any_ext {
+            if pos + 2 > bb.len() {
+                None
+            } else {
+                Some((bb[pos + 1] != 0, pos + 2))
+            }
+        } else {
+            Some((false, pos + 1))
+        };
+        match ext_opt {
+            None => None,
+            Some((is_ext, p1)) => {
+                if is_ext {
+                    if p1 + 2 > bb.len() {
+                        None
+                    } else {
+                        let m_raw = wbits(bb, p1, 2nat) as u8;
+                        let m_sh: u8 = (m_raw + 1) as u8;
+                        if m_sh > 3 {
+                            None
+                        } else {
+                            Some((DitherAxisPred::Ema(m_sh), 0i32, p1 + 2))
+                        }
+                    }
+                } else {
+                    match decode_dither_ar2_q4_spec(bb, p1) {
+                        None => None,
+                        Some((c, p2)) => {
+                            let a1 = stepdown_dither_ar2_q4_spec(c);
+                            Some((DitherAxisPred::Ar2(c), a1, p2))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn read_one_dither_pred_exec(
+    reader: &mut BitReader<'_>,
+    axis_len: usize,
+    has_any_ext: bool,
+) -> (res: Result<(DitherAxisPred, i32), LpcodecError>)
+    requires
+        old(reader).wf(),
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok((pr, a1)) => {
+                dither_axis_pred_wf_spec(pr)
+                && -15 <= a1 <= 16
+                && decode_one_dither_pred_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    axis_len,
+                    has_any_ext,
+                ) == Some((pr, a1, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_one_dither_pred_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    axis_len,
+                    has_any_ext,
+                ).is_none()
+            }
+        },
+{
+    proof {
+        reveal(decode_one_dither_pred_spec);
+        lemma_bytes_bits(reader.data_spec());
+    }
+    if axis_len < 2 {
+        return Ok((DitherAxisPred::Zero, 0));
+    }
+    let active = reader.read_bit()?;
+    if !active {
+        return Ok((DitherAxisPred::Zero, 0));
+    }
+    let is_ext = if has_any_ext { reader.read_bit()? } else { false };
+    if is_ext {
+        let ghost p0 = reader.pos() as int;
+        let m_raw = reader.read_bits(2)?;
+        proof {
+            lemma_wbits_bound(bytes_bits(old(reader).data_spec()), p0, 2);
+            lemma_pow2_eq_u64_shift(2);
+            assert((1u64 << 2u32) == 4u64) by (bit_vector);
+        }
+        let m_sh: u8 = (m_raw as u8) + 1;
+        if m_sh > 3 {
+            return Err(LpcodecError::InvalidHeader("invalid EMA shift"));
+        }
+        Ok((DitherAxisPred::Ema(m_sh), 0))
+    } else {
+        let c = read_dither_ar2_q4(reader)?;
+        let a1 = stepdown_dither_ar2_q4(c);
+        Ok((DitherAxisPred::Ar2(c), a1))
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn decode_dither_preds_loop_spec(
+    bb: Seq<nat>,
+    pos: int,
+    eff_shape: Seq<usize>,
+    has_any_ext: bool,
+    pa: nat,
+    preds_acc: Seq<DitherAxisPred>,
+    a1s_acc: Seq<i32>,
+) -> Option<(Seq<DitherAxisPred>, Seq<i32>, int)>
+    decreases eff_shape.len() - pa,
+{
+    if pa >= eff_shape.len() {
+        Some((preds_acc, a1s_acc, pos))
+    } else {
+        match decode_one_dither_pred_spec(bb, pos, eff_shape[pa as int], has_any_ext) {
+            None => None,
+            Some((pr, a1, p1)) => decode_dither_preds_loop_spec(
+                bb,
+                p1,
+                eff_shape,
+                has_any_ext,
+                pa + 1,
+                preds_acc.push(pr),
+                a1s_acc.push(a1),
+            ),
+        }
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn decode_dither_preds_rev0_spec(
+    bb: Seq<nat>,
+    pos: int,
+    eff_shape: Seq<usize>,
+) -> Option<(Seq<DitherAxisPred>, Seq<i32>, int)> {
+    if pos < 0 || pos + 1 > bb.len() {
+        None
+    } else {
+        let has_any_ext = bb[pos] != 0;
+        decode_dither_preds_loop_spec(
+            bb,
+            pos + 1,
+            eff_shape,
+            has_any_ext,
+            0,
+            Seq::empty(),
+            Seq::empty(),
+        )
+    }
+}
+
+fn read_dither_preds_rev0_exec(
+    reader: &mut BitReader<'_>,
+    eff_shape: &[usize],
+) -> (res: Result<(Vec<DitherAxisPred>, Vec<i32>), LpcodecError>)
+    requires
+        old(reader).wf(),
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok((preds, a1s)) => {
+                preds@.len() == eff_shape@.len()
+                && a1s@.len() == eff_shape@.len()
+                && (forall|k: int| 0 <= k < preds@.len() ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]))
+                && (forall|k: int| 0 <= k < a1s@.len() ==> -15 <= #[trigger] a1s@[k] <= 16)
+                && decode_dither_preds_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    eff_shape@,
+                ) == Some((preds@, a1s@, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_dither_preds_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    eff_shape@,
+                ).is_none()
+            }
+        },
+{
+    proof {
+        reveal(decode_dither_preds_rev0_spec);
+        lemma_bytes_bits(reader.data_spec());
+    }
+    let ghost bb = bytes_bits(old(reader).data_spec());
+    let ghost p0 = old(reader).pos() as int;
+    let m = eff_shape.len();
+    let has_any_ext = reader.read_bit()?;
+    let mut preds: Vec<DitherAxisPred> = Vec::with_capacity(m);
+    let mut a1s: Vec<i32> = Vec::with_capacity(m);
+    proof {
+        assert(preds@ =~= Seq::empty());
+        assert(a1s@ =~= Seq::empty());
+    }
+    let mut pa: usize = 0;
+    while pa < m
+        invariant
+            reader.wf(),
+            reader.data_spec() == old(reader).data_spec(),
+            bb == bytes_bits(old(reader).data_spec()),
+            p0 == old(reader).pos() as int,
+            m == eff_shape@.len(),
+            0 <= pa <= m,
+            preds@.len() == pa,
+            a1s@.len() == pa,
+            forall|k: int| 0 <= k < pa ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+            forall|k: int| 0 <= k < pa ==> -15 <= #[trigger] a1s@[k] <= 16,
+            decode_dither_preds_rev0_spec(bb, p0, eff_shape@)
+                == decode_dither_preds_loop_spec(
+                    bb,
+                    reader.pos() as int,
+                    eff_shape@,
+                    has_any_ext,
+                    pa as nat,
+                    preds@,
+                    a1s@,
+                ),
+        decreases m - pa,
+    {
+        proof { reveal(decode_dither_preds_loop_spec); }
+        let ghost pre_p = preds@;
+        let ghost pre_a = a1s@;
+        let pa_pair = read_one_dither_pred_exec(reader, eff_shape[pa], has_any_ext)?;
+        let pr = pa_pair.0;
+        let a1 = pa_pair.1;
+        preds.push(pr);
+        a1s.push(a1);
+        proof {
+            assert(preds@ =~= pre_p.push(pr));
+            assert(a1s@ =~= pre_a.push(a1));
+        }
+        pa += 1;
+    }
+    proof { reveal(decode_dither_preds_loop_spec); }
+    Ok((preds, a1s))
+}
+
+#[verifier::opaque]
+pub open spec fn decode_dither_rmode_rev0_spec(
+    bb: Seq<nat>,
+    pos: int,
+    can_ps_rmode: bool,
+) -> Option<(u8, int)> {
+    if pos < 0 || pos + 1 > bb.len() {
+        None
+    } else if bb[pos] == 0 {
+        Some((2u8, pos + 1))
+    } else if pos + 2 > bb.len() {
+        None
+    } else if bb[pos + 1] == 0 {
+        Some((4u8, pos + 2))
+    } else if can_ps_rmode {
+        if pos + 3 > bb.len() {
+            None
+        } else if bb[pos + 2] == 0 {
+            Some((3u8, pos + 3))
+        } else if pos + 4 > bb.len() {
+            None
+        } else if bb[pos + 3] == 0 {
+            Some((1u8, pos + 4))
+        } else {
+            Some((0u8, pos + 4))
+        }
+    } else if pos + 3 > bb.len() {
+        None
+    } else if bb[pos + 2] == 0 {
+        Some((1u8, pos + 3))
+    } else {
+        Some((0u8, pos + 3))
+    }
+}
+
+fn read_dither_rmode_rev0_exec(
+    reader: &mut BitReader<'_>,
+    can_ps_rmode: bool,
+) -> (res: Result<u8, LpcodecError>)
+    requires
+        old(reader).wf(),
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(rm) => {
+                rm <= 4u8
+                && (!can_ps_rmode ==> rm != 3u8)
+                && decode_dither_rmode_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    can_ps_rmode,
+                ) == Some((rm, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_dither_rmode_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    can_ps_rmode,
+                ).is_none()
+            }
+        },
+{
+    proof {
+        reveal(decode_dither_rmode_rev0_spec);
+        lemma_bytes_bits(reader.data_spec());
+    }
+    let rm: u8 = if !reader.read_bit()? {
+        2
+    } else if !reader.read_bit()? {
+        4
+    } else if can_ps_rmode {
+        if !reader.read_bit()? {
+            3
+        } else if !reader.read_bit()? {
+            1
+        } else {
+            0
+        }
+    } else if !reader.read_bit()? {
+        1
+    } else {
+        0
+    };
+    Ok(rm)
+}
+
+#[verifier::opaque]
+pub open spec fn eval_dither_elem_dc_spec(
+    dc: DitherDcSpec,
+    strides: Seq<usize>,
+    eff_shape: Seq<usize>,
+    idx: usize,
+) -> i64 {
+    if dc.is_perslice {
+        let c_dc: usize = ((idx / strides[dc.dc_axis as int]) % eff_shape[dc.dc_axis as int]) as usize;
+        dc.dc_slices[c_dc as int]
+    } else {
+        dc.scalar_dc
+    }
+}
+
+#[inline]
+fn eval_dither_elem_dc_exec(
+    dc: &DitherDcRev0,
+    strides: &[usize],
+    eff_shape: &[usize],
+    idx: usize,
+) -> (res: i64)
+    requires
+        strides@.len() == eff_shape@.len(),
+        dc.wf(eff_shape@),
+        forall|a: int| 0 <= a < strides@.len() ==> #[trigger] strides@[a] >= 1,
+    ensures
+        res == eval_dither_elem_dc_spec(dc.spec_view(), strides@, eff_shape@, idx),
+{
+    proof { reveal(eval_dither_elem_dc_spec); }
+    if dc.is_perslice {
+        let st = strides[dc.dc_axis];
+        let cl = eff_shape[dc.dc_axis];
+        let c_dc = (idx / st) % cl;
+        dc.dc_slices[c_dc]
+    } else {
+        dc.scalar_dc
+    }
+}
+
+pub open spec fn eval_dither_axis_pred_spec(
+    eff_shape: Seq<usize>,
+    strides: Seq<usize>,
+    preds: Seq<DitherAxisPred>,
+    a1s: Seq<i32>,
+    coord: Seq<usize>,
+    fg_valid: Seq<bool>,
+    stages: Seq<i64>,
+    a: usize,
+    idx: usize,
+    n: usize,
+) -> i64 {
+    let st_a: usize = strides[a as int];
+    let ca: usize = coord[a as int];
+    if eff_shape[a as int] < 2 {
+        0i64
+    } else {
+        match preds[a as int] {
+            DitherAxisPred::Zero => 0i64,
+            DitherAxisPred::Ar2(c) => {
+                if ca >= 2
+                    && (idx as nat) >= 2 * (st_a as nat)
+                    && fg_valid[(idx - st_a) as int]
+                    && fg_valid[(idx - 2 * st_a) as int]
+                {
+                    if c.c1 == 0 && c.c2 == 0 {
+                        0i64
+                    } else {
+                        let o1: int = ((a as nat) * (n as nat) + ((idx - st_a) as nat)) as int;
+                        let o2: int = ((a as nat) * (n as nat) + ((idx - 2 * st_a) as nat)) as int;
+                        eval_q4_pair_sat64_spec(stages[o1], stages[o2], c.c1, c.c2)
+                    }
+                } else if ca >= 1 && idx >= st_a && fg_valid[(idx - st_a) as int] {
+                    let a1 = a1s[a as int];
+                    if a1 == 0 {
+                        0i64
+                    } else {
+                        let o1: int = ((a as nat) * (n as nat) + ((idx - st_a) as nat)) as int;
+                        eval_q4_1lag_sat64_spec(stages[o1], a1)
+                    }
+                } else {
+                    0i64
+                }
+            }
+            DitherAxisPred::Ema(_) => {
+                if ca >= 1 && idx >= st_a && fg_valid[(idx - st_a) as int] {
+                    let o1: int = ((a as nat) * (n as nat) + ((idx - st_a) as nat)) as int;
+                    stages[o1]
+                } else {
+                    0i64
+                }
+            }
+        }
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn eval_dither_stage_preds_loop_spec(
+    eff_shape: Seq<usize>,
+    strides: Seq<usize>,
+    preds: Seq<DitherAxisPred>,
+    a1s: Seq<i32>,
+    coord: Seq<usize>,
+    fg_valid: Seq<bool>,
+    stages: Seq<i64>,
+    idx: usize,
+    n: usize,
+    m: usize,
+    a: nat,
+    sp_acc: Seq<i64>,
+    yhat_acc: i64,
+) -> (Seq<i64>, i64)
+    decreases (m as nat) - a,
+{
+    if a >= m as nat {
+        (sp_acc, yhat_acc)
+    } else {
+        let p_a = eval_dither_axis_pred_spec(
+            eff_shape,
+            strides,
+            preds,
+            a1s,
+            coord,
+            fg_valid,
+            stages,
+            a as usize,
+            idx,
+            n,
+        );
+        let next_yhat = sat_add_i64_spec(yhat_acc, p_a);
+        eval_dither_stage_preds_loop_spec(
+            eff_shape,
+            strides,
+            preds,
+            a1s,
+            coord,
+            fg_valid,
+            stages,
+            idx,
+            n,
+            m,
+            a + 1,
+            sp_acc.push(p_a),
+            next_yhat,
+        )
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn eval_dither_stage_preds_spec(
+    eff_shape: Seq<usize>,
+    strides: Seq<usize>,
+    preds: Seq<DitherAxisPred>,
+    a1s: Seq<i32>,
+    coord: Seq<usize>,
+    fg_valid: Seq<bool>,
+    stages: Seq<i64>,
+    idx: usize,
+    n: usize,
+    m: usize,
+) -> (Seq<i64>, i64) {
+    eval_dither_stage_preds_loop_spec(
+        eff_shape,
+        strides,
+        preds,
+        a1s,
+        coord,
+        fg_valid,
+        stages,
+        idx,
+        n,
+        m,
+        0,
+        Seq::empty(),
+        0i64,
+    )
+}
+
+fn eval_dither_stage_preds_exec(
+    eff_shape: &[usize],
+    strides: &[usize],
+    preds: &[DitherAxisPred],
+    a1s: &[i32],
+    coord: &[usize],
+    fg_valid: &[bool],
+    stages: &[i64],
+    stage_preds: &mut Vec<i64>,
+    idx: usize,
+    n: usize,
+    m: usize,
+) -> (y_hat_q8: i64)
+    requires
+        idx < n,
+        m <= 15,
+        n <= (usize::MAX / 32),
+        eff_shape@.len() == m,
+        strides@.len() == m,
+        preds@.len() == m,
+        a1s@.len() == m,
+        coord@.len() == m,
+        old(stage_preds)@.len() == m,
+        fg_valid@.len() == n,
+        stages@.len() == (n as nat) * (m as nat),
+        forall|k: int| 0 <= k < m ==> 1 <= (#[trigger] strides@[k] as nat) <= (n as nat) + 1,
+        forall|k: int| 0 <= k < m ==> -15 <= #[trigger] a1s@[k] <= 16,
+        forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+    ensures
+        final(stage_preds)@.len() == m,
+        (final(stage_preds)@, y_hat_q8)
+            == eval_dither_stage_preds_spec(
+                eff_shape@,
+                strides@,
+                preds@,
+                a1s@,
+                coord@,
+                fg_valid@,
+                stages@,
+                idx,
+                n,
+                m,
+            ),
+        final(stage_preds)@
+            == eval_dither_stage_preds_spec(
+                eff_shape@,
+                strides@,
+                preds@,
+                a1s@,
+                coord@,
+                fg_valid@,
+                stages@,
+                idx,
+                n,
+                m,
+            ).0,
+        y_hat_q8
+            == eval_dither_stage_preds_spec(
+                eff_shape@,
+                strides@,
+                preds@,
+                a1s@,
+                coord@,
+                fg_valid@,
+                stages@,
+                idx,
+                n,
+                m,
+            ).1,
+{
+    proof { reveal(eval_dither_stage_preds_spec); }
+    let mut y_hat_q8: i64 = 0;
+    let mut sp_acc: Ghost<Seq<i64>> = Ghost(Seq::empty());
+    let mut a: usize = 0;
+    while a < m
+        invariant
+            0 <= a <= m <= 15,
+            idx < n,
+            n <= (usize::MAX / 32),
+            eff_shape@.len() == m,
+            strides@.len() == m,
+            preds@.len() == m,
+            a1s@.len() == m,
+            coord@.len() == m,
+            stage_preds@.len() == m,
+            fg_valid@.len() == n,
+            stages@.len() == (n as nat) * (m as nat),
+            sp_acc@.len() == a,
+            forall|k: int| 0 <= k < a ==> #[trigger] stage_preds@[k] == sp_acc@[k],
+            forall|k: int| 0 <= k < m ==> 1 <= (#[trigger] strides@[k] as nat) <= (n as nat) + 1,
+            forall|k: int| 0 <= k < m ==> -15 <= #[trigger] a1s@[k] <= 16,
+            forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+            eval_dither_stage_preds_spec(
+                eff_shape@,
+                strides@,
+                preds@,
+                a1s@,
+                coord@,
+                fg_valid@,
+                stages@,
+                idx,
+                n,
+                m,
+            ) == eval_dither_stage_preds_loop_spec(
+                eff_shape@,
+                strides@,
+                preds@,
+                a1s@,
+                coord@,
+                fg_valid@,
+                stages@,
+                idx,
+                n,
+                m,
+                a as nat,
+                sp_acc@,
+                y_hat_q8,
+            ),
+        decreases m - a,
+    {
+        proof { reveal(eval_dither_stage_preds_loop_spec); }
+        let st_a: usize = strides[a];
+        let ca: usize = coord[a];
+        let p_a: i64 = if eff_shape[a] < 2 {
+            0
+        } else {
+            let pred_a = preds[a];
+            match pred_a {
+                DitherAxisPred::Zero => 0,
+                DitherAxisPred::Ar2(c) => {
+                    if ca >= 2 && idx >= 2 * st_a && fg_valid[idx - st_a] && fg_valid[idx - 2 * st_a] {
+                        if c.c1 == 0 && c.c2 == 0 {
+                            0
+                        } else {
+                            let o1 = stage_offset(a, idx - st_a, n, m);
+                            let o2 = stage_offset(a, idx - 2 * st_a, n, m);
+                            eval_q4_pair_sat64(stages[o1], stages[o2], c.c1, c.c2)
+                        }
+                    } else if ca >= 1 && idx >= st_a && fg_valid[idx - st_a] {
+                        let a1 = a1s[a];
+                        if a1 == 0 {
+                            0
+                        } else {
+                            let o1 = stage_offset(a, idx - st_a, n, m);
+                            eval_q4_1lag_sat64(stages[o1], a1)
+                        }
+                    } else {
+                        0
+                    }
+                }
+                DitherAxisPred::Ema(_) => {
+                    if ca >= 1 && idx >= st_a && fg_valid[idx - st_a] {
+                        let o1 = stage_offset(a, idx - st_a, n, m);
+                        stages[o1]
+                    } else {
+                        0
+                    }
+                }
+            }
+        };
+        stage_preds.set(a, p_a);
+        sp_acc = Ghost(sp_acc@.push(p_a));
+        proof {
+            assert(forall|k: int| 0 <= k <= a as int ==> #[trigger] stage_preds@[k] == sp_acc@[k]);
+        }
+        y_hat_q8 = sat_add_i64(y_hat_q8, p_a);
+        a += 1;
+    }
+    proof {
+        reveal(eval_dither_stage_preds_loop_spec);
+        assert(stage_preds@ =~= sp_acc@);
+    }
+    y_hat_q8
+}
+
+#[verifier::opaque]
+pub open spec fn update_dither_stages_loop_spec(
+    strides: Seq<usize>,
+    preds: Seq<DitherAxisPred>,
+    coord: Seq<usize>,
+    fg_valid: Seq<bool>,
+    stage_preds: Seq<i64>,
+    stages: Seq<i64>,
+    cur_r: i64,
+    idx: usize,
+    n: usize,
+    m: usize,
+    ua: nat,
+) -> Seq<i64>
+    decreases (m as nat) - ua,
+{
+    if ua >= m as nat {
+        stages
+    } else {
+        let st_a: usize = strides[ua as int];
+        let stored: i64 = match preds[ua as int] {
+            DitherAxisPred::Ema(m_sh) => {
+                if coord[ua as int] >= 1 && idx >= st_a && fg_valid[(idx - st_a) as int] {
+                    ema_round_step_sat64_spec(stage_preds[ua as int], cur_r, m_sh)
+                } else {
+                    cur_r
+                }
+            }
+            _ => cur_r,
+        };
+        let dst_off: int = ((ua as nat) * (n as nat) + (idx as nat)) as int;
+        let next_stages = stages.update(dst_off, stored);
+        let next_r: i64 = if ua + 1 < m as nat {
+            sat_sub_i64_spec(cur_r, stage_preds[ua as int])
+        } else {
+            cur_r
+        };
+        update_dither_stages_loop_spec(
+            strides,
+            preds,
+            coord,
+            fg_valid,
+            stage_preds,
+            next_stages,
+            next_r,
+            idx,
+            n,
+            m,
+            ua + 1,
+        )
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn update_dither_stages_spec(
+    strides: Seq<usize>,
+    preds: Seq<DitherAxisPred>,
+    coord: Seq<usize>,
+    fg_valid: Seq<bool>,
+    stage_preds: Seq<i64>,
+    stages: Seq<i64>,
+    cur_r: i64,
+    idx: usize,
+    n: usize,
+    m: usize,
+) -> Seq<i64> {
+    update_dither_stages_loop_spec(
+        strides,
+        preds,
+        coord,
+        fg_valid,
+        stage_preds,
+        stages,
+        cur_r,
+        idx,
+        n,
+        m,
+        0,
+    )
+}
+
+fn update_dither_stages_exec(
+    strides: &[usize],
+    preds: &[DitherAxisPred],
+    coord: &[usize],
+    fg_valid: &[bool],
+    stage_preds: &[i64],
+    stages: &mut Vec<i64>,
+    cur_r_init: i64,
+    idx: usize,
+    n: usize,
+    m: usize,
+)
+    requires
+        idx < n,
+        m <= 15,
+        n <= (usize::MAX / 32),
+        strides@.len() == m,
+        preds@.len() == m,
+        coord@.len() == m,
+        stage_preds@.len() == m,
+        fg_valid@.len() == n,
+        old(stages)@.len() == (n as nat) * (m as nat),
+        forall|k: int| 0 <= k < m ==> 1 <= (#[trigger] strides@[k] as nat) <= (n as nat) + 1,
+        forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+    ensures
+        final(stages)@.len() == (n as nat) * (m as nat),
+        final(stages)@
+            == update_dither_stages_spec(
+                strides@,
+                preds@,
+                coord@,
+                fg_valid@,
+                stage_preds@,
+                old(stages)@,
+                cur_r_init,
+                idx,
+                n,
+                m,
+            ),
+{
+    proof { reveal(update_dither_stages_spec); }
+    let mut cur_r: i64 = cur_r_init;
+    let mut ua: usize = 0;
+    while ua < m
+        invariant
+            0 <= ua <= m <= 15,
+            idx < n,
+            n <= (usize::MAX / 32),
+            strides@.len() == m,
+            preds@.len() == m,
+            coord@.len() == m,
+            stage_preds@.len() == m,
+            fg_valid@.len() == n,
+            stages@.len() == (n as nat) * (m as nat),
+            forall|k: int| 0 <= k < m ==> 1 <= (#[trigger] strides@[k] as nat) <= (n as nat) + 1,
+            forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+            update_dither_stages_spec(
+                strides@,
+                preds@,
+                coord@,
+                fg_valid@,
+                stage_preds@,
+                old(stages)@,
+                cur_r_init,
+                idx,
+                n,
+                m,
+            ) == update_dither_stages_loop_spec(
+                strides@,
+                preds@,
+                coord@,
+                fg_valid@,
+                stage_preds@,
+                stages@,
+                cur_r,
+                idx,
+                n,
+                m,
+                ua as nat,
+            ),
+        decreases m - ua,
+    {
+        proof { reveal(update_dither_stages_loop_spec); }
+        let st_a: usize = strides[ua];
+        let pred_ua = preds[ua];
+        let stored: i64 = match pred_ua {
+            DitherAxisPred::Ema(m_sh) => {
+                if coord[ua] >= 1 && idx >= st_a && fg_valid[idx - st_a] {
+                    ema_round_step_sat64(stage_preds[ua], cur_r, m_sh)
+                } else {
+                    cur_r
+                }
+            }
+            _ => cur_r,
+        };
+        let dst_off = stage_offset(ua, idx, n, m);
+        stages.set(dst_off, stored);
+        if ua + 1 < m {
+            cur_r = sat_sub_i64(cur_r, stage_preds[ua]);
+        }
+        ua += 1;
+    }
+    proof { reveal(update_dither_stages_loop_spec); }
+}
+
+#[verifier::opaque]
+pub open spec fn advance_dither_coord_loop_spec(
+    eff_shape: Seq<usize>,
+    coord: Seq<usize>,
+    ca_rev: nat,
+) -> Seq<usize>
+    decreases ca_rev,
+{
+    if ca_rev == 0 {
+        coord
+    } else {
+        let d_idx: int = (ca_rev - 1) as int;
+        let c_cur: usize = coord[d_idx];
+        let next_c: usize = if c_cur < usize::MAX { (c_cur + 1) as usize } else { 0usize };
+        if next_c < eff_shape[d_idx] {
+            coord.update(d_idx, next_c)
+        } else {
+            advance_dither_coord_loop_spec(
+                eff_shape,
+                coord.update(d_idx, 0usize),
+                (ca_rev - 1) as nat,
+            )
+        }
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn advance_dither_coord_spec(
+    eff_shape: Seq<usize>,
+    coord: Seq<usize>,
+    m: usize,
+) -> Seq<usize> {
+    advance_dither_coord_loop_spec(eff_shape, coord, m as nat)
+}
+
+fn advance_dither_coord_exec(eff_shape: &[usize], coord: &mut Vec<usize>, m: usize)
+    requires
+        eff_shape@.len() == m,
+        old(coord)@.len() == m,
+    ensures
+        final(coord)@.len() == m,
+        final(coord)@ == advance_dither_coord_spec(eff_shape@, old(coord)@, m),
+{
+    proof { reveal(advance_dither_coord_spec); }
+    let mut ca_rev: usize = m;
+    while ca_rev > 0
+        invariant
+            0 <= ca_rev <= m,
+            eff_shape@.len() == m,
+            coord@.len() == m,
+            advance_dither_coord_spec(eff_shape@, old(coord)@, m)
+                == advance_dither_coord_loop_spec(eff_shape@, coord@, ca_rev as nat),
+        decreases ca_rev,
+    {
+        proof { reveal(advance_dither_coord_loop_spec); }
+        let d_idx = ca_rev - 1;
+        let next_c = if coord[d_idx] < usize::MAX { coord[d_idx] + 1 } else { 0 };
+        if next_c < eff_shape[d_idx] {
+            coord.set(d_idx, next_c);
+            return;
+        }
+        coord.set(d_idx, 0);
+        ca_rev -= 1;
+    }
+    proof { reveal(advance_dither_coord_loop_spec); }
+}
+
+#[verifier::opaque]
+pub open spec fn decode_dither_pipe_loop_spec(
+    bb: Seq<nat>,
+    st0: PipeBandSpec,
+    st1: PipeBandSpec,
+    st2: PipeBandSpec,
+    tau: u8,
+    u_q8_perm: Seq<i64>,
+    fg_valid: Seq<bool>,
+    eff_shape: Seq<usize>,
+    strides: Seq<usize>,
+    scale: Rev0DitherScaleSpec,
+    dc: DitherDcSpec,
+    preds: Seq<DitherAxisPred>,
+    a1s: Seq<i32>,
+    idx: nat,
+    n: usize,
+    m: usize,
+    coord: Seq<usize>,
+    stages: Seq<i64>,
+    q_vals: Seq<i64>,
+) -> Option<Seq<i64>>
+    decreases (n as nat) - idx,
+{
+    if idx >= n as nat {
+        if pipe_band_finish_ok_spec(st0)
+            && pipe_band_finish_ok_spec(st1)
+            && pipe_band_finish_ok_spec(st2)
+        {
+            Some(q_vals)
+        } else {
+            None
+        }
+    } else if !fg_valid[idx as int] {
+        let next_coord = advance_dither_coord_spec(eff_shape, coord, m);
+        decode_dither_pipe_loop_spec(
+            bb,
+            st0,
+            st1,
+            st2,
+            tau,
+            u_q8_perm,
+            fg_valid,
+            eff_shape,
+            strides,
+            scale,
+            dc,
+            preds,
+            a1s,
+            idx + 1,
+            n,
+            m,
+            next_coord,
+            stages,
+            q_vals,
+        )
+    } else {
+        let sp_pair = eval_dither_stage_preds_spec(
+            eff_shape,
+            strides,
+            preds,
+            a1s,
+            coord,
+            fg_valid,
+            stages,
+            idx as usize,
+            n,
+            m,
+        );
+        let sp = sp_pair.0;
+        let y_hat_q8 = sp_pair.1;
+        let elem_dc = eval_dither_elem_dc_spec(dc, strides, eff_shape, idx as usize);
+        let pred_tup = eval_scale_predict_q_rev0_spec(
+            scale,
+            idx as int,
+            y_hat_q8,
+            u_q8_perm[idx as int],
+            elem_dc,
+        );
+        let q_hat = pred_tup.0;
+        let d_b = pred_tup.1;
+        let fn_b = pred_tup.2;
+        let r_opt: Option<(i64, PipeBandSpec, PipeBandSpec, PipeBandSpec)> = if d_b > tau {
+            Some((0i64, st0, st1, st2))
+        } else {
+            let bi = pipe_band_index_spec(d_b);
+            if bi == 0 {
+                match pipe_band_next_spec(bb, st0, fn_b) {
+                    Some((r, n0)) => Some((r, n0, st1, st2)),
+                    None => None,
+                }
+            } else if bi == 1 {
+                match pipe_band_next_spec(bb, st1, fn_b) {
+                    Some((r, n1)) => Some((r, st0, n1, st2)),
+                    None => None,
+                }
+            } else {
+                match pipe_band_next_spec(bb, st2, fn_b) {
+                    Some((r, n2)) => Some((r, st0, st1, n2)),
+                    None => None,
+                }
+            }
+        };
+        match r_opt {
+            None => None,
+            Some((r_i, n0, n1, n2)) => {
+                let qi = wrapping_add_i64_spec(q_hat, r_i);
+                let next_qv = q_vals.update(idx as int, qi);
+                let cur_r = eval_scale_recon_y_q8_rev0_spec(
+                    scale,
+                    idx as int,
+                    qi,
+                    u_q8_perm[idx as int],
+                    elem_dc,
+                );
+                let next_stages = update_dither_stages_spec(
+                    strides,
+                    preds,
+                    coord,
+                    fg_valid,
+                    sp,
+                    stages,
+                    cur_r,
+                    idx as usize,
+                    n,
+                    m,
+                );
+                let next_coord = advance_dither_coord_spec(eff_shape, coord, m);
+                decode_dither_pipe_loop_spec(
+                    bb,
+                    n0,
+                    n1,
+                    n2,
+                    tau,
+                    u_q8_perm,
+                    fg_valid,
+                    eff_shape,
+                    strides,
+                    scale,
+                    dc,
+                    preds,
+                    a1s,
+                    idx + 1,
+                    n,
+                    m,
+                    next_coord,
+                    next_stages,
+                    next_qv,
+                )
+            }
+        }
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn decode_dither_pipe_run_spec(
+    bb: Seq<nat>,
+    st0: PipeBandSpec,
+    st1: PipeBandSpec,
+    st2: PipeBandSpec,
+    tau: u8,
+    u_q8_perm: Seq<i64>,
+    fg_valid: Seq<bool>,
+    eff_shape: Seq<usize>,
+    strides: Seq<usize>,
+    scale: Rev0DitherScaleSpec,
+    dc: DitherDcSpec,
+    preds: Seq<DitherAxisPred>,
+    a1s: Seq<i32>,
+    n: usize,
+    m: usize,
+) -> Option<Seq<i64>> {
+    decode_dither_pipe_loop_spec(
+        bb,
+        st0,
+        st1,
+        st2,
+        tau,
+        u_q8_perm,
+        fg_valid,
+        eff_shape,
+        strides,
+        scale,
+        dc,
+        preds,
+        a1s,
+        0,
+        n,
+        m,
+        Seq::new(m as nat, |_i: int| 0usize),
+        Seq::new((n as nat) * (m as nat), |_i: int| 0i64),
+        Seq::new(n as nat, |_i: int| 0i64),
+    )
+}
+
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(80))]
+fn decode_dither_pipe_run_exec<'r, 'a>(
+    d0_init: PipeBandDecoderRev0<'r>,
+    d1_init: PipeBandDecoderRev0<'r>,
+    d2_init: PipeBandDecoderRev0<'r>,
+    tau: u8,
+    u_q8_perm: &[i64],
+    fg_valid: &[bool],
+    eff_shape: &[usize],
+    strides: &[usize],
+    scale: Rev0DitherScale<'a>,
+    dc: &DitherDcRev0,
+    preds: &[DitherAxisPred],
+    a1s: &[i32],
+    Ghost(data): Ghost<Seq<u8>>,
+) -> (res: Result<Vec<i64>, LpcodecError>)
+    requires
+        d0_init.wf_for(data),
+        d1_init.wf_for(data),
+        d2_init.wf_for(data),
+        u_q8_perm@.len() == fg_valid@.len(),
+        eff_shape@.len() == strides@.len(),
+        preds@.len() == eff_shape@.len(),
+        a1s@.len() == eff_shape@.len(),
+        eff_shape@.len() <= 15,
+        u_q8_perm@.len() <= (usize::MAX / 32),
+        scale.wf(u_q8_perm@.len()),
+        dc.wf(eff_shape@),
+        forall|a: int| 0 <= a < strides@.len() ==> 1 <= (#[trigger] strides@[a] as nat) <= u_q8_perm@.len() + 1,
+        forall|k: int| 0 <= k < a1s@.len() ==> -15 <= #[trigger] a1s@[k] <= 16,
+        forall|k: int| 0 <= k < preds@.len() ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+    ensures
+        match res {
+            Ok(qv) => {
+                qv@.len() == u_q8_perm@.len()
+                && decode_dither_pipe_run_spec(
+                    bytes_bits(data),
+                    d0_init.spec_view(),
+                    d1_init.spec_view(),
+                    d2_init.spec_view(),
+                    tau,
+                    u_q8_perm@,
+                    fg_valid@,
+                    eff_shape@,
+                    strides@,
+                    scale.spec_view(),
+                    dc.spec_view(),
+                    preds@,
+                    a1s@,
+                    u_q8_perm@.len() as usize,
+                    eff_shape@.len() as usize,
+                ) == Some(qv@)
+            }
+            Err(_) => {
+                decode_dither_pipe_run_spec(
+                    bytes_bits(data),
+                    d0_init.spec_view(),
+                    d1_init.spec_view(),
+                    d2_init.spec_view(),
+                    tau,
+                    u_q8_perm@,
+                    fg_valid@,
+                    eff_shape@,
+                    strides@,
+                    scale.spec_view(),
+                    dc.spec_view(),
+                    preds@,
+                    a1s@,
+                    u_q8_perm@.len() as usize,
+                    eff_shape@.len() as usize,
+                ).is_none()
+            }
+        },
+{
+    proof { reveal(decode_dither_pipe_run_spec); }
+    let ghost bb = bytes_bits(data);
+    let ghost st0_0 = d0_init.spec_view();
+    let ghost st1_0 = d1_init.spec_view();
+    let ghost st2_0 = d2_init.spec_view();
+    let mut d0 = d0_init;
+    let mut d1 = d1_init;
+    let mut d2 = d2_init;
+    let n = u_q8_perm.len();
+    let m = eff_shape.len();
+    proof {
+        assert((n as nat) * (m as nat) <= usize::MAX as nat) by (nonlinear_arith)
+            requires n <= (usize::MAX / 32), m <= 15;
+    }
+    let mut q_vals = make_zero_i64_vec_dither(n);
+    let mut stages = make_zero_i64_vec_dither(n * m);
+    let mut coord = make_zero_usize_vec_dither(m);
+    let mut stage_preds = make_zero_i64_vec_dither(m);
+
+    let mut idx: usize = 0;
+    while idx < n
+        invariant
+            d0.wf_for(data),
+            d1.wf_for(data),
+            d2.wf_for(data),
+            bb == bytes_bits(data),
+            st0_0 == d0_init.spec_view(),
+            st1_0 == d1_init.spec_view(),
+            st2_0 == d2_init.spec_view(),
+            0 <= idx <= n,
+            n == u_q8_perm@.len(),
+            n <= (usize::MAX / 32),
+            m == eff_shape@.len(),
+            m <= 15,
+            scale.wf(n as nat),
+            dc.wf(eff_shape@),
+            fg_valid@.len() == n,
+            strides@.len() == m,
+            preds@.len() == m,
+            a1s@.len() == m,
+            q_vals@.len() == n,
+            coord@.len() == m,
+            stage_preds@.len() == m,
+            stages@.len() == (n as nat) * (m as nat),
+            forall|a: int| 0 <= a < m ==> 1 <= (#[trigger] strides@[a] as nat) <= (n as nat) + 1,
+            forall|k: int| 0 <= k < m ==> -15 <= #[trigger] a1s@[k] <= 16,
+            forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+            decode_dither_pipe_run_spec(
+                bb,
+                st0_0,
+                st1_0,
+                st2_0,
+                tau,
+                u_q8_perm@,
+                fg_valid@,
+                eff_shape@,
+                strides@,
+                scale.spec_view(),
+                dc.spec_view(),
+                preds@,
+                a1s@,
+                n,
+                m,
+            ) == decode_dither_pipe_loop_spec(
+                bb,
+                d0.spec_view(),
+                d1.spec_view(),
+                d2.spec_view(),
+                tau,
+                u_q8_perm@,
+                fg_valid@,
+                eff_shape@,
+                strides@,
+                scale.spec_view(),
+                dc.spec_view(),
+                preds@,
+                a1s@,
+                idx as nat,
+                n,
+                m,
+                coord@,
+                stages@,
+                q_vals@,
+            ),
+        decreases n - idx,
+    {
+        proof { reveal(decode_dither_pipe_loop_spec); }
+        if fg_valid[idx] {
+            let y_hat_q8 = eval_dither_stage_preds_exec(
+                eff_shape,
+                strides,
+                preds,
+                a1s,
+                &coord,
+                fg_valid,
+                &stages,
+                &mut stage_preds,
+                idx,
+                n,
+                m,
+            );
+            let elem_dc = eval_dither_elem_dc_exec(dc, strides, eff_shape, idx);
+            let pred_tup =
+                eval_scale_predict_q_rev0(scale, idx, n, y_hat_q8, u_q8_perm[idx], elem_dc);
+            let q_hat = pred_tup.0;
+            let d_b = pred_tup.1;
+            let fn_b = pred_tup.2;
+            let r_i: i64 = if d_b > tau {
+                0
+            } else {
+                let bi = pipe_band_index(d_b);
+                if bi == 0 {
+                    d0.next_residual(fn_b, Ghost(data))?
+                } else if bi == 1 {
+                    d1.next_residual(fn_b, Ghost(data))?
+                } else {
+                    d2.next_residual(fn_b, Ghost(data))?
+                }
+            };
+            let qi = wrapping_add_i64_exec(q_hat, r_i);
+            q_vals.set(idx, qi);
+            let cur_r = eval_scale_recon_y_q8_rev0(scale, idx, n, qi, u_q8_perm[idx], elem_dc);
+            update_dither_stages_exec(
+                strides,
+                preds,
+                &coord,
+                fg_valid,
+                &stage_preds,
+                &mut stages,
+                cur_r,
+                idx,
+                n,
+                m,
+            );
+        }
+        advance_dither_coord_exec(eff_shape, &mut coord, m);
+        idx += 1;
+    }
+    proof { reveal(decode_dither_pipe_loop_spec); }
+    d0.finish_exact(Ghost(data))?;
+    d1.finish_exact(Ghost(data))?;
+    d2.finish_exact(Ghost(data))?;
+    Ok(q_vals)
+}
+
+#[verifier::opaque]
+pub open spec fn decode_dither_pipe_rev0_spec(
+    bb: Seq<nat>,
+    pos: int,
+    u_q8_perm: Seq<i64>,
+    fg_valid: Seq<bool>,
+    eff_shape: Seq<usize>,
+    strides: Seq<usize>,
+    scale: Rev0DitherScaleSpec,
+    dc: DitherDcSpec,
+    preds: Seq<DitherAxisPred>,
+    a1s: Seq<i32>,
+) -> Option<(Seq<i64>, int)> {
+    let n = u_q8_perm.len() as usize;
+    let m = eff_shape.len() as usize;
+    match decode_dither_eff_w_spec(bb, pos) {
+        None => None,
+        Some((pipe_eff_w, p1)) => {
+            let pipe_khdr = k_hdr_bits_rev0_spec(pipe_eff_w);
+            let tau_opt: Option<(u8, int)> = if p1 < 0 || p1 + 1 > bb.len() {
+                None
+            } else if bb[p1] == 0 {
+                Some((128u8, p1 + 1))
+            } else if p1 + 8 > bb.len() {
+                None
+            } else {
+                Some((wbits(bb, p1 + 1, 7nat) as u8, p1 + 8))
+            };
+            match tau_opt {
+                None => None,
+                Some((tau, p2)) => {
+                    let k_plen = pipe_len_k_for_n_rev0_spec(n);
+                    match decode_pipe_band_len_rev0_spec(bb, p2, k_plen) {
+                        None => None,
+                        Some((bl0, p3)) => match decode_pipe_band_len_rev0_spec(bb, p3, k_plen) {
+                            None => None,
+                            Some((bl1, p4)) => match decode_pipe_band_len_rev0_spec(bb, p4, k_plen) {
+                                None => None,
+                                Some((bl2, s0_pos)) => {
+                                    if s0_pos < 0 || s0_pos + (bl0 as int) > bb.len() {
+                                        None
+                                    } else {
+                                        let e0: usize = (s0_pos + (bl0 as int)) as usize;
+                                        if (e0 as int) + (bl1 as int) > bb.len() {
+                                            None
+                                        } else {
+                                            let e1: usize = ((e0 as int) + (bl1 as int)) as usize;
+                                            if (e1 as int) + (bl2 as int) > bb.len() {
+                                                None
+                                            } else {
+                                                let e2: usize = ((e1 as int) + (bl2 as int)) as usize;
+                                                match pipe_band_init_spec(
+                                                    bb, s0_pos, bl0, e0, pipe_eff_w, pipe_khdr,
+                                                ) {
+                                                    None => None,
+                                                    Some(st0) => match pipe_band_init_spec(
+                                                        bb,
+                                                        e0 as int,
+                                                        bl1,
+                                                        e1,
+                                                        pipe_eff_w,
+                                                        pipe_khdr,
+                                                    ) {
+                                                        None => None,
+                                                        Some(st1) => match pipe_band_init_spec(
+                                                            bb,
+                                                            e1 as int,
+                                                            bl2,
+                                                            e2,
+                                                            pipe_eff_w,
+                                                            pipe_khdr,
+                                                        ) {
+                                                            None => None,
+                                                            Some(st2) => match decode_dither_pipe_run_spec(
+                                                                bb,
+                                                                st0,
+                                                                st1,
+                                                                st2,
+                                                                tau,
+                                                                u_q8_perm,
+                                                                fg_valid,
+                                                                eff_shape,
+                                                                strides,
+                                                                scale,
+                                                                dc,
+                                                                preds,
+                                                                a1s,
+                                                                n,
+                                                                m,
+                                                            ) {
+                                                                Some(qv) => Some((qv, e2 as int)),
+                                                                None => None,
+                                                            },
+                                                        },
+                                                    },
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        },
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(80))]
+fn decode_dither_pipe_rev0_exec<'a>(
+    reader: &mut BitReader<'_>,
+    u_q8_perm: &[i64],
+    fg_valid: &[bool],
+    eff_shape: &[usize],
+    strides: &[usize],
+    scale: Rev0DitherScale<'a>,
+    dc: &DitherDcRev0,
+    preds: &[DitherAxisPred],
+    a1s: &[i32],
+) -> (res: Result<Vec<i64>, LpcodecError>)
+    requires
+        old(reader).wf(),
+        u_q8_perm@.len() == fg_valid@.len(),
+        eff_shape@.len() == strides@.len(),
+        preds@.len() == eff_shape@.len(),
+        a1s@.len() == eff_shape@.len(),
+        eff_shape@.len() <= 15,
+        u_q8_perm@.len() <= (usize::MAX / 32),
+        scale.wf(u_q8_perm@.len()),
+        dc.wf(eff_shape@),
+        forall|a: int| 0 <= a < strides@.len() ==> 1 <= (#[trigger] strides@[a] as nat) <= u_q8_perm@.len() + 1,
+        forall|k: int| 0 <= k < a1s@.len() ==> -15 <= #[trigger] a1s@[k] <= 16,
+        forall|k: int| 0 <= k < preds@.len() ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(qv) => {
+                qv@.len() == u_q8_perm@.len()
+                && decode_dither_pipe_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    u_q8_perm@,
+                    fg_valid@,
+                    eff_shape@,
+                    strides@,
+                    scale.spec_view(),
+                    dc.spec_view(),
+                    preds@,
+                    a1s@,
+                ) == Some((qv@, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_dither_pipe_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    u_q8_perm@,
+                    fg_valid@,
+                    eff_shape@,
+                    strides@,
+                    scale.spec_view(),
+                    dc.spec_view(),
+                    preds@,
+                    a1s@,
+                ).is_none()
+            }
+        },
+{
+    proof {
+        reveal(decode_dither_pipe_rev0_spec);
+        lemma_bytes_bits(reader.data_spec());
+    }
+    let ghost orig_data = reader.data_spec();
+    let n = u_q8_perm.len();
+    let pipe_eff_w = read_dither_eff_w(reader)?;
+    let pipe_khdr = k_hdr_bits_rev0(pipe_eff_w);
+    let tau: u8 = if !reader.read_bit()? {
+        128u8
+    } else {
+        let ghost p0 = reader.pos() as int;
+        let t_u64 = reader.read_bits(7)?;
+        proof {
+            lemma_wbits_bound(bytes_bits(orig_data), p0, 7);
+            lemma_pow2_eq_u64_shift(7);
+            assert((1u64 << 7u32) == 128u64) by (bit_vector);
+        }
+        t_u64 as u8
+    };
+    let k_plen = pipe_len_k_for_n_rev0(n);
+    let bit_len0 = read_pipe_band_len_rev0(reader, k_plen)?;
+    let bit_len1 = read_pipe_band_len_rev0(reader, k_plen)?;
+    let bit_len2 = read_pipe_band_len_rev0(reader, k_plen)?;
+    let s0_pair = reader.split_substream(bit_len0)?;
+    let s1_pair = reader.split_substream(bit_len1)?;
+    let s2_pair = reader.split_substream(bit_len2)?;
+    let d0 = PipeBandDecoderRev0::new(s0_pair.0, bit_len0, s0_pair.1, pipe_eff_w, pipe_khdr)?;
+    let d1 = PipeBandDecoderRev0::new(s1_pair.0, bit_len1, s1_pair.1, pipe_eff_w, pipe_khdr)?;
+    let d2 = PipeBandDecoderRev0::new(s2_pair.0, bit_len2, s2_pair.1, pipe_eff_w, pipe_khdr)?;
+    decode_dither_pipe_run_exec(
+        d0,
+        d1,
+        d2,
+        tau,
+        u_q8_perm,
+        fg_valid,
+        eff_shape,
+        strides,
+        scale,
+        dc,
+        preds,
+        a1s,
+        Ghost(orig_data),
+    )
+}
+
+#[verifier::opaque]
+pub open spec fn decode_sparse_dither_resids_loop_spec(
+    bb: Seq<nat>,
+    pos: int,
+    fg_valid: Seq<bool>,
+    nz_mask: Seq<bool>,
+    k_nz: u32,
+    eff_w: u32,
+    i: nat,
+    n: usize,
+    acc: Seq<i64>,
+) -> Option<(Seq<i64>, int)>
+    decreases (n as nat) - i,
+{
+    if i >= n as nat {
+        Some((acc, pos))
+    } else if fg_valid[i as int] && nz_mask[i as int] {
+        match decode_signed_subexp_spec(bb, pos, k_nz, eff_w) {
+            None => None,
+            Some((ev, p1)) => {
+                if ev == i64::MAX {
+                    None
+                } else {
+                    let val: i64 = if ev >= 0 { (ev + 1) as i64 } else { ev };
+                    decode_sparse_dither_resids_loop_spec(
+                        bb,
+                        p1,
+                        fg_valid,
+                        nz_mask,
+                        k_nz,
+                        eff_w,
+                        i + 1,
+                        n,
+                        acc.push(val),
+                    )
+                }
+            }
+        }
+    } else {
+        decode_sparse_dither_resids_loop_spec(
+            bb,
+            pos,
+            fg_valid,
+            nz_mask,
+            k_nz,
+            eff_w,
+            i + 1,
+            n,
+            acc.push(0i64),
+        )
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn decode_sparse_dither_resids_spec(
+    bb: Seq<nat>,
+    pos: int,
+    fg_valid: Seq<bool>,
+    nz_mask: Seq<bool>,
+    k_nz: u32,
+    eff_w: u32,
+    n: usize,
+) -> Option<(Seq<i64>, int)> {
+    decode_sparse_dither_resids_loop_spec(bb, pos, fg_valid, nz_mask, k_nz, eff_w, 0, n, Seq::empty())
+}
+
+fn read_sparse_dither_resids_exec(
+    reader: &mut BitReader<'_>,
+    fg_valid: &[bool],
+    nz_mask: &[bool],
+    k_nz: u32,
+    eff_w: u32,
+    n: usize,
+) -> (res: Result<Vec<i64>, LpcodecError>)
+    requires
+        old(reader).wf(),
+        fg_valid@.len() == n,
+        nz_mask@.len() == n,
+        2 <= eff_w <= 64,
+        k_nz < eff_w,
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(v) => {
+                v@.len() == n
+                && decode_sparse_dither_resids_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    fg_valid@,
+                    nz_mask@,
+                    k_nz,
+                    eff_w,
+                    n,
+                ) == Some((v@, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_sparse_dither_resids_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    fg_valid@,
+                    nz_mask@,
+                    k_nz,
+                    eff_w,
+                    n,
+                ).is_none()
+            }
+        },
+{
+    proof { reveal(decode_sparse_dither_resids_spec); }
+    let ghost bb = bytes_bits(old(reader).data_spec());
+    let ghost p0 = old(reader).pos() as int;
+    let mut out: Vec<i64> = Vec::with_capacity(n);
+    proof { assert(out@ =~= Seq::empty()); }
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            reader.wf(),
+            reader.data_spec() == old(reader).data_spec(),
+            bb == bytes_bits(old(reader).data_spec()),
+            p0 == old(reader).pos() as int,
+            fg_valid@.len() == n,
+            nz_mask@.len() == n,
+            out@.len() == i,
+            2 <= eff_w <= 64,
+            k_nz < eff_w,
+            0 <= i <= n,
+            decode_sparse_dither_resids_spec(bb, p0, fg_valid@, nz_mask@, k_nz, eff_w, n)
+                == decode_sparse_dither_resids_loop_spec(
+                    bb,
+                    reader.pos() as int,
+                    fg_valid@,
+                    nz_mask@,
+                    k_nz,
+                    eff_w,
+                    i as nat,
+                    n,
+                    out@,
+                ),
+        decreases n - i,
+    {
+        proof { reveal(decode_sparse_dither_resids_loop_spec); }
+        let ghost pre_out = out@;
+        let val: i64 = if fg_valid[i] && nz_mask[i] {
+            let ev = read_signed_subexp(reader, k_nz, eff_w)?;
+            if ev >= 0 {
+                match ev.checked_add(1) {
+                    Some(v) => v,
+                    None => return Err(LpcodecError::InvalidHeader("nonzero residual overflow")),
+                }
+            } else {
+                ev
+            }
+        } else {
+            0
+        };
+        out.push(val);
+        proof { assert(out@ =~= pre_out.push(val)); }
+        i += 1;
+    }
+    proof { reveal(decode_sparse_dither_resids_loop_spec); }
+    Ok(out)
+}
+
+#[verifier::opaque]
+pub open spec fn decode_dense_dither_resids_loop_spec(
+    bb: Seq<nat>,
+    pos: int,
+    fg_valid: Seq<bool>,
+    use_rice: bool,
+    k_dense: u32,
+    eff_w: u32,
+    i: nat,
+    n: usize,
+    acc: Seq<i64>,
+) -> Option<(Seq<i64>, int)>
+    decreases (n as nat) - i,
+{
+    if i >= n as nat {
+        Some((acc, pos))
+    } else if fg_valid[i as int] {
+        let sym_opt = if use_rice {
+            decode_rice_esc_spec(bb, pos, k_dense, eff_w)
+        } else {
+            decode_signed_subexp_spec(bb, pos, k_dense, eff_w)
+        };
+        match sym_opt {
+            None => None,
+            Some((v, p1)) => decode_dense_dither_resids_loop_spec(
+                bb,
+                p1,
+                fg_valid,
+                use_rice,
+                k_dense,
+                eff_w,
+                i + 1,
+                n,
+                acc.push(v),
+            ),
+        }
+    } else {
+        decode_dense_dither_resids_loop_spec(
+            bb,
+            pos,
+            fg_valid,
+            use_rice,
+            k_dense,
+            eff_w,
+            i + 1,
+            n,
+            acc.push(0i64),
+        )
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn decode_dense_dither_resids_spec(
+    bb: Seq<nat>,
+    pos: int,
+    fg_valid: Seq<bool>,
+    use_rice: bool,
+    k_dense: u32,
+    eff_w: u32,
+    n: usize,
+) -> Option<(Seq<i64>, int)> {
+    decode_dense_dither_resids_loop_spec(bb, pos, fg_valid, use_rice, k_dense, eff_w, 0, n, Seq::empty())
+}
+
+fn read_dense_dither_resids_exec(
+    reader: &mut BitReader<'_>,
+    fg_valid: &[bool],
+    use_rice: bool,
+    k_dense: u32,
+    eff_w: u32,
+    n: usize,
+) -> (res: Result<Vec<i64>, LpcodecError>)
+    requires
+        old(reader).wf(),
+        fg_valid@.len() == n,
+        2 <= eff_w <= 64,
+        k_dense < eff_w,
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(v) => {
+                v@.len() == n
+                && decode_dense_dither_resids_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    fg_valid@,
+                    use_rice,
+                    k_dense,
+                    eff_w,
+                    n,
+                ) == Some((v@, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_dense_dither_resids_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    fg_valid@,
+                    use_rice,
+                    k_dense,
+                    eff_w,
+                    n,
+                ).is_none()
+            }
+        },
+{
+    proof { reveal(decode_dense_dither_resids_spec); }
+    let ghost bb = bytes_bits(old(reader).data_spec());
+    let ghost p0 = old(reader).pos() as int;
+    let mut out: Vec<i64> = Vec::with_capacity(n);
+    proof { assert(out@ =~= Seq::empty()); }
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            reader.wf(),
+            reader.data_spec() == old(reader).data_spec(),
+            bb == bytes_bits(old(reader).data_spec()),
+            p0 == old(reader).pos() as int,
+            fg_valid@.len() == n,
+            out@.len() == i,
+            2 <= eff_w <= 64,
+            k_dense < eff_w,
+            0 <= i <= n,
+            decode_dense_dither_resids_spec(bb, p0, fg_valid@, use_rice, k_dense, eff_w, n)
+                == decode_dense_dither_resids_loop_spec(
+                    bb,
+                    reader.pos() as int,
+                    fg_valid@,
+                    use_rice,
+                    k_dense,
+                    eff_w,
+                    i as nat,
+                    n,
+                    out@,
+                ),
+        decreases n - i,
+    {
+        proof { reveal(decode_dense_dither_resids_loop_spec); }
+        let ghost pre_out = out@;
+        let v: i64 = if fg_valid[i] {
+            if use_rice {
+                read_rice_esc(reader, k_dense, eff_w)?
+            } else {
+                read_signed_subexp(reader, k_dense, eff_w)?
+            }
+        } else {
+            0
+        };
+        out.push(v);
+        proof { assert(out@ =~= pre_out.push(v)); }
+        i += 1;
+    }
+    proof { reveal(decode_dense_dither_resids_loop_spec); }
+    Ok(out)
+}
+
+#[verifier::opaque]
+pub open spec fn decode_perslice_ks_loop_spec(
+    bb: Seq<nat>,
+    pos: int,
+    ci: nat,
+    c_len: usize,
+    prev_k: u32,
+    dk_w: u32,
+    eff_w: u32,
+    acc: Seq<u32>,
+) -> Option<(Seq<u32>, int)>
+    decreases (c_len as nat) - ci,
+{
+    if ci >= c_len as nat {
+        Some((acc, pos))
+    } else if pos < 0 || pos + 1 > bb.len() {
+        None
+    } else if bb[pos] == 0 {
+        decode_perslice_ks_loop_spec(bb, pos + 1, ci + 1, c_len, prev_k, dk_w, eff_w, acc.push(prev_k))
+    } else {
+        match decode_signed_subexp_spec(bb, pos + 1, 1, dk_w) {
+            None => None,
+            Some((dk, p1)) => {
+                let s: int = (prev_k as int) + (dk as int);
+                if s < 0 || s >= (eff_w as int) {
+                    None
+                } else {
+                    let kc: u32 = s as u32;
+                    decode_perslice_ks_loop_spec(bb, p1, ci + 1, c_len, kc, dk_w, eff_w, acc.push(kc))
+                }
+            }
+        }
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn decode_perslice_ks_spec(
+    bb: Seq<nat>,
+    pos: int,
+    c_len: usize,
+    k0: u32,
+    dk_w: u32,
+    eff_w: u32,
+) -> Option<(Seq<u32>, int)> {
+    decode_perslice_ks_loop_spec(bb, pos, 1, c_len, k0, dk_w, eff_w, seq![k0])
+}
+
+fn read_perslice_ks_exec(
+    reader: &mut BitReader<'_>,
+    c_len: usize,
+    k0: u32,
+    dk_w: u32,
+    eff_w: u32,
+) -> (res: Result<Vec<u32>, LpcodecError>)
+    requires
+        old(reader).wf(),
+        2 <= c_len <= 256,
+        2 <= eff_w <= 64,
+        2 <= dk_w <= 7,
+        k0 < eff_w,
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(ks) => {
+                ks@.len() == c_len
+                && (forall|j: int| 0 <= j < c_len ==> #[trigger] ks@[j] < eff_w)
+                && decode_perslice_ks_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    c_len,
+                    k0,
+                    dk_w,
+                    eff_w,
+                ) == Some((ks@, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_perslice_ks_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    c_len,
+                    k0,
+                    dk_w,
+                    eff_w,
+                ).is_none()
+            }
+        },
+{
+    proof {
+        reveal(decode_perslice_ks_spec);
+        lemma_bytes_bits(reader.data_spec());
+    }
+    let ghost bb = bytes_bits(old(reader).data_spec());
+    let ghost p0 = old(reader).pos() as int;
+    let mut ks: Vec<u32> = Vec::with_capacity(c_len);
+    ks.push(k0);
+    proof { assert(ks@ =~= seq![k0]); }
+    let mut prev_k: u32 = k0;
+    let mut ci: usize = 1;
+    while ci < c_len
+        invariant
+            reader.wf(),
+            reader.data_spec() == old(reader).data_spec(),
+            bb == bytes_bits(old(reader).data_spec()),
+            bb.len() == 8 * old(reader).data_spec().len(),
+            p0 == old(reader).pos() as int,
+            2 <= eff_w <= 64,
+            2 <= dk_w <= 7,
+            1 <= ci <= c_len <= 256,
+            prev_k < eff_w,
+            ks@.len() == ci,
+            forall|j: int| 0 <= j < ci ==> #[trigger] ks@[j] < eff_w,
+            decode_perslice_ks_spec(bb, p0, c_len, k0, dk_w, eff_w)
+                == decode_perslice_ks_loop_spec(
+                    bb,
+                    reader.pos() as int,
+                    ci as nat,
+                    c_len,
+                    prev_k,
+                    dk_w,
+                    eff_w,
+                    ks@,
+                ),
+        decreases c_len - ci,
+    {
+        proof { reveal(decode_perslice_ks_loop_spec); }
+        let ghost pre_ks = ks@;
+        let changed = reader.read_bit()?;
+        let kc: u32 = if !changed {
+            prev_k
+        } else {
+            let dk = read_signed_subexp(reader, 1, dk_w)?;
+            let pk64: i64 = prev_k as i64;
+            let nxt: i64 = match pk64.checked_add(dk) {
+                Some(v) => v,
+                None => return Err(LpcodecError::InvalidHeader("per-slice k overflow")),
+            };
+            if nxt < 0 || nxt >= (eff_w as i64) {
+                return Err(LpcodecError::InvalidHeader("per-slice k delta out of range"));
+            }
+            nxt as u32
+        };
+        ks.push(kc);
+        proof { assert(ks@ =~= pre_ks.push(kc)); }
+        prev_k = kc;
+        ci += 1;
+    }
+    proof { reveal(decode_perslice_ks_loop_spec); }
+    Ok(ks)
+}
+
+#[verifier::opaque]
+pub open spec fn decode_perslice_dither_resids_loop_spec(
+    bb: Seq<nat>,
+    pos: int,
+    fg_valid: Seq<bool>,
+    ks: Seq<u32>,
+    inner: usize,
+    c_len: usize,
+    is_r: bool,
+    eff_w: u32,
+    i: nat,
+    n: usize,
+    acc: Seq<i64>,
+) -> Option<(Seq<i64>, int)>
+    decreases (n as nat) - i,
+{
+    if i >= n as nat {
+        Some((acc, pos))
+    } else if fg_valid[i as int] {
+        let c_idx: usize = (((i as usize) / inner) % c_len) as usize;
+        let kc: u32 = ks[c_idx as int];
+        let sym_opt = if is_r {
+            decode_rice_esc_spec(bb, pos, kc, eff_w)
+        } else {
+            decode_signed_subexp_spec(bb, pos, kc, eff_w)
+        };
+        match sym_opt {
+            None => None,
+            Some((v, p1)) => decode_perslice_dither_resids_loop_spec(
+                bb,
+                p1,
+                fg_valid,
+                ks,
+                inner,
+                c_len,
+                is_r,
+                eff_w,
+                i + 1,
+                n,
+                acc.push(v),
+            ),
+        }
+    } else {
+        decode_perslice_dither_resids_loop_spec(
+            bb,
+            pos,
+            fg_valid,
+            ks,
+            inner,
+            c_len,
+            is_r,
+            eff_w,
+            i + 1,
+            n,
+            acc.push(0i64),
+        )
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn decode_perslice_dither_resids_spec(
+    bb: Seq<nat>,
+    pos: int,
+    fg_valid: Seq<bool>,
+    ks: Seq<u32>,
+    inner: usize,
+    c_len: usize,
+    is_r: bool,
+    eff_w: u32,
+    n: usize,
+) -> Option<(Seq<i64>, int)> {
+    decode_perslice_dither_resids_loop_spec(
+        bb,
+        pos,
+        fg_valid,
+        ks,
+        inner,
+        c_len,
+        is_r,
+        eff_w,
+        0,
+        n,
+        Seq::empty(),
+    )
+}
+
+fn read_perslice_dither_resids_exec(
+    reader: &mut BitReader<'_>,
+    fg_valid: &[bool],
+    ks: &[u32],
+    inner: usize,
+    c_len: usize,
+    is_r: bool,
+    eff_w: u32,
+    n: usize,
+) -> (res: Result<Vec<i64>, LpcodecError>)
+    requires
+        old(reader).wf(),
+        fg_valid@.len() == n,
+        2 <= c_len <= 256,
+        inner >= 1,
+        ks@.len() == c_len,
+        2 <= eff_w <= 64,
+        forall|j: int| 0 <= j < c_len ==> #[trigger] ks@[j] < eff_w,
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(v) => {
+                v@.len() == n
+                && decode_perslice_dither_resids_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    fg_valid@,
+                    ks@,
+                    inner,
+                    c_len,
+                    is_r,
+                    eff_w,
+                    n,
+                ) == Some((v@, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_perslice_dither_resids_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    fg_valid@,
+                    ks@,
+                    inner,
+                    c_len,
+                    is_r,
+                    eff_w,
+                    n,
+                ).is_none()
+            }
+        },
+{
+    proof { reveal(decode_perslice_dither_resids_spec); }
+    let ghost bb = bytes_bits(old(reader).data_spec());
+    let ghost p0 = old(reader).pos() as int;
+    let mut out: Vec<i64> = Vec::with_capacity(n);
+    proof { assert(out@ =~= Seq::empty()); }
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            reader.wf(),
+            reader.data_spec() == old(reader).data_spec(),
+            bb == bytes_bits(old(reader).data_spec()),
+            p0 == old(reader).pos() as int,
+            fg_valid@.len() == n,
+            out@.len() == i,
+            2 <= eff_w <= 64,
+            2 <= c_len <= 256,
+            inner >= 1,
+            ks@.len() == c_len,
+            forall|j: int| 0 <= j < c_len ==> #[trigger] ks@[j] < eff_w,
+            0 <= i <= n,
+            decode_perslice_dither_resids_spec(
+                bb,
+                p0,
+                fg_valid@,
+                ks@,
+                inner,
+                c_len,
+                is_r,
+                eff_w,
+                n,
+            ) == decode_perslice_dither_resids_loop_spec(
+                bb,
+                reader.pos() as int,
+                fg_valid@,
+                ks@,
+                inner,
+                c_len,
+                is_r,
+                eff_w,
+                i as nat,
+                n,
+                out@,
+            ),
+        decreases n - i,
+    {
+        proof { reveal(decode_perslice_dither_resids_loop_spec); }
+        let ghost pre_out = out@;
+        let v: i64 = if fg_valid[i] {
+            let c_idx: usize = (i / inner) % c_len;
+            let kc = ks[c_idx];
+            if is_r {
+                read_rice_esc(reader, kc, eff_w)?
+            } else {
+                read_signed_subexp(reader, kc, eff_w)?
+            }
+        } else {
+            0
+        };
+        out.push(v);
+        proof { assert(out@ =~= pre_out.push(v)); }
+        i += 1;
+    }
+    proof { reveal(decode_perslice_dither_resids_loop_spec); }
+    Ok(out)
+}
+
+#[verifier::opaque]
+pub open spec fn decode_dither_nonpipe_resids_rev0_spec(
+    bb: Seq<nat>,
+    pos: int,
+    rmode: u8,
+    fg_valid: Seq<bool>,
+    eff_shape: Seq<usize>,
+    strides: Seq<usize>,
+) -> Option<(Seq<i64>, int)> {
+    let n = fg_valid.len() as usize;
+    if rmode == 1 {
+        match decode_dither_eff_w_spec(bb, pos) {
+            None => None,
+            Some((eff_w, p1)) => {
+                let k_hdr = k_hdr_bits_rev0_spec(eff_w);
+                match decode_mask_spec(bb, p1, n as nat, eff_shape) {
+                    None => None,
+                    Some((nz_mask, p2)) => {
+                        if p2 < 0 || p2 + (k_hdr as int) > bb.len() {
+                            None
+                        } else {
+                            let k_nz = wbits(bb, p2, k_hdr as nat) as u32;
+                            if k_nz >= eff_w {
+                                None
+                            } else {
+                                decode_sparse_dither_resids_spec(
+                                    bb,
+                                    p2 + (k_hdr as int),
+                                    fg_valid,
+                                    nz_mask,
+                                    k_nz,
+                                    eff_w,
+                                    n,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else if rmode == 2 {
+        if pos < 0 || pos + 1 > bb.len() {
+            None
+        } else {
+            let use_rice = bb[pos] != 0;
+            match decode_dither_eff_w_spec(bb, pos + 1) {
+                None => None,
+                Some((eff_w, p1)) => {
+                    let k_hdr = k_hdr_bits_rev0_spec(eff_w);
+                    if p1 < 0 || p1 + (k_hdr as int) > bb.len() {
+                        None
+                    } else {
+                        let k_dense = wbits(bb, p1, k_hdr as nat) as u32;
+                        if k_dense >= eff_w {
+                            None
+                        } else {
+                            decode_dense_dither_resids_spec(
+                                bb,
+                                p1 + (k_hdr as int),
+                                fg_valid,
+                                use_rice,
+                                k_dense,
+                                eff_w,
+                                n,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    } else if rmode == 3 {
+        match decode_dither_eff_w_spec(bb, pos) {
+            None => None,
+            Some((eff_w, p1)) => {
+                let k_hdr = k_hdr_bits_rev0_spec(eff_w);
+                if p1 < 0 || p1 + 4 > bb.len() {
+                    None
+                } else {
+                    let ax = wbits(bb, p1, 4nat) as usize;
+                    if (ax as int) >= eff_shape.len()
+                        || eff_shape[ax as int] < 2
+                        || eff_shape[ax as int] > 256
+                    {
+                        None
+                    } else {
+                        let c_len = eff_shape[ax as int];
+                        let inner = strides[ax as int];
+                        let p2 = p1 + 4;
+                        if p2 + 1 + (k_hdr as int) > bb.len() {
+                            None
+                        } else {
+                            let is_r = bb[p2] != 0;
+                            let dk_w: u32 = (k_hdr + 1) as u32;
+                            let k0 = wbits(bb, p2 + 1, k_hdr as nat) as u32;
+                            if k0 >= eff_w {
+                                None
+                            } else {
+                                match decode_perslice_ks_spec(
+                                    bb,
+                                    p2 + 1 + (k_hdr as int),
+                                    c_len,
+                                    k0,
+                                    dk_w,
+                                    eff_w,
+                                ) {
+                                    None => None,
+                                    Some((ks, p3)) => decode_perslice_dither_resids_spec(
+                                        bb, p3, fg_valid, ks, inner, c_len, is_r, eff_w, n,
+                                    ),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        Some((Seq::new(n as nat, |_i: int| 0i64), pos))
+    }
+}
+
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(80))]
+fn read_dither_nonpipe_resids_rev0_exec(
+    reader: &mut BitReader<'_>,
+    rmode: u8,
+    fg_valid: &[bool],
+    eff_shape: &[usize],
+    strides: &[usize],
+) -> (res: Result<Vec<i64>, LpcodecError>)
+    requires
+        old(reader).wf(),
+        rmode <= 3u8,
+        eff_shape@.len() == strides@.len(),
+        fg_valid@.len() <= usize::MAX,
+        forall|a: int| 0 <= a < strides@.len() ==> #[trigger] strides@[a] >= 1,
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(v) => {
+                v@.len() == fg_valid@.len()
+                && decode_dither_nonpipe_resids_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    rmode,
+                    fg_valid@,
+                    eff_shape@,
+                    strides@,
+                ) == Some((v@, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_dither_nonpipe_resids_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    rmode,
+                    fg_valid@,
+                    eff_shape@,
+                    strides@,
+                ).is_none()
+            }
+        },
+{
+    proof {
+        reveal(decode_dither_nonpipe_resids_rev0_spec);
+        lemma_bytes_bits(reader.data_spec());
+    }
+    let ghost bb = bytes_bits(old(reader).data_spec());
+    let n = fg_valid.len();
+    let m = eff_shape.len();
+    if rmode == 1 {
+        let eff_w = read_dither_eff_w(reader)?;
+        let k_hdr = k_hdr_bits_rev0(eff_w);
+        let nz_mask = decode_mask(reader, n, eff_shape)?;
+        let ghost p0 = reader.pos() as int;
+        let knz_u64 = reader.read_bits(k_hdr)?;
+        proof {
+            lemma_wbits_bound(bb, p0, k_hdr as nat);
+            lemma_pow2_eq_u64_shift(k_hdr);
+            assert(1u32 <= k_hdr && k_hdr <= 6u32 && knz_u64 < (1u64 << k_hdr) ==> knz_u64 < 64u64)
+                by (bit_vector);
+        }
+        let k_nz: u32 = knz_u64 as u32;
+        if k_nz >= eff_w {
+            return Err(LpcodecError::InvalidHeader("k_nz out of range"));
+        }
+        read_sparse_dither_resids_exec(reader, fg_valid, &nz_mask, k_nz, eff_w, n)
+    } else if rmode == 2 {
+        let use_rice = reader.read_bit()?;
+        let eff_w = read_dither_eff_w(reader)?;
+        let k_hdr = k_hdr_bits_rev0(eff_w);
+        let ghost p0 = reader.pos() as int;
+        let kd_u64 = reader.read_bits(k_hdr)?;
+        proof {
+            lemma_wbits_bound(bb, p0, k_hdr as nat);
+            lemma_pow2_eq_u64_shift(k_hdr);
+            assert(1u32 <= k_hdr && k_hdr <= 6u32 && kd_u64 < (1u64 << k_hdr) ==> kd_u64 < 64u64)
+                by (bit_vector);
+        }
+        let k_dense: u32 = kd_u64 as u32;
+        if k_dense >= eff_w {
+            return Err(LpcodecError::InvalidHeader("k_dense out of range"));
+        }
+        read_dense_dither_resids_exec(reader, fg_valid, use_rice, k_dense, eff_w, n)
+    } else if rmode == 3 {
+        let eff_w = read_dither_eff_w(reader)?;
+        let k_hdr = k_hdr_bits_rev0(eff_w);
+        let ghost p_ax = reader.pos() as int;
+        let ax_u64 = reader.read_bits(4)?;
+        proof {
+            lemma_wbits_bound(bb, p_ax, 4);
+            lemma_pow2_eq_u64_shift(4);
+            assert((1u64 << 4u32) == 16u64) by (bit_vector);
+        }
+        let ax: usize = ax_u64 as usize;
+        if ax >= m || eff_shape[ax] < 2 || eff_shape[ax] > 256 {
+            return Err(LpcodecError::InvalidHeader("invalid per-slice k axis"));
+        }
+        let c_len = eff_shape[ax];
+        let inner = strides[ax];
+        let is_r = reader.read_bit()?;
+        let dk_w: u32 = k_hdr + 1;
+        let ghost p_k0 = reader.pos() as int;
+        let k0_u64 = reader.read_bits(k_hdr)?;
+        proof {
+            lemma_wbits_bound(bb, p_k0, k_hdr as nat);
+            lemma_pow2_eq_u64_shift(k_hdr);
+            assert(1u32 <= k_hdr && k_hdr <= 6u32 && k0_u64 < (1u64 << k_hdr) ==> k0_u64 < 64u64)
+                by (bit_vector);
+        }
+        let k0: u32 = k0_u64 as u32;
+        if k0 >= eff_w {
+            return Err(LpcodecError::InvalidHeader("per-slice k0 out of range"));
+        }
+        let ks = read_perslice_ks_exec(reader, c_len, k0, dk_w, eff_w)?;
+        read_perslice_dither_resids_exec(reader, fg_valid, &ks, inner, c_len, is_r, eff_w, n)
+    } else {
+        Ok(make_zero_i64_vec_dither(n))
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn reconstruct_dither_nonpipe_loop_spec(
+    res_vec: Seq<i64>,
+    u_q8_perm: Seq<i64>,
+    fg_valid: Seq<bool>,
+    eff_shape: Seq<usize>,
+    strides: Seq<usize>,
+    scale: Rev0DitherScaleSpec,
+    dc: DitherDcSpec,
+    preds: Seq<DitherAxisPred>,
+    a1s: Seq<i32>,
+    idx: nat,
+    n: usize,
+    m: usize,
+    coord: Seq<usize>,
+    stages: Seq<i64>,
+    q_vals: Seq<i64>,
+) -> Seq<i64>
+    decreases (n as nat) - idx,
+{
+    if idx >= n as nat {
+        q_vals
+    } else if !fg_valid[idx as int] {
+        let next_coord = advance_dither_coord_spec(eff_shape, coord, m);
+        reconstruct_dither_nonpipe_loop_spec(
+            res_vec,
+            u_q8_perm,
+            fg_valid,
+            eff_shape,
+            strides,
+            scale,
+            dc,
+            preds,
+            a1s,
+            idx + 1,
+            n,
+            m,
+            next_coord,
+            stages,
+            q_vals,
+        )
+    } else {
+        let sp_pair = eval_dither_stage_preds_spec(
+            eff_shape,
+            strides,
+            preds,
+            a1s,
+            coord,
+            fg_valid,
+            stages,
+            idx as usize,
+            n,
+            m,
+        );
+        let sp = sp_pair.0;
+        let y_hat_q8 = sp_pair.1;
+        let elem_dc = eval_dither_elem_dc_spec(dc, strides, eff_shape, idx as usize);
+        let pred_tup = eval_scale_predict_q_rev0_spec(
+            scale,
+            idx as int,
+            y_hat_q8,
+            u_q8_perm[idx as int],
+            elem_dc,
+        );
+        let q_hat = pred_tup.0;
+        let qi = wrapping_add_i64_spec(q_hat, res_vec[idx as int]);
+        let next_qv = q_vals.update(idx as int, qi);
+        let cur_r = eval_scale_recon_y_q8_rev0_spec(
+            scale,
+            idx as int,
+            qi,
+            u_q8_perm[idx as int],
+            elem_dc,
+        );
+        let next_stages = update_dither_stages_spec(
+            strides,
+            preds,
+            coord,
+            fg_valid,
+            sp,
+            stages,
+            cur_r,
+            idx as usize,
+            n,
+            m,
+        );
+        let next_coord = advance_dither_coord_spec(eff_shape, coord, m);
+        reconstruct_dither_nonpipe_loop_spec(
+            res_vec,
+            u_q8_perm,
+            fg_valid,
+            eff_shape,
+            strides,
+            scale,
+            dc,
+            preds,
+            a1s,
+            idx + 1,
+            n,
+            m,
+            next_coord,
+            next_stages,
+            next_qv,
+        )
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn reconstruct_dither_nonpipe_rev0_spec(
+    res_vec: Seq<i64>,
+    u_q8_perm: Seq<i64>,
+    fg_valid: Seq<bool>,
+    eff_shape: Seq<usize>,
+    strides: Seq<usize>,
+    scale: Rev0DitherScaleSpec,
+    dc: DitherDcSpec,
+    preds: Seq<DitherAxisPred>,
+    a1s: Seq<i32>,
+) -> Seq<i64> {
+    let n = u_q8_perm.len() as usize;
+    let m = eff_shape.len() as usize;
+    reconstruct_dither_nonpipe_loop_spec(
+        res_vec,
+        u_q8_perm,
+        fg_valid,
+        eff_shape,
+        strides,
+        scale,
+        dc,
+        preds,
+        a1s,
+        0,
+        n,
+        m,
+        Seq::new(m as nat, |_i: int| 0usize),
+        Seq::new((n as nat) * (m as nat), |_i: int| 0i64),
+        Seq::new(n as nat, |_i: int| 0i64),
+    )
+}
+
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(80))]
+fn reconstruct_dither_nonpipe_rev0_exec<'a>(
+    res_vec: &[i64],
+    u_q8_perm: &[i64],
+    fg_valid: &[bool],
+    eff_shape: &[usize],
+    strides: &[usize],
+    scale: Rev0DitherScale<'a>,
+    dc: &DitherDcRev0,
+    preds: &[DitherAxisPred],
+    a1s: &[i32],
+) -> (qv: Vec<i64>)
+    requires
+        res_vec@.len() == u_q8_perm@.len(),
+        u_q8_perm@.len() == fg_valid@.len(),
+        eff_shape@.len() == strides@.len(),
+        preds@.len() == eff_shape@.len(),
+        a1s@.len() == eff_shape@.len(),
+        eff_shape@.len() <= 15,
+        u_q8_perm@.len() <= (usize::MAX / 32),
+        scale.wf(u_q8_perm@.len()),
+        dc.wf(eff_shape@),
+        forall|a: int| 0 <= a < strides@.len() ==> 1 <= (#[trigger] strides@[a] as nat) <= u_q8_perm@.len() + 1,
+        forall|k: int| 0 <= k < a1s@.len() ==> -15 <= #[trigger] a1s@[k] <= 16,
+        forall|k: int| 0 <= k < preds@.len() ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+    ensures
+        qv@.len() == u_q8_perm@.len(),
+        qv@ == reconstruct_dither_nonpipe_rev0_spec(
+            res_vec@,
+            u_q8_perm@,
+            fg_valid@,
+            eff_shape@,
+            strides@,
+            scale.spec_view(),
+            dc.spec_view(),
+            preds@,
+            a1s@,
+        ),
+{
+    proof { reveal(reconstruct_dither_nonpipe_rev0_spec); }
+    let n = u_q8_perm.len();
+    let m = eff_shape.len();
+    proof {
+        assert((n as nat) * (m as nat) <= usize::MAX as nat) by (nonlinear_arith)
+            requires n <= (usize::MAX / 32), m <= 15;
+    }
+    let mut q_vals = make_zero_i64_vec_dither(n);
+    let mut stages = make_zero_i64_vec_dither(n * m);
+    let mut coord = make_zero_usize_vec_dither(m);
+    let mut stage_preds = make_zero_i64_vec_dither(m);
+
+    let mut idx: usize = 0;
+    while idx < n
+        invariant
+            0 <= idx <= n,
+            n == u_q8_perm@.len(),
+            n <= (usize::MAX / 32),
+            m == eff_shape@.len(),
+            m <= 15,
+            scale.wf(n as nat),
+            dc.wf(eff_shape@),
+            res_vec@.len() == n,
+            fg_valid@.len() == n,
+            strides@.len() == m,
+            preds@.len() == m,
+            a1s@.len() == m,
+            q_vals@.len() == n,
+            coord@.len() == m,
+            stage_preds@.len() == m,
+            stages@.len() == (n as nat) * (m as nat),
+            forall|a: int| 0 <= a < m ==> 1 <= (#[trigger] strides@[a] as nat) <= (n as nat) + 1,
+            forall|k: int| 0 <= k < m ==> -15 <= #[trigger] a1s@[k] <= 16,
+            forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+            reconstruct_dither_nonpipe_rev0_spec(
+                res_vec@,
+                u_q8_perm@,
+                fg_valid@,
+                eff_shape@,
+                strides@,
+                scale.spec_view(),
+                dc.spec_view(),
+                preds@,
+                a1s@,
+            ) == reconstruct_dither_nonpipe_loop_spec(
+                res_vec@,
+                u_q8_perm@,
+                fg_valid@,
+                eff_shape@,
+                strides@,
+                scale.spec_view(),
+                dc.spec_view(),
+                preds@,
+                a1s@,
+                idx as nat,
+                n,
+                m,
+                coord@,
+                stages@,
+                q_vals@,
+            ),
+        decreases n - idx,
+    {
+        proof { reveal(reconstruct_dither_nonpipe_loop_spec); }
+        if fg_valid[idx] {
+            let y_hat_q8 = eval_dither_stage_preds_exec(
+                eff_shape,
+                strides,
+                preds,
+                a1s,
+                &coord,
+                fg_valid,
+                &stages,
+                &mut stage_preds,
+                idx,
+                n,
+                m,
+            );
+            let elem_dc = eval_dither_elem_dc_exec(dc, strides, eff_shape, idx);
+            let (q_hat, _, _) =
+                eval_scale_predict_q_rev0(scale, idx, n, y_hat_q8, u_q8_perm[idx], elem_dc);
+            let qi = wrapping_add_i64_exec(q_hat, res_vec[idx]);
+            q_vals.set(idx, qi);
+            let cur_r = eval_scale_recon_y_q8_rev0(scale, idx, n, qi, u_q8_perm[idx], elem_dc);
+            update_dither_stages_exec(
+                strides,
+                preds,
+                &coord,
+                fg_valid,
+                &stage_preds,
+                &mut stages,
+                cur_r,
+                idx,
+                n,
+                m,
+            );
+        }
+        advance_dither_coord_exec(eff_shape, &mut coord, m);
+        idx += 1;
+    }
+    proof { reveal(reconstruct_dither_nonpipe_loop_spec); }
+    q_vals
+}
+
+#[verifier::opaque]
+pub open spec fn add_dither_uniform_dc_rev0_spec(
+    q_vals: Seq<i64>,
+    fg_valid: Seq<bool>,
+    eff_shape: Seq<usize>,
+    strides: Seq<usize>,
+    dc: DitherDcSpec,
+    is_uniform_scale: bool,
+) -> Seq<i64> {
+    Seq::new(q_vals.len(), |i: int| {
+        if !is_uniform_scale || !fg_valid[i] {
+            q_vals[i]
+        } else if dc.is_perslice {
+            let c: usize =
+                (((i as usize) / strides[dc.dc_axis as int]) % eff_shape[dc.dc_axis as int]) as usize;
+            wrapping_add_i64_spec(q_vals[i], dc.dc_slices[c as int])
+        } else if dc.scalar_dc != 0 {
+            wrapping_add_i64_spec(q_vals[i], dc.scalar_dc)
+        } else {
+            q_vals[i]
+        }
+    })
+}
+
+fn add_dither_uniform_dc_rev0_exec(
+    q_vals: &mut Vec<i64>,
+    fg_valid: &[bool],
+    eff_shape: &[usize],
+    strides: &[usize],
+    dc: &DitherDcRev0,
+    is_uniform_scale: bool,
+)
+    requires
+        old(q_vals)@.len() == fg_valid@.len(),
+        eff_shape@.len() == strides@.len(),
+        dc.wf(eff_shape@),
+        forall|a: int| 0 <= a < strides@.len() ==> #[trigger] strides@[a] >= 1,
+    ensures
+        final(q_vals)@.len() == old(q_vals)@.len(),
+        final(q_vals)@
+            == add_dither_uniform_dc_rev0_spec(
+                old(q_vals)@,
+                fg_valid@,
+                eff_shape@,
+                strides@,
+                dc.spec_view(),
+                is_uniform_scale,
+            ),
+{
+    proof { reveal(add_dither_uniform_dc_rev0_spec); }
+    let ghost orig_q = old(q_vals)@;
+    let ghost target = add_dither_uniform_dc_rev0_spec(
+        orig_q,
+        fg_valid@,
+        eff_shape@,
+        strides@,
+        dc.spec_view(),
+        is_uniform_scale,
+    );
+    let n = q_vals.len();
+    if is_uniform_scale && dc.is_perslice {
+        let c_len = eff_shape[dc.dc_axis];
+        let inner = strides[dc.dc_axis];
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                0 <= i <= n,
+                n == orig_q.len(),
+                fg_valid@.len() == n,
+                q_vals@.len() == n,
+                target.len() == n,
+                2 <= c_len <= 256,
+                inner >= 1,
+                c_len == eff_shape@[dc.dc_axis as int],
+                inner == strides@[dc.dc_axis as int],
+                dc.dc_slices@.len() == c_len,
+                is_uniform_scale && dc.is_perslice,
+                target
+                    == add_dither_uniform_dc_rev0_spec(
+                        orig_q,
+                        fg_valid@,
+                        eff_shape@,
+                        strides@,
+                        dc.spec_view(),
+                        is_uniform_scale,
+                    ),
+                forall|k: int| 0 <= k < i ==> #[trigger] q_vals@[k] == target[k],
+                forall|k: int| i <= k < n ==> #[trigger] q_vals@[k] == orig_q[k],
+            decreases n - i,
+        {
+            proof { reveal(add_dither_uniform_dc_rev0_spec); }
+            if fg_valid[i] {
+                let c = (i / inner) % c_len;
+                let v = wrapping_add_i64_exec(q_vals[i], dc.dc_slices[c]);
+                q_vals.set(i, v);
+            }
+            i += 1;
+        }
+    } else if is_uniform_scale && dc.scalar_dc != 0 {
+        let sdc = dc.scalar_dc;
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                0 <= i <= n,
+                n == orig_q.len(),
+                fg_valid@.len() == n,
+                q_vals@.len() == n,
+                target.len() == n,
+                is_uniform_scale && !dc.is_perslice && sdc == dc.scalar_dc && sdc != 0,
+                target
+                    == add_dither_uniform_dc_rev0_spec(
+                        orig_q,
+                        fg_valid@,
+                        eff_shape@,
+                        strides@,
+                        dc.spec_view(),
+                        is_uniform_scale,
+                    ),
+                forall|k: int| 0 <= k < i ==> #[trigger] q_vals@[k] == target[k],
+                forall|k: int| i <= k < n ==> #[trigger] q_vals@[k] == orig_q[k],
+            decreases n - i,
+        {
+            proof { reveal(add_dither_uniform_dc_rev0_spec); }
+            if fg_valid[i] {
+                let v = wrapping_add_i64_exec(q_vals[i], sdc);
+                q_vals.set(i, v);
+            }
+            i += 1;
+        }
+    }
+    proof { assert(q_vals@ =~= target); }
+}
+
+/// Pure mathematical specification of `decode_dither_cond_rev0` on bit sequence `bb` at bit
+/// offset `pos`, returning `Some((q_vals, end_pos))` iff valid and `None` iff malformed.
+#[verifier::opaque]
+pub open spec fn decode_dither_cond_rev0_spec(
+    bb: Seq<nat>,
+    pos: int,
+    u_q8_perm: Seq<i64>,
+    fg_valid: Seq<bool>,
+    eff_shape: Seq<usize>,
+    strides: Seq<usize>,
+    scale: Rev0DitherScaleSpec,
+) -> Option<(Seq<i64>, int)> {
+    let n = u_q8_perm.len() as usize;
+    match decode_dither_dc_rev0_spec(bb, pos, eff_shape, n) {
+        None => None,
+        Some((dc, p1)) => match decode_dither_preds_rev0_spec(bb, p1, eff_shape) {
+            None => None,
+            Some((preds, a1s, p2)) => {
+                let can_ps_rmode = can_dither_perslice_rev0_spec(eff_shape, n, 16);
+                match decode_dither_rmode_rev0_spec(bb, p2, can_ps_rmode) {
+                    None => None,
+                    Some((rmode, p3)) => {
+                        let qv_opt: Option<(Seq<i64>, int)> = if rmode == 4 {
+                            decode_dither_pipe_rev0_spec(
+                                bb, p3, u_q8_perm, fg_valid, eff_shape, strides, scale, dc, preds,
+                                a1s,
+                            )
+                        } else {
+                            match decode_dither_nonpipe_resids_rev0_spec(
+                                bb, p3, rmode, fg_valid, eff_shape, strides,
+                            ) {
+                                None => None,
+                                Some((res_vec, p4)) => {
+                                    let qv = reconstruct_dither_nonpipe_rev0_spec(
+                                        res_vec, u_q8_perm, fg_valid, eff_shape, strides, scale, dc,
+                                        preds, a1s,
+                                    );
+                                    Some((qv, p4))
+                                }
+                            }
+                        };
+                        match qv_opt {
+                            None => None,
+                            Some((qv0, p_end)) => {
+                                let is_uniform_scale = match scale {
+                                    Rev0DitherScaleSpec::Uniform => true,
+                                    _ => false,
+                                };
+                                let qv_final = add_dither_uniform_dc_rev0_spec(
+                                    qv0,
+                                    fg_valid,
+                                    eff_shape,
+                                    strides,
+                                    dc,
+                                    is_uniform_scale,
+                                );
+                                Some((qv_final, p_end))
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    }
+}
+
+/// Verified header + residual reader for `decode_dither_cond_payload` (`UniformQ8`),
+/// proved sound and complete (`Ok <=> Some`, `Err <=> None`) against `decode_dither_cond_rev0_spec`.
+#[cfg_attr(verus_only, verifier::rlimit(40))]
+pub(crate) fn decode_dither_cond_uniform_rev0(
+    reader: &mut BitReader<'_>,
+    u_q8_perm: &[i64],
+    fg_valid: &[bool],
+    eff_shape: &[usize],
+    strides: &[usize],
+) -> (res: Result<Vec<i64>, LpcodecError>)
+    requires
+        old(reader).wf(),
+        u_q8_perm@.len() == fg_valid@.len(),
+        eff_shape@.len() == strides@.len(),
+        eff_shape@.len() <= 15,
+        u_q8_perm@.len() <= (usize::MAX / 32),
+        forall|a: int| 0 <= a < strides@.len() ==> 1 <= (#[trigger] strides@[a] as nat) <= u_q8_perm@.len() + 1,
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(qv) => {
+                qv@.len() == u_q8_perm@.len()
+                && decode_dither_cond_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    u_q8_perm@,
+                    fg_valid@,
+                    eff_shape@,
+                    strides@,
+                    Rev0DitherScaleSpec::Uniform,
+                ) == Some((qv@, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_dither_cond_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    u_q8_perm@,
+                    fg_valid@,
+                    eff_shape@,
+                    strides@,
+                    Rev0DitherScaleSpec::Uniform,
+                ).is_none()
+            }
+        },
+{
+    decode_dither_cond_rev0(
+        reader,
+        u_q8_perm,
+        fg_valid,
+        eff_shape,
+        strides,
+        Rev0DitherScale::Uniform,
+    )
+}
+
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(80))]
+pub(crate) fn decode_dither_cond_rev0<'a>(
+    reader: &mut BitReader<'_>,
+    u_q8_perm: &[i64],
+    fg_valid: &[bool],
+    eff_shape: &[usize],
+    strides: &[usize],
+    scale: Rev0DitherScale<'a>,
+) -> (res: Result<Vec<i64>, LpcodecError>)
+    requires
+        old(reader).wf(),
+        u_q8_perm@.len() == fg_valid@.len(),
+        eff_shape@.len() == strides@.len(),
+        eff_shape@.len() <= 15,
+        u_q8_perm@.len() <= (usize::MAX / 32),
+        scale.wf(u_q8_perm@.len()),
+        forall|a: int| 0 <= a < strides@.len() ==> 1 <= (#[trigger] strides@[a] as nat) <= u_q8_perm@.len() + 1,
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(qv) => {
+                qv@.len() == u_q8_perm@.len()
+                && decode_dither_cond_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    u_q8_perm@,
+                    fg_valid@,
+                    eff_shape@,
+                    strides@,
+                    scale.spec_view(),
+                ) == Some((qv@, final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_dither_cond_rev0_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    u_q8_perm@,
+                    fg_valid@,
+                    eff_shape@,
+                    strides@,
+                    scale.spec_view(),
+                ).is_none()
+            }
+        },
+{
+    proof { reveal(decode_dither_cond_rev0_spec); }
+    let n = u_q8_perm.len();
+    let dc = read_dither_dc_rev0_exec(reader, eff_shape, n)?;
+    let preds_pair = read_dither_preds_rev0_exec(reader, eff_shape)?;
+    let preds = preds_pair.0;
+    let a1s = preds_pair.1;
+    let can_ps_rmode = can_dither_perslice_rev0(eff_shape, n, 16);
+    let decoded_rmode = read_dither_rmode_rev0_exec(reader, can_ps_rmode)?;
+    let mut q_vals = if decoded_rmode == 4 {
+        decode_dither_pipe_rev0_exec(
+            reader, u_q8_perm, fg_valid, eff_shape, strides, scale, &dc, &preds, &a1s,
+        )?
+    } else {
+        let res_vec = read_dither_nonpipe_resids_rev0_exec(
+            reader,
+            decoded_rmode,
+            fg_valid,
+            eff_shape,
+            strides,
+        )?;
+        reconstruct_dither_nonpipe_rev0_exec(
+            &res_vec, u_q8_perm, fg_valid, eff_shape, strides, scale, &dc, &preds, &a1s,
+        )
+    };
+    let is_uniform_scale = match scale {
+        Rev0DitherScale::Uniform => true,
+        _ => false,
+    };
+    add_dither_uniform_dc_rev0_exec(
+        &mut q_vals,
+        fg_valid,
+        eff_shape,
+        strides,
+        &dc,
+        is_uniform_scale,
+    );
+    Ok(q_vals)
+}
+
+} // verus!

@@ -35,6 +35,7 @@ pub enum lpcodec_status_t {
     LPCODEC_ERR_BUFFER_TOO_SMALL = 8,
     LPCODEC_ERR_INTERNAL_PANIC = 9,
     LPCODEC_ERR_CALLBACK_ABORTED = 10,
+    LPCODEC_ERR_UNSUPPORTED_EXTENSION = 11,
 }
 
 #[repr(C)]
@@ -215,6 +216,7 @@ fn map_err(err: LpcodecError) -> lpcodec_status_t {
             lpcodec_status_t::LPCODEC_ERR_ELEMENT_LIMIT_EXCEEDED
         }
         LpcodecError::UnsupportedDtype => lpcodec_status_t::LPCODEC_ERR_UNSUPPORTED_DTYPE,
+        LpcodecError::UnsupportedExtension => lpcodec_status_t::LPCODEC_ERR_UNSUPPORTED_EXTENSION,
     }
 }
 
@@ -348,7 +350,7 @@ fn default_c_encode_config() -> lpcodec_encode_config_t {
         dither_mode: lpcodec_dither_mode_t::LPCODEC_DITHER_AUTO,
         dither_key: [0; 4],
         preserve_signed_zero: -1,
-        preserve_zero_in_lossy: true,
+        preserve_zero_in_lossy: false,
         has_exact_special_bits: false,
         exact_special_bits: 0,
         num_threads: 0,
@@ -508,17 +510,18 @@ pub extern "C" fn lpcodec_status_message(status: lpcodec_status_t) -> *const c_c
     let msg: &'static [u8] = match status {
         lpcodec_status_t::LPCODEC_OK => b"ok\0",
         lpcodec_status_t::LPCODEC_ERR_NULL_POINTER => b"null or misaligned pointer argument\0",
-        lpcodec_status_t::LPCODEC_ERR_TRUNCATED_INPUT => b"truncated LPCodec1 bitstream\0",
-        lpcodec_status_t::LPCODEC_ERR_INVALID_HEADER => b"invalid LPCodec1 header or bitstream\0",
-        lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG => b"invalid LPCodec1 configuration\0",
+        lpcodec_status_t::LPCODEC_ERR_TRUNCATED_INPUT => b"truncated LPCodecD bitstream\0",
+        lpcodec_status_t::LPCODEC_ERR_INVALID_HEADER => b"invalid LPCodecD header or bitstream\0",
+        lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG => b"invalid LPCodecD configuration\0",
         lpcodec_status_t::LPCODEC_ERR_SHAPE_MISMATCH => b"shape byte/element count mismatch\0",
         lpcodec_status_t::LPCODEC_ERR_ELEMENT_LIMIT_EXCEEDED => {
             b"decoded element count exceeds caller max_elements limit\0"
         }
-        lpcodec_status_t::LPCODEC_ERR_UNSUPPORTED_DTYPE => b"unsupported LPCodec1 dtype\0",
+        lpcodec_status_t::LPCODEC_ERR_UNSUPPORTED_DTYPE => b"unsupported LPCodecD dtype\0",
         lpcodec_status_t::LPCODEC_ERR_BUFFER_TOO_SMALL => b"destination buffer is too small\0",
         lpcodec_status_t::LPCODEC_ERR_INTERNAL_PANIC => b"unexpected internal panic caught at FFI boundary\0",
         lpcodec_status_t::LPCODEC_ERR_CALLBACK_ABORTED => b"subchunk visitor callback aborted iteration\0",
+        lpcodec_status_t::LPCODEC_ERR_UNSUPPORTED_EXTENSION => b"unsupported LPCodec format extension (`has_ext = 1`; upgrade lpcodec)\0",
     };
     msg.as_ptr().cast::<c_char>()
 }
@@ -531,7 +534,7 @@ pub extern "C" fn lpcodec_dtype_byte_width(dtype: lpcodec_dtype_t) -> usize {
     }
 }
 
-/// Populate `cfg` with default lossless `LPCodec1` encoder settings.
+/// Populate `cfg` with default lossless `LPCodecD` encoder settings.
 ///
 /// # Safety
 /// If non-null, `cfg` must point to a valid, aligned, writable `lpcodec_encode_config_t`.
@@ -593,7 +596,7 @@ fn resolve_c_decode_options(
     Ok((o.max_elements, o.num_threads, spec))
 }
 
-/// Populate `opts` with default `LPCodec1` decode settings.
+/// Populate `opts` with default `LPCodecD` decode settings.
 ///
 /// # Safety
 /// If non-null, `opts` must point to a valid, aligned, writable `lpcodec_decode_options_t`.
@@ -746,7 +749,7 @@ pub unsafe extern "C" fn lpcodec_derive_chunk_key(
     })
 }
 
-/// Encode a little-endian C-contiguous ND array into a self-describing `LPCodec1` chunk.
+/// Encode a little-endian C-contiguous ND array into a self-describing `LPCodecD` chunk.
 ///
 /// # Safety
 /// `data` must point to `data_len` readable bytes (when `data_len > 0`), `shape` to `ndim`
@@ -1094,7 +1097,7 @@ pub unsafe extern "C" fn lpcodec_encode_noise_sigma_map(
     })
 }
 
-/// Inspect a full `LPCodec1` chunk header and sub-chunk directory.
+/// Inspect a full `LPCodecD` chunk header and sub-chunk directory.
 ///
 /// # Safety
 /// `encoded` must point to `encoded_len` readable bytes (when `encoded_len > 0`), and `out_info`
@@ -1126,7 +1129,7 @@ pub unsafe extern "C" fn lpcodec_inspect_chunk(
     })
 }
 
-/// Inspect an `LPCodec1` chunk header and sub-chunk directory from a byte prefix.
+/// Inspect an `LPCodecD` chunk header and sub-chunk directory from a byte prefix.
 ///
 /// # Safety
 /// `prefix` must point to `prefix_len` readable bytes (when `prefix_len > 0`), and `out_info`
@@ -1158,7 +1161,7 @@ pub unsafe extern "C" fn lpcodec_inspect_chunk_prefix(
     })
 }
 
-/// Decode an `LPCodec1` chunk into a newly allocated `lpcodec_buffer_t`.
+/// Decode an `LPCodecD` chunk into a newly allocated `lpcodec_buffer_t`.
 ///
 /// # Safety
 /// `encoded` must point to `encoded_len` readable bytes (when `encoded_len > 0`), `out_data`
@@ -1216,7 +1219,7 @@ pub unsafe extern "C" fn lpcodec_decode(
     })
 }
 
-/// Decode an `LPCodec1` chunk directly into a caller-allocated byte buffer.
+/// Decode an `LPCodecD` chunk directly into a caller-allocated byte buffer.
 ///
 /// # Safety
 /// `encoded` must point to `encoded_len` readable bytes (when `encoded_len > 0`), `out_buf` must
@@ -1507,7 +1510,7 @@ pub unsafe extern "C" fn lpcodec_box_plan_free(plan: *mut lpcodec_box_plan_t) {
     }));
 }
 
-/// Decode an `LPCodec1` chunk with extended reader-side options (`out_dtype`, `rounding`,
+/// Decode an `LPCodecD` chunk with extended reader-side options (`out_dtype`, `rounding`,
 /// `saturate_overflow`, `nodata_to_nan`).
 ///
 /// # Safety
@@ -1580,7 +1583,7 @@ pub unsafe extern "C" fn lpcodec_decode_ex(
     })
 }
 
-/// Decode an `LPCodec1` chunk directly into a caller-allocated byte buffer with extended options.
+/// Decode an `LPCodecD` chunk directly into a caller-allocated byte buffer with extended options.
 ///
 /// # Safety
 /// `encoded` must point to `encoded_len` readable bytes (when `encoded_len > 0`), `opts` must be
@@ -1968,6 +1971,66 @@ pub unsafe extern "C" fn lpcodec_decode_subchunks_ex_cb(
         };
         // SAFETY: `bytes`, `dir`, `cb_fn`, and `user_ctx` satisfy `run_subchunks_cb_inner`.
         unsafe { run_subchunks_cb_inner(bytes, &dir, num_threads, out_spec, cb_fn, user_ctx) }
+    })
+}
+
+/// Concatenate `num_frames >= 1` pre-encoded single-subchunk `[1, D_1, ..., D_{m-1}]` `LPCodecD`
+/// frames into one `[num_frames, D_1, ..., D_{m-1}]` chunk without re-encoding payloads.
+///
+/// # Safety
+/// `frame_ptrs` and `frame_lens` must each point to `num_frames` readable entries (with each
+/// `frame_ptrs[i]` pointing to `frame_lens[i]` readable bytes), and `out_encoded` must be a
+/// non-null aligned writable pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lpcodec_mux_subchunk_frames(
+    frame_ptrs: *const *const u8,
+    frame_lens: *const usize,
+    num_frames: usize,
+    out_encoded: *mut lpcodec_buffer_t,
+) -> lpcodec_status_t {
+    ffi_guard(|| {
+        if out_encoded.is_null() || !out_encoded.is_aligned() {
+            return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
+        }
+        // SAFETY: `out_encoded` is non-null and aligned.
+        unsafe {
+            ptr::write(
+                out_encoded,
+                lpcodec_buffer_t {
+                    data: ptr::null_mut(),
+                    len: 0,
+                    cap: 0,
+                },
+            );
+        }
+        if num_frames == 0 {
+            return lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG;
+        }
+        let ptrs = match unsafe { slice_from_raw(frame_ptrs, num_frames) } {
+            Ok(s) => s,
+            Err(s) => return s,
+        };
+        let lens = match unsafe { slice_from_raw(frame_lens, num_frames) } {
+            Ok(s) => s,
+            Err(s) => return s,
+        };
+        let mut frames: Vec<&[u8]> = Vec::with_capacity(num_frames);
+        for (&p, &l) in ptrs.iter().zip(lens.iter()) {
+            let s = match unsafe { slice_from_raw(p, l) } {
+                Ok(v) => v,
+                Err(st) => return st,
+            };
+            frames.push(s);
+        }
+        let muxed = match lpcodec_core::mux_subchunk_frames(&frames) {
+            Ok(v) => v,
+            Err(e) => return map_err(e),
+        };
+        // SAFETY: `out_encoded` is non-null and aligned.
+        unsafe {
+            ptr::write(out_encoded, buffer_from_vec(muxed));
+        }
+        lpcodec_status_t::LPCODEC_OK
     })
 }
 

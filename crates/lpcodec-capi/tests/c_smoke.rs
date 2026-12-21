@@ -295,6 +295,27 @@ int main(void) {
     assert(cb_count == 2);
 
     lpcodec_buffer_free(&enc16);
+
+    /* Zero-transcode frame muxing via lpcodec_mux_subchunk_frames */
+    int16_t f0_row[4] = {10, 20, 30, 40};
+    int16_t f1_row[4] = {50, 60, 70, 80};
+    size_t mux_fshape[2] = {1, 4};
+    lpcodec_buffer_t f0_enc = {NULL, 0, 0};
+    lpcodec_buffer_t f1_enc = {NULL, 0, 0};
+    assert(lpcodec_encode(f0_row, sizeof(f0_row), LPCODEC_DTYPE_I16, mux_fshape, 2, NULL, &f0_enc, NULL) == LPCODEC_OK);
+    assert(lpcodec_encode(f1_row, sizeof(f1_row), LPCODEC_DTYPE_I16, mux_fshape, 2, NULL, &f1_enc, NULL) == LPCODEC_OK);
+    const uint8_t *fptrs[2] = {f0_enc.data, f1_enc.data};
+    size_t flens[2] = {f0_enc.len, f1_enc.len};
+    lpcodec_buffer_t mux_enc = {NULL, 0, 0};
+    assert(lpcodec_mux_subchunk_frames(fptrs, flens, 2, &mux_enc) == LPCODEC_OK);
+    int16_t mux_dec[8];
+    assert(lpcodec_decode_into(mux_enc.data, mux_enc.len, 8, 1, mux_dec, sizeof(mux_dec), &info) == LPCODEC_OK);
+    assert(info.ndim == 2 && info.shape[0] == 2 && info.shape[1] == 4);
+    assert(memcmp(mux_dec, f0_row, sizeof(f0_row)) == 0);
+    assert(memcmp(mux_dec + 4, f1_row, sizeof(f1_row)) == 0);
+    lpcodec_buffer_free(&f0_enc);
+    lpcodec_buffer_free(&f1_enc);
+    lpcodec_buffer_free(&mux_enc);
     return 0;
 }
 "#;

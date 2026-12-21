@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 publish = false
 readme = "README.md"
-description = "Zero-dependency WebAssembly bindings and zarrita Zarr v3 codec for LPCodec1"
+description = "Zero-dependency WebAssembly bindings and zarrita Zarr v3 codec for LPCodecD (lpcodec-dev)"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

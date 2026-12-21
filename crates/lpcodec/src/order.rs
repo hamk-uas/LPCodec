@@ -103,6 +103,8 @@ impl DimPlan {
     pub fn identity_verified(ndim: usize) -> (res: Self)
         ensures
             res.wf(ndim as nat),
+            res.perm_spec() == Seq::new(ndim as nat, |k: int| k as usize),
+            res.groups_spec() == Seq::new(ndim as nat, |_k: int| 1usize),
             res.perm_spec().len() == ndim,
             res.groups_spec().len() == ndim,
     {
@@ -124,6 +126,8 @@ impl DimPlan {
         }
         proof {
             lemma_ones_groups_sum(groups@, 0);
+            assert(perm@ =~= Seq::new(ndim as nat, |k: int| k as usize));
+            assert(groups@ =~= Seq::new(ndim as nat, |_k: int| 1usize));
         }
         Self { perm, groups }
     }
