@@ -183,7 +183,7 @@ export function configureLpcodec(options = {}) {
 }
 
 /**
- * Initialize the `LPCodec1` WebAssembly module (idempotent, concurrency-safe, and retryable on failure).
+ * Initialize the `LPCodecD` WebAssembly module (idempotent, concurrency-safe, and retryable on failure).
  */
 export async function initLpcodec(wasmInput) {
   const targetInput = wasmInput !== undefined ? wasmInput : defaultWasmInput;
@@ -467,7 +467,7 @@ export function castScalarSync(srcDtype, fillValue, nodataSpec = null, options =
 }
 
 /**
- * Synchronously decode an `LPCodec1` chunk (requires `await initLpcodec()` beforehand).
+ * Synchronously decode an `LPCodecD` chunk (requires `await initLpcodec()` beforehand).
  */
 export function decodeSync(encoded, options = {}) {
   const w = requireWasm();
@@ -506,7 +506,7 @@ export function decodeSync(encoded, options = {}) {
 }
 
 /**
- * Decode an `LPCodec1` chunk (auto-initializes WASM if needed).
+ * Decode an `LPCodecD` chunk (auto-initializes WASM if needed).
  */
 export async function decode(encoded, options = {}) {
   await initLpcodec(options?.wasmInput);
@@ -648,7 +648,7 @@ export async function readSubchunkBox(getRange, boxStart, boxShape, options = {}
             }
             const part = await getRange(offset, length);
             if (part === undefined) {
-              throw new TruncatedInputError("unexpected missing byte range in LPCodec1 chunk");
+              throw new TruncatedInputError("unexpected missing byte range in LPCodecD chunk");
             }
             tileSlices[slot] = ensureUint8Array(part);
           })()
@@ -756,7 +756,7 @@ export function decodeSubchunksSync(encoded, onSubchunk, options = {}) {
       }
       const end = lenOrNeg < 0 ? u8.byteLength : off + lenOrNeg;
       if (end > u8.byteLength) {
-        throw new TruncatedInputError("LPCodec1 sub-chunk extends past buffer end");
+        throw new TruncatedInputError("LPCodecD sub-chunk extends past buffer end");
       }
       const scSlice = u8.subarray(off, end);
       const rc = withWasmBytes(w, scSlice, (scPtr, scLen) =>
@@ -813,7 +813,7 @@ export async function decodeSubchunks(encoded, onSubchunk, options = {}) {
       const lenOrNeg = w.lpw_dir_tile_byte_len_f64(dirHandle, tileId);
       const end = lenOrNeg < 0 ? u8.byteLength : off + lenOrNeg;
       if (off < 0 || lenOrNeg < -1 || end > u8.byteLength) {
-        throw new TruncatedInputError("LPCodec1 sub-chunk extends past buffer end");
+        throw new TruncatedInputError("LPCodecD sub-chunk extends past buffer end");
       }
       const scSlice = u8.subarray(off, end);
       const rc = withWasmBytes(w, scSlice, (scPtr, scLen) =>
@@ -923,7 +923,7 @@ export async function iterSubchunkBoxByRange(getRange, boxStart, boxShape, onSub
           }
           const part = await getRange(offset, length);
           if (part === undefined) {
-            throw new TruncatedInputError("unexpected missing byte range in LPCodec1 chunk");
+            throw new TruncatedInputError("unexpected missing byte range in LPCodecD chunk");
           }
           return ensureUint8Array(part);
         })
@@ -1074,6 +1074,30 @@ function normalizeTolerance(tol, preserveSignedZero, isFloat, hasHeteroMap = fal
         kb: 0,
         perAxis: null,
       };
+    case "abs_and_rel_keepbits":
+      return {
+        mode: 10,
+        a: Number(tol.max_abs_error ?? tol.maxAbsError),
+        b: 0,
+        kb: Number(tol.keepbits) >>> 0,
+        perAxis: null,
+      };
+    case "abs_and_rel_max_error":
+      return {
+        mode: 11,
+        a: Number(tol.max_abs_error ?? tol.maxAbsError),
+        b: Number(tol.max_rel_error ?? tol.maxRelError),
+        kb: 0,
+        perAxis: null,
+      };
+    case "abs_and_rel_db":
+      return {
+        mode: 12,
+        a: Number(tol.max_abs_error ?? tol.maxAbsError),
+        b: Number(tol.max_error_db ?? tol.maxErrorDb),
+        kb: 0,
+        perAxis: null,
+      };
     default:
       throw new Error(`Unsupported LPCodec tolerance mode: ${tol.mode}`);
   }
@@ -1196,7 +1220,7 @@ function normalizeBroadcastMap(mapInput, explicitShape, targetShape, numElems, l
 }
 
 /**
- * Synchronously encode a TypedArray or little-endian byte buffer into an `LPCodec1` `Uint8Array`.
+ * Synchronously encode a TypedArray or little-endian byte buffer into an `LPCodecD` `Uint8Array`.
  */
 export function encodeSync(data, dtype, shape, options = {}) {
   const w = requireWasm();
@@ -1327,6 +1351,7 @@ export function encodeSync(data, dtype, shape, options = {}) {
     w.lpw_set_encode_max_sc_shape(0, 0);
   }
   w.lpw_set_encode_map_policy(mapPolicyId);
+  applyPendingValidRangeAndCategorical(w, dtype, options);
 
   const rc = withWasmBytes(w, rawBytes, (dataPtr, dataLen) =>
     withWasmU32(w, shape, (shPtr, ndim) =>
@@ -1378,12 +1403,333 @@ export function encodeSync(data, dtype, shape, options = {}) {
   return readLastOut(w);
 }
 
+function normalizeValidRange(vr) {
+  if (vr === undefined || vr === null || vr === "none") {
+    return { mode: 0, hasMin: 0, min: 0, hasMax: 0, max: 0 };
+  }
+  if (vr === "non_negative" || vr === "non-negative") {
+    return { mode: 1, hasMin: 0, min: 0, hasMax: 0, max: 0 };
+  }
+  if (vr === "strictly_positive" || vr === "strictly-positive") {
+    return { mode: 2, hasMin: 0, min: 0, hasMax: 0, max: 0 };
+  }
+  if (Array.isArray(vr)) {
+    if (vr.length !== 2) throw new Error("validRange tuple must be [min, max]");
+    const lo = vr[0] === null || vr[0] === undefined ? null : Number(vr[0]);
+    const hi = vr[1] === null || vr[1] === undefined ? null : Number(vr[1]);
+    return { mode: 3, hasMin: lo !== null ? 1 : 0, min: lo ?? 0, hasMax: hi !== null ? 1 : 0, max: hi ?? 0 };
+  }
+  if (typeof vr === "object") {
+    const m = vr.mode ?? "bounds";
+    if (m === "none") return { mode: 0, hasMin: 0, min: 0, hasMax: 0, max: 0 };
+    if (m === "non_negative" || m === "non-negative") {
+      return { mode: 1, hasMin: 0, min: 0, hasMax: 0, max: 0 };
+    }
+    if (m === "strictly_positive" || m === "strictly-positive") {
+      return { mode: 2, hasMin: 0, min: 0, hasMax: 0, max: 0 };
+    }
+    if (m === "bounds") {
+      const lo = vr.min === null || vr.min === undefined ? null : Number(vr.min);
+      const hi = vr.max === null || vr.max === undefined ? null : Number(vr.max);
+      return { mode: 3, hasMin: lo !== null ? 1 : 0, min: lo ?? 0, hasMax: hi !== null ? 1 : 0, max: hi ?? 0 };
+    }
+  }
+  throw new Error(`Invalid validRange specification: ${JSON.stringify(vr)}`);
+}
+
+function applyPendingValidRangeAndCategorical(w, dtypeOrNull, options) {
+  const vr = normalizeValidRange(options.validRange ?? options.valid_range);
+  const vrc = w.lpw_set_encode_valid_range(vr.mode, vr.hasMin, vr.min, vr.hasMax, vr.max) >>> 0;
+  if (vrc !== LPW_OK) throw readLastError(w, vrc);
+
+  const rawCatVals = options.categoricalValues ?? null;
+  const rawCatBits = options.categoricalBits ?? options.categorical_values ?? null;
+  if (rawCatVals !== null && rawCatBits !== null) {
+    throw new Error("Specify at most one of categoricalValues or categoricalBits");
+  }
+  let bitsList = null;
+  if (rawCatBits !== null && rawCatBits !== undefined) {
+    bitsList = Array.from(rawCatBits, (b) => BigInt(b));
+  } else if (rawCatVals !== null && rawCatVals !== undefined) {
+    if (!dtypeOrNull) throw new Error("categoricalValues requires a standard scalar dtype; use categoricalBits for packed integers");
+    bitsList = Array.from(rawCatVals, (v) => scalarToNodata(dtypeOrNull, v).bits);
+  }
+  if (bitsList && bitsList.length > 0) {
+    const pairs = new Uint32Array(bitsList.length * 2);
+    for (let i = 0; i < bitsList.length; i++) {
+      const b = bitsList[i];
+      pairs[i * 2] = Number(b & 0xffff_ffffn);
+      pairs[i * 2 + 1] = Number((b >> 32n) & 0xffff_ffffn);
+    }
+    const crc = withWasmU32(w, pairs, (pPtr) =>
+      w.lpw_set_encode_categorical_u64_pairs(pPtr, bitsList.length) >>> 0
+    );
+    if (crc !== LPW_OK) throw readLastError(w, crc);
+  } else {
+    w.lpw_set_encode_categorical_u64_pairs(0, 0);
+  }
+}
+
 /**
- * Encode a TypedArray or little-endian byte buffer into an `LPCodec1` `Uint8Array`.
+ * Encode a TypedArray or little-endian byte buffer into an `LPCodecD` `Uint8Array`.
  */
 export async function encode(data, dtype, shape, options = {}) {
   await initLpcodec(options?.wasmInput);
   return encodeSync(data, dtype, shape, options);
+}
+
+/**
+ * Synchronously re-encode an `LPCodecD` chunk while preserving chunk-global subtractive dither keys.
+ */
+export function reencodeSync(encoded, options = {}) {
+  const w = requireWasm();
+  const u8 = ensureUint8Array(encoded);
+  const maxElements = options.maxElements ?? DEFAULT_MAX_ELEMENTS;
+  const effortMap = { fast: 0, default: 1, best: 2 };
+  const effortId = effortMap[options.effort ?? "best"];
+  if (effortId === undefined) throw new Error(`Invalid effort: ${options.effort}`);
+  const subchunkTargetElems = options.subchunkTargetElems ?? 16_384;
+  const scShape = options.subchunkShape ?? null;
+  const dimOrder = options.dimOrder ?? null;
+  const rawMaxSc = options.maxSubchunkShape ?? options.max_subchunk_shape ?? null;
+  if (rawMaxSc !== null && rawMaxSc !== undefined) {
+    const arrM = Uint32Array.from(rawMaxSc, (v) => (v === null || v === undefined ? 0 : Number(v) >>> 0));
+    const mrc = withWasmU32(w, arrM, (mPtr, mNdim) => w.lpw_set_encode_max_sc_shape(mPtr, mNdim) >>> 0);
+    if (mrc !== LPW_OK) throw readLastError(w, mrc);
+  } else {
+    w.lpw_set_encode_max_sc_shape(0, 0);
+  }
+  const rc = withWasmBytes(w, u8, (ePtr, eLen) =>
+    withWasmU32(w, scShape ?? [], (scPtr, scNdim) =>
+      withWasmU32(w, dimOrder ?? [], (ordPtr, ordNdim) =>
+        w.lpw_reencode(
+          ePtr,
+          eLen,
+          maxElements,
+          effortId,
+          subchunkTargetElems,
+          scNdim > 0 ? scPtr : 0,
+          scNdim,
+          ordNdim > 0 ? ordPtr : 0,
+          ordNdim
+        ) >>> 0
+      )
+    )
+  );
+  if (rc !== LPW_OK) throw readLastError(w, rc);
+  return readLastOut(w);
+}
+
+/**
+ * Asynchronously re-encode an `LPCodecD` chunk while preserving chunk-global subtractive dither keys.
+ */
+export async function reencode(encoded, options = {}) {
+  await initLpcodec(options?.wasmInput);
+  return reencodeSync(encoded, options);
+}
+
+/**
+ * Synchronously concatenate `frames` (`[1, D_1, ...]` `LPCodecD` packets) into `[K, D_1, ...]` without re-encoding.
+ */
+export function muxSubchunkFramesSync(frames) {
+  const w = requireWasm();
+  if (!frames || frames.length === 0) {
+    throw new Error("muxSubchunkFrames requires at least 1 frame");
+  }
+  const arrs = Array.from(frames, ensureUint8Array);
+  const lens = new Uint32Array(arrs.length);
+  let total = 0;
+  for (let i = 0; i < arrs.length; i++) {
+    lens[i] = arrs[i].byteLength;
+    total += arrs[i].byteLength;
+  }
+  const concat = new Uint8Array(total);
+  let off = 0;
+  for (let i = 0; i < arrs.length; i++) {
+    concat.set(arrs[i], off);
+    off += arrs[i].byteLength;
+  }
+  const rc = withWasmBytes(w, concat, (cPtr, cLen) =>
+    withWasmU32(w, lens, (lPtr, lNum) => w.lpw_mux_subchunk_frames(cPtr, cLen, lPtr, lNum) >>> 0)
+  );
+  if (rc !== LPW_OK) throw readLastError(w, rc);
+  return readLastOut(w);
+}
+
+/**
+ * Asynchronously concatenate `frames` (`[1, D_1, ...]` `LPCodecD` packets) into `[K, D_1, ...]` without re-encoding.
+ */
+export async function muxSubchunkFrames(frames, options = {}) {
+  await initLpcodec(options?.wasmInput);
+  return muxSubchunkFramesSync(frames);
+}
+
+/**
+ * Synchronously encode a single streaming `[1, ...frameTailShape]` frame at `frameIndex` for `muxSubchunkFrames`.
+ */
+export function encodeSubchunkFrameAtIndexSync(data, dtype, frameTailShape, frameIndex, options = {}) {
+  const w = requireWasm();
+  const dtypeId = DTYPE_TO_ID.get(dtype);
+  if (dtypeId === undefined) throw new Error(`Unsupported LPCodec dtype: ${dtype}`);
+  const bw = DTYPE_BYTE_WIDTH[dtypeId];
+  const isFloat = dtypeId >= 8;
+  let rawBytes = ensureUint8Array(data);
+  if (!HOST_IS_LE && !(data instanceof Uint8Array)) {
+    rawBytes = byteswapCopy(rawBytes, bw);
+  }
+  const effortMap = { fast: 0, default: 1, best: 2 };
+  const effortId = effortMap[options.effort ?? "default"];
+  if (effortId === undefined) throw new Error(`Invalid effort: ${options.effort}`);
+  const preserveSignedZero = options.preserveSignedZero ?? true;
+  const preserveZeroInLossy = options.preserveZeroInLossy ?? false;
+  const tol = normalizeTolerance(options.tolerance, preserveSignedZero, isFloat, false);
+  const nd = scalarToNodata(dtype, options.nodata);
+  const dither = normalizeDither(options.dither ?? "none");
+  const dimOrder = options.dimOrder ?? null;
+  const hasExact = options.exactSpecialBits !== undefined && options.exactSpecialBits !== null ? 1 : 0;
+  const exactBits = hasExact ? BigInt(options.exactSpecialBits) : 0n;
+  applyPendingValidRangeAndCategorical(w, dtype, options);
+  const rc = withWasmBytes(w, rawBytes, (dPtr, dLen) =>
+    withWasmU32(w, frameTailShape, (tsPtr, tsNdim) =>
+      withWasmU32(w, dimOrder ?? [], (ordPtr, ordNdim) =>
+        withWasmU32(w, dither.key, (dkPtr) =>
+          w.lpw_encode_frame_at_index(
+            dPtr,
+            dLen,
+            dtypeId,
+            tsPtr,
+            tsNdim,
+            Number(frameIndex) >>> 0,
+            effortId,
+            tol.mode,
+            tol.a,
+            tol.b,
+            tol.kb,
+            nd.kind,
+            Number(nd.bits & 0xffff_ffffn),
+            Number((nd.bits >> 32n) & 0xffff_ffffn),
+            ordNdim > 0 ? ordPtr : 0,
+            ordNdim,
+            dither.mode,
+            dkPtr,
+            preserveSignedZero ? 1 : 0,
+            preserveZeroInLossy ? 1 : 0,
+            hasExact,
+            Number(exactBits & 0xffff_ffffn),
+            Number((exactBits >> 32n) & 0xffff_ffffn)
+          ) >>> 0
+        )
+      )
+    )
+  );
+  if (rc !== LPW_OK) throw readLastError(w, rc);
+  return readLastOut(w);
+}
+
+/**
+ * Asynchronously encode a single streaming `[1, ...frameTailShape]` frame at `frameIndex` for `muxSubchunkFrames`.
+ */
+export async function encodeSubchunkFrameAtIndex(data, dtype, frameTailShape, frameIndex, options = {}) {
+  await initLpcodec(options?.wasmInput);
+  return encodeSubchunkFrameAtIndexSync(data, dtype, frameTailShape, frameIndex, options);
+}
+
+/**
+ * Synchronously encode an LSB-packed `1..=64`-bit integer buffer into an `LPCodecD` `Uint8Array`.
+ */
+export function encodePackedSync(packedBytes, bitWidth, signed, shape, options = {}) {
+  const w = requireWasm();
+  const rawBytes = ensureUint8Array(packedBytes);
+  const effortMap = { fast: 0, default: 1, best: 2 };
+  const effortId = effortMap[options.effort ?? "default"];
+  if (effortId === undefined) throw new Error(`Invalid effort: ${options.effort}`);
+  const tol = normalizeTolerance(options.tolerance, true, false, false);
+  const hasNodata = options.nodata !== undefined && options.nodata !== null;
+  const ndBits = hasNodata ? BigInt(typeof options.nodata === "object" ? options.nodata.bits : options.nodata) : 0n;
+  const dither = normalizeDither(options.dither);
+  const subchunkTargetElems = options.subchunkTargetElems ?? 16_384;
+  const scShape = options.subchunkShape ?? null;
+  const dimOrder = options.dimOrder ?? null;
+  const preserveZeroInLossy = options.preserveZeroInLossy ?? false;
+  const rawMaxSc = options.maxSubchunkShape ?? options.max_subchunk_shape ?? null;
+  if (rawMaxSc !== null && rawMaxSc !== undefined) {
+    const arrM = Uint32Array.from(rawMaxSc, (v) => (v === null || v === undefined ? 0 : Number(v) >>> 0));
+    const mrc = withWasmU32(w, arrM, (mPtr, mNdim) => w.lpw_set_encode_max_sc_shape(mPtr, mNdim) >>> 0);
+    if (mrc !== LPW_OK) throw readLastError(w, mrc);
+  } else {
+    w.lpw_set_encode_max_sc_shape(0, 0);
+  }
+  applyPendingValidRangeAndCategorical(w, null, options);
+  const rc = withWasmBytes(w, rawBytes, (dPtr, dLen) =>
+    withWasmU32(w, shape, (shPtr, ndim) =>
+      withWasmU32(w, scShape ?? [], (scPtr, scNdim) =>
+        withWasmU32(w, dimOrder ?? [], (ordPtr, ordNdim) =>
+          withWasmU32(w, dither.key, (dkPtr) =>
+            w.lpw_encode_packed(
+              dPtr,
+              dLen,
+              Number(bitWidth) >>> 0,
+              signed ? 1 : 0,
+              shPtr,
+              ndim,
+              effortId,
+              tol.mode,
+              tol.a,
+              tol.b,
+              hasNodata ? 1 : 0,
+              Number(ndBits & 0xffff_ffffn),
+              Number((ndBits >> 32n) & 0xffff_ffffn),
+              subchunkTargetElems,
+              scNdim > 0 ? scPtr : 0,
+              scNdim,
+              ordNdim > 0 ? ordPtr : 0,
+              ordNdim,
+              dither.mode,
+              dkPtr,
+              preserveZeroInLossy ? 1 : 0
+            ) >>> 0
+          )
+        )
+      )
+    )
+  );
+  if (rc !== LPW_OK) throw readLastError(w, rc);
+  return readLastOut(w);
+}
+
+/**
+ * Asynchronously encode an LSB-packed `1..=64`-bit integer buffer into an `LPCodecD` `Uint8Array`.
+ */
+export async function encodePacked(packedBytes, bitWidth, signed, shape, options = {}) {
+  await initLpcodec(options?.wasmInput);
+  return encodePackedSync(packedBytes, bitWidth, signed, shape, options);
+}
+
+/**
+ * Synchronously decode any `1..=64`-bit integer or float `LPCodecD` chunk into `{ packedBytes, bitWidth, signed, isFloat, shape }`.
+ */
+export function decodePackedSync(encoded, options = {}) {
+  const w = requireWasm();
+  const u8 = ensureUint8Array(encoded);
+  const maxElements = options.maxElements ?? DEFAULT_MAX_ELEMENTS;
+  const rc = withWasmBytes(w, u8, (ePtr, eLen) => w.lpw_decode_packed(ePtr, eLen, maxElements) >>> 0);
+  if (rc !== LPW_OK) throw readLastError(w, rc);
+  const packedBytes = readLastOut(w);
+  const bitWidth = w.lpw_packed_bit_width() >>> 0;
+  const signed = (w.lpw_packed_signed() >>> 0) !== 0;
+  const isFloat = (w.lpw_packed_is_float() >>> 0) !== 0;
+  const ndim = w.lpw_packed_ndim() >>> 0;
+  const shape = new Array(ndim);
+  for (let d = 0; d < ndim; d++) shape[d] = w.lpw_packed_shape_at(d) >>> 0;
+  return { packedBytes, bitWidth, signed, isFloat, shape };
+}
+
+/**
+ * Asynchronously decode any `1..=64`-bit integer or float `LPCodecD` chunk into `{ packedBytes, bitWidth, signed, isFloat, shape }`.
+ */
+export async function decodePacked(encoded, options = {}) {
+  await initLpcodec(options?.wasmInput);
+  return decodePackedSync(encoded, options);
 }
 
 export async function deriveChunkKey(datasetSeed, chunkCoords, options = {}) {

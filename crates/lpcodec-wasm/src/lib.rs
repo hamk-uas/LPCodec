@@ -1,7 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 //! Zero-external-dependency WebAssembly (`wasm32-unknown-unknown`) exports wrapping the
-//! Verus-verified `lpcodec` (`LPCodec1`) Rust core for browsers, Web Workers, `zarrita`, and Node.js.
+//! Verus-verified `lpcodec` (`LPCodecD`) Rust core for browsers, Web Workers, `zarrita`, and Node.js.
 //!
 //! Design notes:
 //! - Uses handle-based slot storage for partial-decode plans (`u32` handle IDs) rather than raw
@@ -17,12 +17,14 @@ use std::ptr;
 
 use lpcodec::{
     BoxPartialDecodePlan, ChunkDirectory, DecodeOutputSpec, DimPlan, DitherMode, Dtype, Effort,
-    EncodeConfig, InvalidMapEntryPolicy, LpcodecError, NodataValue, OrderStrategy, RoundingMode,
-    Tolerance, cast_raw_element, decode_array_as_with_threads, decode_array_with_threads,
-    derive_chunk_key, encode_array, encode_array_heteroscedastic_with_policy,
-    encode_array_noise_sigma_map_with_policy, gather_box_partial_decode_as_with_threads,
-    gather_box_partial_decode_with_threads, parse_chunk_directory, parse_chunk_directory_prefix,
-    plan_box_partial_decode,
+    EncodeConfig, InvalidMapEntryPolicy, LpcodecError, NodataValue, OrderStrategy, Rev0Dtype,
+    RoundingMode, Tolerance, ValidRange, cast_raw_element, decode_array_as_with_threads,
+    decode_array_rev0, decode_array_with_threads, derive_chunk_key, encode_array,
+    encode_array_heteroscedastic_with_policy, encode_array_noise_sigma_map_with_policy,
+    encode_packed_array_rev0, encode_subchunk_frame_at_index,
+    gather_box_partial_decode_as_with_threads, gather_box_partial_decode_with_threads,
+    mux_subchunk_frames, parse_chunk_directory, parse_chunk_directory_prefix,
+    plan_box_partial_decode, reencode_preserving_dither,
 };
 
 pub const LPW_OK: u32 = 0;
@@ -69,6 +71,12 @@ struct WasmState {
     last_encode_mode_dithered: usize,
     pending_max_sc_shape: Option<Vec<usize>>,
     pending_map_policy: u32,
+    pending_valid_range: ValidRange,
+    pending_categorical_values: Vec<u64>,
+    last_packed_bit_width: u32,
+    last_packed_signed: u32,
+    last_packed_is_float: u32,
+    last_packed_shape: Vec<usize>,
     tile_buf: Vec<u8>,
     tile_meta: TileState,
     dir_entries: Vec<Option<ChunkDirectory>>,
@@ -1347,6 +1355,73 @@ pub extern "C" fn lpw_set_encode_map_policy(policy_id: u32) -> u32 {
     set_err(LPW_OK, String::new())
 }
 
+/// Configure `ValidRange` (`0=None`, `1=NonNegative`, `2=StrictlyPositive`, `3=Bounds`) for the next encode call.
+#[unsafe(no_mangle)]
+pub extern "C" fn lpw_set_encode_valid_range(
+    mode: u32,
+    has_min: u32,
+    min_val: f64,
+    has_max: u32,
+    max_val: f64,
+) -> u32 {
+    let vr = match mode {
+        0 => ValidRange::None,
+        1 => ValidRange::NonNegative,
+        2 => ValidRange::StrictlyPositive,
+        3 => {
+            if has_min == 0 && has_max == 0 {
+                return set_err(LPW_ERR_GENERAL, "validRange bounds requires min or max");
+            }
+            if has_min != 0 && !min_val.is_finite() {
+                return set_err(LPW_ERR_GENERAL, "validRange min must be finite");
+            }
+            if has_max != 0 && !max_val.is_finite() {
+                return set_err(LPW_ERR_GENERAL, "validRange max must be finite");
+            }
+            if has_min != 0 && has_max != 0 && min_val > max_val {
+                return set_err(LPW_ERR_GENERAL, "validRange min must be <= max");
+            }
+            ValidRange::BoundsBits {
+                min_f64_bits: (has_min != 0).then(|| min_val.to_bits()),
+                max_f64_bits: (has_max != 0).then(|| max_val.to_bits()),
+            }
+        }
+        _ => return set_err(LPW_ERR_GENERAL, "invalid validRange mode"),
+    };
+    STATE.with(|c| c.borrow_mut().pending_valid_range = vr);
+    set_err(LPW_OK, String::new())
+}
+
+/// Configure `categorical_values` (`[lo0, hi0, lo1, hi1, ...]` `u32` pairs) for the next encode call.
+///
+/// # Safety
+/// `pairs_ptr` must point to `2 * count` readable `u32` words when `count > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lpw_set_encode_categorical_u64_pairs(
+    pairs_ptr: *const u32,
+    count: usize,
+) -> u32 {
+    guard_u32(|| {
+        if count == 0 {
+            STATE.with(|c| c.borrow_mut().pending_categorical_values.clear());
+            return set_err(LPW_OK, String::new());
+        }
+        let Some(pair_len) = count.checked_mul(2) else {
+            return set_err(LPW_ERR_GENERAL, "categorical count overflow");
+        };
+        let pairs = match unsafe { raw_slice(pairs_ptr, pair_len) } {
+            Ok(s) => s,
+            Err(m) => return set_err(LPW_ERR_GENERAL, m),
+        };
+        let mut vals = Vec::with_capacity(count);
+        for c in pairs.chunks_exact(2) {
+            vals.push((c[0] as u64) | ((c[1] as u64) << 32));
+        }
+        STATE.with(|c| c.borrow_mut().pending_categorical_values = vals);
+        set_err(LPW_OK, String::new())
+    })
+}
+
 /// Encode a little-endian C-contiguous ND array into `LAST_OUT`.
 ///
 /// - `tol_mode`: `0=Lossless`, `1=LosslessUnsignedZero`, `2=Absolute`, `3=RelativeKeepbits`,
@@ -1394,12 +1469,15 @@ pub unsafe extern "C" fn lpw_encode(
     map_ndim: usize,
 ) -> u32 {
     guard_u32(|| {
-        let (pending_max_sc, pending_policy_id) = STATE.with(|c| {
+        let (pending_max_sc, pending_policy_id, pending_vr, pending_cats) = STATE.with(|c| {
             let mut st = c.borrow_mut();
             let msc = st.pending_max_sc_shape.take();
             let pol = st.pending_map_policy;
+            let vr = st.pending_valid_range;
+            let cats = std::mem::take(&mut st.pending_categorical_values);
             st.pending_map_policy = 0;
-            (msc, pol)
+            st.pending_valid_range = ValidRange::None;
+            (msc, pol, vr, cats)
         });
         let map_policy = if pending_policy_id == 1 {
             InvalidMapEntryPolicy::Lossless
@@ -1499,6 +1577,41 @@ pub unsafe extern "C" fn lpw_encode(
                 }
                 Tolerance::from_scale_offset_error(tol_param_a, tol_param_b)
             }
+            10 => {
+                if !tol_param_a.is_finite() || tol_param_a < 0.0 {
+                    return set_err(
+                        LPW_ERR_GENERAL,
+                        "abs_and_rel_keepbits requires finite max_abs_error >= 0",
+                    );
+                }
+                Tolerance::abs_and_rel(tol_param_a, tol_keepbits)
+            }
+            11 => {
+                if !tol_param_a.is_finite()
+                    || tol_param_a < 0.0
+                    || !tol_param_b.is_finite()
+                    || tol_param_b <= 0.0
+                {
+                    return set_err(
+                        LPW_ERR_GENERAL,
+                        "abs_and_rel_max_error requires finite max_abs_error >= 0 and max_rel_error > 0",
+                    );
+                }
+                Tolerance::abs_and_rel_max_error(tol_param_a, tol_param_b)
+            }
+            12 => {
+                if !tol_param_a.is_finite()
+                    || tol_param_a < 0.0
+                    || !tol_param_b.is_finite()
+                    || tol_param_b <= 0.0
+                {
+                    return set_err(
+                        LPW_ERR_GENERAL,
+                        "abs_and_rel_db requires finite max_abs_error >= 0 and max_error_db > 0",
+                    );
+                }
+                Tolerance::abs_and_rel_db(tol_param_a, tol_param_b)
+            }
             _ => return set_err(LPW_ERR_GENERAL, "invalid tolerance mode"),
         };
 
@@ -1588,6 +1701,11 @@ pub unsafe extern "C" fn lpw_encode(
         } else {
             None
         };
+        cfg.valid_range = pending_vr;
+        if pending_cats.iter().any(|&b| (b & dt.width_mask()) != b) {
+            return set_err(LPW_ERR_GENERAL, "categorical value out of range for dtype");
+        }
+        cfg.categorical_values = pending_cats;
 
         let res = match map_kind {
             0 => encode_array(raw_bytes, dt, &shape, &cfg),
@@ -1637,6 +1755,500 @@ pub unsafe extern "C" fn lpw_encode(
             Err(e) => set_lp_err(e),
         }
     })
+}
+
+/// Re-encode an existing `LPCodecD` chunk into `LAST_OUT` while preserving chunk-global dither keys.
+///
+/// # Safety
+/// All non-empty pointer/length pairs must reference valid initialized WASM linear-memory slices.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn lpw_reencode(
+    enc_ptr: *const u8,
+    enc_len: usize,
+    max_elements: usize,
+    effort_id: u32,
+    subchunk_target_elems: usize,
+    sc_shape_ptr: *const u32,
+    sc_shape_ndim: usize,
+    dim_order_ptr: *const u32,
+    dim_order_ndim: usize,
+) -> u32 {
+    guard_u32(|| {
+        let pending_max_sc = STATE.with(|c| c.borrow_mut().pending_max_sc_shape.take());
+        let encoded = match unsafe { raw_slice(enc_ptr, enc_len) } {
+            Ok(s) => s,
+            Err(m) => return set_err(LPW_ERR_GENERAL, m),
+        };
+        let dir = match parse_chunk_directory(encoded, max_elements) {
+            Ok(d) => d,
+            Err(e) => return set_lp_err(e),
+        };
+        let ndim = dir.shape().len();
+        let effort = match effort_id {
+            0 => Effort::Fast,
+            1 => Effort::Default,
+            2 => Effort::Best,
+            _ => return set_err(LPW_ERR_GENERAL, "invalid effort"),
+        };
+        let mut cfg = EncodeConfig::with_effort(effort);
+        cfg.num_threads = 1;
+        if subchunk_target_elems == 0 {
+            return set_err(LPW_ERR_GENERAL, "subchunk_target_elems must be >= 1");
+        }
+        cfg.subchunk_target_elems = subchunk_target_elems;
+        if sc_shape_ndim > 0 {
+            if sc_shape_ndim != ndim {
+                return set_err(LPW_ERR_GENERAL, "subchunk_shape length mismatch");
+            }
+            let sc_u32 = match unsafe { raw_slice(sc_shape_ptr, sc_shape_ndim) } {
+                Ok(s) => s,
+                Err(m) => return set_err(LPW_ERR_GENERAL, m),
+            };
+            cfg.subchunk_shape = Some(sc_u32.iter().map(|&v| v as usize).collect());
+        }
+        if let Some(msc) = pending_max_sc {
+            if msc.len() != ndim {
+                return set_err(LPW_ERR_GENERAL, "max_subchunk_shape length mismatch");
+            }
+            cfg.max_subchunk_shape = Some(msc);
+        }
+        if dim_order_ndim > 0 {
+            if dim_order_ndim != ndim {
+                return set_err(LPW_ERR_GENERAL, "dim_order length mismatch");
+            }
+            let ord_u32 = match unsafe { raw_slice(dim_order_ptr, dim_order_ndim) } {
+                Ok(s) => s,
+                Err(m) => return set_err(LPW_ERR_GENERAL, m),
+            };
+            let perm: Vec<usize> = ord_u32.iter().map(|&v| v as usize).collect();
+            let plan = match DimPlan::from_perm(perm) {
+                Ok(p) => p,
+                Err(e) => return set_lp_err(e),
+            };
+            cfg.order_strategy = OrderStrategy::Fixed(plan);
+        }
+        match reencode_preserving_dither(encoded, max_elements, &cfg) {
+            Ok((out, stats)) => {
+                STATE.with(|c| c.borrow_mut().last_encode_mode_dithered = stats.mode_dithered);
+                set_ok_out(out, None)
+            }
+            Err(e) => set_lp_err(e),
+        }
+    })
+}
+
+/// Concatenate `num_frames >= 1` contiguous `[1, ...]` `LPCodecD` frames in `concat_ptr[..concat_len]`
+/// with frame byte lengths `lens_ptr[0..num_frames]` into `LAST_OUT` without re-encoding payloads.
+///
+/// # Safety
+/// `concat_ptr` must point to `concat_len` readable bytes and `lens_ptr` to `num_frames` readable `u32` words.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lpw_mux_subchunk_frames(
+    concat_ptr: *const u8,
+    concat_len: usize,
+    lens_ptr: *const u32,
+    num_frames: usize,
+) -> u32 {
+    guard_u32(|| {
+        if num_frames == 0 {
+            return set_err(LPW_ERR_GENERAL, "muxSubchunkFrames requires >= 1 frame");
+        }
+        let all_bytes = match unsafe { raw_slice(concat_ptr, concat_len) } {
+            Ok(s) => s,
+            Err(m) => return set_err(LPW_ERR_GENERAL, m),
+        };
+        let lens = match unsafe { raw_slice(lens_ptr, num_frames) } {
+            Ok(s) => s,
+            Err(m) => return set_err(LPW_ERR_GENERAL, m),
+        };
+        let mut slices: Vec<&[u8]> = Vec::with_capacity(num_frames);
+        let mut off = 0usize;
+        for &l in lens {
+            let lu = l as usize;
+            let Some(end) = off.checked_add(lu) else {
+                return set_err(LPW_ERR_GENERAL, "frame offset overflow");
+            };
+            if end > all_bytes.len() {
+                return set_err(LPW_ERR_GENERAL, "frame lengths exceed buffer");
+            }
+            slices.push(&all_bytes[off..end]);
+            off = end;
+        }
+        match mux_subchunk_frames(&slices) {
+            Ok(out) => set_ok_out(out, None),
+            Err(e) => set_lp_err(e),
+        }
+    })
+}
+
+/// Encode a single streaming `[1, tail_shape...]` frame at `frame_idx` into `LAST_OUT`.
+///
+/// # Safety
+/// All non-empty pointer/length pairs must reference valid initialized WASM linear-memory slices.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn lpw_encode_frame_at_index(
+    data_ptr: *const u8,
+    data_len: usize,
+    dtype_id: u32,
+    tail_shape_ptr: *const u32,
+    tail_ndim: usize,
+    frame_idx: usize,
+    effort_id: u32,
+    tol_mode: u32,
+    tol_param_a: f64,
+    tol_param_b: f64,
+    tol_keepbits: u32,
+    nodata_kind: u32,
+    nodata_bits_lo: u32,
+    nodata_bits_hi: u32,
+    dim_order_ptr: *const u32,
+    dim_order_ndim: usize,
+    dither_mode: u32,
+    dither_key_ptr: *const u32,
+    preserve_signed_zero: i32,
+    preserve_zero_in_lossy: u32,
+    has_exact_special_bits: u32,
+    exact_bits_lo: u32,
+    exact_bits_hi: u32,
+) -> u32 {
+    guard_u32(|| {
+        let (pending_vr, pending_cats) = STATE.with(|c| {
+            let mut st = c.borrow_mut();
+            let vr = st.pending_valid_range;
+            let cats = std::mem::take(&mut st.pending_categorical_values);
+            st.pending_valid_range = ValidRange::None;
+            (vr, cats)
+        });
+        if dtype_id > u8::MAX as u32 {
+            return set_err(LPW_ERR_GENERAL, "unsupported dtype_id");
+        }
+        let Some(dt) = Dtype::from_id(dtype_id as u8) else {
+            return set_err(LPW_ERR_GENERAL, "unsupported dtype_id");
+        };
+        let raw_bytes = match unsafe { raw_slice(data_ptr, data_len) } {
+            Ok(s) => s,
+            Err(m) => return set_err(LPW_ERR_GENERAL, m),
+        };
+        let tail_u32 = match unsafe { raw_slice(tail_shape_ptr, tail_ndim) } {
+            Ok(s) => s,
+            Err(m) => return set_err(LPW_ERR_GENERAL, m),
+        };
+        let tail_shape: Vec<usize> = tail_u32.iter().map(|&v| v as usize).collect();
+        let effort = match effort_id {
+            0 => Effort::Fast,
+            1 => Effort::Default,
+            2 => Effort::Best,
+            _ => return set_err(LPW_ERR_GENERAL, "invalid effort"),
+        };
+        let mut cfg = EncodeConfig::with_effort(effort);
+        cfg.num_threads = 1;
+        cfg.tolerance = match tol_mode {
+            0 => Tolerance::Lossless,
+            1 => Tolerance::LosslessUnsignedZero,
+            2 => Tolerance::Absolute {
+                max_error: tol_param_a,
+            },
+            3 => Tolerance::Relative {
+                keepbits: tol_keepbits,
+            },
+            4 => Tolerance::RelativeUnsignedZero {
+                keepbits: tol_keepbits,
+            },
+            5 => Tolerance::relative_max_error(tol_param_a),
+            6 => Tolerance::relative_db(tol_param_a),
+            7 => Tolerance::from_cf_physical_error(tol_param_a, tol_param_b),
+            8 => Tolerance::from_noise_sigma(tol_param_a, tol_param_b),
+            9 => Tolerance::from_scale_offset_error(tol_param_a, tol_param_b),
+            10 => Tolerance::abs_and_rel(tol_param_a, tol_keepbits),
+            11 => Tolerance::abs_and_rel_max_error(tol_param_a, tol_param_b),
+            12 => Tolerance::abs_and_rel_db(tol_param_a, tol_param_b),
+            _ => return set_err(LPW_ERR_GENERAL, "invalid tolerance mode"),
+        };
+        let nodata_bits = (nodata_bits_lo as u64) | ((nodata_bits_hi as u64) << 32);
+        cfg.nodata = match nodata_kind {
+            0 => NodataValue::None,
+            1 => NodataValue::Bits(nodata_bits & dt.width_mask()),
+            2 => NodataValue::FloatNaN,
+            _ => return set_err(LPW_ERR_GENERAL, "invalid nodata_kind"),
+        };
+        if dim_order_ndim > 0 {
+            if dim_order_ndim != tail_ndim + 1 {
+                return set_err(LPW_ERR_GENERAL, "dim_order length mismatch");
+            }
+            let ord_u32 = match unsafe { raw_slice(dim_order_ptr, dim_order_ndim) } {
+                Ok(s) => s,
+                Err(m) => return set_err(LPW_ERR_GENERAL, m),
+            };
+            let perm: Vec<usize> = ord_u32.iter().map(|&v| v as usize).collect();
+            let plan = match DimPlan::from_perm(perm) {
+                Ok(p) => p,
+                Err(e) => return set_lp_err(e),
+            };
+            cfg.order_strategy = OrderStrategy::Fixed(plan);
+        }
+        cfg.dither = match dither_mode {
+            0 => DitherMode::None,
+            3 | 4 => {
+                let ks = match unsafe { raw_slice(dither_key_ptr, 4) } {
+                    Ok(s) => s,
+                    Err(m) => return set_err(LPW_ERR_GENERAL, m),
+                };
+                let key = [ks[0], ks[1], ks[2], ks[3]];
+                if dither_mode == 3 {
+                    DitherMode::Seeded(key)
+                } else {
+                    DitherMode::SeededWithRelative(key)
+                }
+            }
+            _ => return set_err(LPW_ERR_GENERAL, "invalid WASM dither_mode"),
+        };
+        cfg.preserve_signed_zero = match preserve_signed_zero {
+            -1 => None,
+            0 => Some(false),
+            1 => Some(true),
+            _ => return set_err(LPW_ERR_GENERAL, "invalid preserve_signed_zero"),
+        };
+        cfg.preserve_zero_in_lossy = preserve_zero_in_lossy != 0;
+        cfg.exact_special_bits = if has_exact_special_bits != 0 {
+            Some((exact_bits_lo as u64) | ((exact_bits_hi as u64) << 32))
+        } else {
+            None
+        };
+        cfg.valid_range = pending_vr;
+        cfg.categorical_values = pending_cats;
+        match encode_subchunk_frame_at_index(
+            raw_bytes,
+            Rev0Dtype::from_base_dtype(dt),
+            &tail_shape,
+            frame_idx,
+            &cfg,
+        ) {
+            Ok(out) => set_ok_out(out, None),
+            Err(e) => set_lp_err(e),
+        }
+    })
+}
+
+/// Encode an LSB-packed arbitrary `1..=64`-bit integer array into `LAST_OUT`.
+///
+/// # Safety
+/// All non-empty pointer/length pairs must reference valid initialized WASM linear-memory slices.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn lpw_encode_packed(
+    data_ptr: *const u8,
+    data_len: usize,
+    bit_width: u32,
+    is_signed: u32,
+    shape_ptr: *const u32,
+    ndim: usize,
+    effort_id: u32,
+    tol_mode: u32,
+    tol_param_a: f64,
+    tol_param_b: f64,
+    nodata_kind: u32,
+    nodata_bits_lo: u32,
+    nodata_bits_hi: u32,
+    subchunk_target_elems: usize,
+    sc_shape_ptr: *const u32,
+    sc_shape_ndim: usize,
+    dim_order_ptr: *const u32,
+    dim_order_ndim: usize,
+    dither_mode: u32,
+    dither_key_ptr: *const u32,
+    preserve_zero_in_lossy: u32,
+) -> u32 {
+    guard_u32(|| {
+        let (pending_max_sc, pending_vr, pending_cats) = STATE.with(|c| {
+            let mut st = c.borrow_mut();
+            let msc = st.pending_max_sc_shape.take();
+            let vr = st.pending_valid_range;
+            let cats = std::mem::take(&mut st.pending_categorical_values);
+            st.pending_valid_range = ValidRange::None;
+            (msc, vr, cats)
+        });
+        if !(1..=64).contains(&bit_width) {
+            return set_err(LPW_ERR_GENERAL, "bitWidth must be in 1..=64");
+        }
+        let bw = bit_width as u8;
+        let signed = is_signed != 0;
+        let rdt = match (bw, signed) {
+            (8, true) => Rev0Dtype::I8,
+            (8, false) => Rev0Dtype::U8,
+            (16, true) => Rev0Dtype::I16,
+            (16, false) => Rev0Dtype::U16,
+            (32, true) => Rev0Dtype::I32,
+            (32, false) => Rev0Dtype::U32,
+            (64, true) => Rev0Dtype::I64,
+            (64, false) => Rev0Dtype::U64,
+            (w, true) => Rev0Dtype::IntBits(w),
+            (w, false) => Rev0Dtype::UintBits(w),
+        };
+        let raw_bytes = match unsafe { raw_slice(data_ptr, data_len) } {
+            Ok(s) => s,
+            Err(m) => return set_err(LPW_ERR_GENERAL, m),
+        };
+        let shape_u32 = match unsafe { raw_slice(shape_ptr, ndim) } {
+            Ok(s) => s,
+            Err(m) => return set_err(LPW_ERR_GENERAL, m),
+        };
+        let shape: Vec<usize> = shape_u32.iter().map(|&v| v as usize).collect();
+        let effort = match effort_id {
+            0 => Effort::Fast,
+            1 => Effort::Default,
+            2 => Effort::Best,
+            _ => return set_err(LPW_ERR_GENERAL, "invalid effort"),
+        };
+        let mut cfg = EncodeConfig::with_effort(effort);
+        cfg.num_threads = 1;
+        cfg.tolerance = match tol_mode {
+            0 => Tolerance::Lossless,
+            2 => Tolerance::Absolute {
+                max_error: tol_param_a,
+            },
+            7 => Tolerance::from_cf_physical_error(tol_param_a, tol_param_b),
+            8 => Tolerance::from_noise_sigma(tol_param_a, tol_param_b),
+            9 => Tolerance::from_scale_offset_error(tol_param_a, tol_param_b),
+            _ => return set_err(LPW_ERR_GENERAL, "invalid tolerance mode for packed integer"),
+        };
+        let wmask = if bw >= 64 { u64::MAX } else { (1u64 << bw) - 1 };
+        let nodata_bits = (nodata_bits_lo as u64) | ((nodata_bits_hi as u64) << 32);
+        cfg.nodata = match nodata_kind {
+            0 => NodataValue::None,
+            1 => NodataValue::Bits(nodata_bits & wmask),
+            _ => return set_err(LPW_ERR_GENERAL, "packed integer nodata must be none or bits"),
+        };
+        cfg.subchunk_target_elems = subchunk_target_elems.max(1);
+        if sc_shape_ndim > 0 {
+            if sc_shape_ndim != ndim {
+                return set_err(LPW_ERR_GENERAL, "subchunk_shape length mismatch");
+            }
+            let sc_u32 = match unsafe { raw_slice(sc_shape_ptr, sc_shape_ndim) } {
+                Ok(s) => s,
+                Err(m) => return set_err(LPW_ERR_GENERAL, m),
+            };
+            cfg.subchunk_shape = Some(sc_u32.iter().map(|&v| v as usize).collect());
+        }
+        if let Some(msc) = pending_max_sc {
+            if msc.len() != ndim {
+                return set_err(LPW_ERR_GENERAL, "max_subchunk_shape length mismatch");
+            }
+            cfg.max_subchunk_shape = Some(msc);
+        }
+        if dim_order_ndim > 0 {
+            if dim_order_ndim != ndim {
+                return set_err(LPW_ERR_GENERAL, "dim_order length mismatch");
+            }
+            let ord_u32 = match unsafe { raw_slice(dim_order_ptr, dim_order_ndim) } {
+                Ok(s) => s,
+                Err(m) => return set_err(LPW_ERR_GENERAL, m),
+            };
+            let perm: Vec<usize> = ord_u32.iter().map(|&v| v as usize).collect();
+            let plan = match DimPlan::from_perm(perm) {
+                Ok(p) => p,
+                Err(e) => return set_lp_err(e),
+            };
+            cfg.order_strategy = OrderStrategy::Fixed(plan);
+        }
+        cfg.dither = match dither_mode {
+            0 => DitherMode::None,
+            3 | 4 => {
+                let ks = match unsafe { raw_slice(dither_key_ptr, 4) } {
+                    Ok(s) => s,
+                    Err(m) => return set_err(LPW_ERR_GENERAL, m),
+                };
+                let key = [ks[0], ks[1], ks[2], ks[3]];
+                if dither_mode == 3 {
+                    DitherMode::Seeded(key)
+                } else {
+                    DitherMode::SeededWithRelative(key)
+                }
+            }
+            _ => return set_err(LPW_ERR_GENERAL, "invalid WASM dither_mode"),
+        };
+        cfg.preserve_zero_in_lossy = preserve_zero_in_lossy != 0;
+        cfg.valid_range = pending_vr;
+        cfg.categorical_values = pending_cats.into_iter().map(|b| b & wmask).collect();
+        match encode_packed_array_rev0(raw_bytes, rdt, &shape, &cfg) {
+            Ok((out, stats)) => {
+                STATE.with(|c| c.borrow_mut().last_encode_mode_dithered = stats.mode_dithered);
+                set_ok_out(out, None)
+            }
+            Err(e) => set_lp_err(e),
+        }
+    })
+}
+
+/// Decode any `1..=64`-bit integer or standard float `LPCodecD` chunk into `LAST_OUT`.
+///
+/// # Safety
+/// `enc_ptr` must point to `enc_len` readable bytes when `enc_len > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lpw_decode_packed(
+    enc_ptr: *const u8,
+    enc_len: usize,
+    max_elements: usize,
+) -> u32 {
+    guard_u32(|| {
+        let encoded = match unsafe { raw_slice(enc_ptr, enc_len) } {
+            Ok(s) => s,
+            Err(m) => return set_err(LPW_ERR_GENERAL, m),
+        };
+        let dec = match decode_array_rev0(encoded, max_elements) {
+            Ok(d) => d,
+            Err(e) => return set_lp_err(e),
+        };
+        let (bw, signed, is_flt) = match dec.dtype {
+            Rev0Dtype::I8 => (8u32, 1u32, 0u32),
+            Rev0Dtype::U8 => (8, 0, 0),
+            Rev0Dtype::I16 => (16, 1, 0),
+            Rev0Dtype::U16 => (16, 0, 0),
+            Rev0Dtype::I32 => (32, 1, 0),
+            Rev0Dtype::U32 => (32, 0, 0),
+            Rev0Dtype::I64 => (64, 1, 0),
+            Rev0Dtype::U64 => (64, 0, 0),
+            Rev0Dtype::F16 | Rev0Dtype::BF16 => (16, 1, 1),
+            Rev0Dtype::F32 => (32, 1, 1),
+            Rev0Dtype::F64 => (64, 1, 1),
+            Rev0Dtype::IntBits(w) => (w as u32, 1, 0),
+            Rev0Dtype::UintBits(w) => (w as u32, 0, 0),
+        };
+        STATE.with(|c| {
+            let mut st = c.borrow_mut();
+            st.last_packed_bit_width = bw;
+            st.last_packed_signed = signed;
+            st.last_packed_is_float = is_flt;
+            st.last_packed_shape = dec.shape;
+        });
+        set_ok_out(dec.data, None)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn lpw_packed_bit_width() -> u32 {
+    STATE.with(|c| c.borrow().last_packed_bit_width)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn lpw_packed_signed() -> u32 {
+    STATE.with(|c| c.borrow().last_packed_signed)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn lpw_packed_is_float() -> u32 {
+    STATE.with(|c| c.borrow().last_packed_is_float)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn lpw_packed_ndim() -> usize {
+    STATE.with(|c| c.borrow().last_packed_shape.len())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn lpw_packed_shape_at(axis: usize) -> usize {
+    STATE.with(|c| c.borrow().last_packed_shape.get(axis).copied().unwrap_or(0))
 }
 
 #[cfg(test)]

@@ -10,11 +10,14 @@ use std::ptr;
 
 use lpcodec_core::{
     BoxPartialDecodePlan, ChunkDirectory, DecodeOutputSpec, DimPlan, DitherMode, Dtype, Effort,
-    EncodeConfig, LpcodecError, NodataValue, OrderStrategy, RoundingMode, Tolerance,
-    decode_array_as_with_threads, decode_array_with_threads, derive_chunk_key, encode_array,
-    encode_array_heteroscedastic, encode_array_noise_sigma_map,
+    EncodeConfig, EncodeStats, InvalidMapEntryPolicy, LpcodecError, NodataValue, OrderStrategy,
+    Rev0Dtype, RoundingMode, Tolerance, ValidRange, decode_array_as_with_threads,
+    decode_array_rev0, decode_array_with_threads, derive_chunk_key, encode_array,
+    encode_array_heteroscedastic_with_policy, encode_array_noise_sigma_map_with_policy,
+    encode_packed_array_rev0, encode_subchunk_frame_at_index,
     gather_box_partial_decode_as_with_threads, gather_box_partial_decode_with_threads,
     parse_chunk_directory, parse_chunk_directory_prefix, plan_box_partial_decode,
+    reencode_preserving_dither,
 };
 
 pub const LPCODEC_MAX_NDIM: usize = 15;
@@ -76,6 +79,25 @@ pub enum lpcodec_tolerance_mode_t {
     LPCODEC_TOL_CF_PHYSICAL_ERROR = 7,
     LPCODEC_TOL_NOISE_SIGMA = 8,
     LPCODEC_TOL_SCALE_OFFSET_ERROR = 9,
+    LPCODEC_TOL_ABS_AND_REL_KEEPBITS = 10,
+    LPCODEC_TOL_ABS_AND_REL_MAX_ERROR = 11,
+    LPCODEC_TOL_ABS_AND_REL_DB = 12,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum lpcodec_valid_range_mode_t {
+    LPCODEC_VRANGE_NONE = 0,
+    LPCODEC_VRANGE_NON_NEGATIVE = 1,
+    LPCODEC_VRANGE_STRICTLY_POSITIVE = 2,
+    LPCODEC_VRANGE_BOUNDS = 3,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum lpcodec_nan_sigma_policy_t {
+    LPCODEC_NAN_SIGMA_ERROR = 0,
+    LPCODEC_NAN_SIGMA_LOSSLESS = 1,
 }
 
 #[repr(C)]
@@ -165,6 +187,20 @@ pub struct lpcodec_encode_config_t {
     pub exact_special_bits: u64,
 
     pub num_threads: usize,
+
+    pub max_subchunk_shape: *const usize,
+    pub max_subchunk_shape_ndim: usize,
+
+    pub valid_range_mode: lpcodec_valid_range_mode_t,
+    pub has_valid_range_min: bool,
+    pub valid_range_min: f64,
+    pub has_valid_range_max: bool,
+    pub valid_range_max: f64,
+
+    pub categorical_bits: *const u64,
+    pub num_categorical_values: usize,
+
+    pub nan_sigma_policy: lpcodec_nan_sigma_policy_t,
 }
 
 #[repr(C)]
@@ -177,6 +213,11 @@ pub struct lpcodec_encode_stats_t {
     pub mode_constant: usize,
     pub mode_raw: usize,
     pub mode_lp: usize,
+    pub mode_palette: usize,
+    pub mode_dithered: usize,
+    pub chunk_raw_bypass: bool,
+    pub has_dither_chunk_key: bool,
+    pub dither_chunk_key: [u32; 4],
 }
 
 #[repr(C)]
@@ -192,6 +233,8 @@ pub struct lpcodec_chunk_info_t {
     pub data_offset: usize,
     pub nodata_kind: lpcodec_nodata_kind_t,
     pub nodata_bits: u64,
+    pub has_dither_chunk_key: bool,
+    pub dither_chunk_key: [u32; 4],
 }
 
 pub struct lpcodec_box_plan_t {
@@ -319,6 +362,10 @@ fn fill_chunk_info(dir: &ChunkDirectory) -> lpcodec_chunk_info_t {
     sc_shape[..ndim].copy_from_slice(&dir.sc_shape()[..ndim]);
     grid_dims[..ndim].copy_from_slice(&dir.grid_dims()[..ndim]);
     let (nodata_kind, nodata_bits) = nodata_to_c(dir.nodata());
+    let (has_dither_chunk_key, dither_chunk_key) = match dir.chunk_dither_key() {
+        Some(k) => (true, k),
+        None => (false, [0; 4]),
+    };
     lpcodec_chunk_info_t {
         dtype: dtype_to_c(dir.dtype()),
         ndim,
@@ -330,6 +377,32 @@ fn fill_chunk_info(dir: &ChunkDirectory) -> lpcodec_chunk_info_t {
         data_offset: dir.data_offset(),
         nodata_kind,
         nodata_bits,
+        has_dither_chunk_key,
+        dither_chunk_key,
+    }
+}
+
+fn fill_encode_stats(stats: &EncodeStats) -> lpcodec_encode_stats_t {
+    let mut sc = [0usize; LPCODEC_MAX_NDIM];
+    let n = stats.subchunk_shape.len().min(LPCODEC_MAX_NDIM);
+    sc[..n].copy_from_slice(&stats.subchunk_shape[..n]);
+    let (has_dither_chunk_key, dither_chunk_key) = match stats.dither_chunk_key {
+        Some(k) => (true, k),
+        None => (false, [0; 4]),
+    };
+    lpcodec_encode_stats_t {
+        ndim: n,
+        subchunk_shape: sc,
+        num_subchunks: stats.num_subchunks,
+        mode_all_nodata: stats.mode_all_nodata,
+        mode_constant: stats.mode_constant,
+        mode_raw: stats.mode_raw,
+        mode_lp: stats.mode_lp,
+        mode_palette: stats.mode_palette,
+        mode_dithered: stats.mode_dithered,
+        chunk_raw_bypass: stats.chunk_raw_bypass,
+        has_dither_chunk_key,
+        dither_chunk_key,
     }
 }
 
@@ -354,6 +427,16 @@ fn default_c_encode_config() -> lpcodec_encode_config_t {
         has_exact_special_bits: false,
         exact_special_bits: 0,
         num_threads: 0,
+        max_subchunk_shape: ptr::null(),
+        max_subchunk_shape_ndim: 0,
+        valid_range_mode: lpcodec_valid_range_mode_t::LPCODEC_VRANGE_NONE,
+        has_valid_range_min: false,
+        valid_range_min: 0.0,
+        has_valid_range_max: false,
+        valid_range_max: 0.0,
+        categorical_bits: ptr::null(),
+        num_categorical_values: 0,
+        nan_sigma_policy: lpcodec_nan_sigma_policy_t::LPCODEC_NAN_SIGMA_ERROR,
     }
 }
 
@@ -432,6 +515,32 @@ unsafe fn convert_encode_config(
             }
             Tolerance::from_scale_offset_error(c.tolerance_param_a, c.tolerance_param_b)
         }
+        lpcodec_tolerance_mode_t::LPCODEC_TOL_ABS_AND_REL_KEEPBITS => {
+            if !c.tolerance_param_a.is_finite() || c.tolerance_param_a < 0.0 {
+                return Err(lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG);
+            }
+            Tolerance::abs_and_rel(c.tolerance_param_a, c.tolerance_keepbits)
+        }
+        lpcodec_tolerance_mode_t::LPCODEC_TOL_ABS_AND_REL_MAX_ERROR => {
+            if !c.tolerance_param_a.is_finite()
+                || c.tolerance_param_a < 0.0
+                || !c.tolerance_param_b.is_finite()
+                || c.tolerance_param_b <= 0.0
+            {
+                return Err(lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG);
+            }
+            Tolerance::abs_and_rel_max_error(c.tolerance_param_a, c.tolerance_param_b)
+        }
+        lpcodec_tolerance_mode_t::LPCODEC_TOL_ABS_AND_REL_DB => {
+            if !c.tolerance_param_a.is_finite()
+                || c.tolerance_param_a < 0.0
+                || !c.tolerance_param_b.is_finite()
+                || c.tolerance_param_b <= 0.0
+            {
+                return Err(lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG);
+            }
+            Tolerance::abs_and_rel_db(c.tolerance_param_a, c.tolerance_param_b)
+        }
     };
 
     out.nodata = match c.nodata_kind {
@@ -496,6 +605,47 @@ unsafe fn convert_encode_config(
     } else {
         None
     };
+    if !c.max_subchunk_shape.is_null() || c.max_subchunk_shape_ndim > 0 {
+        if c.max_subchunk_shape_ndim != ndim {
+            return Err(lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG);
+        }
+        let msc = unsafe { slice_from_raw(c.max_subchunk_shape, c.max_subchunk_shape_ndim)? };
+        out.max_subchunk_shape = Some(msc.to_vec());
+    }
+    out.valid_range = match c.valid_range_mode {
+        lpcodec_valid_range_mode_t::LPCODEC_VRANGE_NONE => ValidRange::None,
+        lpcodec_valid_range_mode_t::LPCODEC_VRANGE_NON_NEGATIVE => ValidRange::NonNegative,
+        lpcodec_valid_range_mode_t::LPCODEC_VRANGE_STRICTLY_POSITIVE => ValidRange::StrictlyPositive,
+        lpcodec_valid_range_mode_t::LPCODEC_VRANGE_BOUNDS => {
+            if !c.has_valid_range_min && !c.has_valid_range_max {
+                return Err(lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG);
+            }
+            if c.has_valid_range_min && !c.valid_range_min.is_finite() {
+                return Err(lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG);
+            }
+            if c.has_valid_range_max && !c.valid_range_max.is_finite() {
+                return Err(lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG);
+            }
+            if c.has_valid_range_min
+                && c.has_valid_range_max
+                && c.valid_range_min > c.valid_range_max
+            {
+                return Err(lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG);
+            }
+            ValidRange::BoundsBits {
+                min_f64_bits: c.has_valid_range_min.then(|| c.valid_range_min.to_bits()),
+                max_f64_bits: c.has_valid_range_max.then(|| c.valid_range_max.to_bits()),
+            }
+        }
+    };
+    if !c.categorical_bits.is_null() || c.num_categorical_values > 0 {
+        let cats = unsafe { slice_from_raw(c.categorical_bits, c.num_categorical_values)? };
+        let wmask = dtype.width_mask();
+        if cats.iter().any(|&b| (b & wmask) != b) {
+            return Err(lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG);
+        }
+        out.categorical_values = cats.to_vec();
+    }
     out.num_threads = c.num_threads;
     Ok(out)
 }
@@ -826,23 +976,9 @@ pub unsafe extern "C" fn lpcodec_encode(
         }
 
         if !out_stats.is_null() {
-            let mut sc = [0usize; LPCODEC_MAX_NDIM];
-            let n = stats.subchunk_shape.len().min(LPCODEC_MAX_NDIM);
-            sc[..n].copy_from_slice(&stats.subchunk_shape[..n]);
             // SAFETY: `out_stats` is non-null and aligned.
             unsafe {
-                ptr::write(
-                    out_stats,
-                    lpcodec_encode_stats_t {
-                        ndim: n,
-                        subchunk_shape: sc,
-                        num_subchunks: stats.num_subchunks,
-                        mode_all_nodata: stats.mode_all_nodata,
-                        mode_constant: stats.mode_constant,
-                        mode_raw: stats.mode_raw,
-                        mode_lp: stats.mode_lp,
-                    },
-                );
+                ptr::write(out_stats, fill_encode_stats(&stats));
             }
         }
         lpcodec_status_t::LPCODEC_OK
@@ -921,25 +1057,32 @@ pub unsafe extern "C" fn lpcodec_encode_heteroscedastic(
         for &v in map_slice {
             map_le.extend_from_slice(&v.to_bits().to_le_bytes());
         }
-        let rust_cfg = if cfg.is_null() {
-            EncodeConfig::default()
+        let (rust_cfg, policy) = if cfg.is_null() {
+            (EncodeConfig::default(), InvalidMapEntryPolicy::Error)
         } else {
             if !cfg.is_aligned() {
                 return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
             }
             let c_ref = unsafe { &*cfg };
+            let pol = match c_ref.nan_sigma_policy {
+                lpcodec_nan_sigma_policy_t::LPCODEC_NAN_SIGMA_ERROR => InvalidMapEntryPolicy::Error,
+                lpcodec_nan_sigma_policy_t::LPCODEC_NAN_SIGMA_LOSSLESS => {
+                    InvalidMapEntryPolicy::Lossless
+                }
+            };
             match unsafe { convert_encode_config(c_ref, dt, ndim) } {
-                Ok(rc) => rc,
+                Ok(rc) => (rc, pol),
                 Err(s) => return s,
             }
         };
-        let (encoded, stats) = match encode_array_heteroscedastic(
+        let (encoded, stats) = match encode_array_heteroscedastic_with_policy(
             raw_bytes,
             dt,
             shape_slice,
             &rust_cfg,
             &map_le,
             map_shape_slice,
+            policy,
         ) {
             Ok(res) => res,
             Err(e) => return map_err(e),
@@ -951,22 +1094,8 @@ pub unsafe extern "C" fn lpcodec_encode_heteroscedastic(
             ptr::write(out_encoded, buffer_from_vec(encoded));
         }
         if !out_stats.is_null() {
-            let mut sc = [0usize; LPCODEC_MAX_NDIM];
-            let n = stats.subchunk_shape.len().min(LPCODEC_MAX_NDIM);
-            sc[..n].copy_from_slice(&stats.subchunk_shape[..n]);
             unsafe {
-                ptr::write(
-                    out_stats,
-                    lpcodec_encode_stats_t {
-                        ndim: n,
-                        subchunk_shape: sc,
-                        num_subchunks: stats.num_subchunks,
-                        mode_all_nodata: stats.mode_all_nodata,
-                        mode_constant: stats.mode_constant,
-                        mode_raw: stats.mode_raw,
-                        mode_lp: stats.mode_lp,
-                    },
-                );
+                ptr::write(out_stats, fill_encode_stats(&stats));
             }
         }
         lpcodec_status_t::LPCODEC_OK
@@ -1044,19 +1173,25 @@ pub unsafe extern "C" fn lpcodec_encode_noise_sigma_map(
         for &v in sig_slice {
             sig_le.extend_from_slice(&v.to_bits().to_le_bytes());
         }
-        let rust_cfg = if cfg.is_null() {
-            EncodeConfig::default()
+        let (rust_cfg, policy) = if cfg.is_null() {
+            (EncodeConfig::default(), InvalidMapEntryPolicy::Error)
         } else {
             if !cfg.is_aligned() {
                 return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
             }
             let c_ref = unsafe { &*cfg };
+            let pol = match c_ref.nan_sigma_policy {
+                lpcodec_nan_sigma_policy_t::LPCODEC_NAN_SIGMA_ERROR => InvalidMapEntryPolicy::Error,
+                lpcodec_nan_sigma_policy_t::LPCODEC_NAN_SIGMA_LOSSLESS => {
+                    InvalidMapEntryPolicy::Lossless
+                }
+            };
             match unsafe { convert_encode_config(c_ref, dt, ndim) } {
-                Ok(rc) => rc,
+                Ok(rc) => (rc, pol),
                 Err(s) => return s,
             }
         };
-        let (encoded, stats) = match encode_array_noise_sigma_map(
+        let (encoded, stats) = match encode_array_noise_sigma_map_with_policy(
             raw_bytes,
             dt,
             shape_slice,
@@ -1064,6 +1199,7 @@ pub unsafe extern "C" fn lpcodec_encode_noise_sigma_map(
             &sig_le,
             map_shape_slice,
             step_over_sigma,
+            policy,
         ) {
             Ok(res) => res,
             Err(e) => return map_err(e),
@@ -1075,22 +1211,8 @@ pub unsafe extern "C" fn lpcodec_encode_noise_sigma_map(
             ptr::write(out_encoded, buffer_from_vec(encoded));
         }
         if !out_stats.is_null() {
-            let mut sc = [0usize; LPCODEC_MAX_NDIM];
-            let n = stats.subchunk_shape.len().min(LPCODEC_MAX_NDIM);
-            sc[..n].copy_from_slice(&stats.subchunk_shape[..n]);
             unsafe {
-                ptr::write(
-                    out_stats,
-                    lpcodec_encode_stats_t {
-                        ndim: n,
-                        subchunk_shape: sc,
-                        num_subchunks: stats.num_subchunks,
-                        mode_all_nodata: stats.mode_all_nodata,
-                        mode_constant: stats.mode_constant,
-                        mode_raw: stats.mode_raw,
-                        mode_lp: stats.mode_lp,
-                    },
-                );
+                ptr::write(out_stats, fill_encode_stats(&stats));
             }
         }
         lpcodec_status_t::LPCODEC_OK
@@ -2044,6 +2166,352 @@ pub unsafe extern "C" fn lpcodec_mux_subchunk_frames(
     })
 }
 
+/// Re-encode an existing `LPCodecD` chunk while preserving chunk-global subtractive dither keys.
+///
+/// # Safety
+/// `encoded` must point to `encoded_len` readable bytes (when `encoded_len > 0`), `cfg` must be
+/// null or point to an aligned `lpcodec_encode_config_t`, `out_encoded` must be a non-null aligned
+/// writable pointer, and `out_stats` must be null or an aligned writable pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lpcodec_reencode(
+    encoded: *const u8,
+    encoded_len: usize,
+    max_elements: usize,
+    cfg: *const lpcodec_encode_config_t,
+    out_encoded: *mut lpcodec_buffer_t,
+    out_stats: *mut lpcodec_encode_stats_t,
+) -> lpcodec_status_t {
+    ffi_guard(|| {
+        if out_encoded.is_null() || !out_encoded.is_aligned() {
+            return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
+        }
+        unsafe {
+            ptr::write(
+                out_encoded,
+                lpcodec_buffer_t {
+                    data: ptr::null_mut(),
+                    len: 0,
+                    cap: 0,
+                },
+            );
+        }
+        if !out_stats.is_null() && !out_stats.is_aligned() {
+            return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
+        }
+        let bytes = match unsafe { slice_from_raw(encoded, encoded_len) } {
+            Ok(s) => s,
+            Err(s) => return s,
+        };
+        let dir = match parse_chunk_directory(bytes, max_elements) {
+            Ok(d) => d,
+            Err(e) => return map_err(e),
+        };
+        let rust_cfg = if cfg.is_null() {
+            EncodeConfig::with_effort(Effort::Best)
+        } else {
+            if !cfg.is_aligned() {
+                return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
+            }
+            let c_ref = unsafe { &*cfg };
+            match unsafe { convert_encode_config(c_ref, dir.dtype(), dir.shape().len()) } {
+                Ok(rc) => rc,
+                Err(s) => return s,
+            }
+        };
+        let (reencoded, stats) = match reencode_preserving_dither(bytes, max_elements, &rust_cfg) {
+            Ok(res) => res,
+            Err(e) => return map_err(e),
+        };
+        unsafe {
+            ptr::write(out_encoded, buffer_from_vec(reencoded));
+        }
+        if !out_stats.is_null() {
+            unsafe {
+                ptr::write(out_stats, fill_encode_stats(&stats));
+            }
+        }
+        lpcodec_status_t::LPCODEC_OK
+    })
+}
+
+/// Encode a single streaming C-order sensor frame `[1, frame_tail_shape[0..tail_ndim]]` at leading
+/// index `frame_idx` for zero-transcode concatenation via `lpcodec_mux_subchunk_frames`.
+///
+/// # Safety
+/// `frame_data` must point to `frame_len` readable bytes (when `frame_len > 0`), `frame_tail_shape`
+/// to `tail_ndim` readable `usize` elements (when `tail_ndim > 0`), `cfg` must be null or aligned,
+/// and `out_encoded` must be a non-null aligned writable pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lpcodec_encode_subchunk_frame_at_index(
+    frame_data: *const core::ffi::c_void,
+    frame_len: usize,
+    dtype: lpcodec_dtype_t,
+    frame_tail_shape: *const usize,
+    tail_ndim: usize,
+    frame_idx: usize,
+    cfg: *const lpcodec_encode_config_t,
+    out_encoded: *mut lpcodec_buffer_t,
+) -> lpcodec_status_t {
+    ffi_guard(|| {
+        if out_encoded.is_null() || !out_encoded.is_aligned() {
+            return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
+        }
+        unsafe {
+            ptr::write(
+                out_encoded,
+                lpcodec_buffer_t {
+                    data: ptr::null_mut(),
+                    len: 0,
+                    cap: 0,
+                },
+            );
+        }
+        if tail_ndim >= LPCODEC_MAX_NDIM {
+            return lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG;
+        }
+        let dt = match dtype_from_c(dtype) {
+            Ok(d) => d,
+            Err(s) => return s,
+        };
+        let raw_bytes = match unsafe { slice_from_raw(frame_data.cast::<u8>(), frame_len) } {
+            Ok(s) => s,
+            Err(s) => return s,
+        };
+        let tail_slice = match unsafe { slice_from_raw(frame_tail_shape, tail_ndim) } {
+            Ok(s) => s,
+            Err(s) => return s,
+        };
+        let mut rust_cfg = if cfg.is_null() {
+            EncodeConfig {
+                dither: DitherMode::None,
+                ..Default::default()
+            }
+        } else {
+            if !cfg.is_aligned() {
+                return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
+            }
+            let c_ref = unsafe { &*cfg };
+            match unsafe { convert_encode_config(c_ref, dt, tail_ndim + 1) } {
+                Ok(rc) => rc,
+                Err(s) => return s,
+            }
+        };
+        if cfg.is_null() {
+            rust_cfg.dither = DitherMode::None;
+        }
+        let rdt = Rev0Dtype::from_base_dtype(dt);
+        let encoded = match encode_subchunk_frame_at_index(
+            raw_bytes,
+            rdt,
+            tail_slice,
+            frame_idx,
+            &rust_cfg,
+        ) {
+            Ok(v) => v,
+            Err(e) => return map_err(e),
+        };
+        unsafe {
+            ptr::write(out_encoded, buffer_from_vec(encoded));
+        }
+        lpcodec_status_t::LPCODEC_OK
+    })
+}
+
+/// Encode an LSB-packed arbitrary-width (`1..=64`-bit integer) ND array into an `LPCodecD` chunk.
+///
+/// # Safety
+/// `data` must point to `data_len` readable bytes (when `data_len > 0`), `shape` to `ndim` readable
+/// `usize` entries (when `ndim > 0`), `cfg` must be null or aligned, `out_encoded` must be a
+/// non-null aligned writable pointer, and `out_stats` must be null or aligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lpcodec_encode_packed(
+    data: *const core::ffi::c_void,
+    data_len: usize,
+    bit_width: u8,
+    is_signed: bool,
+    shape: *const usize,
+    ndim: usize,
+    cfg: *const lpcodec_encode_config_t,
+    out_encoded: *mut lpcodec_buffer_t,
+    out_stats: *mut lpcodec_encode_stats_t,
+) -> lpcodec_status_t {
+    ffi_guard(|| {
+        if out_encoded.is_null() || !out_encoded.is_aligned() {
+            return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
+        }
+        unsafe {
+            ptr::write(
+                out_encoded,
+                lpcodec_buffer_t {
+                    data: ptr::null_mut(),
+                    len: 0,
+                    cap: 0,
+                },
+            );
+        }
+        if !out_stats.is_null() && !out_stats.is_aligned() {
+            return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
+        }
+        if !(1..=64).contains(&bit_width) || ndim > LPCODEC_MAX_NDIM {
+            return lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG;
+        }
+        let rdt = match (bit_width, is_signed) {
+            (8, true) => Rev0Dtype::I8,
+            (8, false) => Rev0Dtype::U8,
+            (16, true) => Rev0Dtype::I16,
+            (16, false) => Rev0Dtype::U16,
+            (32, true) => Rev0Dtype::I32,
+            (32, false) => Rev0Dtype::U32,
+            (64, true) => Rev0Dtype::I64,
+            (64, false) => Rev0Dtype::U64,
+            (w, true) => Rev0Dtype::IntBits(w),
+            (w, false) => Rev0Dtype::UintBits(w),
+        };
+        let proxy_dt = if is_signed { Dtype::I64 } else { Dtype::U64 };
+        let raw_bytes = match unsafe { slice_from_raw(data.cast::<u8>(), data_len) } {
+            Ok(s) => s,
+            Err(s) => return s,
+        };
+        let shape_slice = match unsafe { slice_from_raw(shape, ndim) } {
+            Ok(s) => s,
+            Err(s) => return s,
+        };
+        let mut rust_cfg = if cfg.is_null() {
+            EncodeConfig::default()
+        } else {
+            if !cfg.is_aligned() {
+                return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
+            }
+            let c_ref = unsafe { &*cfg };
+            match unsafe { convert_encode_config(c_ref, proxy_dt, ndim) } {
+                Ok(rc) => rc,
+                Err(s) => return s,
+            }
+        };
+        let wmask = if bit_width >= 64 {
+            u64::MAX
+        } else {
+            (1u64 << bit_width) - 1
+        };
+        if let NodataValue::Bits(b) = rust_cfg.nodata
+            && (b & wmask) != b
+        {
+            return lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG;
+        }
+        if rust_cfg.categorical_values.iter().any(|&b| (b & wmask) != b) {
+            return lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG;
+        }
+        if bit_width == 1 {
+            rust_cfg.tolerance = Tolerance::Lossless;
+        }
+        let (encoded, stats) = match encode_packed_array_rev0(raw_bytes, rdt, shape_slice, &rust_cfg)
+        {
+            Ok(res) => res,
+            Err(e) => return map_err(e),
+        };
+        unsafe {
+            ptr::write(out_encoded, buffer_from_vec(encoded));
+        }
+        if !out_stats.is_null() {
+            unsafe {
+                ptr::write(out_stats, fill_encode_stats(&stats));
+            }
+        }
+        lpcodec_status_t::LPCODEC_OK
+    })
+}
+
+/// Decode any `1..=64`-bit integer or standard floating-point `LPCodecD` chunk into LSB-packed bytes.
+///
+/// # Safety
+/// `encoded` must point to `encoded_len` readable bytes (when `encoded_len > 0`), `out_data` must
+/// be a non-null aligned writable pointer, and optional metadata pointers (`out_bit_width`,
+/// `out_is_signed`, `out_is_float`, `out_shape`, `out_ndim`) may be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lpcodec_decode_packed(
+    encoded: *const u8,
+    encoded_len: usize,
+    max_elements: usize,
+    out_data: *mut lpcodec_buffer_t,
+    out_bit_width: *mut u8,
+    out_is_signed: *mut bool,
+    out_is_float: *mut bool,
+    out_shape: *mut usize,
+    out_ndim: *mut usize,
+) -> lpcodec_status_t {
+    ffi_guard(|| {
+        if out_data.is_null() || !out_data.is_aligned() {
+            return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
+        }
+        unsafe {
+            ptr::write(
+                out_data,
+                lpcodec_buffer_t {
+                    data: ptr::null_mut(),
+                    len: 0,
+                    cap: 0,
+                },
+            );
+        }
+        let bytes = match unsafe { slice_from_raw(encoded, encoded_len) } {
+            Ok(s) => s,
+            Err(s) => return s,
+        };
+        let dec = match decode_array_rev0(bytes, max_elements) {
+            Ok(d) => d,
+            Err(e) => return map_err(e),
+        };
+        let (bw, signed, is_flt) = match dec.dtype {
+            Rev0Dtype::I8 => (8u8, true, false),
+            Rev0Dtype::U8 => (8u8, false, false),
+            Rev0Dtype::I16 => (16u8, true, false),
+            Rev0Dtype::U16 => (16u8, false, false),
+            Rev0Dtype::I32 => (32u8, true, false),
+            Rev0Dtype::U32 => (32u8, false, false),
+            Rev0Dtype::I64 => (64u8, true, false),
+            Rev0Dtype::U64 => (64u8, false, false),
+            Rev0Dtype::F16 | Rev0Dtype::BF16 => (16u8, true, true),
+            Rev0Dtype::F32 => (32u8, true, true),
+            Rev0Dtype::F64 => (64u8, true, true),
+            Rev0Dtype::IntBits(w) => (w, true, false),
+            Rev0Dtype::UintBits(w) => (w, false, false),
+        };
+        if !out_bit_width.is_null() {
+            unsafe {
+                ptr::write_unaligned(out_bit_width, bw);
+            }
+        }
+        if !out_is_signed.is_null() {
+            unsafe {
+                ptr::write_unaligned(out_is_signed, signed);
+            }
+        }
+        if !out_is_float.is_null() {
+            unsafe {
+                ptr::write_unaligned(out_is_float, is_flt);
+            }
+        }
+        let ndim = dec.shape.len().min(LPCODEC_MAX_NDIM);
+        if !out_ndim.is_null() {
+            unsafe {
+                ptr::write_unaligned(out_ndim, ndim);
+            }
+        }
+        if !out_shape.is_null() {
+            for i in 0..LPCODEC_MAX_NDIM {
+                let v = if i < ndim { dec.shape[i] } else { 0 };
+                unsafe {
+                    ptr::write_unaligned(out_shape.add(i), v);
+                }
+            }
+        }
+        unsafe {
+            ptr::write(out_data, buffer_from_vec(dec.data));
+        }
+        lpcodec_status_t::LPCODEC_OK
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2093,15 +2561,7 @@ mod tests {
                 len: 0,
                 cap: 0,
             };
-            let mut stats = lpcodec_encode_stats_t {
-                ndim: 0,
-                subchunk_shape: [0; LPCODEC_MAX_NDIM],
-                num_subchunks: 0,
-                mode_all_nodata: 0,
-                mode_constant: 0,
-                mode_raw: 0,
-                mode_lp: 0,
-            };
+            let mut stats: lpcodec_encode_stats_t = std::mem::zeroed();
             assert_eq!(
                 lpcodec_encode(
                     vals.as_ptr().cast(),

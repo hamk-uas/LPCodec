@@ -8,12 +8,17 @@ import { createRequire } from "node:module";
 import {
   LPCODEC_V3_NAME,
   decode,
+  decodePacked,
   decodeSubchunks,
   deriveChunkKey,
   encode,
+  encodePacked,
+  encodeSubchunkFrameAtIndex,
   inspectChunk,
   iterSubchunkBoxByRange,
+  muxSubchunkFrames,
   readSubchunkBox,
+  reencode,
 } from "../js/index.mjs";
 import {
   get,
@@ -35,7 +40,7 @@ for (let z = 0; z < 8; z++) {
         f32[i] = Number.NaN;
         sigma[i] = Number.NaN;
       } else {
-        f32[i] = 1880.0 + z * 1.5 + y * 0.25 + x * 0.125;
+        f32[i] = 1880.0 + z * 1.5 + y * 0.25 + x * 0.125 + Math.sin(i * 0.37) * 0.02;
         sigma[i] = x < 8 ? 0.8 : 8.0;
       }
     }
@@ -1294,6 +1299,56 @@ cz[:] = np.linspace(60.0, 83.0, 24)
         await fs.rm(tmpDir2, { recursive: true, force: true });
       }
     }
+  }
+
+  // 5. AbsAndRel companding, validRange, categoricalValues, reencode, streaming frame muxing, and packed 4-bit integers:
+  {
+    const arSrc = new Float32Array(64);
+    for (let i = 0; i < 64; i++) arSrc[i] = i === 3 ? -9999.0 : i * 2.5;
+    const arEnc = await encode(arSrc, "float32", [8, 8], {
+      effort: "fast",
+      tolerance: { mode: "abs_and_rel_max_error", max_abs_error: 0.05, max_rel_error: 0.01 },
+      validRange: [0.0, 200.0],
+      categoricalValues: [-9999.0],
+      subchunkShape: [4, 8],
+      dither: { mode: "seeded", key: [77, 0, 0, 0] },
+    });
+    const arDec1 = await decode(arEnc);
+    assert.equal(arDec1.data[3], -9999.0);
+    for (let i = 0; i < 64; i++) {
+      if (i !== 3) {
+        const x = arSrc[i];
+        const bnd = Math.max(0.05, 0.01 * Math.abs(x));
+        assert.ok(arDec1.data[i] >= 0.0 && arDec1.data[i] <= 200.0);
+        assert.ok(Math.abs(arDec1.data[i] - x) <= bnd + 1e-6);
+      }
+    }
+    const arRe = await reencode(arEnc, { effort: "best", subchunkShape: [8, 8] });
+    const arDec2 = await decode(arRe);
+    assert.deepEqual(arDec2.bytes, arDec1.bytes, "reencode must preserve decoded values bit-for-bit");
+
+    const f0 = await encodeSubchunkFrameAtIndex(new Int16Array([10, 20, 30, 40]), "int16", [4], 0, {
+      tolerance: { mode: "absolute", max_error: 2 },
+      dither: { mode: "seeded", key: [5, 0, 0, 0] },
+    });
+    const f1 = await encodeSubchunkFrameAtIndex(new Int16Array([50, 60, 70, 80]), "int16", [4], 1, {
+      tolerance: { mode: "absolute", max_error: 2 },
+      dither: { mode: "seeded", key: [5, 0, 0, 0] },
+    });
+    const muxed = await muxSubchunkFrames([f0, f1]);
+    const muxDec = await decode(muxed);
+    assert.deepEqual(muxDec.shape, [2, 4]);
+    const expectedMux = [10, 20, 30, 40, 50, 60, 70, 80];
+    for (let i = 0; i < 8; i++) assert.ok(Math.abs(muxDec.data[i] - expectedMux[i]) <= 2);
+
+    const packedI4 = new Uint8Array([0x10, 0x32, 0xfe, 0xdc]);
+    const pEnc = await encodePacked(packedI4, 4, true, [2, 4]);
+    const pDec = await decodePacked(pEnc);
+    assert.equal(pDec.bitWidth, 4);
+    assert.equal(pDec.signed, true);
+    assert.equal(pDec.isFloat, false);
+    assert.deepEqual(pDec.shape, [2, 4]);
+    assert.deepEqual(pDec.packedBytes, packedI4);
   }
 }
 console.log("lpcodec-wasm outDtype & sub-chunk streaming tests passed!");

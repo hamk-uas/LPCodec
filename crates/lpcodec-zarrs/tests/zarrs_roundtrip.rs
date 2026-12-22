@@ -1596,6 +1596,88 @@ fn zarrs_v3_lpcodecd_valid_range_and_categorical_values() {
     }
 }
 
+#[test]
+fn zarrs_v3_abs_and_rel_shot_compand_modes_roundtrip() {
+    let mut vals = Vec::with_capacity(256);
+    for i in 0..256usize {
+        if i == 0 {
+            vals.push(f32::NAN);
+        } else if i < 64 {
+            vals.push(((i as f32) - 32.0) * 0.01);
+        } else {
+            vals.push(((i as f32) - 60.0) * 25.0);
+        }
+    }
+
+    let cases = [
+        (
+            LpcodecToleranceConfig::AbsAndRelKeepbits {
+                max_abs_error: 0.05,
+                keepbits: 8,
+            },
+            0.05f64,
+            1.0 / ((1u64 << 9) as f64 + 1.0),
+        ),
+        (
+            LpcodecToleranceConfig::AbsAndRelMaxError {
+                max_abs_error: 0.05,
+                max_rel_error: 0.005,
+            },
+            0.05,
+            0.005,
+        ),
+        (
+            LpcodecToleranceConfig::AbsAndRelDb {
+                max_abs_error: 0.05,
+                max_error_db: 0.25,
+            },
+            0.05,
+            10.0_f64.powf(0.25 / 10.0) - 1.0,
+        ),
+    ];
+
+    for (tol_cfg, abs_lim, rel_lim) in cases {
+        let cfg = LpcodecCodecConfiguration {
+            effort: LpcodecEffortConfig::Fast,
+            tolerance: tol_cfg,
+            nodata_mode: LpcodecNodataMode::NanOnly,
+            ..Default::default()
+        };
+        let json_val = serde_json::to_value(&cfg).unwrap();
+        let rt_cfg: LpcodecCodecConfiguration = serde_json::from_value(json_val).unwrap();
+        assert_eq!(rt_cfg, cfg);
+
+        let codec = Arc::new(LpcodecCodec::new_with_configuration(&cfg).unwrap());
+        let store = Arc::new(MemoryStore::new());
+        let arr = ArrayBuilder::new(
+            vec![16, 16],
+            vec![16, 16],
+            data_type::float32(),
+            FillValue::from(f32::NAN),
+        )
+        .array_to_bytes_codec(codec)
+        .build(store.clone(), "/shot")
+        .unwrap();
+        arr.store_metadata().unwrap();
+        arr.store_chunk(&[0, 0], &vals).unwrap();
+
+        let reopened = Array::open(store, "/shot").unwrap();
+        let got: Vec<f32> = reopened
+            .retrieve_array_subset(&reopened.subset_all())
+            .unwrap();
+        assert!(got[0].is_nan());
+        for i in 1..256usize {
+            let x = vals[i] as f64;
+            let y = got[i] as f64;
+            let bound = abs_lim.max(rel_lim * x.abs());
+            assert!(
+                (y - x).abs() <= bound + 1e-6,
+                "idx {i}: |{y} - {x}| > {bound}"
+            );
+        }
+    }
+}
+
 
 
 

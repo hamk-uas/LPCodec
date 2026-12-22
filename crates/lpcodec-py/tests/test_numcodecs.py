@@ -125,3 +125,22 @@ def test_numcodecs_reader_out_dtype_from_out_buffer_and_config() -> None:
     assert dec.dtype == np.float32
     assert dec[0, 0] == 10.0 and np.isnan(dec[0, 1]) and dec[0, 2] == 25.0
 
+    # `numcodecs.LPCodec` preserves `valid_range` and `categorical_values` across JSON config round-trip:
+    c_vr = LPCodec(
+        effort="fast",
+        tolerance=Tolerance.abs_and_rel_max_error(0.05, 0.01),
+        valid_range=(0.0, 100.0),
+        categorical_values=[-9999.0],
+        nodata="nan",
+    )
+    rebuilt_vr = numcodecs.get_codec(c_vr.get_config())
+    assert rebuilt_vr == c_vr
+    mixed = np.linspace(0.0, 80.0, 64, dtype=np.float32).reshape(8, 8)
+    mixed[0, 0] = -9999.0
+    mixed[0, 1] = np.nan
+    dec_vr = rebuilt_vr.decode(rebuilt_vr.encode(mixed))
+    assert dec_vr[0, 0] == np.float32(-9999.0)
+    assert np.isnan(dec_vr[0, 1])
+    cont = (~np.isnan(mixed)) & (mixed != np.float32(-9999.0))
+    assert np.all((dec_vr[cont] >= 0.0) & (dec_vr[cont] <= 100.0))
+

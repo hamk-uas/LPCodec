@@ -460,6 +460,25 @@ fn theorem_audit_sentinels_execute_at_runtime() {
     assert_eq!(dec_as_1.dtype, Dtype::BF16);
     assert_eq!(dec_as_1.data, dec_as_2.data);
     assert!(!t0_le.is_empty() && !t0_as_le.is_empty());
+
+    let cfg_ar = EncodeConfig {
+        nodata: NodataValue::FloatNaN,
+        tolerance: Tolerance::AbsAndRel {
+            max_abs_error: 0.02,
+            keepbits: 8,
+        },
+        ..EncodeConfig::default()
+    };
+    let (_, dec_ar) = crate::theorem_audit::audit_e2e_abs_and_rel_shot_compand(
+        &f32_bytes,
+        Dtype::F32,
+        &[2, 3],
+        &cfg_ar,
+        0.02,
+        8,
+        6,
+    );
+    assert_eq!(dec_ar.data.len(), f32_bytes.len());
 }
 
 #[test]

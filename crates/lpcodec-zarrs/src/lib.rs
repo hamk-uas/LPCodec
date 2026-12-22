@@ -165,6 +165,12 @@ pub enum LpcodecToleranceConfig {
     RelativeMaxError { max_rel_error: f64 },
     /// Multiplicative relative bound specified in decibels `max_error_db` (float dtypes only).
     RelativeDb { max_error_db: f64 },
+    /// Combined $C^0$ read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, |x| / (2^(keepbits + 1) + 1))` (float dtypes only).
+    AbsAndRelKeepbits { max_abs_error: f64, keepbits: u32 },
+    /// Combined $C^0$ read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, max_rel_error * |x|)` (float dtypes only).
+    AbsAndRelMaxError { max_abs_error: f64, max_rel_error: f64 },
+    /// Combined $C^0$ read-plus-shot-noise bound in decibels above `max_abs_error` (float dtypes only).
+    AbsAndRelDb { max_abs_error: f64, max_error_db: f64 },
     /// CF Conventions physical-unit bound `|x_hat - x| * |scale_factor| <= phys_max_error`
     /// (`x_phys = q * scale_factor + add_offset`).
     CfPhysicalError {
@@ -217,6 +223,18 @@ enum KnownToleranceWire {
     RelativeDb {
         max_error_db: f64,
     },
+    AbsAndRelKeepbits {
+        max_abs_error: f64,
+        keepbits: u32,
+    },
+    AbsAndRelMaxError {
+        max_abs_error: f64,
+        max_rel_error: f64,
+    },
+    AbsAndRelDb {
+        max_abs_error: f64,
+        max_error_db: f64,
+    },
     CfPhysicalError {
         phys_max_error: f64,
         scale_factor: f64,
@@ -241,6 +259,9 @@ const KNOWN_TOLERANCE_MODES: &[&str] = &[
     "relative_keepbits",
     "relative_max_error",
     "relative_db",
+    "abs_and_rel_keepbits",
+    "abs_and_rel_max_error",
+    "abs_and_rel_db",
     "cf_physical_error",
     "scale_offset_error",
     "noise_sigma",
@@ -284,6 +305,30 @@ impl Serialize for LpcodecToleranceConfig {
             }
             .serialize(serializer),
             Self::RelativeDb { max_error_db } => KnownToleranceWire::RelativeDb {
+                max_error_db: *max_error_db,
+            }
+            .serialize(serializer),
+            Self::AbsAndRelKeepbits {
+                max_abs_error,
+                keepbits,
+            } => KnownToleranceWire::AbsAndRelKeepbits {
+                max_abs_error: *max_abs_error,
+                keepbits: *keepbits,
+            }
+            .serialize(serializer),
+            Self::AbsAndRelMaxError {
+                max_abs_error,
+                max_rel_error,
+            } => KnownToleranceWire::AbsAndRelMaxError {
+                max_abs_error: *max_abs_error,
+                max_rel_error: *max_rel_error,
+            }
+            .serialize(serializer),
+            Self::AbsAndRelDb {
+                max_abs_error,
+                max_error_db,
+            } => KnownToleranceWire::AbsAndRelDb {
+                max_abs_error: *max_abs_error,
                 max_error_db: *max_error_db,
             }
             .serialize(serializer),
@@ -359,6 +404,27 @@ impl<'de> Deserialize<'de> for LpcodecToleranceConfig {
                 Self::RelativeMaxError { max_rel_error }
             }
             KnownToleranceWire::RelativeDb { max_error_db } => Self::RelativeDb { max_error_db },
+            KnownToleranceWire::AbsAndRelKeepbits {
+                max_abs_error,
+                keepbits,
+            } => Self::AbsAndRelKeepbits {
+                max_abs_error,
+                keepbits,
+            },
+            KnownToleranceWire::AbsAndRelMaxError {
+                max_abs_error,
+                max_rel_error,
+            } => Self::AbsAndRelMaxError {
+                max_abs_error,
+                max_rel_error,
+            },
+            KnownToleranceWire::AbsAndRelDb {
+                max_abs_error,
+                max_error_db,
+            } => Self::AbsAndRelDb {
+                max_abs_error,
+                max_error_db,
+            },
             KnownToleranceWire::CfPhysicalError {
                 phys_max_error,
                 scale_factor,
@@ -444,6 +510,39 @@ impl LpcodecToleranceConfig {
                     return Err("relative max_error_db must be finite and > 0".into());
                 }
                 Ok(Tolerance::relative_db(max_error_db))
+            }
+            LpcodecToleranceConfig::AbsAndRelKeepbits {
+                max_abs_error,
+                keepbits,
+            } => {
+                if !max_abs_error.is_finite() || max_abs_error < 0.0 {
+                    return Err("abs_and_rel_keepbits max_abs_error must be finite and >= 0".into());
+                }
+                Ok(Tolerance::abs_and_rel(max_abs_error, keepbits))
+            }
+            LpcodecToleranceConfig::AbsAndRelMaxError {
+                max_abs_error,
+                max_rel_error,
+            } => {
+                if !max_abs_error.is_finite() || max_abs_error < 0.0 {
+                    return Err("abs_and_rel_max_error max_abs_error must be finite and >= 0".into());
+                }
+                if !max_rel_error.is_finite() || max_rel_error <= 0.0 {
+                    return Err("abs_and_rel_max_error max_rel_error must be finite and > 0".into());
+                }
+                Ok(Tolerance::abs_and_rel_max_error(max_abs_error, max_rel_error))
+            }
+            LpcodecToleranceConfig::AbsAndRelDb {
+                max_abs_error,
+                max_error_db,
+            } => {
+                if !max_abs_error.is_finite() || max_abs_error < 0.0 {
+                    return Err("abs_and_rel_db max_abs_error must be finite and >= 0".into());
+                }
+                if !max_error_db.is_finite() || max_error_db <= 0.0 {
+                    return Err("abs_and_rel_db max_error_db must be finite and > 0".into());
+                }
+                Ok(Tolerance::abs_and_rel_db(max_abs_error, max_error_db))
             }
             LpcodecToleranceConfig::CfPhysicalError {
                 phys_max_error,

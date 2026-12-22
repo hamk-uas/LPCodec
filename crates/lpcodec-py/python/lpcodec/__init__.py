@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -23,8 +24,11 @@ from ._lpcodec import (
     encode_bytes,
     py_decode_box_slot_batch,
     py_decode_one_subchunk,
+    py_decode_packed_bytes,
     py_decode_tile_batch,
     py_derive_chunk_key,
+    py_encode_packed_bytes,
+    py_encode_subchunk_frame_at_index,
     py_gather_box_partial_decode,
     py_gather_partial_decode,
     py_mux_subchunk_frames,
@@ -707,6 +711,325 @@ def mux_subchunk_frames(frames: Sequence[bytes | bytearray | memoryview]) -> byt
     return py_mux_subchunk_frames(list(frames))
 
 
+def encode_subchunk_frame_at_index(
+    frame: np.ndarray[Any, Any] | bytes | bytearray | memoryview,
+    frame_index: int,
+    *,
+    frame_tail_shape: Sequence[int] | None = None,
+    bit_width: int | None = None,
+    signed: bool = True,
+    effort: str = "default",
+    tolerance: Tolerance | dict[str, Any] | None = None,
+    nodata: Any = None,
+    dim_order: Sequence[int] | None = None,
+    dither: Dither | dict[str, Any] | int | str | bool | None = "none",
+    preserve_signed_zero: bool = True,
+    preserve_zero_in_lossy: bool = False,
+    exact_value: Any = None,
+    exact_special_bits: int | None = None,
+    valid_range: ValidRange | dict[str, Any] | str | tuple[float | None, float | None] | None = None,
+    categorical_values: Sequence[Any] | None = None,
+    categorical_bits: Sequence[int] | None = None,
+) -> bytes:
+    """Encode a single streaming sensor frame `[1, D_1, ..., D_{m-1}]` at leading `frame_index`
+    (`origin = [frame_index, 0, ..., 0]`) for zero-transcode concatenation via `mux_subchunk_frames`.
+
+    Accepts either a NumPy ndarray (of shape `(D_1, ..., D_{m-1})` or `(1, D_1, ..., D_{m-1})`)
+    or LSB-packed raw integer bytes paired with `frame_tail_shape`, `bit_width` (`1..=64`), and `signed`.
+    When using subtractive dithering across streamed frames, pass a deterministic `Dither.seeded(chunk_key)`
+    (e.g. `derive_chunk_key(dataset_seed, chunk_coords)`) so all frames in the chunk share one key.
+    """
+    if isinstance(frame_index, bool) or not isinstance(frame_index, int) or frame_index < 0:
+        raise ValueError(f"frame_index must be a non-negative integer, got {frame_index!r}")
+    eff = validate_effort(effort)
+    tol = Tolerance.from_dict(tolerance)
+    tol_mode, tol_a, tol_b, tol_kb = tol.to_rust_args()
+    dith = Dither.coerce(dither)
+    dith_mode, dith_key = dith.to_rust_args()
+    psz = validate_bool_flag(preserve_signed_zero, "preserve_signed_zero")
+    pzl = validate_bool_flag(preserve_zero_in_lossy, "preserve_zero_in_lossy")
+    vr = ValidRange.coerce(valid_range)
+    vr_mode, vr_min, vr_max = vr.to_rust_args()
+    order = validate_dim_order(dim_order)
+
+    if bit_width is not None:
+        if frame_tail_shape is None:
+            raise ValueError("frame_tail_shape is required when encoding LSB-packed bit_width frames")
+        tail = [int(s) for s in frame_tail_shape]
+        nd_kind = "bits" if nodata is not None else "none"
+        nd_bits = int(nodata) & ((1 << int(bit_width)) - 1) if nodata is not None else 0
+        cat_b = [int(x) for x in categorical_bits] if categorical_bits is not None else None
+        return py_encode_subchunk_frame_at_index(
+            frame,
+            None,
+            tail,
+            frame_index,
+            bit_width=int(bit_width),
+            signed=bool(signed),
+            effort=eff,
+            tolerance_mode=tol_mode,
+            tolerance_param_a=tol_a,
+            tolerance_param_b=tol_b,
+            tolerance_keepbits=tol_kb,
+            nodata_kind=nd_kind,
+            nodata_bits=nd_bits,
+            dim_order=list(order) if order is not None else None,
+            dither_mode=dith_mode,
+            dither_key=dith_key,
+            preserve_signed_zero=psz,
+            preserve_zero_in_lossy=pzl,
+            exact_special_bits=exact_special_bits,
+            valid_range_mode=vr_mode,
+            valid_range_min=vr_min,
+            valid_range_max=vr_max,
+            categorical_values=cat_b,
+        )
+
+    arr = np.asarray(frame)
+    le_raw, lp_dtype, shp = array_to_le_bytes(arr)
+    if frame_tail_shape is not None:
+        tail = [int(s) for s in frame_tail_shape]
+    elif len(shp) >= 1 and shp[0] == 1:
+        tail = list(shp[1:])
+    else:
+        tail = list(shp)
+    nd_kind, nd_bits = scalar_to_nodata_args(lp_dtype, nodata)
+    spec_bits = resolve_exact_special_bits(lp_dtype, exact_value, exact_special_bits)
+    cat_b = resolve_categorical_values(lp_dtype, categorical_values, categorical_bits)
+    return py_encode_subchunk_frame_at_index(
+        le_raw,
+        lp_dtype,
+        tail,
+        frame_index,
+        effort=eff,
+        tolerance_mode=tol_mode,
+        tolerance_param_a=tol_a,
+        tolerance_param_b=tol_b,
+        tolerance_keepbits=tol_kb,
+        nodata_kind=nd_kind,
+        nodata_bits=nd_bits,
+        dim_order=list(order) if order is not None else None,
+        dither_mode=dith_mode,
+        dither_key=dith_key,
+        preserve_signed_zero=psz,
+        preserve_zero_in_lossy=pzl,
+        exact_special_bits=spec_bits,
+        valid_range_mode=vr_mode,
+        valid_range_min=vr_min,
+        valid_range_max=vr_max,
+        categorical_values=cat_b,
+    )
+
+
+def _pack_numpy_bits_lsb(arr: np.ndarray[Any, Any], bit_width: int, signed: bool) -> bytes:
+    """Pack an integer NumPy array into LSB-first `ceil(N * bit_width / 8)` bytes."""
+    flat = np.ascontiguousarray(arr).reshape(-1)
+    n = int(flat.size)
+    if n == 0:
+        return b""
+    if bit_width in (8, 16, 32, 64):
+        dt_str = f"<{'i' if signed else 'u'}{bit_width // 8}"
+        return np.ascontiguousarray(arr, dtype=dt_str).tobytes()
+    if signed:
+        lo = -(1 << (bit_width - 1))
+        hi = (1 << (bit_width - 1)) - 1
+        vals_i = flat.astype(np.int64, copy=False)
+        if np.any(vals_i < lo) or np.any(vals_i > hi):
+            raise ValueError(f"values out of range [{lo}, {hi}] for signed {bit_width}-bit integer")
+        words = vals_i.astype(np.uint64) & np.uint64((1 << bit_width) - 1)
+    else:
+        hi = (1 << bit_width) - 1
+        if flat.dtype.kind == "i" and np.any(flat < 0):
+            raise ValueError(f"negative values out of range [0, {hi}] for unsigned {bit_width}-bit integer")
+        words = flat.astype(np.uint64, copy=False)
+        if np.any(words > np.uint64(hi)):
+            raise ValueError(f"values out of range [0, {hi}] for unsigned {bit_width}-bit integer")
+    n_bytes = (n * bit_width + 7) // 8
+    out = bytearray(n_bytes)
+    bit_pos = 0
+    for w in words.tolist():
+        rem = bit_width
+        v = int(w)
+        bp = bit_pos
+        while rem > 0:
+            b_idx = bp >> 3
+            b_off = bp & 7
+            take = min(rem, 8 - b_off)
+            out[b_idx] |= (v & ((1 << take) - 1)) << b_off
+            v >>= take
+            bp += take
+            rem -= take
+        bit_pos += bit_width
+    return bytes(out)
+
+
+def _unpack_bits_lsb_to_numpy(
+    raw: bytes | bytearray,
+    bit_width: int,
+    signed: bool,
+    shape: tuple[int, ...],
+) -> np.ndarray[Any, Any]:
+    """Unpack LSB-first `1..=64`-bit integer bytes into the smallest standard NumPy integer ndarray."""
+    n = int(np.prod(shape, dtype=np.int64)) if len(shape) > 0 else 1
+    if bit_width <= 8:
+         container = np.int8 if signed else np.uint8
+    elif bit_width <= 16:
+        container = np.int16 if signed else np.uint16
+    elif bit_width <= 32:
+        container = np.int32 if signed else np.uint32
+    else:
+        container = np.int64 if signed else np.uint64
+    if bit_width in (8, 16, 32, 64):
+        le_dt = np.dtype(container).newbyteorder("<")
+        return np.frombuffer(raw, dtype=le_dt, count=n).astype(container, copy=True).reshape(shape)
+    out = np.empty(n, dtype=np.uint64)
+    mv = memoryview(raw)
+    sign_bit = 1 << (bit_width - 1)
+    sign_ext = ~((1 << bit_width) - 1)
+    bit_pos = 0
+    for i in range(n):
+        rem = bit_width
+        bp = bit_pos
+        acc = 0
+        sh = 0
+        while rem > 0:
+            b_idx = bp >> 3
+            b_off = bp & 7
+            take = min(rem, 8 - b_off)
+            acc |= ((mv[b_idx] >> b_off) & ((1 << take) - 1)) << sh
+            sh += take
+            bp += take
+            rem -= take
+        bit_pos += bit_width
+        out[i] = acc
+    if signed:
+        arr_i = out.astype(np.int64)
+        neg = (out & np.uint64(sign_bit)) != 0
+        arr_i[neg] = (out[neg].astype(np.int64)) | sign_ext
+        return arr_i.astype(container).reshape(shape)
+    return out.astype(container).reshape(shape)
+
+
+@dataclass(frozen=True)
+class DecodedPackedArray:
+    """Decoded arbitrary-bit-depth (`1..=64`-bit) `LPCodecD` chunk."""
+
+    dtype: str
+    bit_width: int
+    signed: bool
+    is_float: bool
+    shape: tuple[int, ...]
+    packed_bytes: bytes
+
+    def to_numpy(self) -> np.ndarray[Any, Any]:
+        """Unpack into the smallest standard NumPy integer (or float) ndarray holding `bit_width`."""
+        if self.is_float:
+            return le_bytes_to_array(self.packed_bytes, self.dtype, self.shape)
+        return _unpack_bits_lsb_to_numpy(self.packed_bytes, self.bit_width, self.signed, self.shape)
+
+
+def encode_packed(
+    data: np.ndarray[Any, Any] | bytes | bytearray | memoryview,
+    *,
+    bit_width: int,
+    signed: bool = True,
+    shape: Sequence[int] | None = None,
+    effort: str = "default",
+    tolerance: Tolerance | dict[str, Any] | None = None,
+    nodata_bits: int | None = None,
+    subchunk_target_elems: int = 16_384,
+    subchunk_shape: Sequence[int] | None = None,
+    max_subchunk_shape: Sequence[int | None] | None = None,
+    dim_order: Sequence[int] | None = None,
+    dither: Dither | dict[str, Any] | int | str | bool | None = "auto",
+    preserve_zero_in_lossy: bool = False,
+    exact_special_bits: int | None = None,
+    valid_range: ValidRange | dict[str, Any] | str | tuple[float | None, float | None] | None = None,
+    categorical_bits: Sequence[int] | None = None,
+    num_threads: int = 0,
+) -> bytes:
+    """Encode an arbitrary `1..=64`-bit integer array (such as ML `int4`/`uint4`/`int2` or sensor
+    `uint10`/`uint12`/`int24`) into an `LPCodecD` chunk.
+
+    `data` may be either an integer NumPy ndarray (packed automatically, inferring `shape` if omitted)
+    or pre-packed LSB-first bytes (requiring `shape`).
+    """
+    if isinstance(bit_width, bool) or not isinstance(bit_width, int) or not (1 <= bit_width <= 64):
+        raise ValueError(f"bit_width must be an integer in 1..=64, got {bit_width!r}")
+    if isinstance(data, np.ndarray):
+        shp = [int(s) for s in (shape if shape is not None else data.shape)]
+        raw_packed: Any = _pack_numpy_bits_lsb(data, bit_width, bool(signed))
+    else:
+        if shape is None:
+            raise ValueError("shape is required when encoding pre-packed byte buffers")
+        shp = [int(s) for s in shape]
+        raw_packed = data
+    eff = validate_effort(effort)
+    tol = Tolerance.from_dict(tolerance)
+    tol_mode, tol_a, tol_b, tol_kb = tol.to_rust_args()
+    dith = Dither.coerce(dither)
+    dith_mode, dith_key = dith.to_rust_args()
+    pzl = validate_bool_flag(preserve_zero_in_lossy, "preserve_zero_in_lossy")
+    vr = ValidRange.coerce(valid_range)
+    vr_mode, vr_min, vr_max = vr.to_rust_args()
+    target = validate_subchunk_target_elems(subchunk_target_elems)
+    sc = validate_subchunk_shape(subchunk_shape)
+    msc = max_subchunk_shape_to_rust(validate_max_subchunk_shape(max_subchunk_shape))
+    order = validate_dim_order(dim_order)
+    threads = validate_num_threads(num_threads)
+    nd_kind = "bits" if nodata_bits is not None else "none"
+    nd_val = (int(nodata_bits) & ((1 << bit_width) - 1)) if nodata_bits is not None else 0
+    cats = [int(x) & ((1 << bit_width) - 1) for x in categorical_bits] if categorical_bits is not None else None
+    encoded, _ = py_encode_packed_bytes(
+        raw_packed,
+        bit_width,
+        bool(signed),
+        shp,
+        effort=eff,
+        tolerance_mode=tol_mode,
+        tolerance_param_a=tol_a,
+        tolerance_param_b=tol_b,
+        tolerance_keepbits=tol_kb,
+        nodata_kind=nd_kind,
+        nodata_bits=nd_val,
+        subchunk_target_elems=target,
+        subchunk_shape=list(sc) if sc is not None else None,
+        max_subchunk_shape=msc,
+        dim_order=list(order) if order is not None else None,
+        dither_mode=dith_mode,
+        dither_key=dith_key,
+        preserve_zero_in_lossy=pzl,
+        exact_special_bits=exact_special_bits,
+        valid_range_mode=vr_mode,
+        valid_range_min=vr_min,
+        valid_range_max=vr_max,
+        categorical_values=cats,
+        num_threads=threads,
+    )
+    return encoded
+
+
+def decode_packed(
+    encoded: bytes | bytearray | memoryview,
+    *,
+    max_elements: int | None = None,
+) -> DecodedPackedArray:
+    """Decode any `1..=64`-bit `LPCodecD` chunk into a `DecodedPackedArray` (`.packed_bytes` + `.to_numpy()`)."""
+    dt_name, bw, is_signed, is_flt, shp, raw_ba = (
+        py_decode_packed_bytes(encoded)
+        if max_elements is None
+        else py_decode_packed_bytes(encoded, max_elements)
+    )
+    return DecodedPackedArray(
+        dtype=dt_name,
+        bit_width=int(bw),
+        signed=bool(is_signed),
+        is_float=bool(is_flt),
+        shape=tuple(int(s) for s in shp),
+        packed_bytes=bytes(raw_ba),
+    )
+
+
 def decode_one_subchunk(
     sc_bytes: bytes | bytearray | memoryview,
     clipped_shape: Sequence[int],
@@ -724,6 +1047,7 @@ __all__ = [
     "__version__",
     "BoxPartialDecodePlan",
     "ChunkDirectory",
+    "DecodedPackedArray",
     "DecodedSubchunk",
     "Dither",
     "EncodeStats",
@@ -740,8 +1064,11 @@ __all__ = [
     "ValidRange",
     "decode",
     "decode_one_subchunk",
+    "decode_packed",
     "derive_chunk_key",
     "encode",
+    "encode_packed",
+    "encode_subchunk_frame_at_index",
     "encode_with_stats",
     "gather_box_partial_decode",
     "gather_partial_decode",

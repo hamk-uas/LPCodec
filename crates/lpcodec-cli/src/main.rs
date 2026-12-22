@@ -4,11 +4,12 @@ mod npy;
 
 use lpcodec::{
     ChunkDirectory, DecodeOutputSpec, DimPlan, DitherMode, Dtype, Effort, EncodeConfig,
-    NodataValue, OrderStrategy, RoundingMode, Tolerance, ValidRange, decode_array_as_with_threads,
-    decode_array_with_threads, encode_array, encode_array_heteroscedastic,
-    encode_array_noise_sigma_map, gather_box_partial_decode_as_with_threads,
+    InvalidMapEntryPolicy, NodataValue, OrderStrategy, Rev0Dtype, RoundingMode, Tolerance,
+    ValidRange, decode_array_as_with_threads, decode_array_rev0, decode_array_with_threads,
+    encode_array, encode_array_heteroscedastic_with_policy, encode_array_noise_sigma_map_with_policy,
+    encode_packed_array_rev0, encode_subchunk_frame_at_index, gather_box_partial_decode_as_with_threads,
     gather_box_partial_decode_with_threads, mux_subchunk_frames, parse_chunk_directory,
-    parse_chunk_directory_prefix, plan_box_partial_decode,
+    parse_chunk_directory_prefix, plan_box_partial_decode, reencode_preserving_dither,
 };
 use npy::{NPY_MAGIC, parse_npy_bytes, write_npy};
 use std::env;
@@ -46,6 +47,7 @@ USAGE:
 COMMANDS:
     encode    Encode a NumPy (.npy) or raw little-endian array into an LPCodecD chunk
     decode    Decode an LPCodecD chunk (or --box subset) to .npy or raw little-endian bytes
+    reencode  Re-encode an LPCodecD chunk (re-tiling / effort change) with zero extra dither drift
     mux       Concatenate K >= 1 single-frame [1, D1, ...] LPCodecD packets without re-encoding
     inspect   Inspect an LPCodecD chunk header & sub-chunk directory without decoding payload
     verify    Verify canonical LPCodecD framing & integrity (optionally against --expected)
@@ -68,7 +70,7 @@ Arguments:
 Options:
   -o, --output <PATH>            Output LPCodecD file path ('-' for stdout)
       --format <auto|npy|raw>    Input format [default: auto]
-      --dtype <DTYPE>            Element dtype for raw input (i8,u8,i16,u16,i32,u32,i64,u64,f16,bf16,f32,f64)
+      --dtype <DTYPE>            Element dtype for raw input (i8..u64, f16, bf16, f32, f64, or packed int1..int63 / uint1..uint63)
       --shape <D0,D1,...>        Comma-separated shape for raw input (e.g. 32,64,64; use 'scalar' for 0D)
       --effort <fast|default|best>
                                  Axis-ordering effort preset [default: default]
@@ -81,6 +83,11 @@ Options:
                                  Relative mantissa bits canonicalizing -0.0 -> +0.0
       --rel-error <REL>          Multiplicative relative max error |x_hat - x| <= REL * |x|
       --rel-db <DB>              Multiplicative relative bound in decibels
+      --abs-and-rel-error <ABS,REL>
+                                 Combined C0 read+shot-noise bound max(ABS, REL * |x|)
+      --abs-and-rel-keepbits <ABS,BITS>
+                                 Combined C0 read+shot-noise bound max(ABS, |x| / (2^(BITS+1)+1))
+      --abs-and-rel-db <ABS,DB>  Combined C0 read+shot-noise bound in decibels above ABS
       --cf-error <ERR,SCALE>     CF physical max error and scale_factor (x = q * SCALE + OFFSET)
       --scale-offset-error <ERR,SCALE>
                                  Zarr scale_offset max error and scale (q = (x - OFFSET) * SCALE)
@@ -88,15 +95,24 @@ Options:
       --max-error-map <PATH>     Per-element max_error array (.npy or raw f64) for heteroscedastic encoding
       --noise-sigma-map <PATH[,K]>
                                  Per-element sigma array (.npy or raw f64) and optional step_over_sigma K [default K=1.0]
+      --nan-sigma-policy <error|lossless>
+                                 Policy for NaN/Inf/<0 map entries at valid pixels [default: error]
       --dither <MODE>            Dither mode: none | auto | auto-rel | seed:<HEX128> | seed-rel:<HEX128>
       --preserve-signed-zero <true|false>
                                  Override -0.0 preservation in float --abs-error
       --preserve-zero            Keep exact 0 / +0.0 un-dithered via background masking in lossy modes
       --no-preserve-zero         Allow unbiased white dithering across exact zero [default]
       --valid-range <SPEC>       Lossy domain clamp: non-negative | strictly-positive | [MIN]:[MAX]
+      --categorical-values <V0,V1,...>
+                                 Unordered discrete values preserved 100% bit-exact in lossless & lossy modes
+      --categorical-bits <B0,B1,...>
+                                 Raw scalar bit patterns preserved 100% bit-exact as categorical values
       --exact-bits <HEX_OR_U64>  Extra scalar raw bit pattern preserved bit-exact in lossy modes
+      --frame-index <IDX>        Encode as single streaming [1, ...] frame at index IDX for `lpcodec mux`
       --subchunk-elems <N>       Target elements per ND sub-chunk [default: 16384]
       --subchunk-shape <D0,...>  Explicit ND sub-chunk shape
+      --max-subchunk-shape <D0,...>
+                                 Per-axis cap on automatic sub-chunk shape (0 = uncapped on that axis)
       --dim-order <P0,P1,...>    Explicit axis permutation (0..ndim)
   -t, --threads <N>              Worker threads (0 = auto, 1 = single-threaded) [default: 0]
       --stats                    Print compression summary to stderr
@@ -177,11 +193,140 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         "encode" => cmd_encode(&args[1..]),
         "decode" => cmd_decode(&args[1..]),
+        "reencode" => cmd_reencode(&args[1..]),
         "mux" => cmd_mux(&args[1..]),
         "inspect" => cmd_inspect(&args[1..]),
         "verify" => cmd_verify(&args[1..]),
         other => Err(format!("unknown subcommand {other:?}; run `lpcodec --help`")),
     }
+}
+
+fn print_reencode_help() {
+    println!(
+        "\
+Usage: lpcodec reencode <INPUT> -o <OUTPUT> [OPTIONS]
+
+Arguments:
+  <INPUT>                        Input LPCodecD chunk path ('-' for stdin)
+
+Options:
+  -o, --output <PATH>            Output re-encoded LPCodecD path ('-' for stdout)
+      --effort <fast|default|best>
+                                 Axis-ordering effort preset [default: best]
+      --subchunk-elems <N>       Target elements per ND sub-chunk [default: 16384]
+      --subchunk-shape <D0,...>  Explicit ND sub-chunk shape
+      --max-subchunk-shape <D0,...>
+                                 Per-axis cap on automatic sub-chunk shape (0 = uncapped)
+      --dim-order <P0,P1,...>    Explicit axis permutation (0..ndim)
+      --max-elements <N>         Maximum allowed decoded elements [default: 1073741824]
+  -t, --threads <N>              Worker threads (0 = auto, 1 = single-threaded) [default: 0]
+      --stats                    Print re-encode summary to stderr
+  -h, --help                     Print help"
+    );
+}
+
+fn cmd_reencode(args: &[String]) -> Result<(), String> {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        print_reencode_help();
+        return Ok(());
+    }
+    let mut input_path: Option<&str> = None;
+    let mut output_path: Option<&str> = None;
+    let mut effort = Effort::Best;
+    let mut subchunk_elems = 16_384usize;
+    let mut subchunk_shape: Option<Vec<usize>> = None;
+    let mut max_subchunk_shape: Option<Vec<usize>> = None;
+    let mut dim_order: Option<Vec<usize>> = None;
+    let mut max_elements = DEFAULT_MAX_ELEMENTS;
+    let mut num_threads = 0usize;
+    let mut print_stats = false;
+
+    let mut i = 0usize;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        match arg {
+            "-o" | "--output" => output_path = Some(next_val(args, &mut i, arg)?),
+            "--effort" => {
+                effort = match next_val(args, &mut i, arg)? {
+                    "fast" => Effort::Fast,
+                    "default" => Effort::Default,
+                    "best" => Effort::Best,
+                    other => {
+                        return Err(format!(
+                            "invalid --effort {other:?}: expected fast, default, or best"
+                        ));
+                    }
+                };
+            }
+            "--subchunk-elems" => {
+                subchunk_elems = next_val(args, &mut i, arg)?
+                    .parse()
+                    .map_err(|e| format!("invalid --subchunk-elems: {e}"))?;
+                if subchunk_elems == 0 {
+                    return Err("--subchunk-elems must be >= 1".into());
+                }
+            }
+            "--subchunk-shape" => {
+                subchunk_shape = Some(parse_usize_list(next_val(args, &mut i, arg)?, arg)?);
+            }
+            "--max-subchunk-shape" => {
+                max_subchunk_shape = Some(parse_usize_list(next_val(args, &mut i, arg)?, arg)?);
+            }
+            "--dim-order" => {
+                dim_order = Some(parse_usize_list(next_val(args, &mut i, arg)?, arg)?);
+            }
+            "--max-elements" => {
+                max_elements = next_val(args, &mut i, arg)?
+                    .parse()
+                    .map_err(|e| format!("invalid --max-elements: {e}"))?;
+            }
+            "-t" | "--threads" => {
+                num_threads = next_val(args, &mut i, arg)?
+                    .parse()
+                    .map_err(|e| format!("invalid --threads: {e}"))?;
+            }
+            "--stats" => print_stats = true,
+            _ if arg.starts_with('-') && arg != "-" => {
+                return Err(format!("unknown option {arg:?}; run `lpcodec reencode --help`"));
+            }
+            _ => {
+                if input_path.is_some() {
+                    return Err(format!("unexpected extra positional argument {arg:?}"));
+                }
+                input_path = Some(arg);
+            }
+        }
+        i += 1;
+    }
+
+    let in_path =
+        input_path.ok_or_else(|| "missing <INPUT>; run `lpcodec reencode --help`".to_string())?;
+    let out_path = output_path
+        .ok_or_else(|| "missing `-o <OUTPUT>`; run `lpcodec reencode --help`".to_string())?;
+    let orig = read_input_bytes(in_path)?;
+    let mut cfg = EncodeConfig::with_effort(effort);
+    cfg.subchunk_target_elems = subchunk_elems;
+    cfg.subchunk_shape = subchunk_shape;
+    cfg.max_subchunk_shape = max_subchunk_shape;
+    cfg.num_threads = num_threads;
+    if let Some(perm) = dim_order {
+        let plan = DimPlan::from_perm(perm).map_err(|e| e.to_string())?;
+        cfg.order_strategy = OrderStrategy::Fixed(plan);
+    }
+    let (reencoded, stats) =
+        reencode_preserving_dither(&orig, max_elements, &cfg).map_err(|e| e.to_string())?;
+    write_output_bytes(out_path, &reencoded)?;
+    if print_stats {
+        eprintln!(
+            "reencoded {} B -> {} B | plan={} sc={:?} tiles={}",
+            orig.len(),
+            reencoded.len(),
+            stats.chosen_plan.label(),
+            stats.subchunk_shape,
+            stats.num_subchunks,
+        );
+    }
+    Ok(())
 }
 
 fn print_mux_help() {
@@ -294,6 +439,40 @@ fn parse_io_format(s: &str) -> Result<IoFormat, String> {
         "raw" => Ok(IoFormat::Raw),
         other => Err(format!("invalid --format {other:?}: expected auto, npy, or raw")),
     }
+}
+
+fn parse_rev0_dtype_arg(s: &str) -> Result<Rev0Dtype, String> {
+    if let Ok(dt) = parse_dtype_arg(s) {
+        return Ok(Rev0Dtype::from_base_dtype(dt));
+    }
+    let lower = s.trim().to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("int").or_else(|| lower.strip_prefix('i'))
+        && let Ok(w) = rest.parse::<u8>()
+        && (1..=64).contains(&w)
+    {
+        return Ok(match w {
+            8 => Rev0Dtype::I8,
+            16 => Rev0Dtype::I16,
+            32 => Rev0Dtype::I32,
+            64 => Rev0Dtype::I64,
+            _ => Rev0Dtype::IntBits(w),
+        });
+    }
+    if let Some(rest) = lower.strip_prefix("uint").or_else(|| lower.strip_prefix('u'))
+        && let Ok(w) = rest.parse::<u8>()
+        && (1..=64).contains(&w)
+    {
+        return Ok(match w {
+            8 => Rev0Dtype::U8,
+            16 => Rev0Dtype::U16,
+            32 => Rev0Dtype::U32,
+            64 => Rev0Dtype::U64,
+            _ => Rev0Dtype::UintBits(w),
+        });
+    }
+    Err(format!(
+        "unsupported dtype {s:?}; expected i8..u64, f16, bf16, f32, f64, or int1..int63 / uint1..uint63"
+    ))
 }
 
 fn parse_dtype_arg(s: &str) -> Result<Dtype, String> {
@@ -487,20 +666,26 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
     let mut input_path: Option<&str> = None;
     let mut output_path: Option<&str> = None;
     let mut format = IoFormat::Auto;
-    let mut dtype_arg: Option<Dtype> = None;
+    let mut rev0_dtype_arg: Option<Rev0Dtype> = None;
     let mut shape_arg: Option<Vec<usize>> = None;
     let mut effort = Effort::Default;
     let mut nodata_str: Option<&str> = None;
     let mut tolerance: Option<Tolerance> = None;
     let mut max_error_map_path: Option<&str> = None;
     let mut noise_sigma_map_spec: Option<(&str, f64)> = None;
+    let mut nan_sigma_policy = InvalidMapEntryPolicy::Error;
     let mut dither = DitherMode::Auto;
+    let mut dither_explicit = false;
     let mut preserve_signed_zero: Option<bool> = None;
     let mut preserve_zero_in_lossy = false;
     let mut valid_range = ValidRange::None;
+    let mut cat_values_str: Option<&str> = None;
+    let mut cat_bits_str: Option<&str> = None;
     let mut exact_special_bits: Option<u64> = None;
+    let mut frame_index: Option<usize> = None;
     let mut subchunk_elems = 16_384usize;
     let mut subchunk_shape: Option<Vec<usize>> = None;
+    let mut max_subchunk_shape: Option<Vec<usize>> = None;
     let mut dim_order: Option<Vec<usize>> = None;
     let mut num_threads = 0usize;
     let mut print_stats = false;
@@ -520,7 +705,7 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
         match arg {
             "-o" | "--output" => output_path = Some(next_val(args, &mut i, arg)?),
             "--format" => format = parse_io_format(next_val(args, &mut i, arg)?)?,
-            "--dtype" => dtype_arg = Some(parse_dtype_arg(next_val(args, &mut i, arg)?)?),
+            "--dtype" => rev0_dtype_arg = Some(parse_rev0_dtype_arg(next_val(args, &mut i, arg)?)?),
             "--shape" => shape_arg = Some(parse_usize_list(next_val(args, &mut i, arg)?, arg)?),
             "--effort" => {
                 effort = match next_val(args, &mut i, arg)? {
@@ -575,6 +760,60 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
                     return Err("--rel-db must be finite and > 0".into());
                 }
                 set_tol(Tolerance::relative_db(v))?;
+            }
+            "--abs-and-rel-error" => {
+                let raw = next_val(args, &mut i, arg)?;
+                let (abs_s, rel_s) = raw
+                    .split_once(',')
+                    .ok_or_else(|| "expected --abs-and-rel-error <MAX_ABS>,<MAX_REL>".to_string())?;
+                let ma: f64 = abs_s
+                    .trim()
+                    .parse()
+                    .map_err(|e| format!("invalid max_abs_error: {e}"))?;
+                let mr: f64 = rel_s
+                    .trim()
+                    .parse()
+                    .map_err(|e| format!("invalid max_rel_error: {e}"))?;
+                if !ma.is_finite() || ma < 0.0 || !mr.is_finite() || mr <= 0.0 {
+                    return Err("--abs-and-rel-error requires finite max_abs >= 0 and max_rel > 0".into());
+                }
+                set_tol(Tolerance::abs_and_rel_max_error(ma, mr))?;
+            }
+            "--abs-and-rel-keepbits" => {
+                let raw = next_val(args, &mut i, arg)?;
+                let (abs_s, kb_s) = raw.split_once(',').ok_or_else(|| {
+                    "expected --abs-and-rel-keepbits <MAX_ABS>,<KEEPBITS>".to_string()
+                })?;
+                let ma: f64 = abs_s
+                    .trim()
+                    .parse()
+                    .map_err(|e| format!("invalid max_abs_error: {e}"))?;
+                let kb: u32 = kb_s
+                    .trim()
+                    .parse()
+                    .map_err(|e| format!("invalid keepbits: {e}"))?;
+                if !ma.is_finite() || ma < 0.0 {
+                    return Err("--abs-and-rel-keepbits requires finite max_abs >= 0".into());
+                }
+                set_tol(Tolerance::abs_and_rel(ma, kb))?;
+            }
+            "--abs-and-rel-db" => {
+                let raw = next_val(args, &mut i, arg)?;
+                let (abs_s, db_s) = raw
+                    .split_once(',')
+                    .ok_or_else(|| "expected --abs-and-rel-db <MAX_ABS>,<MAX_DB>".to_string())?;
+                let ma: f64 = abs_s
+                    .trim()
+                    .parse()
+                    .map_err(|e| format!("invalid max_abs_error: {e}"))?;
+                let mdb: f64 = db_s
+                    .trim()
+                    .parse()
+                    .map_err(|e| format!("invalid max_db_error: {e}"))?;
+                if !ma.is_finite() || ma < 0.0 || !mdb.is_finite() || mdb <= 0.0 {
+                    return Err("--abs-and-rel-db requires finite max_abs >= 0 and max_db > 0".into());
+                }
+                set_tol(Tolerance::abs_and_rel_db(ma, mdb))?;
             }
             "--cf-error" => {
                 let raw = next_val(args, &mut i, arg)?;
@@ -654,7 +893,21 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
                 }
                 noise_sigma_map_spec = Some((path_s, k));
             }
-            "--dither" => dither = parse_dither_arg(next_val(args, &mut i, arg)?)?,
+            "--dither" => {
+                dither = parse_dither_arg(next_val(args, &mut i, arg)?)?;
+                dither_explicit = true;
+            }
+            "--nan-sigma-policy" => {
+                nan_sigma_policy = match next_val(args, &mut i, arg)? {
+                    "error" => InvalidMapEntryPolicy::Error,
+                    "lossless" => InvalidMapEntryPolicy::Lossless,
+                    other => {
+                        return Err(format!(
+                            "invalid --nan-sigma-policy {other:?}: expected error or lossless"
+                        ));
+                    }
+                };
+            }
             "--preserve-signed-zero" => {
                 let v = match next_val(args, &mut i, arg)? {
                     "true" | "1" | "yes" => true,
@@ -670,8 +923,17 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
             "--preserve-zero" => preserve_zero_in_lossy = true,
             "--no-preserve-zero" => preserve_zero_in_lossy = false,
             "--valid-range" => valid_range = parse_valid_range_arg(next_val(args, &mut i, arg)?)?,
+            "--categorical-values" => cat_values_str = Some(next_val(args, &mut i, arg)?),
+            "--categorical-bits" => cat_bits_str = Some(next_val(args, &mut i, arg)?),
             "--exact-bits" => {
                 exact_special_bits = Some(parse_u64_hex_or_dec(next_val(args, &mut i, arg)?, arg)?);
+            }
+            "--frame-index" => {
+                frame_index = Some(
+                    next_val(args, &mut i, arg)?
+                        .parse()
+                        .map_err(|e| format!("invalid --frame-index: {e}"))?,
+                );
             }
             "--subchunk-elems" => {
                 subchunk_elems = next_val(args, &mut i, arg)?
@@ -683,6 +945,9 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
             }
             "--subchunk-shape" => {
                 subchunk_shape = Some(parse_usize_list(next_val(args, &mut i, arg)?, arg)?);
+            }
+            "--max-subchunk-shape" => {
+                max_subchunk_shape = Some(parse_usize_list(next_val(args, &mut i, arg)?, arg)?);
             }
             "--dim-order" => {
                 dim_order = Some(parse_usize_list(next_val(args, &mut i, arg)?, arg)?);
@@ -712,14 +977,88 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
         output_path.ok_or_else(|| "missing `-o <OUTPUT>`; run `lpcodec encode --help`".to_string())?;
 
     let raw_file = read_input_bytes(in_path)?;
+    let dtype_arg = match rev0_dtype_arg {
+        Some(rdt) => rdt.to_base_dtype(),
+        None => None,
+    };
+    let is_packed_custom = matches!(
+        rev0_dtype_arg,
+        Some(Rev0Dtype::IntBits(_) | Rev0Dtype::UintBits(_))
+    );
+
     let use_npy = match format {
-        IoFormat::Npy => true,
+        IoFormat::Npy => {
+            if is_packed_custom {
+                return Err("packed narrow integer dtypes require --format raw".into());
+            }
+            true
+        }
         IoFormat::Raw => false,
         IoFormat::Auto => {
-            shape_arg.is_none()
+            !is_packed_custom
+                && shape_arg.is_none()
                 && (in_path.ends_with(".npy") || raw_file.starts_with(NPY_MAGIC))
         }
     };
+
+    if is_packed_custom {
+        let rdt = rev0_dtype_arg.unwrap();
+        let sh = shape_arg.ok_or_else(|| {
+            "packed narrow integer raw input requires `--shape <D0,D1,...>`".to_string()
+        })?;
+        let mut cfg = EncodeConfig::with_effort(effort);
+        cfg.tolerance = tolerance.unwrap_or(Tolerance::Lossless);
+        cfg.dither = if frame_index.is_some() && !dither_explicit {
+            DitherMode::None
+        } else {
+            dither
+        };
+        cfg.preserve_zero_in_lossy = preserve_zero_in_lossy;
+        cfg.valid_range = valid_range;
+        cfg.exact_special_bits = exact_special_bits;
+        cfg.subchunk_target_elems = subchunk_elems;
+        cfg.subchunk_shape = subchunk_shape;
+        cfg.max_subchunk_shape = max_subchunk_shape;
+        cfg.num_threads = num_threads;
+        let wmask = match rdt {
+            Rev0Dtype::IntBits(w) | Rev0Dtype::UintBits(w) if w < 64 => (1u64 << w) - 1,
+            Rev0Dtype::I8 | Rev0Dtype::U8 => 0xFF,
+            Rev0Dtype::I16 | Rev0Dtype::U16 | Rev0Dtype::F16 | Rev0Dtype::BF16 => 0xFFFF,
+            Rev0Dtype::I32 | Rev0Dtype::U32 | Rev0Dtype::F32 => 0xFFFF_FFFF,
+            _ => u64::MAX,
+        };
+        if let Some(nd_s) = nodata_str {
+            let raw_b = parse_u64_hex_or_dec(nd_s.strip_prefix("bits:").unwrap_or(nd_s), "--nodata")?;
+            cfg.nodata = NodataValue::Bits(raw_b & wmask);
+        }
+        if let Some(cb_s) = cat_bits_str {
+            let mut cbs = Vec::new();
+            for p in cb_s.split(',') {
+                if !p.trim().is_empty() {
+                    cbs.push(parse_u64_hex_or_dec(p.trim(), "--categorical-bits")? & wmask);
+                }
+            }
+            cfg.categorical_values = cbs;
+        }
+        if let Some(perm) = dim_order {
+            let plan = DimPlan::from_perm(perm).map_err(|e| e.to_string())?;
+            cfg.order_strategy = OrderStrategy::Fixed(plan);
+        }
+        let encoded = if let Some(fidx) = frame_index {
+            let tail = if !sh.is_empty() && sh[0] == 1 {
+                &sh[1..]
+            } else {
+                &sh[..]
+            };
+            encode_subchunk_frame_at_index(&raw_file, rdt, tail, fidx, &cfg)
+                .map_err(|e| e.to_string())?
+        } else {
+            encode_packed_array_rev0(&raw_file, rdt, &sh, &cfg)
+                .map_err(|e| e.to_string())?
+                .0
+        };
+        return write_output_bytes(out_path, &encoded);
+    }
 
     let (dtype, shape, payload, input_is_complex) = if use_npy {
         let parsed = parse_npy_bytes(&raw_file, dtype_arg)?;
@@ -748,16 +1087,50 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
             "cannot combine scalar tolerance flags with --max-error-map or --noise-sigma-map".into(),
         );
     }
+    if cat_values_str.is_some() && cat_bits_str.is_some() {
+        return Err("specify at most one of --categorical-values or --categorical-bits".into());
+    }
     let mut cfg = EncodeConfig::with_effort(effort);
     cfg.tolerance = tolerance.unwrap_or(Tolerance::Lossless);
-    cfg.dither = dither;
+    cfg.dither = if frame_index.is_some() && !dither_explicit {
+        DitherMode::None
+    } else {
+        dither
+    };
     cfg.preserve_signed_zero = preserve_signed_zero;
     cfg.preserve_zero_in_lossy = preserve_zero_in_lossy;
     cfg.valid_range = valid_range;
     cfg.exact_special_bits = exact_special_bits;
     cfg.subchunk_target_elems = subchunk_elems;
     cfg.subchunk_shape = subchunk_shape;
+    cfg.max_subchunk_shape = max_subchunk_shape;
     cfg.num_threads = num_threads;
+    if let Some(cv_s) = cat_values_str {
+        let mut cbs = Vec::new();
+        for p in cv_s.split(',') {
+            let t = p.trim();
+            if t.is_empty() {
+                continue;
+            }
+            match parse_nodata_arg(t, dtype)? {
+                NodataValue::Bits(b) => cbs.push(b),
+                _ => return Err(format!("invalid categorical value {t:?} for {}", dtype.name())),
+            }
+        }
+        cfg.categorical_values = cbs;
+    } else if let Some(cb_s) = cat_bits_str {
+        let mut cbs = Vec::new();
+        for p in cb_s.split(',') {
+            if !p.trim().is_empty() {
+                let raw = parse_u64_hex_or_dec(p.trim(), "--categorical-bits")?;
+                if (raw & dtype.width_mask()) != raw {
+                    return Err(format!("categorical bits 0x{raw:x} exceed {}", dtype.name()));
+                }
+                cbs.push(raw);
+            }
+        }
+        cfg.categorical_values = cbs;
+    }
     if let Some(nd_s) = nodata_str {
         cfg.nodata = parse_nodata_arg(nd_s, dtype)?;
     }
@@ -766,16 +1139,41 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
         cfg.order_strategy = OrderStrategy::Fixed(plan);
     }
 
+    if let Some(fidx) = frame_index {
+        let tail = if !shape.is_empty() && shape[0] == 1 {
+            &shape[1..]
+        } else {
+            &shape[..]
+        };
+        let encoded = encode_subchunk_frame_at_index(
+            &payload,
+            Rev0Dtype::from_base_dtype(dtype),
+            tail,
+            fidx,
+            &cfg,
+        )
+        .map_err(|e| e.to_string())?;
+        return write_output_bytes(out_path, &encoded);
+    }
+
     let t0 = Instant::now();
     let (encoded, stats) = if let Some(mpath) = max_error_map_path {
         let (map_f64, map_shape) =
             load_f64_map_file(mpath, &shape, input_is_complex, "--max-error-map")?;
-        encode_array_heteroscedastic(&payload, dtype, &shape, &cfg, &map_f64, &map_shape)
-            .map_err(|e| e.to_string())?
+        encode_array_heteroscedastic_with_policy(
+            &payload,
+            dtype,
+            &shape,
+            &cfg,
+            &map_f64,
+            &map_shape,
+            nan_sigma_policy,
+        )
+        .map_err(|e| e.to_string())?
     } else if let Some((spath, step_over_sigma)) = noise_sigma_map_spec {
         let (sig_f64, sig_shape) =
             load_f64_map_file(spath, &shape, input_is_complex, "--noise-sigma-map")?;
-        encode_array_noise_sigma_map(
+        encode_array_noise_sigma_map_with_policy(
             &payload,
             dtype,
             &shape,
@@ -783,6 +1181,7 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
             &sig_f64,
             &sig_shape,
             step_over_sigma,
+            nan_sigma_policy,
         )
         .map_err(|e| e.to_string())?
     } else {
@@ -1134,8 +1533,22 @@ fn cmd_decode(args: &[String]) -> Result<(), String> {
             decode_array_as_with_threads(&encoded, max_elements, num_threads, out_spec)
                 .map_err(|e| e.to_string())?
         } else {
-            decode_array_with_threads(&encoded, max_elements, num_threads)
-                .map_err(|e| e.to_string())?
+            match decode_array_with_threads(&encoded, max_elements, num_threads) {
+                Ok(d) => d,
+                Err(lpcodec::LpcodecError::UnsupportedDtype) => {
+                    let dec_r =
+                        decode_array_rev0(&encoded, max_elements).map_err(|e| e.to_string())?;
+                    if matches!(format, IoFormat::Npy)
+                        || (matches!(format, IoFormat::Auto) && out_path.ends_with(".npy"))
+                    {
+                        return Err(
+                            "packed narrow integer chunk requires --format raw output".into(),
+                        );
+                    }
+                    return write_output_bytes(out_path, &dec_r.data);
+                }
+                Err(e) => return Err(e.to_string()),
+            }
         };
         (decoded.dtype, decoded.shape, decoded.data)
     };

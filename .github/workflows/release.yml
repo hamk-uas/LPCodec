@@ -61,7 +61,7 @@ jobs:
       - name: Run workspace test suite & Clippy
         run: |
           cargo test --workspace --locked
-          cargo clippy -p lpcodec-zarrs -p lpcodec-cli -p lpcodec-capi --no-deps --all-targets -- -D warnings
+          cargo clippy -p lpcodec-zarrs -p lpcodec-cli -p lpcodec-capi -p lpcodec-wasm -p lpcodec-micro --no-deps --all-targets -- -D warnings
 
       - name: Verify crates.io package tarballs
         run: |
@@ -69,6 +69,7 @@ jobs:
           cargo package --list --locked -p lpcodec-zarrs
           cargo package --list --locked -p lpcodec-cli
           cargo package --list --locked -p lpcodec-capi
+          cargo package --list --locked -p lpcodec-micro
 
       - name: Set up Python & run Zarr v3 / numcodecs / zarrs interop suite
         uses: actions/setup-python@v5

@@ -592,5 +592,111 @@ fn cli_lpcodecd_mux_and_valid_range() {
     );
     assert_eq!(fs::read(&mux_raw).unwrap(), expected_all);
 
+    // 3. `--abs-and-rel-error`, `--categorical-values`, `lpcodec reencode`, and packed `int4` raw round-trip:
+    let ar_vals: Vec<u8> = (0..32)
+        .flat_map(|i| {
+            let v: f32 = if i == 2 { -9999.0 } else { (i as f32) * 3.0 };
+            v.to_bits().to_le_bytes()
+        })
+        .collect();
+    let ar_npy = dir.join("ar.npy");
+    let ar_lpc = dir.join("ar.lpc");
+    let ar_re = dir.join("ar_re.lpc");
+    let ar_raw1 = dir.join("ar1.raw");
+    let ar_raw2 = dir.join("ar2.raw");
+    write_test_npy(&ar_npy, "<f4", "(4, 8)", &ar_vals);
+    assert!(
+        Command::new(bin)
+            .args([
+                "encode",
+                ar_npy.to_str().unwrap(),
+                "-o",
+                ar_lpc.to_str().unwrap(),
+                "--effort",
+                "fast",
+                "--abs-and-rel-error",
+                "0.05,0.01",
+                "--categorical-values",
+                "-9999.0",
+                "--valid-range",
+                "non-negative",
+                "--subchunk-shape",
+                "2,8",
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(bin)
+            .args([
+                "reencode",
+                ar_lpc.to_str().unwrap(),
+                "-o",
+                ar_re.to_str().unwrap(),
+                "--effort",
+                "best",
+                "--subchunk-shape",
+                "4,8",
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    for (src, dst) in [(&ar_lpc, &ar_raw1), (&ar_re, &ar_raw2)] {
+        assert!(
+            Command::new(bin)
+                .args(["decode", src.to_str().unwrap(), "-o", dst.to_str().unwrap(), "--format", "raw"])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let b1 = fs::read(&ar_raw1).unwrap();
+    let b2 = fs::read(&ar_raw2).unwrap();
+    assert_eq!(b1, b2, "reencode must preserve decoded values bit-for-bit");
+    assert_eq!(
+        f32::from_bits(u32::from_le_bytes(b1[8..12].try_into().unwrap())),
+        -9999.0
+    );
+
+    // Packed 4-bit signed raw integer (`--dtype int4`) round-trip:
+    let i4_in = dir.join("in.i4");
+    let i4_lpc = dir.join("in_i4.lpc");
+    let i4_out = dir.join("out.i4");
+    let i4_bytes = [0x10u8, 0x32, 0xFE, 0xDC];
+    fs::write(&i4_in, i4_bytes).unwrap();
+    assert!(
+        Command::new(bin)
+            .args([
+                "encode",
+                i4_in.to_str().unwrap(),
+                "-o",
+                i4_lpc.to_str().unwrap(),
+                "--dtype",
+                "int4",
+                "--shape",
+                "8",
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(bin)
+            .args([
+                "decode",
+                i4_lpc.to_str().unwrap(),
+                "-o",
+                i4_out.to_str().unwrap(),
+                "--format",
+                "raw",
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(fs::read(&i4_out).unwrap(), i4_bytes);
+
     let _ = fs::remove_dir_all(&dir);
 }

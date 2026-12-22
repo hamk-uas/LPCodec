@@ -1,6 +1,6 @@
 # Comparison Against Earth-Observation & HPC Scientific Compressors (`OpenZL`, `GeoZL`, `Pcodec`, `LERC`, `JPEG-LS`, `Quant+Pcodec`, `Safeguards`, `SPERR`, `SZ3`, `SZ2`, `ZFP` & `MGARD`)
 
-Reproducible head-to-head evaluation of formally verified **`LPCodecD`** (`crates/lpcodec` `0.6.0`, `3,905` verified Verus items, `0` errors) on the **77-array development corpus** (`tmp/sample_data/`, strictly without touching unseen post-freeze holdout data) against both the codecs catalogued in [`earth-compress/benchmark`](https://github.com/earth-compress/benchmark) and canonical high-performance-computing (*HPC*) error-bounded compressors:
+Reproducible head-to-head evaluation of formally verified **`LPCodecD`** (`crates/lpcodec` `0.6.0`, `3,920` verified Verus items, `0` errors) on the **77-array development corpus** (`tmp/sample_data/`, strictly without touching unseen post-freeze holdout data) against both the codecs catalogued in [`earth-compress/benchmark`](https://github.com/earth-compress/benchmark) and canonical high-performance-computing (*HPC*) error-bounded compressors:
 
 - **Structured & General-Purpose Lossless Codecs:**
   - **Meta `OpenZL 0.3.0`** (`openzl-generic` level 7, `openzl-delta-fieldlz`, and `openzl-delta-pivco`),

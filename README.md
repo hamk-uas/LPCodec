@@ -28,7 +28,7 @@ LPCodec supports both **exact lossless compression** (recovering every bit of th
    - **Seamless tile boundaries:** Indexing the random offsets by global position within the chunk eliminates noise jumps at tile edges and allows compressed chunks to be re-tiled later without adding further lossy error.
 
 3. **Bit-identical decoding everywhere & machine-checked correctness proofs:**
-   Hardware floating-point instructions can round slightly differently depending on CPU settings, operating-system math libraries, or calling threads, and small low-power sensor microcontrollers often lack floating-point hardware altogether. LPCodec's file format, predictor, and decoder therefore use **only exact integer arithmetic**, guaranteeing bit-for-bit identical output across servers, laptops, web browsers, and embedded devices. The core Rust crate (`crates/lpcodec`) is proved correct for **all possible inputs** (not merely tested on sample files) using [Verus](https://github.com/verus-lang/verus) (**`3,905` verified items, `0` errors**), an automated mathematical verification tool that checks memory safety, absence of crashes or integer overflows on corrupted files, lossless round-trip exactness, and lossy error bounds. Meanwhile, workstation and cloud encoders remain free to use fast hardware floating-point calculations when choosing compression settings, because every setting is checked by verified integer bounds before data is written.
+   Hardware floating-point instructions can round slightly differently depending on CPU settings, operating-system math libraries, or calling threads, and small low-power sensor microcontrollers often lack floating-point hardware altogether. LPCodec's file format, predictor, and decoder therefore use **only exact integer arithmetic**, guaranteeing bit-for-bit identical output across servers, laptops, web browsers, and embedded devices. The core Rust crate (`crates/lpcodec`) is proved correct for **all possible inputs** (not merely tested on sample files) using [Verus](https://github.com/verus-lang/verus) (**`3,920` verified items, `0` errors**), an automated mathematical verification tool that checks memory safety, absence of crashes or integer overflows on corrupted files, lossless round-trip exactness, and lossy error bounds. Meanwhile, workstation and cloud encoders remain free to use fast hardware floating-point calculations when choosing compression settings, because every setting is checked by verified integer bounds before data is written.
 
 4. **Streaming and on-the-fly number-format conversion:**
    Readers can fetch and decode only the tiles overlapping a query (for example, via HTTP byte-range requests from object storage), process tiles one by one in a few kilobytes of memory, and optionally convert values during decoding into smaller number formats (such as 16-bit floating-point numbers for machine-learning accelerators, with optional unbiased randomized rounding) without storing duplicate copies of an archive.
@@ -62,13 +62,149 @@ python3 scripts/download_samples.py --verify
 
 ---
 
+## Quick Start Across Languages & Frameworks
+
+### Python, NumPy, Zarr v3 & `numcodecs` (`lpcodec-py`)
+
+```python
+import numpy as np
+import zarr
+import lpcodec
+from lpcodec import Dither, LpcodecCodec, Tolerance, ValidRange
+
+# 1. Exact lossless NumPy compression (all 12 standard scalar types, complex64/128, and packed 1..64-bit ints)
+data = np.linspace(270.0, 310.0, 32 * 64 * 64, dtype=np.float32).reshape(32, 64, 64)
+data[0, :8, :8] = np.nan
+
+buf = lpcodec.encode(data, nodata=np.nan)
+restored = lpcodec.decode(buf)
+assert np.array_equal(restored, data, equal_nan=True)
+
+# 2. Error-bounded lossy modes (uniform absolute / sensor noise sigma, proportional relative, or read+shot noise):
+rel_buf = lpcodec.encode(
+    data,
+    nodata=np.nan,
+    tolerance=Tolerance.relative_max_error(5e-4),   # or Tolerance.abs_and_rel_max_error(0.02, 1e-3)
+    valid_range=ValidRange.bounds(200.0, 350.0),    # optional physical [min, max] clamping
+    dither=Dither.auto_with_relative(),
+)
+
+# 3. Zarr v3 array ("lpcodec-dev") with sub-chunk partial reads & reader-side half-precision narrowing
+store = zarr.storage.MemoryStore()
+arr = zarr.create_array(
+    store=store,
+    shape=data.shape,
+    chunks=data.shape,
+    dtype="float32",
+    fill_value=np.nan,
+    serializer=LpcodecCodec(tolerance=Tolerance.from_noise_sigma(0.04, step_over_sigma=1.0)),
+    compressors=None,
+)
+arr[:] = data
+sub = zarr.open_array(store=store, mode="r")[4:8, 16:32, 16:32]  # decodes ONLY overlapping sub-chunks
+
+# Reader-side view into float16/bfloat16 inside cache scratch (halves client/GPU RAM, zero archive changes):
+f16_view = lpcodec.zarr_view(zarr.open_array(store=store, mode="r"), out_dtype="float16", saturate_overflow=True)
+sub_f16 = f16_view[4:8, 16:32, 16:32]
+```
+
+`numcodecs` (`lpcodec.LPCodec`, `codec_id = "lpcodec-dev"`) is registered automatically via Python entry points for Zarr v2 and direct buffer pipelines. For spatially or spectrally varying uncertainty fields (`noise_sigma_map` / `max_error_map`), cloud sharding (`lpcodec.sharded_codec` + `lpcodec.write_zarr`), zero-drift re-tiling (`lpcodec.reencode`), streaming frame concatenation (`encode_subchunk_frame_at_index`, `mux_subchunk_frames`), and `1`–`64`-bit packed integers (`encode_packed`, `decode_packed`), see [crates/lpcodec-py/README.md](crates/lpcodec-py/README.md).
+
+### Browser / WebAssembly & `zarrita.js` (`lpcodec-wasm`)
+
+```ts
+import * as zarr from "zarrita";
+import { registerLpcodec, get, getSubchunkBox, slice } from "lpcodec-wasm/zarrita";
+
+registerLpcodec(zarr.registry);
+const arr = await zarr.open(new zarr.FetchStore("https://example.org/data.zarr"), { kind: "array" });
+const patch = await get(arr, [4, slice(16, 32), slice(16, 32)]); // HTTP byte-range sub-chunk read
+const box = await getSubchunkBox(arr, [0, 0, 0], [4, 16, 16], [4, 16, 16], { outDtype: "float16" });
+```
+
+### Rust Core (`lpcodec`) & Rust Zarr v3 (`lpcodec-zarrs`)
+
+```rust
+use lpcodec::{Dtype, EncodeConfig, NodataValue, decode_array, encode_array};
+
+let shape = [64, 64];
+let values: Vec<i16> = (0..(64 * 64)).map(|i| (i % 1000) as i16).collect();
+let raw: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+
+let cfg = EncodeConfig {
+    nodata: NodataValue::from_int(Dtype::I16, -9999),
+    ..EncodeConfig::default()
+};
+let (encoded, _stats) = encode_array(&raw, Dtype::I16, &shape, &cfg)?;
+let decoded = decode_array(&encoded, shape.iter().product())?;
+assert_eq!(decoded.data, raw);
+```
+
+```rust
+use std::sync::Arc;
+use lpcodec_zarrs::LpcodecCodec;
+use zarrs::array::{ArrayBuilder, FillValue, data_type};
+use zarrs::storage::store::MemoryStore;
+
+let store = Arc::new(MemoryStore::new());
+let array = ArrayBuilder::new(vec![64, 64], vec![64, 64], data_type::float32(), FillValue::from(f32::NAN))
+    .array_to_bytes_codec(Arc::new(LpcodecCodec::default()))
+    .build(store.clone(), "/temperature")?;
+array.store_metadata()?; // auto-discovered on reopen via `"lpcodec-dev"` plugin registration
+```
+
+### Command-Line (`lpcodec-cli`), C99 / C++11 (`lpcodec-capi`) & Embedded Sensors (`lpcodec-micro`)
+
+```sh
+# Encode, inspect, slice a partial 3D sub-region, re-tile with zero extra error, and verify
+lpcodec encode temperature.npy -o temperature.lpc --nodata nan --abs-error 0.01 --stats
+lpcodec inspect temperature.lpc --json
+lpcodec decode temperature.lpc -o subset.npy --box 4:8,16:32,16:32
+lpcodec reencode temperature.lpc -o temperature_retiled.lpc --effort best --subchunk-shape 8,32,32
+lpcodec verify temperature.lpc --expected temperature.npy
+```
+
+- **C99 / C++11 (`liblpcodec`):** Link against `liblpcodec` and include [`crates/lpcodec-capi/include/lpcodec.h`](crates/lpcodec-capi/include/lpcodec.h) (see [crates/lpcodec-capi/README.md](crates/lpcodec-capi/README.md)).
+- **32-bit microcontrollers (`LPCodec-Micro`):** Use `#![no_std]` [`crates/lpcodec-micro`](crates/lpcodec-micro/README.md) or single-header C99 [`lpcodec_micro.h`](crates/lpcodec-micro/include/lpcodec_micro.h) on floating-point-free `RV32IMAC` / ESP32-C6 sensor nodes, and concatenate incoming packets into Zarr v3 chunks without re-encoding via `mux_subchunk_frames` / `lpcodec mux`.
+
+---
+
+## Supported Data Types, Modes & Guarantees
+
+| Capability | Options | Exact Contract |
+| :--- | :--- | :--- |
+| **Integer & Float Types** | `i8`–`u64`, LSB-packed `IntBits(1..=63)` / `UintBits(1..=63)` (`int4`, `uint12`, `int24`, ...), `f16`, `bf16`, `f32`, `f64`, plus `complex64` / `complex128` (`[Re, Im]`) | Little-endian C-contiguous; `0D`–`15D` shapes; worst-case chunk expansion `<= 11 + 7 * ndim` bytes (`10 + 4 * ndim` on standard chunk sizes) via `CHUNK_MODE_RAW`. |
+| **Missing Data, Categories & Physical Bounds** | `nodata` (`None`, `Bits`, `FloatNaN`), `exact_special_bits`, `categorical_values` (`<= 4,096` unordered classes/flags), `ValidRange` (`NonNegative`, `StrictlyPositive`, `Bounds(min, max)`) | Bidirectional collision protection (`is_nodata(out) == is_nodata(in)` and `out[i] in C <=> in[i] in C`); `NaN` payloads and `±Inf` preserved bit-for-bit; lossy continuous values clamped inside `ValidRange`. |
+| **Lossless Modes** | `Lossless`, `LosslessUnsignedZero` | Exact bit-for-bit recovery (`LosslessUnsignedZero` canonicalizes only `-0.0` to `+0.0`). |
+| **Error-Bounded Lossy Modes** | `Absolute`, `per_axis_absolute`, `Relative` (`keepbits`, `relative_max_error`, `relative_db`), `AbsAndRel` (`abs_and_rel`, `abs_and_rel_max_error`, `abs_and_rel_db`), `from_cf_physical_error`, `from_scale_offset_error`, `from_noise_sigma`, `$C^0$ SmoothKnot` `max_error_map` / `noise_sigma_map` | Mathematically proved per-sample error bounds in integer arithmetic (`\|x_hat - x\| <= max_error`, `\|x_hat - x\| * (2^(p+1)+1) <= \|x\|`, or `max(abs_err, rel_err * \|x\|)`); automatic promotion to lossless (`lossy_is_exact`) whenever lossless is smaller. |
+| **Subtractive Dithering & Zero-Drift Re-Tiling** | `DitherMode::Auto`, `AutoWithRelative`, `Seeded(key)`, `SeededWithRelative(key)`, `None`, `derive_chunk_key`, `reencode_preserving_dither` | Chunk-global `Threefry-4x32-12` subtractive dithering gives unbiased, spatially uncorrelated error with seamless tile borders and **exact zero additional error** across arbitrary `subchunk_shape` and axis-order re-encoding. |
+| **Reader-Side `out_dtype` & Streaming** | `NearestEven`, `Truncate`, `Stochastic { seed }`, `saturate_overflow`, `nodata_to_nan`, `zarr_view`, `iter_subchunks`, `mux_subchunk_frames` | Integer-only per-subchunk `Float -> Float`, `Int -> Float` (with unclipped dither widening), and saturating `Int -> Int` conversions inside `<= 16 MiB` scratch memory, matching full-chunk decode bit-for-bit. |
+| **Search Effort Presets** | `Effort::Fast`, `Effort::Default`, `Effort::Best` | All presets emit standard `"LPCodecD"` bitstreams decoded by the exact same integer decoder and are byte-identical across CPU thread counts (`1T == MT`). |
+
+### Practitioner Guide
+
+1. **Matching the lossy tolerance mode to your sensor or simulation:**
+   - **Uniform additive measurement noise** (thermal brightness temperatures, weather/climate grids, clinical CT, audio/hydrophones): use `Tolerance::from_noise_sigma(sigma, step_over_sigma)` (`0.5` gives `±0.25σ` worst-case error and `+1.04%` root-mean-square noise inflation; `1.0` gives `±0.50σ` and `+4.1%` inflation) or `Tolerance::Absolute`.
+   - **Proportional / wide-dynamic-range positive signals** (radar backscatter, laser `lidar` curtains spanning 8 orders of magnitude, cosmological density, or safe drop-in replacement for `float16` casting without overflow): use `Tolerance::relative_max_error` / `relative_keepbits(10)` / `relative_db` (+ `AutoWithRelative` when whitening spatial error matters).
+   - **Read-plus-shot-noise detectors** (astronomy CCD/infrared frames, X-ray diffraction, fluorescence microscopy, where dark background has a constant read-noise floor $\sigma_{\text{read}}$ and bright peaks have photon shot noise proportional to signal): use `Tolerance::abs_and_rel_max_error(max_abs_error, max_rel_error)`.
+   - **Spatially, spectrally, or channel-varying uncertainty** (satellite pixel retrieval error maps or nested-prefix *Matryoshka* embedding channels): pass broadcastable `noise_sigma_map` / `max_error_map` or `Tolerance::per_axis_absolute`, keeping subtractive dithering (`dither="auto"`) enabled so tile transitions stay free of step seams.
+2. **Keeping scaling and offsets simple (no pre-rounding filters needed):**
+   - **Floating-point arrays (`float32` / `float64`):** Store physical values directly without prepending Zarr `scale_offset` filters—LPCodec's integer-emulated decimal scaling detects decimal steps losslessly without rounding dust, and lossy tolerances work directly in physical units while preserving `NaN` and `±Inf`.
+   - **Climate-and-Forecast (`CF`) packed integer archives (`x_phys = q * scale_factor + add_offset`):** Keep the stored integers untouched and pass `Tolerance::from_cf_physical_error(phys_max_error, scale_factor)` (or `from_scale_offset_error(inc_phys_error, scale)` behind `[scale_offset, cast_value]`); LPCodec's integer greatest-common-divisor scaling (`ChunkIntMult`) also strips constant integer multipliers automatically on unscaled timestamps and counters.
+3. **Cloud Zarr v3 sharding, zero-drift re-tiling & reader-side narrowing:**
+   - In Python Zarr v3 on S3/GCS/Azure, prefer `lpcodec.sharded_codec(chunk_shape=..., max_subchunk_shape=...)` (`index_location="start"` avoids cloud suffix-range penalties, and `max_subchunk_shape` bounds time-axis tile length for fast single-timestep reads).
+   - To re-compress or re-tile an existing lossy chunk (`subchunk_shape` or `Effort` change, or merging `LPCodec-Micro` sensor packets at a gateway), always call **`reencode` (`reencode_preserving_dither`)** rather than `decode` followed by a fresh `encode`, guaranteeing **zero additional error** across arbitrarily many generations.
+   - Keep one full-precision canonical archive (`float32`, `float64`, or `int16`) on disk and let memory-constrained machine-learning or browser clients narrow at read time via `out_dtype="float16"` / `"bfloat16"` (`zarr_view`, `retrieve_subset_as`, `getSubchunkBox`, with `Stochastic` rounding when averaging downstream).
+
+---
+
 ## Repository Structure & Development Commands
 
-**[crates/lpcodec](crates/lpcodec)** implements the formally verified **`"LPCodecD"` (`b"LPCodecD"`) Revision-0** core (`3,905 verified, 0 errors` in Verus, zero dependencies, `0` `unsafe`), **[crates/lpcodec-lab](crates/lpcodec-lab)** hosts research ablations and algorithm experiments, and **[crates/lpcodec-bench](crates/lpcodec-bench)** pins historical `lpcodec = 0.5.0` from crates.io alongside external codecs (`OpenZL`, `GeoZL`, `Pcodec`, `LERC`, `JPEG-LS`, `SPERR`, `Quant+Pcodec`, `Compression Safeguards`, `SZ3`, `ZFP`, `MGARD`; see [docs/experiments/error_bounded_codecs.md](docs/experiments/error_bounded_codecs.md)).
+**[crates/lpcodec](crates/lpcodec)** implements the formally verified **`"LPCodecD"` (`b"LPCodecD"`) Revision-0** core (`3,920 verified, 0 errors` in Verus, zero dependencies, `0` `unsafe`), **[crates/lpcodec-lab](crates/lpcodec-lab)** hosts research ablations and algorithm experiments, and **[crates/lpcodec-bench](crates/lpcodec-bench)** pins historical `lpcodec = 0.5.0` from crates.io alongside external codecs (`OpenZL`, `GeoZL`, `Pcodec`, `LERC`, `JPEG-LS`, `SPERR`, `Quant+Pcodec`, `Compression Safeguards`, `SZ3`, `ZFP`, `MGARD`; see [docs/experiments/error_bounded_codecs.md](docs/experiments/error_bounded_codecs.md)).
 
 | Path | Purpose |
 | :--- | :--- |
-| [crates/lpcodec](crates/lpcodec) | Formally verified **`LPCodecD`** (`b"LPCodecD"`) Revision-0 core Rust crate (`3,905 verified, 0 errors` in Verus, zero runtime dependencies, `1`–`64`-bit integers + floats + partial reads + zero-transcode muxing). |
+| [crates/lpcodec](crates/lpcodec) | Formally verified **`LPCodecD`** (`b"LPCodecD"`) Revision-0 core Rust crate (`3,920 verified, 0 errors` in Verus, zero runtime dependencies, `1`–`64`-bit integers + floats + partial reads + zero-transcode muxing). |
 | [crates/lpcodec-lab](crates/lpcodec-lab) | Experimental research & ablation crate matching `LPCodecD` Revision-0 ([docs/format_spec.md](docs/format_spec.md)). |
 | [crates/lpcodec-bench](crates/lpcodec-bench) | Command-line benchmark runner comparing verified `LPCodecD`, pinned `LPCodec1 v0.5.0`, and external codecs across the 77-array corpus (`Lossless`, `±0.25σ`/`±0.50σ`/`±1.00σ`, Matryoshka-weighted tiers, `VQ-Xovr`, and 13-stratum `GLOBAL-VOL` worldwide scientific archive weighting). |
 | [crates/lpcodec-zarrs](crates/lpcodec-zarrs) | Plugin (`"lpcodec-dev"`) for the Rust `zarrs` Zarr v3 library, including HTTP byte-range partial tile reads. |

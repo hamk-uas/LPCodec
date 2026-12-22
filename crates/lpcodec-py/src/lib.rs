@@ -1,16 +1,18 @@
 #![forbid(unsafe_code)]
 
-//! PyO3 bindings exposing the Verus-verified `lpcodec` core (`LPCodec1`) to Python.
+//! PyO3 bindings exposing the Verus-verified `lpcodec` core (`LPCodecD`) to Python.
 
 use std::borrow::Cow;
 
 use lpcodec::{
     BoxPartialDecodePlan, ChunkDirectory, DecodeOutputSpec, DimPlan, DitherMode, Dtype, Effort,
     EncodeConfig, EncodeStats, InvalidMapEntryPolicy, LpcodecError, MAGIC,
-    MAX_PARTIAL_DECODE_REQS, NodataValue, OrderStrategy, PartialDecodePlan, RoundingMode,
-    Tolerance, ValidRange, cast_raw_element, decode_array_as_with_threads, decode_array_with_threads,
-    decode_one_subchunk, derive_chunk_key, encode_array, encode_array_heteroscedastic_with_policy,
-    encode_array_noise_sigma_map_with_policy, gather_box_partial_decode_as_with_threads,
+    MAX_PARTIAL_DECODE_REQS, NodataValue, OrderStrategy, PartialDecodePlan, Rev0Dtype,
+    RoundingMode, Tolerance, ValidRange, cast_raw_element, decode_array_as_with_threads,
+    decode_array_rev0, decode_array_with_threads, decode_one_subchunk, derive_chunk_key,
+    encode_array, encode_array_heteroscedastic_with_policy,
+    encode_array_noise_sigma_map_with_policy, encode_packed_array_rev0,
+    encode_subchunk_frame_at_index, gather_box_partial_decode_as_with_threads,
     gather_box_partial_decode_with_threads, gather_partial_decode_as_with_threads,
     gather_partial_decode_with_threads, pack_key_u128, parse_chunk_directory,
     parse_chunk_directory_prefix, plan_box_partial_decode, plan_partial_decode,
@@ -133,6 +135,58 @@ fn parse_tolerance(
                 ));
             }
             Ok(Tolerance::relative_db(max_db))
+        }
+        "abs_and_rel_keepbits" => {
+            let max_abs = param_a.ok_or_else(|| {
+                PyValueError::new_err("abs_and_rel_keepbits tolerance requires max_abs_error")
+            })?;
+            let kb = keepbits.ok_or_else(|| {
+                PyValueError::new_err("abs_and_rel_keepbits tolerance requires keepbits")
+            })?;
+            if !max_abs.is_finite() || max_abs < 0.0 {
+                return Err(PyValueError::new_err(
+                    "abs_and_rel_keepbits max_abs_error must be finite and >= 0",
+                ));
+            }
+            Ok(Tolerance::abs_and_rel(max_abs, kb))
+        }
+        "abs_and_rel_max_error" => {
+            let max_abs = param_a.ok_or_else(|| {
+                PyValueError::new_err("abs_and_rel_max_error tolerance requires max_abs_error")
+            })?;
+            let max_rel = param_b.ok_or_else(|| {
+                PyValueError::new_err("abs_and_rel_max_error tolerance requires max_rel_error")
+            })?;
+            if !max_abs.is_finite() || max_abs < 0.0 {
+                return Err(PyValueError::new_err(
+                    "abs_and_rel_max_error max_abs_error must be finite and >= 0",
+                ));
+            }
+            if !max_rel.is_finite() || max_rel <= 0.0 {
+                return Err(PyValueError::new_err(
+                    "abs_and_rel_max_error max_rel_error must be finite and > 0",
+                ));
+            }
+            Ok(Tolerance::abs_and_rel_max_error(max_abs, max_rel))
+        }
+        "abs_and_rel_db" => {
+            let max_abs = param_a.ok_or_else(|| {
+                PyValueError::new_err("abs_and_rel_db tolerance requires max_abs_error")
+            })?;
+            let max_db = param_b.ok_or_else(|| {
+                PyValueError::new_err("abs_and_rel_db tolerance requires max_error_db")
+            })?;
+            if !max_abs.is_finite() || max_abs < 0.0 {
+                return Err(PyValueError::new_err(
+                    "abs_and_rel_db max_abs_error must be finite and >= 0",
+                ));
+            }
+            if !max_db.is_finite() || max_db <= 0.0 {
+                return Err(PyValueError::new_err(
+                    "abs_and_rel_db max_error_db must be finite and > 0",
+                ));
+            }
+            Ok(Tolerance::abs_and_rel_db(max_abs, max_db))
         }
         "cf_physical_error" => {
             let phys = param_a.ok_or_else(|| {
@@ -1733,6 +1787,304 @@ fn py_mux_subchunk_frames<'py>(
     Ok(PyBytes::new(py, &muxed))
 }
 
+fn parse_rev0_int_dtype(bit_width: u8, signed: bool) -> PyResult<Rev0Dtype> {
+    if !(1..=64).contains(&bit_width) {
+        return Err(PyValueError::new_err(format!(
+            "bit_width must be in 1..=64, got {bit_width}"
+        )));
+    }
+    Ok(match (bit_width, signed) {
+        (8, true) => Rev0Dtype::I8,
+        (8, false) => Rev0Dtype::U8,
+        (16, true) => Rev0Dtype::I16,
+        (16, false) => Rev0Dtype::U16,
+        (32, true) => Rev0Dtype::I32,
+        (32, false) => Rev0Dtype::U32,
+        (64, true) => Rev0Dtype::I64,
+        (64, false) => Rev0Dtype::U64,
+        (w, true) => Rev0Dtype::IntBits(w),
+        (w, false) => Rev0Dtype::UintBits(w),
+    })
+}
+
+fn rev0_dtype_to_info(dt: Rev0Dtype) -> (String, u8, bool, bool) {
+    match dt {
+        Rev0Dtype::I8 => ("int8".into(), 8, true, false),
+        Rev0Dtype::U8 => ("uint8".into(), 8, false, false),
+        Rev0Dtype::I16 => ("int16".into(), 16, true, false),
+        Rev0Dtype::U16 => ("uint16".into(), 16, false, false),
+        Rev0Dtype::I32 => ("int32".into(), 32, true, false),
+        Rev0Dtype::U32 => ("uint32".into(), 32, false, false),
+        Rev0Dtype::I64 => ("int64".into(), 64, true, false),
+        Rev0Dtype::U64 => ("uint64".into(), 64, false, false),
+        Rev0Dtype::F16 => ("float16".into(), 16, true, true),
+        Rev0Dtype::BF16 => ("bfloat16".into(), 16, true, true),
+        Rev0Dtype::F32 => ("float32".into(), 32, true, true),
+        Rev0Dtype::F64 => ("float64".into(), 64, true, true),
+        Rev0Dtype::IntBits(w) => (format!("int{w}"), w, true, false),
+        Rev0Dtype::UintBits(w) => (format!("uint{w}"), w, false, false),
+    }
+}
+
+#[pyfunction]
+#[pyo3(signature = (
+    data,
+    bit_width,
+    signed,
+    shape,
+    *,
+    effort = "default",
+    tolerance_mode = "lossless",
+    tolerance_param_a = None,
+    tolerance_param_b = None,
+    tolerance_keepbits = None,
+    nodata_kind = "none",
+    nodata_bits = 0,
+    subchunk_target_elems = 16384,
+    subchunk_shape = None,
+    max_subchunk_shape = None,
+    dim_order = None,
+    dither_mode = "auto",
+    dither_key = None,
+    preserve_zero_in_lossy = false,
+    exact_special_bits = None,
+    valid_range_mode = "none",
+    valid_range_min = None,
+    valid_range_max = None,
+    categorical_values = None,
+    num_threads = 0,
+))]
+#[allow(clippy::too_many_arguments)]
+fn py_encode_packed_bytes<'py>(
+    py: Python<'py>,
+    data: &Bound<'py, PyAny>,
+    bit_width: u8,
+    signed: bool,
+    shape: Vec<usize>,
+    effort: &str,
+    tolerance_mode: &str,
+    tolerance_param_a: Option<f64>,
+    tolerance_param_b: Option<f64>,
+    tolerance_keepbits: Option<u32>,
+    nodata_kind: &str,
+    nodata_bits: u64,
+    subchunk_target_elems: usize,
+    subchunk_shape: Option<Vec<usize>>,
+    max_subchunk_shape: Option<Vec<usize>>,
+    dim_order: Option<Vec<usize>>,
+    dither_mode: &str,
+    dither_key: Option<[u32; 4]>,
+    preserve_zero_in_lossy: bool,
+    exact_special_bits: Option<u64>,
+    valid_range_mode: &str,
+    valid_range_min: Option<f64>,
+    valid_range_max: Option<f64>,
+    categorical_values: Option<Vec<u64>>,
+    num_threads: usize,
+) -> PyResult<(Bound<'py, PyBytes>, PyEncodeStats)> {
+    let raw = extract_bytes(py, data)?;
+    let rdt = parse_rev0_int_dtype(bit_width, signed)?;
+    let eff = parse_effort(effort)?;
+    let tol = parse_tolerance(
+        tolerance_mode,
+        tolerance_param_a,
+        tolerance_param_b,
+        tolerance_keepbits,
+    )?;
+    let dither = parse_dither(dither_mode, dither_key)?;
+    let valid_range = parse_valid_range(valid_range_mode, valid_range_min, valid_range_max)?;
+    let nodata = match nodata_kind {
+        "none" => NodataValue::None,
+        "bits" => NodataValue::Bits(nodata_bits),
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "packed integer nodata_kind must be 'none' or 'bits', got {other:?}"
+            )));
+        }
+    };
+    let mut cfg = EncodeConfig::with_effort(eff);
+    cfg.tolerance = tol;
+    cfg.nodata = nodata;
+    cfg.subchunk_target_elems = subchunk_target_elems;
+    cfg.subchunk_shape = subchunk_shape;
+    cfg.max_subchunk_shape = max_subchunk_shape;
+    cfg.dither = dither;
+    cfg.preserve_zero_in_lossy = preserve_zero_in_lossy;
+    cfg.exact_special_bits = exact_special_bits;
+    cfg.valid_range = valid_range;
+    if let Some(cats) = categorical_values {
+        cfg.categorical_values = cats;
+    }
+    cfg.num_threads = num_threads;
+    if let Some(perm) = dim_order {
+        let plan = DimPlan::from_perm(perm).map_err(map_lpcodec_err)?;
+        cfg.order_strategy = OrderStrategy::Fixed(plan);
+    }
+    let (encoded, stats) = py
+        .detach(|| encode_packed_array_rev0(raw.as_ref(), rdt, &shape, &cfg))
+        .map_err(map_lpcodec_err)?;
+    Ok((PyBytes::new(py, &encoded), PyEncodeStats::from(stats)))
+}
+
+type PyDecodedPacked<'py> = (String, u8, bool, bool, Vec<usize>, Bound<'py, PyByteArray>);
+
+#[pyfunction]
+#[pyo3(signature = (encoded, max_elements = usize::MAX))]
+fn py_decode_packed_bytes<'py>(
+    py: Python<'py>,
+    encoded: &Bound<'py, PyAny>,
+    max_elements: usize,
+) -> PyResult<PyDecodedPacked<'py>> {
+    let raw = extract_bytes(py, encoded)?;
+    let dec = py
+        .detach(|| decode_array_rev0(raw.as_ref(), max_elements))
+        .map_err(map_lpcodec_err)?;
+    let (dt_name, bw, signed, is_float) = rev0_dtype_to_info(dec.dtype);
+    Ok((
+        dt_name,
+        bw,
+        signed,
+        is_float,
+        dec.shape,
+        PyByteArray::new(py, &dec.data),
+    ))
+}
+
+#[pyfunction]
+#[pyo3(signature = (
+    frame_data,
+    dtype,
+    frame_tail_shape,
+    frame_idx,
+    *,
+    bit_width = None,
+    signed = true,
+    effort = "default",
+    tolerance_mode = "lossless",
+    tolerance_param_a = None,
+    tolerance_param_b = None,
+    tolerance_keepbits = None,
+    nodata_kind = "none",
+    nodata_bits = 0,
+    dim_order = None,
+    dither_mode = "none",
+    dither_key = None,
+    preserve_signed_zero = true,
+    preserve_zero_in_lossy = false,
+    exact_special_bits = None,
+    valid_range_mode = "none",
+    valid_range_min = None,
+    valid_range_max = None,
+    categorical_values = None,
+))]
+#[allow(clippy::too_many_arguments)]
+fn py_encode_subchunk_frame_at_index<'py>(
+    py: Python<'py>,
+    frame_data: &Bound<'py, PyAny>,
+    dtype: Option<&str>,
+    frame_tail_shape: Vec<usize>,
+    frame_idx: usize,
+    bit_width: Option<u8>,
+    signed: bool,
+    effort: &str,
+    tolerance_mode: &str,
+    tolerance_param_a: Option<f64>,
+    tolerance_param_b: Option<f64>,
+    tolerance_keepbits: Option<u32>,
+    nodata_kind: &str,
+    nodata_bits: u64,
+    dim_order: Option<Vec<usize>>,
+    dither_mode: &str,
+    dither_key: Option<[u32; 4]>,
+    preserve_signed_zero: bool,
+    preserve_zero_in_lossy: bool,
+    exact_special_bits: Option<u64>,
+    valid_range_mode: &str,
+    valid_range_min: Option<f64>,
+    valid_range_max: Option<f64>,
+    categorical_values: Option<Vec<u64>>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let raw = extract_bytes(py, frame_data)?;
+    let (rdt, is_flt) = if let Some(bw) = bit_width {
+        (parse_rev0_int_dtype(bw, signed)?, false)
+    } else if let Some(dt_str) = dtype {
+        let bdt = parse_dtype(dt_str)?;
+        let r = match bdt {
+            Dtype::I8 => Rev0Dtype::I8,
+            Dtype::U8 => Rev0Dtype::U8,
+            Dtype::I16 => Rev0Dtype::I16,
+            Dtype::U16 => Rev0Dtype::U16,
+            Dtype::I32 => Rev0Dtype::I32,
+            Dtype::U32 => Rev0Dtype::U32,
+            Dtype::I64 => Rev0Dtype::I64,
+            Dtype::U64 => Rev0Dtype::U64,
+            Dtype::F16 => Rev0Dtype::F16,
+            Dtype::BF16 => Rev0Dtype::BF16,
+            Dtype::F32 => Rev0Dtype::F32,
+            Dtype::F64 => Rev0Dtype::F64,
+        };
+        (r, bdt.is_float())
+    } else {
+        return Err(PyValueError::new_err(
+            "encode_subchunk_frame_at_index requires dtype or bit_width",
+        ));
+    };
+    let eff = parse_effort(effort)?;
+    let base_tol = parse_tolerance(
+        tolerance_mode,
+        tolerance_param_a,
+        tolerance_param_b,
+        tolerance_keepbits,
+    )?;
+    let tol = if !preserve_signed_zero && is_flt {
+        match base_tol {
+            Tolerance::Lossless => Tolerance::LosslessUnsignedZero,
+            Tolerance::Relative { keepbits } => Tolerance::RelativeUnsignedZero { keepbits },
+            other => other,
+        }
+    } else {
+        base_tol
+    };
+    let dither = parse_dither(dither_mode, dither_key)?;
+    let valid_range = parse_valid_range(valid_range_mode, valid_range_min, valid_range_max)?;
+    let nodata = match nodata_kind {
+        "none" => NodataValue::None,
+        "float_nan" => {
+            if !is_flt {
+                return Err(PyValueError::new_err(
+                    "nodata kind 'float_nan' requires floating-point dtype",
+                ));
+            }
+            NodataValue::FloatNaN
+        }
+        "bits" => NodataValue::Bits(nodata_bits),
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "invalid nodata kind: {other:?}"
+            )));
+        }
+    };
+    let mut cfg = EncodeConfig::with_effort(eff);
+    cfg.tolerance = tol;
+    cfg.nodata = nodata;
+    cfg.dither = dither;
+    cfg.preserve_signed_zero = Some(preserve_signed_zero);
+    cfg.preserve_zero_in_lossy = preserve_zero_in_lossy;
+    cfg.exact_special_bits = exact_special_bits;
+    cfg.valid_range = valid_range;
+    if let Some(cats) = categorical_values {
+        cfg.categorical_values = cats;
+    }
+    if let Some(perm) = dim_order {
+        let plan = DimPlan::from_perm(perm).map_err(map_lpcodec_err)?;
+        cfg.order_strategy = OrderStrategy::Fixed(plan);
+    }
+    let out = py
+        .detach(|| encode_subchunk_frame_at_index(raw.as_ref(), rdt, &frame_tail_shape, frame_idx, &cfg))
+        .map_err(map_lpcodec_err)?;
+    Ok(PyBytes::new(py, &out))
+}
+
 #[pymodule]
 fn _lpcodec(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("MAGIC", PyBytes::new(py, &MAGIC))?;
@@ -1762,5 +2114,8 @@ fn _lpcodec(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_effective_max_rel_error, m)?)?;
     m.add_function(wrap_pyfunction!(py_reencode_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(py_mux_subchunk_frames, m)?)?;
+    m.add_function(wrap_pyfunction!(py_encode_packed_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(py_decode_packed_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(py_encode_subchunk_frame_at_index, m)?)?;
     Ok(())
 }

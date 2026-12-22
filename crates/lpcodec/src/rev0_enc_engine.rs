@@ -30503,6 +30503,13 @@ pub(crate) mod bridge {
             crate::quant::Tolerance::RelativeUnsignedZero { keepbits } => {
                 LabTol::RelativeUnsignedZero { keepbits }
             }
+            crate::quant::Tolerance::AbsAndRel {
+                max_abs_error,
+                keepbits,
+            } => LabTol::AbsAndRel {
+                max_abs_error,
+                keepbits,
+            },
         };
         let mut dither_mode = match c.dither {
             crate::dither::DitherMode::None => super::dither::DitherMode::None,

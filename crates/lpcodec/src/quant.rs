@@ -1,16 +1,15 @@
-//! Verified FPU-free integer (`int_step`) and floating-point (`bitround_raw`, dyadic `Absolute`)
-//! accuracy bounds and quantizers for `LPCodec1`.
+//! Verified FPU-free integer (`int_step`) and floating-point (`bitround_raw`, dyadic `Absolute`,
+//! and `$C^0$` read-plus-shot-noise `AbsAndRel`) accuracy bounds and quantizers for `LPCodecD`.
 
 use crate::dtype::{Dtype, NodataValue, read_raw_element, write_raw_element};
 use crate::error::LpcodecError;
 use vstd::prelude::*;
 
-/// Accuracy / bounded-error tolerance for `LPCodec1` encoding.
+/// Accuracy / bounded-error tolerance for `LPCodecD` encoding.
 ///
 /// `Tolerance::Lossless` (the default) guarantees exact bit-for-bit identity (`decode(encode(x)) == x`).
-/// `Absolute` and `Relative` enable noise-floor-calibrated bounded-error compression using `LPCodec1`'s
-/// native FPU-free integer `int_step`, `DecimalScale`, and trailing-zero (`tz`) wire paths while
-/// preserving `nodata`, `NaN` (including non-canonical payloads), and `±Inf` bit-exact.
+/// `Absolute`, `Relative`, and `AbsAndRel` enable noise-floor-calibrated bounded-error compression
+/// while preserving `nodata`, `NaN` (including non-canonical payloads), and `±Inf` bit-exact.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Tolerance {
     /// 100% bit-exact lossless (`decode_array(encode_array(x)) == Ok(x)`, including `-0.0` vs `+0.0`).
@@ -26,6 +25,10 @@ pub enum Tolerance {
     Relative { keepbits: u32 },
     /// Multiplicative relative bound (`|x_hat - x| <= |x| / (2^(keepbits + 1) + 1)`) canonicalizing non-nodata `-0.0` to `+0.0`.
     RelativeUnsignedZero { keepbits: u32 },
+    /// Combined read-plus-shot-noise bound (`FloatShotCompand`) on floating-point arrays:
+    /// guarantees `|x_hat - x| <= max(max_abs_error, |x| / (2^(keepbits + 1) + 1))` on every finite element,
+    /// transitioning continuously ($C^0$) from uniform steps near zero to logarithmic relative steps at high amplitude.
+    AbsAndRel { max_abs_error: f64, keepbits: u32 },
 }
 
 impl Default for Tolerance {
@@ -95,6 +98,23 @@ pub open spec fn abs_tol_is_valid_f64_spec(x: f64) -> bool {
     let abs_b = vstd::float::FloatBitsProperties::to_bits_abs_spec(&x);
     let neg = vstd::float::FloatBitsProperties::is_sign_negative_spec(&x);
     abs_b < 0x7ff0_0000_0000_0000u64 && (!neg || abs_b == 0u64)
+}
+
+#[inline]
+fn check_abs_tol_valid_f64_exec(x: f64) -> (ok: bool)
+    ensures
+        ok == abs_tol_is_valid_f64_spec(x),
+{
+    let bits = f64_to_bits_exec(x);
+    let abs_b = bits & 0x7FFF_FFFF_FFFF_FFFFu64;
+    let neg = (bits >> 63) != 0;
+    proof {
+        assert((bits & 0x7FFF_FFFF_FFFF_FFFFu64)
+            == (if bits >= 0x8000_0000_0000_0000u64 { sub(bits, 0x8000_0000_0000_0000u64) } else { bits })
+            && ((bits >> 63u32) != 0u64) == (bits >= 0x8000_0000_0000_0000u64))
+            by (bit_vector);
+    }
+    abs_b < 0x7FF0_0000_0000_0000u64 && (!neg || abs_b == 0u64)
 }
 
 /// Pure-integer predicate: `x` is a strictly positive finite IEEE-754 `f64` (`0.0 < x < +Inf`).
@@ -4205,6 +4225,73 @@ impl Tolerance {
         Self::RelativeUnsignedZero { keepbits }
     }
 
+    /// Combined read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, |x| / (2^(keepbits + 1) + 1))`.
+    #[inline]
+    pub const fn abs_and_rel(max_abs_error: f64, keepbits: u32) -> (res: Self)
+        ensures
+            res == (Tolerance::AbsAndRel {
+                max_abs_error,
+                keepbits,
+            }),
+    {
+        Self::AbsAndRel {
+            max_abs_error,
+            keepbits,
+        }
+    }
+
+    /// Combined read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, max_rel_error * |x|)`
+    /// derived in 100% FPU-free integer arithmetic.
+    #[inline]
+    pub fn abs_and_rel_max_error(max_abs_error: f64, max_rel_error: f64) -> (res: Self)
+        ensures
+            !abs_tol_is_valid_f64_spec(max_abs_error) ==> matches!(res, Tolerance::AbsAndRel { .. }),
+            (abs_tol_is_valid_f64_spec(max_abs_error) && !pos_finite_f64_spec(max_rel_error)) ==>
+                res == (Tolerance::Absolute { max_error: max_abs_error }),
+    {
+        if !check_abs_tol_valid_f64_exec(max_abs_error) {
+            return Self::AbsAndRel {
+                max_abs_error,
+                keepbits: 0,
+            };
+        }
+        match Self::relative_max_error(max_rel_error) {
+            Self::Relative { keepbits } => Self::AbsAndRel {
+                max_abs_error,
+                keepbits,
+            },
+            _ => Self::Absolute {
+                max_error: max_abs_error,
+            },
+        }
+    }
+
+    /// Combined read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, (10^(max_db_error/20) - 1) * |x|)`
+    /// derived in 100% FPU-free integer constant lookup.
+    #[inline]
+    pub fn abs_and_rel_db(max_abs_error: f64, max_db_error: f64) -> (res: Self)
+        ensures
+            !abs_tol_is_valid_f64_spec(max_abs_error) ==> matches!(res, Tolerance::AbsAndRel { .. }),
+            (abs_tol_is_valid_f64_spec(max_abs_error) && !pos_finite_f64_spec(max_db_error)) ==>
+                res == (Tolerance::Absolute { max_error: max_abs_error }),
+    {
+        if !check_abs_tol_valid_f64_exec(max_abs_error) {
+            return Self::AbsAndRel {
+                max_abs_error,
+                keepbits: 0,
+            };
+        }
+        match Self::relative_db(max_db_error) {
+            Self::Relative { keepbits } => Self::AbsAndRel {
+                max_abs_error,
+                keepbits,
+            },
+            _ => Self::Absolute {
+                max_error: max_abs_error,
+            },
+        }
+    }
+
     /// Derive an absolute tolerance from a known additive noise standard deviation `sigma`
     /// in stored array units using quantization step `Δ = step_over_sigma * sigma`
     /// (`max_error = floor_f64(0.5 * step_over_sigma * sigma)`, 100% FPU-free and deductively
@@ -4625,13 +4712,15 @@ impl Tolerance {
             !dtype.is_float_spec() ==> res.is_none(),
             match (*self, res) {
                 (Tolerance::Relative { keepbits }, Some(kb))
-                | (Tolerance::RelativeUnsignedZero { keepbits }, Some(kb)) => {
+                | (Tolerance::RelativeUnsignedZero { keepbits }, Some(kb))
+                | (Tolerance::AbsAndRel { keepbits, .. }, Some(kb)) => {
                     dtype.is_float_spec()
                     && kb == keepbits
                     && kb < float_mant_bits_spec(dtype)
                 }
                 (Tolerance::Relative { keepbits }, None)
-                | (Tolerance::RelativeUnsignedZero { keepbits }, None) => {
+                | (Tolerance::RelativeUnsignedZero { keepbits }, None)
+                | (Tolerance::AbsAndRel { keepbits, .. }, None) => {
                     !dtype.is_float_spec() || keepbits >= float_mant_bits_spec(dtype)
                 }
                 (_, Some(_)) => false,
@@ -4643,7 +4732,9 @@ impl Tolerance {
         }
         let m = mantissa_bits(dtype);
         match *self {
-            Self::Relative { keepbits } | Self::RelativeUnsignedZero { keepbits } => {
+            Self::Relative { keepbits }
+            | Self::RelativeUnsignedZero { keepbits }
+            | Self::AbsAndRel { keepbits, .. } => {
                 if keepbits < m {
                     Some(keepbits)
                 } else {
@@ -4667,7 +4758,8 @@ impl Tolerance {
             matches!(*self, Tolerance::Absolute { .. }) ==> res.is_none(),
             match (*self, res) {
                 (Tolerance::Relative { keepbits }, Some(eps))
-                | (Tolerance::RelativeUnsignedZero { keepbits }, Some(eps)) => {
+                | (Tolerance::RelativeUnsignedZero { keepbits }, Some(eps))
+                | (Tolerance::AbsAndRel { keepbits, .. }, Some(eps)) => {
                     dtype.is_float_spec()
                     && (if keepbits >= float_mant_bits_spec(dtype) {
                         vstd::float::FloatBitsProperties::to_bits_spec(&eps) == 0u64
@@ -4676,7 +4768,8 @@ impl Tolerance {
                     })
                 }
                 (Tolerance::Relative { .. }, None)
-                | (Tolerance::RelativeUnsignedZero { .. }, None) => !dtype.is_float_spec(),
+                | (Tolerance::RelativeUnsignedZero { .. }, None)
+                | (Tolerance::AbsAndRel { .. }, None) => !dtype.is_float_spec(),
                 _ => true,
             },
     {
@@ -4692,7 +4785,9 @@ impl Tolerance {
                 }
                 Some(f64_from_bits_exec(0u64))
             }
-            Self::Relative { keepbits } | Self::RelativeUnsignedZero { keepbits } => {
+            Self::Relative { keepbits }
+            | Self::RelativeUnsignedZero { keepbits }
+            | Self::AbsAndRel { keepbits, .. } => {
                 if keepbits >= m {
                     proof {
                         assert((0u64 & 0x7FFF_FFFF_FFFF_FFFFu64) <= 0x7FF0_0000_0000_0000u64)

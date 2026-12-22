@@ -5012,4 +5012,131 @@ pub(crate) fn audit_e2e_valid_range_and_categorical(
     (true, dec, dec_mt)
 }
 
+/// 18. End-to-end `$C^0$` read-plus-shot-noise companding (`Tolerance::AbsAndRel`) sentinel:
+/// proves directly on `audit_float_val_1074` that every finite non-nodata element satisfies
+/// `|x_hat - x| <= max(max_abs_error, |x| / (2^(keepbits + 1) + 1))` and every `nodata` / `NaN` / `±Inf`
+/// is preserved bit-for-bit!
+pub(crate) fn audit_e2e_abs_and_rel_shot_compand(
+    data: &[u8],
+    dtype: Dtype,
+    shape: &[usize],
+    config: &EncodeConfig,
+    max_abs_error: f64,
+    keepbits: u32,
+    max_elements: usize,
+) -> (res: (Vec<u8>, DecodedArray))
+    requires
+        audit_is_float(dtype),
+        audit_encode_shape_domain(data@, dtype, shape@, *config),
+        config.tolerance == (Tolerance::AbsAndRel { max_abs_error, keepbits }),
+        config.preserve_signed_zero != Some(false),
+        audit_f64_nonneg_finite(max_abs_error),
+        audit_shape_prod(shape@) <= max_elements as nat,
+    ensures
+        res.1.dtype == dtype,
+        res.1.shape@ == shape@,
+        res.1.data@.len() == data@.len(),
+        ({
+            let num_elems = audit_shape_prod(shape@) as int;
+            let clean_bits = vstd::float::FloatBitsProperties::to_bits_abs_spec(&max_abs_error);
+            let scaled_tol = audit_float_val_1074(Dtype::F64, clean_bits);
+            let rel_denom: int = (vstd::arithmetic::power2::pow2((keepbits + 1) as nat) as int) + 1;
+            forall|i: int| #![trigger audit_le_elem_u64(res.1.data@, dtype, i)]
+                0 <= i < num_elems ==> ({
+                    let r0 = audit_le_elem_u64(data@, dtype, i);
+                    let r1 = audit_le_elem_u64(res.1.data@, dtype, i);
+                    (audit_is_nodata(dtype, config.nodata, r0) ==> r1 == r0)
+                    && (audit_is_nodata(dtype, config.nodata, r1)
+                        == audit_is_nodata(dtype, config.nodata, r0))
+                    && (!audit_float_is_finite(dtype, r0) ==> r1 == r0)
+                    && ((!audit_is_nodata(dtype, config.nodata, r0) && audit_float_is_finite(dtype, r0)) ==> (
+                        audit_float_is_finite(dtype, r1)
+                        && ({
+                            let v0 = audit_float_val_1074(dtype, r0);
+                            let v1 = audit_float_val_1074(dtype, r1);
+                            let diff_abs = if v1 >= v0 { v1 - v0 } else { v0 - v1 };
+                            let mag0 = if v0 >= 0 { v0 } else { -v0 };
+                            diff_abs <= scaled_tol || diff_abs * rel_denom <= mag0
+                        })
+                    ))
+                })
+        }),
+{
+    proof {
+        lemma_audit_domain_implies_valid_encode_input(data@, dtype, shape@, *config);
+    }
+    let (enc, _stats) = encode_array(data, dtype, shape, config).unwrap();
+    proof {
+        let bw_n = audit_byte_width(dtype);
+        let ne_n = audit_shape_prod(shape@);
+        assert(ne_n <= data@.len()) by (nonlinear_arith)
+            requires data@.len() == ne_n * bw_n, bw_n >= 1;
+        let num_elems = ne_n as usize;
+        crate::decoder::lemma_spec_decode_array_max_elems_monotone(enc@, num_elems, max_elements);
+    }
+    let dec = decode_array(enc.as_slice(), max_elements).unwrap();
+    proof {
+        let num_elems = audit_shape_prod(shape@) as int;
+        let bw = audit_byte_width(dtype) as int;
+        let nd = config.nodata.normalize_for_dtype_spec(dtype);
+        let clean_bits = vstd::float::FloatBitsProperties::to_bits_abs_spec(&max_abs_error);
+        lemma_audit_float_specs_eq(Dtype::F64, clean_bits);
+        let rel_denom: int = (vstd::arithmetic::power2::pow2((keepbits + 1) as nat) as int) + 1;
+        assert forall|i: int| #![trigger audit_le_elem_u64(dec.data@, dtype, i)]
+            0 <= i < num_elems
+        implies ({
+            let r0 = audit_le_elem_u64(data@, dtype, i);
+            let r1 = audit_le_elem_u64(dec.data@, dtype, i);
+            let scaled_tol = audit_float_val_1074(Dtype::F64, clean_bits);
+            (audit_is_nodata(dtype, config.nodata, r0) ==> r1 == r0)
+            && (audit_is_nodata(dtype, config.nodata, r1)
+                == audit_is_nodata(dtype, config.nodata, r0))
+            && (!audit_float_is_finite(dtype, r0) ==> r1 == r0)
+            && ((!audit_is_nodata(dtype, config.nodata, r0) && audit_float_is_finite(dtype, r0)) ==> (
+                audit_float_is_finite(dtype, r1)
+                && ({
+                    let v0 = audit_float_val_1074(dtype, r0);
+                    let v1 = audit_float_val_1074(dtype, r1);
+                    let diff_abs = if v1 >= v0 { v1 - v0 } else { v0 - v1 };
+                    let mag0 = if v0 >= 0 { v0 } else { -v0 };
+                    diff_abs <= scaled_tol || diff_abs * rel_denom <= mag0
+                })
+            ))
+        }) by {
+            assert((i + 1) * bw <= num_elems * bw) by (nonlinear_arith)
+                requires 0 <= i < num_elems, bw >= 1;
+            lemma_audit_le_elem_props(data@, dtype, i);
+            lemma_audit_le_elem_props(dec.data@, dtype, i);
+            let r0 = audit_le_elem_u64(data@, dtype, i);
+            let r1 = audit_le_elem_u64(dec.data@, dtype, i);
+            let _ = crate::dtype::le_bytes_to_u64_spec(dec.data@, dtype, i * bw);
+            assert(nd.is_nodata_raw_spec(dtype, r0) == audit_is_nodata(dtype, config.nodata, r0));
+            assert(nd.is_nodata_raw_spec(dtype, r1) == audit_is_nodata(dtype, config.nodata, r1));
+            lemma_audit_float_specs_eq(dtype, r0);
+            lemma_audit_float_specs_eq(dtype, r1);
+            assert(!crate::quant::valid_range_forbids_neg_zero_spec(dtype, config.valid_range));
+            if !audit_is_nodata(dtype, config.nodata, r0) && audit_float_is_finite(dtype, r0) {
+                if !crate::quant::float_abs_elem_ok(dtype, nd, r0, r1, clean_bits) {
+                    assert(crate::quant::float_rel_elem_ok(dtype, nd, r0, r1, keepbits));
+                    if audit_float_is_zero(dtype, r0) {
+                        assert(r1 == r0);
+                        let diff_abs: int = 0;
+                        assert(diff_abs * rel_denom == 0) by (nonlinear_arith)
+                            requires diff_abs == 0;
+                    } else {
+                        lemma_bitround_rel_implies_audit_1074(dtype, r0, r1, keepbits);
+                        let v0 = audit_float_val_1074(dtype, r0);
+                        let v1 = audit_float_val_1074(dtype, r1);
+                        let abs_x0: nat = if v0 >= 0 { v0 as nat } else { (-v0) as nat };
+                        let abs_err: nat = if v1 >= v0 { (v1 - v0) as nat } else { (v0 - v1) as nat };
+                        let d_nat: nat = vstd::arithmetic::power2::pow2((keepbits + 1) as nat) + 1;
+                        assert((abs_err as int) * (d_nat as int) == (abs_err * d_nat) as int);
+                    }
+                }
+            }
+        };
+    }
+    (enc, dec)
+}
+
 } // verus!

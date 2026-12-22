@@ -14,14 +14,17 @@ from ._lpcodec import LPCODEC_V3_NAME, decode_bytes, encode_bytes, py_parse_chun
 from ._types import (
     Dither,
     Tolerance,
+    ValidRange,
     array_to_le_bytes,
     le_bytes_to_array,
     max_subchunk_shape_to_rust,
     normalize_decode_options,
     numpy_dtype_to_lpcodec,
+    resolve_categorical_values,
     resolve_exact_special_bits,
     scalar_to_nodata_args,
     validate_bool_flag,
+    validate_categorical_bits,
     validate_dim_order,
     validate_effort,
     validate_exact_special_bits,
@@ -33,7 +36,7 @@ from ._types import (
 
 
 class LPCodec(Codec):
-    """`numcodecs` codec wrapping the Verus-verified `LPCodec1` engine.
+    """`numcodecs` codec wrapping the Verus-verified `LPCodecD` engine.
 
     Preserves the ND shape and dtype of any NumPy array passed to `encode(buf)` (including Zarr v2
     chunks). Raw byte-buffer inputs (`bytes`, `bytearray`, `memoryview`) are encoded as 1D `uint8`.
@@ -56,6 +59,9 @@ class LPCodec(Codec):
         preserve_zero_in_lossy: bool = False,
         exact_value: Any = None,
         exact_special_bits: int | None = None,
+        valid_range: ValidRange | dict[str, Any] | str | tuple[float | None, float | None] | None = None,
+        categorical_values: Sequence[Any] | None = None,
+        categorical_bits: Sequence[int] | None = None,
         num_threads: int = 0,
     ) -> None:
         self.effort = validate_effort(effort)
@@ -77,6 +83,13 @@ class LPCodec(Codec):
             raise ValueError("Specify at most one of 'exact_value' or 'exact_special_bits'")
         self.exact_value = exact_value
         self.exact_special_bits = validate_exact_special_bits(exact_special_bits)
+        self._valid_range = ValidRange.coerce(valid_range)
+        self.valid_range = None if self._valid_range.is_none() else self._valid_range.to_dict()
+        if categorical_values is not None and categorical_bits is not None:
+            raise ValueError("Specify at most one of 'categorical_values' or 'categorical_bits'")
+        self.categorical_values = list(categorical_values) if categorical_values is not None else None
+        cb = validate_categorical_bits(categorical_bits)
+        self.categorical_bits = list(cb) if cb else None
         self.num_threads = validate_num_threads(num_threads)
 
     def encode(self, buf: Any) -> bytes:
@@ -94,6 +107,8 @@ class LPCodec(Codec):
         tol_mode, tol_a, tol_b, tol_kb = self._tolerance.to_rust_args()
         dith_mode, dith_key = self._dither.to_rust_args()
         spec_bits = resolve_exact_special_bits(lp_dtype, self.exact_value, self.exact_special_bits)
+        vr_mode, vr_min, vr_max = self._valid_range.to_rust_args()
+        cat_bits = resolve_categorical_values(lp_dtype, self.categorical_values, self.categorical_bits)
         msc_rust = max_subchunk_shape_to_rust(
             tuple(self.max_subchunk_shape) if self.max_subchunk_shape is not None else None
         )
@@ -117,6 +132,10 @@ class LPCodec(Codec):
             preserve_signed_zero=self.preserve_signed_zero,
             preserve_zero_in_lossy=self.preserve_zero_in_lossy,
             exact_special_bits=spec_bits,
+            valid_range_mode=vr_mode,
+            valid_range_min=vr_min,
+            valid_range_max=vr_max,
+            categorical_values=cat_bits,
             num_threads=self.num_threads,
             max_error_map_f64_le=err_map_bytes,
             max_error_map_shape=err_map_shape,
@@ -189,6 +208,12 @@ class LPCodec(Codec):
             cfg["exact_value"] = self.exact_value
         if self.exact_special_bits is not None:
             cfg["exact_special_bits"] = self.exact_special_bits
+        if self.valid_range is not None:
+            cfg["valid_range"] = self.valid_range
+        if self.categorical_values is not None:
+            cfg["categorical_values"] = list(self.categorical_values)
+        if self.categorical_bits is not None:
+            cfg["categorical_bits"] = list(self.categorical_bits)
         if self.num_threads != 0:
             cfg["num_threads"] = self.num_threads
         return cfg

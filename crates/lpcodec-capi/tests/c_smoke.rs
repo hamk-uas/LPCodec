@@ -316,6 +316,102 @@ int main(void) {
     lpcodec_buffer_free(&f0_enc);
     lpcodec_buffer_free(&f1_enc);
     lpcodec_buffer_free(&mux_enc);
+
+    /* 6. AbsAndRel + ValidRange + categorical_bits + lpcodec_reencode */
+    float ar_in[64];
+    uint64_t cat_flag_bits = 0xC61C3C00ULL; /* -9999.0f */
+    float cat_flag_f = -9999.0f;
+    for (size_t i = 0; i < 64; ++i) {
+        ar_in[i] = (i == 3) ? cat_flag_f : ((float)i * 2.5f);
+    }
+    size_t ar_shape[2] = {8, 8};
+    size_t ar_sc_fast[2] = {4, 8};
+    size_t ar_sc_best[2] = {8, 8};
+    lpcodec_encode_config_init(&cfg);
+    cfg.effort = LPCODEC_EFFORT_FAST;
+    cfg.tolerance_mode = LPCODEC_TOL_ABS_AND_REL_MAX_ERROR;
+    cfg.tolerance_param_a = 0.05;
+    cfg.tolerance_param_b = 0.01;
+    cfg.valid_range_mode = LPCODEC_VRANGE_NON_NEGATIVE;
+    cfg.categorical_bits = &cat_flag_bits;
+    cfg.num_categorical_values = 1;
+    cfg.subchunk_shape = ar_sc_fast;
+    cfg.subchunk_shape_ndim = 2;
+    cfg.dither_mode = LPCODEC_DITHER_SEEDED;
+    cfg.dither_key[0] = 77u;
+
+    lpcodec_encode_stats_t ar_stats;
+    lpcodec_buffer_t ar_enc = {NULL, 0, 0};
+    assert(lpcodec_encode(ar_in, sizeof(ar_in), LPCODEC_DTYPE_F32, ar_shape, 2, &cfg, &ar_enc, &ar_stats) == LPCODEC_OK);
+    assert(ar_stats.has_dither_chunk_key && ar_stats.dither_chunk_key[0] == 77u);
+
+    float ar_dec1[64];
+    assert(lpcodec_decode_into(ar_enc.data, ar_enc.len, 64, 1, ar_dec1, sizeof(ar_dec1), &info) == LPCODEC_OK);
+    assert(info.has_dither_chunk_key && info.dither_chunk_key[0] == 77u);
+    assert(ar_dec1[3] == cat_flag_f);
+    for (size_t i = 0; i < 64; ++i) {
+        if (i != 3) {
+            double x = (double)ar_in[i];
+            double bnd = fmax(0.05, 0.01 * fabs(x));
+            assert(ar_dec1[i] >= 0.0f && fabs((double)ar_dec1[i] - x) <= bnd + 1e-6);
+        }
+    }
+
+    /* Decode-blind reencode to 8x8 tile preserves exact reconstruction & dither key */
+    lpcodec_encode_config_t re_cfg;
+    lpcodec_encode_config_init(&re_cfg);
+    re_cfg.effort = LPCODEC_EFFORT_BEST;
+    re_cfg.subchunk_shape = ar_sc_best;
+    re_cfg.subchunk_shape_ndim = 2;
+    lpcodec_buffer_t ar_re = {NULL, 0, 0};
+    assert(lpcodec_reencode(ar_enc.data, ar_enc.len, 64, &re_cfg, &ar_re, NULL) == LPCODEC_OK);
+    float ar_dec2[64];
+    assert(lpcodec_decode_into(ar_re.data, ar_re.len, 64, 1, ar_dec2, sizeof(ar_dec2), NULL) == LPCODEC_OK);
+    assert(memcmp(ar_dec1, ar_dec2, sizeof(ar_dec1)) == 0);
+    lpcodec_buffer_free(&ar_re);
+    lpcodec_buffer_free(&ar_enc);
+
+    /* 7. Streaming frame-at-index + mux & 4-bit packed integer encode/decode */
+    size_t tail1[1] = {4};
+    lpcodec_encode_config_init(&cfg);
+    cfg.tolerance_mode = LPCODEC_TOL_ABSOLUTE;
+    cfg.tolerance_param_a = 2.0;
+    cfg.dither_mode = LPCODEC_DITHER_SEEDED;
+    cfg.dither_key[0] = 1234u;
+    lpcodec_buffer_t sf0 = {NULL, 0, 0};
+    lpcodec_buffer_t sf1 = {NULL, 0, 0};
+    assert(lpcodec_encode_subchunk_frame_at_index(f0_row, sizeof(f0_row), LPCODEC_DTYPE_I16, tail1, 1, 0, &cfg, &sf0) == LPCODEC_OK);
+    assert(lpcodec_encode_subchunk_frame_at_index(f1_row, sizeof(f1_row), LPCODEC_DTYPE_I16, tail1, 1, 1, &cfg, &sf1) == LPCODEC_OK);
+    const uint8_t *sfptrs[2] = {sf0.data, sf1.data};
+    size_t sflens[2] = {sf0.len, sf1.len};
+    lpcodec_buffer_t sfmux = {NULL, 0, 0};
+    assert(lpcodec_mux_subchunk_frames(sfptrs, sflens, 2, &sfmux) == LPCODEC_OK);
+    int16_t sfdec[8];
+    assert(lpcodec_decode_into(sfmux.data, sfmux.len, 8, 1, sfdec, sizeof(sfdec), NULL) == LPCODEC_OK);
+    for (size_t i = 0; i < 4; ++i) {
+        int d0 = (int)sfdec[i] - (int)f0_row[i];
+        int d1 = (int)sfdec[i + 4] - (int)f1_row[i];
+        assert((d0 >= -2 && d0 <= 2) && (d1 >= -2 && d1 <= 2));
+    }
+    lpcodec_buffer_free(&sf0);
+    lpcodec_buffer_free(&sf1);
+    lpcodec_buffer_free(&sfmux);
+
+    /* 4-bit LSB-packed signed integers: 8 values in 4 bytes */
+    uint8_t packed_i4[4] = {0x10u, 0x32u, 0xFEu, 0xDCu};
+    size_t pshape[1] = {8};
+    lpcodec_buffer_t penc = {NULL, 0, 0};
+    lpcodec_buffer_t pdec = {NULL, 0, 0};
+    assert(lpcodec_encode_packed(packed_i4, sizeof(packed_i4), 4, true, pshape, 1, NULL, &penc, NULL) == LPCODEC_OK);
+    uint8_t out_bw = 0;
+    bool out_sig = false, out_flt = true;
+    size_t out_sh[LPCODEC_MAX_NDIM];
+    size_t out_nd = 0;
+    assert(lpcodec_decode_packed(penc.data, penc.len, 8, &pdec, &out_bw, &out_sig, &out_flt, out_sh, &out_nd) == LPCODEC_OK);
+    assert(out_bw == 4 && out_sig && !out_flt && out_nd == 1 && out_sh[0] == 8);
+    assert(pdec.len == sizeof(packed_i4) && memcmp(pdec.data, packed_i4, sizeof(packed_i4)) == 0);
+    lpcodec_buffer_free(&penc);
+    lpcodec_buffer_free(&pdec);
     return 0;
 }
 "#;
