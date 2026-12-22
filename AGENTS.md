@@ -1,6 +1,6 @@
-# Research, Architectural & Branch Guidance for Agents (`lpcodec2`)
+# Research, Architectural & Branch Guidance for Agents (`main`)
 
-This document captures the branch rules, mathematical invariants, verification architecture, and empirical guardrails for agents working on **LPCodec** on the **`lpcodec2`** branch (see [README.md](./README.md) and [docs/lpcodec2_guidance.md](./docs/lpcodec2_guidance.md)).
+This document covers the **`main`** branch of [HAMK's LPCodec repository](https://github.com/hamk-uas/LPCodec), which hosts ongoing `LPCodecD` development and the work toward `LPCodec2` (see [README.md](./README.md) and [docs/lpcodec2_guidance.md](./docs/lpcodec2_guidance.md)).
 
 ---
 
@@ -11,10 +11,10 @@ This document captures the branch rules, mathematical invariants, verification a
    - **Never** emit, register, or expose `"LPCodec2"` (`b"LPCodec2"`) as a format identifier until the specification is explicitly frozen and deductively verified.
 2. **`LPCodec1` deprecation & reference commit:**
    - `crates/lpcodec` implements the formally verified **`"LPCodecD"` (`b"LPCodecD"`) Revision-0** engine (`4,088 verified, 0 errors` in Verus), matching `crates/lpcodec-lab` across all lossless, lossy, partial-read, arbitrary-bit-depth (`1..=64`-bit), and zero-transcode muxing modes, while ecosystem Zarr/Python bindings register under `"lpcodec-dev"`.
-   - **`LPCodec1` format support is retired on `lpcodec2`** rather than carried forward as dual-format code. Documentation refers users requiring an `LPCodec1` implementation (evaluation-only, not for production storage) to the final `LPCodec1` commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) (`main` / `v0.5.0`).
-   - Do **not** push `v*` git tags from `lpcodec2` while the format is `"LPCodecD"` (`.github/workflows/release.yml` publishes `v*` tags; `.github/workflows/docs.yml` deploys GitHub Pages strictly from `main`).
+   - **`LPCodec1` format support is retired on `main`** rather than carried forward as dual-format code. The `lpcodec1` branch preserves the final evaluation-only `LPCodec1` commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f). Direct users to the [`v0.5.0` release](https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.5.0) in Olli Niemitalo's original repository.
+   - Do **not** push `v*` git tags from `main` while the format is `"LPCodecD"` (`.github/workflows/release.yml` publishes `v*` tags; `.github/workflows/docs.yml` deploys GitHub Pages strictly from `main`).
 3. **Ground-up, plain-language documentation & standalone paper (`paper/`) for a multidisciplinary audience:**
-   - All documentation (`README.md`, `docs/`, `AGENTS.md`) and the technical paper (`paper/main.tex`, `paper/metadata.json`, `paper/CHANGELOG.md`) on `lpcodec2` are authored **from scratch** rather than patching `LPCodec1` text.
+   - All documentation (`README.md`, `docs/`, `AGENTS.md`) and the technical paper (`paper/main.tex`, `paper/metadata.json`, `paper/CHANGELOG.md`) on `main` are authored **from scratch** rather than patching `LPCodec1` text.
    - **Audience & plain-language rule (mandatory):** Write for a **multidisciplinary audience**. Do **not** assume that a reader is simultaneously a domain specialist in every data-intensive field (Earth observation, climate, oceanography, astronomy, medical imaging, microscopy, audio, tabular telemetry, machine learning) **and** a specialist in data compression, information theory, digital signal processing, IEEE 754 computer arithmetic, or formal verification:
      - Avoid "expert" prose packed with undefined jargon, insider shorthand, or unexplained abbreviations (whether compression/signal-processing/verification terms like `ECDQ`, `RPDF`, `PIPE`, `RLC`, `VQ`, `KLT`, `AR(2)`, `EMA`, `OLS`, `Qn`, `FPU`, `ULP`, `TCB`, `SMT`, or domain acronyms like `EO`, `SITS`, `HSI`, `SAR SLC`, `IFU`, `BOLD fMRI`, `k-space`, `CF`, `PCM`).
      - Prefer everyday descriptive words wherever possible; whenever a technical term, abbreviation, or mathematical symbol is genuinely useful, **explain what it means in plain language on first use** and motivate *why* it matters before giving formulas or code identifiers.

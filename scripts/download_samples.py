@@ -61,7 +61,7 @@ from noise_estimation import (
 )
 from volume_weights import attach_normalized_volume_weights
 
-USER_AGENT = "lpcodec-sample-downloader/1.2 (+https://github.com/OlliNiemitalo/lpcodec)"
+USER_AGENT = "lpcodec-sample-downloader/1.2 (+https://github.com/hamk-uas/LPCodec)"
 DEFAULT_CHECKSUMS_PATH = Path(__file__).resolve().parent / "sample_checksums.json"
 DEFAULT_SOURCES_PATH = Path(__file__).resolve().parent / "sample_sources.json"
 PINNED_SOURCES: Dict[str, Any] = json.loads(DEFAULT_SOURCES_PATH.read_text(encoding="utf-8"))

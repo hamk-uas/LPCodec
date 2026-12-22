@@ -2,7 +2,7 @@
 
 Zero-`unsafe` Python, NumPy, `numcodecs`, and Zarr v3 bindings for **`"LPCodecD"`** (`"lpcodec-dev"`) — a formally verified, integer-decoded multi-dimensional linear-predictive array chunk codec for scientific, remote-sensing, medical, astronomical, and machine-learning data.
 
-> **Development Format Notice (`"LPCodecD"` / `"lpcodec-dev"`):** On the `lpcodec2` branch, bitstreams carry the 8-byte development magic `b"LPCodecD"` and register in Zarr v3 / `numcodecs` under `"lpcodec-dev"`. For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f).
+> **Development Format Notice (`"LPCodecD"` / `"lpcodec-dev"`):** On `main`, bitstreams carry the 8-byte development magic `b"LPCodecD"` and register in Zarr v3 / `numcodecs` under `"lpcodec-dev"`. For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) on `lpcodec1`.
 
 ## Highlights
 
@@ -27,7 +27,7 @@ Building from source requires a Rust toolchain with **`rustc >= 1.88`** (`editio
 
 ```sh
 # Install directly from the repository subdirectory:
-pip install "git+https://github.com/OlliNiemitalo/LPCodec.git#subdirectory=crates/lpcodec-py"
+pip install "git+https://github.com/hamk-uas/LPCodec.git#subdirectory=crates/lpcodec-py"
 
 # Or build a redistributable wheel locally from a checkout:
 pip install maturin
@@ -199,10 +199,10 @@ Whereas **encode-time `Tolerance`** shrinks on-disk/network size while keeping o
 
 ## Links
 
-- **Repository & benchmarks:** <https://github.com/OlliNiemitalo/LPCodec>
-- **Wire specification (`"LPCodecD"`):** <https://github.com/OlliNiemitalo/LPCodec/blob/lpcodec2/docs/format_spec.md>
-- **Formal verification & TCB:** <https://github.com/OlliNiemitalo/LPCodec/blob/main/docs/verification.md>
+- **Repository & benchmarks:** <https://github.com/hamk-uas/LPCodec>
+- **Wire specification (`"LPCodecD"`):** <https://github.com/hamk-uas/LPCodec/blob/main/docs/format_spec.md>
+- **Formal verification & TCB:** <https://github.com/hamk-uas/LPCodec/blob/main/docs/verification.md>
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](https://github.com/OlliNiemitalo/LPCodec/blob/main/LICENSE).
+Licensed under the [Apache License, Version 2.0](https://github.com/hamk-uas/LPCodec/blob/main/LICENSE).

@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
 authors = ["Olli Niemitalo"]
-repository = "https://github.com/OlliNiemitalo/LPCodec"
+repository = "https://github.com/hamk-uas/LPCodec"
 description = "Python, numcodecs, and Zarr v3 bindings for LPCodecD (lpcodec-dev)"
 publish = false
 

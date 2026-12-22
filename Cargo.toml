@@ -19,7 +19,7 @@ version = "0.6.0"
 edition = "2024"
 license = "Apache-2.0"
 authors = ["Olli Niemitalo"]
-repository = "https://github.com/OlliNiemitalo/LPCodec"
+repository = "https://github.com/hamk-uas/LPCodec"
 
 [profile.release]
 opt-level = 3

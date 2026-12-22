@@ -2,7 +2,7 @@
 
 Zero-`unsafe`, zero-external-dependency command-line interface (`lpcodec`) for encoding, decoding, partial-box slicing, zero-transcode frame muxing, inspecting, and verifying **`"LPCodecD"`** multi-dimensional array chunks.
 
-> **Development Format Notice (`"LPCodecD"`):** On the `lpcodec2` branch, bitstreams carry the 8-byte development magic `b"LPCodecD"`. For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f).
+> **Development Format Notice (`"LPCodecD"`):** On `main`, bitstreams carry the 8-byte development magic `b"LPCodecD"`. For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) on `lpcodec1`.
 
 ## Installation
 
@@ -10,7 +10,7 @@ Zero-`unsafe`, zero-external-dependency command-line interface (`lpcodec`) for e
 cargo install --path crates/lpcodec-cli
 ```
 
-Prebuilt standalone binaries for Linux, macOS, and Windows are also attached to [GitHub Releases](https://github.com/OlliNiemitalo/LPCodec/releases).
+For prebuilt standalone binaries for Linux, macOS, and Windows, see [HAMK's releases](https://github.com/hamk-uas/LPCodec/releases) for follow-up releases or the [original LPCodec1 v0.5.0 release](https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.5.0) for legacy binaries.
 
 ## Usage
 
@@ -56,4 +56,4 @@ Encode-time flags (`--abs-error`, `--rel-error`, `--keepbits`) shrink compressed
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](https://github.com/OlliNiemitalo/LPCodec/blob/main/LICENSE).
+Licensed under the [Apache License, Version 2.0](https://github.com/hamk-uas/LPCodec/blob/main/LICENSE).

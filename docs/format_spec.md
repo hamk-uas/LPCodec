@@ -1,6 +1,6 @@
 # `LPCodecD` Bitstream Wire Specification (Revision `0`, Pre-Freeze Candidate)
 
-> **Format identifier notice:** During active Phase-1 development on the `lpcodec2` branch, all encoded chunks carry the 8-byte ASCII magic header **`"LPCodecD"`** (`[0x4C, 0x50, 0x43, 0x6F, 0x64, 0x65, 0x63, 0x44]`) and Zarr v3 experimental codec identifier `"lpcodec-dev"`. The production identifier `"LPCodec2"` will be assigned only after Phase-2 deductive formal verification in Verus is complete. At that freeze, `LPCodec1` support will be removed (evaluators needing `LPCodec1` are referred to commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f)).
+> **Format identifier notice:** During active development on `main`, all encoded chunks carry the 8-byte ASCII magic header **`"LPCodecD"`** (`[0x4C, 0x50, 0x43, 0x6F, 0x64, 0x65, 0x63, 0x44]`) and use the Zarr v3 experimental codec identifier `"lpcodec-dev"`. The production identifier `"LPCodec2"` is reserved until specification freeze and deductive formal verification in Verus. Evaluators needing `LPCodec1` should use the `lpcodec1` branch at commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f).
 
 ---
 

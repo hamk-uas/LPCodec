@@ -2,7 +2,7 @@
 
 Panic-safe C99 / C++11 C-ABI bindings (`liblpcodec` + [`include/lpcodec.h`](./include/lpcodec.h)) backed by the Verus-verified **`"LPCodecD"`** Rust core (`crates/lpcodec`).
 
-> **Development Format Notice (`"LPCodecD"`):** On the `lpcodec2` branch, bitstreams carry the 8-byte development magic `b"LPCodecD"`. For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f).
+> **Development Format Notice (`"LPCodecD"`):** On `main`, bitstreams carry the 8-byte development magic `b"LPCodecD"`. For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) on `lpcodec1`.
 
 ## Artifacts Built
 
@@ -13,7 +13,7 @@ Building `lpcodec-capi` (`cargo build --release -p lpcodec-capi`) produces:
 - **macOS:** `target/release/liblpcodec.dylib` and `target/release/liblpcodec.a`
 - **Windows (MSVC):** `target/release/lpcodec.dll`, `target/release/lpcodec.dll.lib`, and `target/release/lpcodec.lib`
 
-Prebuilt cross-platform archives (`liblpcodec` + `lpcodec.h` + `lpcodec` CLI) are published on [GitHub Releases](https://github.com/OlliNiemitalo/LPCodec/releases).
+For prebuilt cross-platform archives (`liblpcodec` + `lpcodec.h` + `lpcodec` CLI), see [HAMK's releases](https://github.com/hamk-uas/LPCodec/releases) for follow-up releases or the [original LPCodec1 v0.5.0 release](https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.5.0) for legacy binaries.
 
 ## Minimal C99 Example
 
@@ -59,4 +59,4 @@ int main(void) {
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](https://github.com/OlliNiemitalo/LPCodec/blob/main/LICENSE).
+Licensed under the [Apache License, Version 2.0](https://github.com/hamk-uas/LPCodec/blob/main/LICENSE).

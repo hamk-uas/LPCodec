@@ -525,7 +525,7 @@ def render_topbar(root_rel: str, version: str, active: str) -> str:
         ("spec", "LPCodecD Spec", f"{prefix}spec/index.html"),
         ("verification", "Verification", f"{prefix}verification/index.html"),
         ("paper", "Paper (PDF)", f"{prefix}paper/main.pdf"),
-        ("github", "GitHub ↗", "https://github.com/OlliNiemitalo/LPCodec"),
+        ("github", "GitHub ↗", "https://github.com/hamk-uas/LPCodec"),
     ]
     nav_html = "".join(
         f'<a href="{href}" class="{"active" if key == active else ""}">{label}</a>'
@@ -559,7 +559,7 @@ def page_shell(title: str, root_rel: str, version: str, active: str, body: str, 
   {body}
   <footer>
     LPCodec v{html.escape(version)} · Development wire format <code>LPCodecD</code> (<code>lpcodec-dev</code>) ·
-    <a href="https://github.com/OlliNiemitalo/LPCodec">OlliNiemitalo/LPCodec</a> ·
+    <a href="https://github.com/hamk-uas/LPCodec">hamk-uas/LPCodec</a> ·
     Licensed under the Apache License, Version 2.0 · 2026 HAMK Häme University of Applied Sciences
   </footer>
   {scripts}
@@ -756,9 +756,9 @@ def rewrite_repo_links(html_body: str, md_path: Path) -> str:
         except ValueError:
             return match.group(0)
         if candidate.is_dir():
-            return f'href="https://github.com/OlliNiemitalo/LPCodec/tree/main/{rel}{frag_suffix}"'
+            return f'href="https://github.com/hamk-uas/LPCodec/tree/main/{rel}{frag_suffix}"'
         if candidate.exists():
-            return f'href="https://github.com/OlliNiemitalo/LPCodec/blob/main/{rel}{frag_suffix}"'
+            return f'href="https://github.com/hamk-uas/LPCodec/blob/main/{rel}{frag_suffix}"'
         return match.group(0)
 
     return re.sub(r'href="([^"]+)"', repl, html_body)
@@ -1059,11 +1059,11 @@ def build_portal_index(out_dir: Path, version: str) -> None:
        (<code>LPCodecD</code> / Zarr &amp; Python codec ID <code>&quot;lpcodec-dev&quot;</code>) — a formally verified
        multi-dimensional lossless and error-bounded array codec for Zarr v3, scientific computing, browsers, and embedded sensors.</p>
     <div style="margin:0.9rem 0 1.1rem;padding:0.8rem 1rem;border-radius:8px;border:1px solid #d4a72c;background:rgba(212,167,44,0.12);font-size:0.93rem;">
-      <strong>Active Development Notice (<code>LPCodecD</code> on <code>lpcodec2</code>):</strong>
+      <strong>Active Development Notice (<code>LPCodecD</code> on HAMK's <code>main</code>):</strong>
       <code>LPCodecD</code> (<code>b&quot;LPCodecD&quot;</code>, codec ID <code>&quot;lpcodec-dev&quot;</code>) is the living
-      pre-freeze format on the <code>lpcodec2</code> branch; the final next-generation format name remains reserved until
+      pre-freeze format; the final next-generation format name remains reserved until
       explicit specification freeze. Users needing an evaluation-only <code>LPCodec1</code> implementation should refer to
-      commit <a href="https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f"><code>7d9fe95fb8fd2be2cdaf255e55f33503fce1348f</code></a> (<code>v0.5.0</code>).
+      the <a href="https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.5.0"><code>v0.5.0</code> release in Olli Niemitalo's original repository</a>.
     </div>
     <div class="pill-row">
       <span class="badge badge-ok">4,088 Verus Verified Items · 0 Errors</span>
@@ -1200,7 +1200,7 @@ def build_portal_index(out_dir: Path, version: str) -> None:
     <div>
       <h3>C / CLI / WebAssembly</h3>
       <pre><code># Prebuilt CLI, liblpcodec + lpcodec.h, and lpcodec-wasm .tgz:
-# https://github.com/OlliNiemitalo/LPCodec/releases/latest</code></pre>
+# https://github.com/hamk-uas/LPCodec/releases/latest</code></pre>
     </div>
   </div>
 </div>"""

@@ -2,7 +2,7 @@
 
 Formally verified, integer-only decoding, zero-dependency Rust core implementing the **`"LPCodecD"`** Revision-0 multi-dimensional linear-predictive array chunk codec.
 
-> **Development Format Notice (`"LPCodecD"`):** On the `lpcodec2` branch, bitstreams carry the 8-byte development magic `b"LPCodecD"` (`"lpcodec-dev"` in Zarr v3 / Python). For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f).
+> **Development Format Notice (`"LPCodecD"`):** On `main`, bitstreams carry the 8-byte development magic `b"LPCodecD"` (`"lpcodec-dev"` in Zarr v3 / Python). For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) on `lpcodec1`.
 
 ## Features
 

@@ -41,7 +41,7 @@
   \hypersetup{
     pdftitle={LPCodec: Multi-Dimensional Array Compression with Unbiased White Lossy Error and Machine-Checked Correctness (Working Draft toward v\paperversion)},
     pdfauthor={GitHub Copilot (corresponding human: Olli Niemitalo)},
-    pdfsubject={Standalone working draft toward v\paperversion\ on branch lpcodec2 (living format LPCodecD); prior standalone v1 release: \aixivid v\publishedversion}
+    pdfsubject={Standalone working draft toward v\paperversion\ on branch main (living format LPCodecD); prior standalone v1 release: \aixivid v\publishedversion}
   }
 \else
   \hypersetup{
@@ -55,7 +55,7 @@
 
 \author{GitHub Copilot\\[3pt]
 \small Corresponding human: Olli Niemitalo\\[2pt]
-\small Source (Apache-2.0): \url{https://github.com/OlliNiemitalo/LPCodec}\\[2pt]
+\small Source (Apache-2.0): \url{https://github.com/hamk-uas/LPCodec}\\[2pt]
 \ifpaperdraft
   \small Standalone Working Draft toward v\paperversion\ (living development format: \texttt{LPCodecD})\\[1pt]
   \small Prior first-generation paper (v\publishedversion): \url{https://aixiv.science/abs/aixiv.261209.000004}
@@ -73,7 +73,7 @@ Scientific and engineering datasets across Earth observation, climate modeling, 
 
 This standalone working manuscript accompanies the active development of \texttt{LPCodecD}---the living pre-freeze format for the next generation of LPCodec, whose core implementation is already mathematically verified in Verus (4,088 verified items, 0 errors) and whose final format name remains reserved until explicit format freeze and unseen held-out evaluation. Starting from concrete 1D and 2D examples, signal-flow diagrams, and self-contained definitions before generalizing to $n$ dimensions, we set out LPCodec's core mathematical design. In lossless mode, chunks are divided into small byte-addressed tiles predicted across dimensions using exact integer arithmetic---taking differences at most once along each path so measurement noise is not amplified---and coded in a single pass with table-free variable-length bit codes. In error-bounded lossy mode, chunk-global subtractive dithering adds a reproducible random offset before rounding and subtracts the same offset during decoding while conditioning prediction on the known offsets: every valid finite value stays strictly within its requested maximum error, yet compression errors have zero bias, zero correlation with the true signal, zero correlation across neighboring points, and no tile-boundary seams, preserving $1/\sqrt{M}$ error reduction when averaging over $M$ samples.
 
-We also describe how IEEE~754 floating-point numbers and unordered categorical or anatomical segmentation labels map onto exact integer pipelines so the decoder uses no hardware floating-point operations, how compact chunk and tile headers combine permanent reader backward compatibility with forward extendability and low-power 32-bit microcontroller encoding, how automated mathematical proofs in Verus verify all possible inputs rather than only finite test cases, and how lossy tolerances calibrated to instrument standard error (such as $0.25$ times the measurement standard error, adding only $1.04\%$ root-mean-square noise), nested-prefix feature hierarchies, and the vector-quantization cross-over threshold are evaluated across a 77-array ($636.6\,\text{MB}$, ten-domain) open development corpus weighted across thirteen worldwide scientific archive strata ahead of format freeze and unseen held-out testing. Code, benchmarks, and manuscript sources are licensed under the Apache License, Version~2.0 at \url{https://github.com/OlliNiemitalo/LPCodec}.
+We also describe how IEEE~754 floating-point numbers and unordered categorical or anatomical segmentation labels map onto exact integer pipelines so the decoder uses no hardware floating-point operations, how compact chunk and tile headers combine permanent reader backward compatibility with forward extendability and low-power 32-bit microcontroller encoding, how automated mathematical proofs in Verus verify all possible inputs rather than only finite test cases, and how lossy tolerances calibrated to instrument standard error (such as $0.25$ times the measurement standard error, adding only $1.04\%$ root-mean-square noise), nested-prefix feature hierarchies, and the vector-quantization cross-over threshold are evaluated across a 77-array ($636.6\,\text{MB}$, ten-domain) open development corpus weighted across thirteen worldwide scientific archive strata ahead of format freeze and unseen held-out testing. Code, benchmarks, and manuscript sources are licensed under the Apache License, Version~2.0 at \url{https://github.com/hamk-uas/LPCodec}.
 \end{abstract}
 
 \section{Introduction and Motivation}\label{sec:intro}

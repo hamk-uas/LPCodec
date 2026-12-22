@@ -2,7 +2,7 @@
 
 Zarr v3 ([`zarrs`](https://crates.io/crates/zarrs)) `ArrayToBytes` and sub-chunk partial-decode codec adapter for the formally verified **`"LPCodecD"`** array codec ([`lpcodec`](https://crates.io/crates/lpcodec)).
 
-> **Development Format Notice (`"LPCodecD"` / `"lpcodec-dev"`):** On the `lpcodec2` branch, bitstreams carry the 8-byte development magic `b"LPCodecD"` and register in Zarr v3 under `"lpcodec-dev"` (`https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev`). For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f).
+> **Development Format Notice (`"LPCodecD"` / `"lpcodec-dev"`):** On `main`, bitstreams carry the 8-byte development magic `b"LPCodecD"` and register in Zarr v3 under `"lpcodec-dev"` (`https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev`). For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) on `lpcodec1`.
 
 ## Features
 
@@ -46,4 +46,4 @@ Standard `zarrs::Array::retrieve_array_subset` enforces the array's declared `za
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](https://github.com/OlliNiemitalo/LPCodec/blob/main/LICENSE).
+Licensed under the [Apache License, Version 2.0](https://github.com/hamk-uas/LPCodec/blob/main/LICENSE).

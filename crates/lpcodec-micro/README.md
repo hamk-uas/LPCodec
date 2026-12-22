@@ -2,7 +2,7 @@
 
 `lpcodec-micro` is a `#![no_std]`, `#![forbid(unsafe_code)]`, zero-heap, **integer-only** encoder (with a companion single-header C99 implementation in [`include/lpcodec_micro.h`](include/lpcodec_micro.h) for ESP-IDF / Arduino) that emits **100% standard `"LPCodecD"` Revision-0 sub-chunks and chunks** across `1`–`32`-bit integer sensors (`IntBits(1..=31)`, `UintBits(1..=31)`, `I8`–`U32`, e.g., 6-bit, 10-bit, 12-bit, 14-bit, and 24-bit analog-to-digital converters) as well as `F16`/`BF16`/`F32`.
 
-> **Development Format Notice (`"LPCodecD"`):** On the `lpcodec2` branch, bitstreams carry the 8-byte development magic `b"LPCodecD"`. For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f).
+> **Development Format Notice (`"LPCodecD"`):** On `main`, bitstreams carry the 8-byte development magic `b"LPCodecD"`. For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) on `lpcodec1`.
 
 ## Target Hardware & Properties
 
