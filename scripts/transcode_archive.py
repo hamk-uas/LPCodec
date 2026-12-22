@@ -266,6 +266,11 @@ def _infer_format_from_v3_codec_entry(entry: dict[str, Any]) -> str | None:
     if name == "https://github.com/OlliNiemitalo/LPCodec#lpcodec-v1" or name == "lpcodec":
         return "LPCodec1"
     if name in (
+        "https://github.com/hamk-uas/LPCodec#lpcodec-v2",
+        "https://github.com/OlliNiemitalo/LPCodec#lpcodec-v2",
+    ):
+        return "LPCodec2"
+    if name in (
         "lpcodec-dev",
         "https://github.com/hamk-uas/LPCodec#lpcodec-dev",
         "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev",

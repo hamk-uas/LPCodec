@@ -4,8 +4,8 @@ build-backend = "maturin"
 
 [project]
 name = "lpcodec"
-version = "0.6.0"
-description = "Formally verified multi-dimensional linear-predictive array codec (LPCodecD / lpcodec-dev) for NumPy, numcodecs, and Zarr v3"
+version = "2.0.0"
+description = "Formally verified multi-dimensional linear-predictive array codec (LPCodec2) for NumPy, numcodecs, and Zarr v3"
 readme = "README.md"
 license = "Apache-2.0"
 authors = [{ name = "Olli Niemitalo" }]
@@ -20,7 +20,7 @@ keywords = [
     "lossless",
 ]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "Operating System :: MacOS",
@@ -55,11 +55,15 @@ bfloat16 = ["ml-dtypes>=0.4"]
 dev = ["zarr>=3.0", "numcodecs>=0.13", "ml-dtypes>=0.4", "pytest>=8.0"]
 
 [project.entry-points."zarr.codecs"]
+"lpcodec" = "lpcodec.zarr3:LpcodecCodec"
+"https://github.com/hamk-uas/LPCodec#lpcodec-v2" = "lpcodec.zarr3:LpcodecCodec"
+"https://github.com/OlliNiemitalo/LPCodec#lpcodec-v2" = "lpcodec.zarr3:LpcodecCodec"
 "lpcodec-dev" = "lpcodec.zarr3:LpcodecCodec"
 "https://github.com/hamk-uas/LPCodec#lpcodec-dev" = "lpcodec.zarr3:LpcodecCodec"
 "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev" = "lpcodec.zarr3:LpcodecCodec"
 
 [project.entry-points."numcodecs.codecs"]
+"lpcodec" = "lpcodec.numcodecs:LPCodec"
 "lpcodec-dev" = "lpcodec.numcodecs:LPCodec"
 
 [tool.maturin]

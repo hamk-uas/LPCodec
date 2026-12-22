@@ -1,16 +1,16 @@
-# `LPCodecD` Bitstream Wire Specification (Revision `0`, Pre-Freeze Candidate)
+# `LPCodec2` Bitstream Wire Specification (Revision `0`, Frozen Format)
 
-> **Format identifier notice:** During active development on `main`, all encoded chunks carry the 8-byte ASCII magic header **`"LPCodecD"`** (`[0x4C, 0x50, 0x43, 0x6F, 0x64, 0x65, 0x63, 0x44]`) and use the Zarr v3 experimental codec identifier `"lpcodec-dev"`. The production identifier `"LPCodec2"` is reserved until specification freeze and deductive formal verification in Verus. Evaluators needing `LPCodec1` should use the `lpcodec1` branch at commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f).
+> **Frozen format identifier (`"LPCodec2"`):** All encoded chunks carry the 8-byte ASCII magic header **`"LPCodec2"`** (`[0x4C, 0x50, 0x43, 0x6F, 0x64, 0x65, 0x63, 0x32]`) and register in Zarr v3 / `numcodecs` under `"lpcodec"` (URI alias `"https://github.com/hamk-uas/LPCodec#lpcodec-v2"`). Every future software release permanently maintains backward compatibility for decoding frozen `LPCodec2` Revision-`0` bitstreams. Evaluators needing historical `LPCodec1` (`v0.5.0`) should use the `lpcodec1` branch at commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) or migrate stores via [`scripts/transcode_archive.py`](../scripts/transcode_archive.py).
 
 ---
 
 ## 1. Purpose, Authority & Compatibility Contract
 
 ### 1.1 Decoder-Defined Authority
-Just like modern video and image standards, **`LPCodecD` defines the compressed format entirely through its decoder**:
+Just like modern video and image standards, **`LPCodec2` defines the compressed format entirely through its decoder**:
 - Any sequence of bytes that a conforming decoder accepts (without exceeding the caller's memory limit `max_elements`) represents one exact multi-dimensional array of numbers.
 - **Integer-only decoding:** Decoding uses only exact integer arithmetic (shifts, additions, multiplications, integer divisions on chunk-header constants, and small lookup tables). A conforming decoder never executes hardware floating-point instructions (`float` or `double`), so the decoded bytes are **100% bit-for-bit identical** across x86-64 servers, ARM laptops, WebAssembly browsers, and 32-bit `RV32IMAC` microcontrollers without floating-point units—even if the host application changes CPU floating-point rounding flags.
-- Encoders (from the full multi-threaded Rust workstation engine down to the `4–11 KiB` zero-heap C99/Rust [`LPCodec-Micro`](../crates/lpcodec-micro/src/lib.rs) microcontroller encoder) are free to choose faster or more thorough search heuristics (`Effort::Fast`, `Default`, `Best`) as long as they emit valid `LPCodecD` bitstreams satisfying the requested error bound.
+- Encoders (from the full multi-threaded Rust workstation engine down to the `4–11 KiB` zero-heap C99/Rust [`LPCodec-Micro`](../crates/lpcodec-micro/src/lib.rs) microcontroller encoder) are free to choose faster or more thorough search heuristics (`Effort::Fast`, `Default`, `Best`) as long as they emit valid `LPCodec2` bitstreams satisfying the requested error bound.
 
 ### 1.2 Archival Backward Compatibility & Future-Proofing (`1`-bit `has_ext` Gate)
 Once frozen as `"LPCodec2"`, the format carries a two-part evolution guarantee:
@@ -21,7 +21,7 @@ Once frozen as `"LPCodec2"`, the format carries a two-part evolution guarantee:
    - **Non-normative design note (how a future revision could structure `has_ext = 1` if ever needed):** If a future `LPCodec2` revision eventually introduces opt-in extensions under `has_ext = 1`, one clean layout is a monotonic `min_reader_rev` (`unsigned_subexp(k = 2, W = 16)`) followed by length-prefixed tag-length-value (`TLV`) blocks carrying a 1-bit `must_understand` flag (`0` = optional metadata skippable by readers supporting that revision; `1` = critical capability rejected when unrecognized), while all chunks not using new features continue setting `has_ext = 0` so existing Revision-`0` readers read them without upgrading.
 
 ### 1.3 Cross-Generation Migration Without Renaming Packages (`lpcodec` Stays `lpcodec`)
-Publishing separate package names (`lpcodec2`, `lpcodec3`, ...) on PyPI, crates.io, or npm is avoided: all releases publish under `lpcodec` (and `lpcodec-wasm` on npm) while tagging the wire format explicitly in both the 8-byte chunk header (`b"LPCodec1"`, `b"LPCodecD"`, etc.) and the Zarr / `numcodecs` JSON configuration (`"format": "LPCodecD"`).
+Publishing separate package names (`lpcodec2`, `lpcodec3`, ...) on PyPI, crates.io, or npm is avoided: all releases publish under `lpcodec` (and `lpcodec-wasm` on npm) while tagging the wire format explicitly in both the 8-byte chunk header (`b"LPCodec1"`, `b"LPCodec2"`, etc.) and the Zarr / `numcodecs` JSON configuration (`"format": "LPCodec2"`).
 
 When migrating chunks or Zarr archives from a retired major format (`LPCodec1`, or any future sunset generation):
 1. **Python & Zarr v2/v3 stores ([scripts/transcode_archive.py](../scripts/transcode_archive.py)):** Because Python virtual environments and CPython's C-extension loader (`PyInit__lpcodec`) cannot load two versions of `lpcodec` in a single process, `transcode_archive.py` runs in the target environment and spawns a persistent binary-pipe worker in an isolated legacy environment (`--old-version 0.5.0` via `uv run --isolated` / temporary `venv`, or `--old-python /path/to/venv/bin/python`), transcoding `.lpc` files and unsharded or `sharding_indexed` Zarr stores in memory without temporary chunk files.
@@ -59,11 +59,11 @@ On smooth Gaussian or Laplace sensor noise, dividing unsigned zig-zag magnitude 
 
 ## 3. Chunk Container Layout
 
-An `LPCodecD` chunk represents one $m$-dimensional array (`0 <= m <= 15`) of elements with shape $[D_0, D_1, \dots, D_{m-1}]$ stored in standard row-major (C-contiguous, last axis fastest-varying) element order. Complex arrays (`complex64`, `complex128`) are represented as real arrays with a trailing length-`2` `[Re, Im]` axis (`float32` or `float64`).
+An `LPCodec2` chunk represents one $m$-dimensional array (`0 <= m <= 15`) of elements with shape $[D_0, D_1, \dots, D_{m-1}]$ stored in standard row-major (C-contiguous, last axis fastest-varying) element order. Complex arrays (`complex64`, `complex128`) are represented as real arrays with a trailing length-`2` `[Re, Im]` axis (`float32` or `float64`).
 
 ```text
 +-------------------------------------------------------------------------+
-| 8-byte ASCII Magic: "LPCodecD"                                          |
+| 8-byte ASCII Magic: "LPCodec2"                                          |
 +-------------------------------------------------------------------------+
 | Bit-packed Chunk Header (dtype, ndim, is_raw, has_ext, nodata,          |
 | lossy/dither/valid_range or int_mult hint, compact shape & sc_shape,    |
@@ -80,7 +80,7 @@ An `LPCodecD` chunk represents one $m$-dimensional array (`0 <= m <= 15`) of ele
 ```
 
 ### 3.1 Data Type Header (`dtype`)
-After the 8-byte magic `"LPCodecD"`, `dtype` is encoded as:
+After the 8-byte magic `"LPCodec2"`, `dtype` is encoded as:
 - `0..=10` (`4` bits): standard power-of-two types:
   `0 = int8`, `1 = uint8`, `2 = int16`, `3 = uint16`, `4 = int32`, `5 = uint32`, `6 = int64`, `7 = uint64`, `8 = float32`, `9 = float64`, `10 = float16` (IEEE 754 binary16), `11 = bfloat16`.
 - `12` (`4` bits) + `6`-bit `w - 1`: signed narrow integer `IntBits(w)` (`w in 1..=63`, e.g., `int4`, `int12`, `int24`; canonicalized to `int8/16/32` if `w in {8, 16, 32}`).
@@ -123,7 +123,7 @@ When `chunk_is_raw == 0`:
    - `2` (`FloatRel`): `6`-bit `keepbits` + `1`-bit `unsigned_zero` (`|x̂ - x| <= |x| / (2^{keepbits + 1} + 1)`).
    - `3` (`FloatShotCompand`): continuous $C^0$ read-plus-shot-noise companding (`scale_sub_bits`, `b_bits`, `keepbits`, `q_knee`).
    - `4` / `5` (`ExactSlicesInt` / `ExactSlicesFloat`): exact per-band/per-channel 1D step table along one axis (such as multi-band instruments or `TESSERA v2` Matryoshka prefixes).
-   - `6` / `7` (`SmoothKnotInt` / `SmoothKnotFloat`): continuous $C^0$ multilinear `1/16`-octave (`Q4`) knot grid whose knot values are stored in a nested lossless `uint8` `LPCodecD` packet (`knot_pkt`, forbidden from setting `lossy_enabled = 1` so nesting depth is at most `1`) immediately after the aligned chunk header.
+   - `6` / `7` (`SmoothKnotInt` / `SmoothKnotFloat`): continuous $C^0$ multilinear `1/16`-octave (`Q4`) knot grid whose knot values are stored in a nested lossless `uint8` `LPCodec2` packet (`knot_pkt`, forbidden from setting `lossy_enabled = 1` so nesting depth is at most `1`) immediately after the aligned chunk header.
 5. **`ChunkCategoricalDict` (`1` bit):**
    - `0`: None.
    - `1`: `is_semantic_protected` (`1` bit) + `dict_len = unsigned_subexp(k = 4, W = 12) + 1` (`1..=4,096`) + `dict_len` strictly ascending raw values, allowing multi-tile segmentation maps (such as the 671-region Allen Mouse Brain atlas) to store unordered ontology IDs once per chunk and protecting categorical codes from lossy rounding collisions.
@@ -188,8 +188,8 @@ Whether an `Lp` tile inside a lossy chunk uses the lossy lattice decoder is **10
 
 ## 5. Minimal `LPCodec-Micro` Packet Example (`RV32IMAC` / C99, `1..=32`-Bit Sensors)
 
-A microcontroller sensor node without floating-point hardware or heap memory ([`crates/lpcodec-micro`](../crates/lpcodec-micro/src/lib.rs) and [`lpcodec_micro.h`](../crates/lpcodec-micro/include/lpcodec_micro.h), `4,946`–`12,685` bytes of `RV32IMAC` machine code) emits valid `LPCodecD` sub-chunks and chunks directly across **any `1..=32`-bit signed or unsigned sensor bit depth** (`I8/U8/I16/U16/I32/U32` plus `IntBits(W)` / `UintBits(W)`, e.g., `6`-bit vision/comparator sensors, `10`/`12`/`14`-bit SAR ADCs, and `24`-bit `I2S` acoustic streams, from either LSB-packed bytes or unpacked `i32` ADC buffers via `encode_chunk_i32` / `lpc_micro_encode_chunk_i32`):
+A microcontroller sensor node without floating-point hardware or heap memory ([`crates/lpcodec-micro`](../crates/lpcodec-micro/src/lib.rs) and [`lpcodec_micro.h`](../crates/lpcodec-micro/include/lpcodec_micro.h), `4,946`–`12,685` bytes of `RV32IMAC` machine code) emits valid `LPCodec2` sub-chunks and chunks directly across **any `1..=32`-bit signed or unsigned sensor bit depth** (`I8/U8/I16/U16/I32/U32` plus `IntBits(W)` / `UintBits(W)`, e.g., `6`-bit vision/comparator sensors, `10`/`12`/`14`-bit SAR ADCs, and `24`-bit `I2S` acoustic streams, from either LSB-packed bytes or unpacked `i32` ADC buffers via `encode_chunk_i32` / `lpc_micro_encode_chunk_i32`):
 - **Constant packet (`all samples == v`):** `2`-bit `10` (`ScMode::Constant`) + `W`-bit `v`, zero-padded (`2`–`5` bytes total).
 - **Incompressible packet:** `1` byte `0x07` (`ScMode::Raw` `111` zero-padded) + `ceil(N * W / 8)` LSB-packed raw bytes (`25%` smaller worst case for `6`-bit vs. `8`-bit or `12`-bit vs. `16`-bit).
 - **Predicted `Lp` packet (`step == 1`):** `0` (`ScMode::Lp`) + `00` (`has_bg = 0, has_int_gcd = 0`) + Pass-0 `use_delta = 1` + `(c1, c2)` + corner `x[0]` (`W` bits) + `is_sparse = 0` + `use_rice = 0` + `k` (`ceil(log2 W)` bits) + `Subexp(k)` $W$-bit residuals.
-- **Cloud gateway ingest (`mux_subchunks_to_chunk`):** Concatenates $K$ radio packets behind one `12`–`15`-byte `b"LPCodecD"` chunk header and a 1-byte-per-packet `U8` directory (`len <= 256` B) with **zero decompression or re-encoding**.
+- **Cloud gateway ingest (`mux_subchunks_to_chunk`):** Concatenates $K$ radio packets behind one `12`–`15`-byte `b"LPCodec2"` chunk header and a 1-byte-per-packet `U8` directory (`len <= 256` B) with **zero decompression or re-encoding**.

@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 documentation = "https://docs.rs/lpcodec-cli"
 readme = "README.md"
-description = "Command-line encoder, decoder, partial-slice extractor, muxer, and chunk inspector for LPCodecD"
+description = "Command-line encoder, decoder, partial-slice extractor, muxer, and chunk inspector for LPCodec2"
 keywords = ["compression", "codec", "cli", "scientific", "numpy"]
 categories = ["command-line-utilities", "compression", "science"]
 
@@ -17,4 +17,4 @@ name = "lpcodec"
 path = "src/main.rs"
 
 [dependencies]
-lpcodec = { version = "0.6.0", path = "../lpcodec" }
+lpcodec = { version = "2.0.0", path = "../lpcodec" }

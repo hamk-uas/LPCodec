@@ -141,7 +141,7 @@ def main() -> None:
   {{\textbf{{$D_4$ Lattice (strict $L_\infty$)}}: {d4_li_coarse["bpe"]:.2f} b/val}};
 
 \node[text=lpteal, anchor=south west, align=left, font=\tiny\sffamily\bfseries] at (0.94, 0.93)
-  {{LPCodecD (dithered): {lpd_coarse["bpe"]:.2f}b, 0\% viol., $|\mathrm{{AC}}_1|={abs(lpd_coarse["stats"]["ac1"]):.4f}$ \textcolor{{lpblue}}{{$\cdot$ (undithered: {lpdu_coarse["bpe"]:.2f}b, {lpdu_coarse["stats"]["box16_excess"]:.2f}$\times$ reg.\ excess)}}}};
+  {{LPCodec2 (dithered): {lpd_coarse["bpe"]:.2f}b, 0\% viol., $|\mathrm{{AC}}_1|={abs(lpd_coarse["stats"]["ac1"]):.4f}$ \textcolor{{lpblue}}{{$\cdot$ (undithered: {lpdu_coarse["bpe"]:.2f}b, {lpdu_coarse["stats"]["box16_excess"]:.2f}$\times$ reg.\ excess)}}}};
 
 % ================= PANEL (B) =================
 \node[font=\footnotesize\sffamily\bfseries, text=lpink, anchor=west] at (10.1, 5.42)
@@ -175,7 +175,7 @@ def main() -> None:
   {{\textbf{{Fresh random dither each pass}}:\\[-1pt]peak $= {g10["fresh_auto_max_err"] / e_max_sst:.2f}\times e_{{\max}}$ ({g10["fresh_auto_viol_pct"]:.1f}\% violations at $G=10$)}};
 
 \node[text=lpblue, fill=white, inner sep=1.3pt, anchor=south east, align=right, font=\tiny\sffamily\bfseries] at (18.15, {y_bound_b + 0.10:.3f})
-  {{LPCodecD \texttt{{reencode\_preserving\_dither}}:\\[-1pt]{g10["preserve_dither_drift_vs_g1"]:.6f} K extra drift across 10 tile shapes}};
+  {{LPCodec2 \texttt{{reencode\_preserving\_dither}}:\\[-1pt]{g10["preserve_dither_drift_vs_g1"]:.6f} K extra drift across 10 tile shapes}};
 
 \end{{tikzpicture}}
 \end{{document}}

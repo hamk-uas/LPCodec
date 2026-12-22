@@ -39,18 +39,18 @@ fn main() -> ExitCode {
 fn print_main_help() {
     println!(
         "\
-lpcodec {ver} — Formally verified LPCodecD multi-dimensional array chunk CLI
+lpcodec {ver} — Formally verified LPCodec2 multi-dimensional array chunk CLI
 
 USAGE:
     lpcodec <COMMAND> [OPTIONS]
 
 COMMANDS:
-    encode    Encode a NumPy (.npy) or raw little-endian array into an LPCodecD chunk
-    decode    Decode an LPCodecD chunk (or --box subset) to .npy or raw little-endian bytes
-    reencode  Re-encode an LPCodecD chunk (re-tiling / effort change) with zero extra dither drift
-    mux       Concatenate K >= 1 single-frame [1, D1, ...] LPCodecD packets without re-encoding
-    inspect   Inspect an LPCodecD chunk header & sub-chunk directory without decoding payload
-    verify    Verify canonical LPCodecD framing & integrity (optionally against --expected)
+    encode    Encode a NumPy (.npy) or raw little-endian array into an LPCodec2 chunk
+    decode    Decode an LPCodec2 chunk (or --box subset) to .npy or raw little-endian bytes
+    reencode  Re-encode an LPCodec2 chunk (re-tiling / effort change) with zero extra dither drift
+    mux       Concatenate K >= 1 single-frame [1, D1, ...] LPCodec2 packets without re-encoding
+    inspect   Inspect an LPCodec2 chunk header & sub-chunk directory without decoding payload
+    verify    Verify canonical LPCodec2 framing & integrity (optionally against --expected)
 
 GLOBAL OPTIONS:
     -h, --help       Print help (use `lpcodec <COMMAND> --help` for command options)
@@ -1673,7 +1673,7 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
 
     if emit_json {
         println!(
-            "{{\"format\":\"LPCodecD\",\"dtype\":\"{}\",\"ndim\":{},\"shape\":{},\"num_elems\":{},\"uncompressed_bytes\":{},\"compressed_bytes\":{},\"ratio\":{:.6},\"subchunk_shape\":{},\"grid_dims\":{},\"num_subchunks\":{},\"data_offset\":{},\"plan\":\"{}\",\"nodata\":{}}}",
+            "{{\"format\":\"LPCodec2\",\"dtype\":\"{}\",\"ndim\":{},\"shape\":{},\"num_elems\":{},\"uncompressed_bytes\":{},\"compressed_bytes\":{},\"ratio\":{:.6},\"subchunk_shape\":{},\"grid_dims\":{},\"num_subchunks\":{},\"data_offset\":{},\"plan\":\"{}\",\"nodata\":{}}}",
             dir.dtype().name(),
             dir.shape().len(),
             fmt_usize_json_array(dir.shape()),
@@ -1689,7 +1689,7 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
             nodata_json,
         );
     } else {
-        println!("Format:             LPCodecD");
+        println!("Format:             LPCodec2");
         println!("Dtype:              {}", dir.dtype().name());
         println!("Shape:              {:?} ({} elements)", dir.shape(), dir.num_elems());
         println!("Uncompressed bytes: {uncompressed_bytes}");
@@ -1782,7 +1782,7 @@ fn cmd_verify(args: &[String]) -> Result<(), String> {
 
     if !quiet {
         println!(
-            "OK: verified LPCodecD chunk ({} {:?}, {} bytes -> {} bytes)",
+            "OK: verified LPCodec2 chunk ({} {:?}, {} bytes -> {} bytes)",
             decoded.dtype.name(),
             decoded.shape,
             encoded.len(),

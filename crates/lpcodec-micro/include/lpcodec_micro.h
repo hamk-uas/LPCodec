@@ -1,11 +1,11 @@
 /*
- * lpcodec_micro.h — Single-header C99 LPCodecD encoder for ESP32-C6 (RV32IMAC) & MCUs
+ * lpcodec_micro.h — Single-header C99 LPCodec2 encoder for ESP32-C6 (RV32IMAC) & MCUs
  *
  * Copyright 2026 HAMK Häme University of Applied Sciences
  * SPDX-License-Identifier: Apache-2.0
  *
  * Properties:
- *   - 100% wire-compatible with LPCodecD Revision-0 (`b"LPCodecD"`).
+ *   - 100% wire-compatible with LPCodec2 Revision-0 (`b"LPCodec2"`).
  *   - Zero heap (`malloc`/`free`), zero floating-point (`float`/`double`), zero 64-bit divisions.
  *   - Supports I8, U8, I16, U16, I32, U32 (1D `[steps]` and 2D `[steps, channels]`),
  *     lossless (`int_step == 1`) and odd `int_step` bounded-error (`|x_hat - x| <= int_step / 2`),
@@ -750,7 +750,7 @@ static inline int lpc_micro_write_single_chunk_hdr(
     size_t out_cap
 ) {
     if (out_cap < 32u || steps == 0u || channels == 0u) return -1;
-    memcpy(out, "LPCodecD", 8u);
+    memcpy(out, "LPCodec2", 8u);
     uint32_t ndim = (channels == 1u) ? 1u : 2u;
     uint32_t step = lpc_micro_sanitize_step(cdt, int_step);
     int lossy = (step >= 3u);

@@ -40,10 +40,10 @@ Y_SIGMA_FLOOR = 1e-3
 # Lossy & VQ curve styles (lossless tau == 0 points are excluded from lossy curves and shown in bar charts)
 CURVE_STYLES: list[tuple[str, str, str, str, str, float, int]] = [
     # (key, label, color, linestyle, marker, lw, zorder)
-    ("lpcodecd", "LPCodecD (dithered)", "#1f77b4", "-", "o", 1.90, 8),
-    ("lpcodecd_undith", "LPCodecD (undithered)", "#0369a1", ":", "o", 1.45, 8),
-    ("lpcodecd_sigmap", "LPCodecD (σ-map, dithered)", "#009e73", "--", "P", 1.70, 9),
-    ("lpcodecd_sigmap_undith", "LPCodecD (σ-map, undithered)", "#047857", ":", "P", 1.40, 9),
+    ("lpcodecd", "LPCodec2 (dithered)", "#1f77b4", "-", "o", 1.90, 8),
+    ("lpcodecd_undith", "LPCodec2 (undithered)", "#0369a1", ":", "o", 1.45, 8),
+    ("lpcodecd_sigmap", "LPCodec2 (σ-map, dithered)", "#009e73", "--", "P", 1.70, 9),
+    ("lpcodecd_sigmap_undith", "LPCodec2 (σ-map, undithered)", "#047857", ":", "P", 1.40, 9),
     ("tessera_vq", "Tessera-VQ", "#7c2d12", "-", "p", 1.55, 7),
     ("faiss_rq", "FAISS Residual Quantizer", "#e11d48", "--", "H", 1.50, 7),
     ("faiss_pq", "FAISS Product Quantizer", "#db2777", "-.", "d", 1.35, 7),
@@ -57,7 +57,7 @@ CURVE_STYLES: list[tuple[str, str, str, str, str, float, int]] = [
 ]
 
 LL_DISPLAY_NAMES: list[tuple[str, str]] = [
-    ("lpcodecd", "LPCodecD"),
+    ("lpcodecd", "LPCodec2"),
     ("flac", "FLAC"),
     ("openzl", "OpenZL"),
     ("geozl", "GeoZL"),
@@ -175,9 +175,17 @@ def fmt_ratio_pair(d_val: float | None, u_val: float | None) -> str:
     return f"{ds} / {us}"
 
 
-def format_pow10_tick(val: float) -> str:
-    exp = int(round(math.log10(val)))
-    if abs(val - (10.0**exp)) <= 1e-6 * val:
+def format_pow10_tick(val: float, *, dense_125: bool = False) -> str:
+    if val <= 0.0 or not math.isfinite(val):
+        return ""
+    exp = int(math.floor(math.log10(val) + 1e-9))
+    mant = val / (10.0**exp)
+    if abs(mant - 10.0) <= 1e-6:
+        mant = 1.0
+        exp += 1
+    if abs(mant - 1.0) <= 1e-5:
+        if dense_125 and -2 <= exp <= 2:
+            return f"{val:g}"
         if exp == 0:
             return "1"
         if exp == 1:
@@ -185,7 +193,17 @@ def format_pow10_tick(val: float) -> str:
         if exp == 2:
             return "100"
         return f"$10^{{{exp}}}$"
+    for m_int in (2, 5):
+        if abs(mant - float(m_int)) <= 1e-5:
+            if -2 <= exp <= 2:
+                return f"{val:g}"
+            return f"${m_int}{{\\times}}10^{{{exp}}}$"
     return f"{val:.2g}"
+
+
+INT_DTYPES: frozenset[str] = frozenset(
+    {"int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64"}
+)
 
 
 def dataset_raw_bpe(ds: dict[str, Any]) -> float:
@@ -193,13 +211,23 @@ def dataset_raw_bpe(ds: dict[str, Any]) -> float:
     return (float(ds["raw_bytes"]) * 8.0) / float(n_el)
 
 
-def dataset_sigma_norm(ds: dict[str, Any]) -> float:
+def has_sigma_calibration(ds: dict[str, Any]) -> bool:
+    """Return True iff `ds` has a resolved physical/statistical 1-sigma noise floor."""
+    se = ds.get("standard_error") or {}
+    if se.get("kind") == "exact_discrete":
+        return False
     sig = float(ds.get("sigma_scalar") or 0.0)
     if sig <= 0.0 or not math.isfinite(sig):
-        sig = 0.5 * float(ds.get("vq_crossover_max_error") or 2.0)
-    if sig <= 0.0 or not math.isfinite(sig):
-        sig = 1.0
-    return sig
+        return False
+    if ds.get("dtype") in INT_DTYPES and sig < 1.0:
+        return False
+    return True
+
+
+def dataset_sigma_norm(ds: dict[str, Any]) -> float:
+    if not has_sigma_calibration(ds):
+        return 1.0
+    return float(ds["sigma_scalar"])
 
 
 def is_fullwidth_vq_dataset(ds: dict[str, Any]) -> bool:
@@ -209,15 +237,15 @@ def is_fullwidth_vq_dataset(ds: dict[str, Any]) -> bool:
 
 def has_varying_sigmap(ds: dict[str, Any]) -> bool:
     curves = ds.get("rd_curves") or {}
-    return bool(ds.get("sigma_is_varying")) and bool(curves.get("lpcodecd_sigmap"))
+    return has_sigma_calibration(ds) and bool(ds.get("sigma_is_varying")) and bool(curves.get("lpcodecd_sigmap"))
 
 
 def _extract_clipped_curve(
     pts: list[dict[str, Any]],
     point_dist_fn: Any,
-    y_floor: float = Y_SIGMA_FLOOR,
+    y_floor: float | None = Y_SIGMA_FLOOR,
 ) -> tuple[list[float], list[float], list[int]]:
-    """Extract lossy (tau > 0) trajectory clipped log-linearly at y == y_floor."""
+    """Extract lossy (tau > 0) trajectory, optionally clipped log-linearly at y == y_floor."""
     raw_pts: list[tuple[float, float]] = []
     for p in pts:
         if float(p.get("tau", 1.0)) <= 0.0:
@@ -226,6 +254,13 @@ def _extract_clipped_curve(
         val = point_dist_fn(p)
         if bpe > 0.0 and val is not None and math.isfinite(val) and val > 0.0:
             raw_pts.append((bpe, float(val)))
+
+    if y_floor is None or y_floor <= 0.0:
+        return (
+            [bx for bx, _ in raw_pts],
+            [vy for _, vy in raw_pts],
+            list(range(len(raw_pts))),
+        )
 
     xs_out: list[float] = []
     ys_out: list[float] = []
@@ -247,6 +282,33 @@ def _extract_clipped_curve(
     return xs_out, ys_out, marker_idx
 
 
+def _select_log_yticks(bot_y: float, top_y: float) -> tuple[list[float], list[str]]:
+    decades = math.log10(max(top_y, bot_y * 1.01)) - math.log10(bot_y)
+    e_lo = int(math.floor(math.log10(bot_y)))
+    e_hi = int(math.ceil(math.log10(top_y)))
+    if decades <= 2.35:
+        cands = [
+            m * (10.0**e)
+            for e in range(e_lo - 1, e_hi + 1)
+            for m in (1.0, 2.0, 5.0)
+        ]
+        yticks = [v for v in cands if bot_y * 0.985 <= v <= top_y * 1.015]
+        if len(yticks) > 6:
+            yticks = [v for v in yticks if any(abs(v / (10.0**round(math.log10(v))) - m) <= 1e-5 for m in (1.0, 3.0)) or v in (yticks[0], yticks[-1])]
+        return yticks, [format_pow10_tick(v, dense_125=True) for v in yticks]
+
+    span_int = max(1, e_hi - e_lo)
+    if span_int <= 5:
+        pow_exps = list(range(e_lo, e_hi + 1))
+    else:
+        step = 2 if span_int <= 9 else 3
+        pow_exps = list(range(e_lo, e_hi + 1, step))
+        if 0 not in pow_exps and e_lo <= 0 <= e_hi:
+            pow_exps = sorted(set(pow_exps) | {0})
+    yticks = [10.0**e for e in pow_exps if bot_y * 0.985 <= (10.0**e) <= top_y * 1.02]
+    return yticks, [format_pow10_tick(v, dense_125=False) for v in yticks]
+
+
 def _populate_sigma_log_axis(
     ax: Any,
     curves: dict[str, list[dict[str, Any]]],
@@ -257,7 +319,10 @@ def _populate_sigma_log_axis(
     ylab: str,
     title: str,
     shared_xlim: tuple[float, float],
+    ymin_val: float,
     ymax_val: float,
+    y_floor: float | None,
+    show_sigma_line: bool,
     log_x: bool = False,
     show_xlabel: bool = True,
 ) -> tuple[list[Any], list[str]]:
@@ -269,7 +334,7 @@ def _populate_sigma_log_axis(
         if key not in allowed_rd_keys:
             continue
         pts = curves.get(key) or []
-        xs, ys, m_idx = _extract_clipped_curve(pts, point_dist_fn, Y_SIGMA_FLOOR)
+        xs, ys, m_idx = _extract_clipped_curve(pts, point_dist_fn, y_floor)
         if not xs:
             continue
         mfc = "none" if key in ("lpcodecd_undith", "lpcodecd_sigmap_undith") else color
@@ -292,32 +357,37 @@ def _populate_sigma_log_axis(
         handles.append(ln)
         labels.append(lbl)
 
-    ln_sig = ax.axhline(
-        1.0,
-        color="#1d4ed8",
-        linestyle=":",
-        linewidth=1.05,
-        alpha=0.72,
-        zorder=2,
-        label="1.0σ noise",
-    )
-    handles.append(ln_sig)
-    labels.append("1.0σ noise")
-
-    top_y = max(ymax_val * 1.45, 2.5)
-    e_hi = int(math.floor(math.log10(top_y)))
-    span_dec = max(1, e_hi - (-3))
-    if span_dec <= 5:
-        pow_exps = list(range(-3, e_hi + 1))
+    if show_sigma_line:
+        clipped_at_floor = ymin_val <= Y_SIGMA_FLOOR * 1.001
+        bot_y = Y_SIGMA_FLOOR if clipped_at_floor else max(Y_SIGMA_FLOOR, ymin_val * 0.75)
+        top_y = ymax_val * 1.38
+        # Include nearby 1.0σ line if data sits right next to it, without stretching empty decades
+        if 0.55 <= bot_y <= 1.05:
+            bot_y = min(bot_y, 0.72)
+        if 0.95 <= top_y <= 1.85:
+            top_y = max(top_y, 1.45)
+        if bot_y <= 1.0 <= top_y:
+            ln_sig = ax.axhline(
+                1.0,
+                color="#1d4ed8",
+                linestyle=":",
+                linewidth=1.05,
+                alpha=0.72,
+                zorder=2,
+                label="1.0σ noise",
+            )
+            handles.append(ln_sig)
+            labels.append("1.0σ noise")
     else:
-        step = 2 if span_dec <= 9 else 3
-        pow_exps = sorted(set(range(-3, e_hi + 1, step)) | {-3, -1, 0, 1})
-        pow_exps = [e for e in pow_exps if e in (-3, -1, 0, 1) or abs(e) >= 3]
-    yticks = [10.0**e for e in pow_exps if Y_SIGMA_FLOOR * 0.99 <= (10.0**e) <= top_y * 1.02]
-    ax.yaxis.set_major_locator(FixedLocator(yticks))
+        bot_y = max(ymin_val * 0.75, 1e-12)
+        top_y = max(ymax_val * 1.38, bot_y * 2.2)
+
+    yticks, yticklabels = _select_log_yticks(bot_y, top_y)
+    if yticks:
+        ax.yaxis.set_major_locator(FixedLocator(yticks))
+        ax.set_yticklabels(yticklabels, fontsize=6.9)
     ax.yaxis.set_minor_locator(NullLocator())
-    ax.set_yticklabels([format_pow10_tick(v) for v in yticks], fontsize=6.9)
-    ax.set_ylim(Y_SIGMA_FLOOR, top_y)
+    ax.set_ylim(bot_y, top_y)
 
     if log_x:
         ax.set_xscale("log")
@@ -453,19 +523,21 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path, out_ll_pdf: Path
     render_lossless_bar_pdf(ds, out_ll_pdf, discrete_only=False)
 
     curves = ds.get("rd_curves") or {}
+    sig_cal = has_sigma_calibration(ds)
     sigma_norm = dataset_sigma_norm(ds)
     vq_full = is_fullwidth_vq_dataset(ds)
     sig_var = has_varying_sigmap(ds)
     rel_tag = "Rel. " if ds.get("is_multiplicative") else ""
+    y_floor: float | None = Y_SIGMA_FLOOR if sig_cal else None
 
     if sig_var:
         keys_a = {k for k, *_ in CURVE_STYLES if k not in ("lpcodecd_sigmap", "lpcodecd_sigmap_undith")}
         keys_b = {k for k, *_ in CURVE_STYLES if k not in ("lpcodecd", "lpcodecd_undith")}
         lbl_ovr = {
-            "lpcodecd": "LPCodecD (no σ-map, dithered)",
-            "lpcodecd_undith": "LPCodecD (no σ-map, undithered)",
-            "lpcodecd_sigmap": "LPCodecD (with σ-map, dithered)",
-            "lpcodecd_sigmap_undith": "LPCodecD (with σ-map, undithered)",
+            "lpcodecd": "LPCodec2 (no σ-map, dithered)",
+            "lpcodecd_undith": "LPCodec2 (no σ-map, undithered)",
+            "lpcodecd_sigmap": "LPCodec2 (with σ-map, dithered)",
+            "lpcodecd_sigmap_undith": "LPCodec2 (with σ-map, undithered)",
         }
         panel_specs = [
             (
@@ -497,7 +569,7 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path, out_ll_pdf: Path
                 "max",
             ),
         ]
-    else:
+    elif sig_cal:
         keys_single = {k for k, *_ in CURVE_STYLES if k not in ("lpcodecd_sigmap", "lpcodecd_sigmap_undith")}
         lbl_ovr = {}
         panel_specs = [
@@ -516,18 +588,44 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path, out_ll_pdf: Path
                 "max",
             ),
         ]
+    else:
+        keys_single = {k for k, *_ in CURVE_STYLES if k not in ("lpcodecd_sigmap", "lpcodecd_sigmap_undith")}
+        lbl_ovr = {}
+        panel_specs = [
+            (
+                keys_single,
+                lambda p: p.get("rmse"),
+                f"{rel_tag}RMSE (stored units)",
+                f"(a) Rate vs. Empirical {rel_tag}RMSE (Stored Units)",
+                "rms",
+            ),
+            (
+                keys_single,
+                lambda p: p.get("max_err"),
+                f"{rel_tag}max |E| (stored units)",
+                f"(b) Rate vs. Empirical {rel_tag}max |E| (Stored Units)",
+                "max",
+            ),
+        ]
 
-    # Pre-scan clipped trajectories (>= 10^-3 sigma) to determine zoomed shared_xlim and group ymax
+    # Pre-scan trajectories to determine zoomed shared_xlim and tight group [ymin, ymax]
     active_xs: list[float] = []
-    ymax_by_grp: dict[str, float] = {"rms": 1.0, "max": 1.0}
+    ymin_by_grp: dict[str, float] = {"rms": float("inf"), "max": float("inf")}
+    ymax_by_grp: dict[str, float] = {"rms": 1.0 if sig_cal else 0.0, "max": 1.0 if sig_cal else 0.0}
     for p_keys, p_fn, _yl, _ti, grp in panel_specs:
         for key, *_ in CURVE_STYLES:
             if key not in p_keys:
                 continue
-            xs_c, ys_c, _ = _extract_clipped_curve(curves.get(key) or [], p_fn, Y_SIGMA_FLOOR)
+            xs_c, ys_c, _ = _extract_clipped_curve(curves.get(key) or [], p_fn, y_floor)
             active_xs.extend(xs_c)
             if ys_c:
+                ymin_by_grp[grp] = min(ymin_by_grp[grp], min(ys_c))
                 ymax_by_grp[grp] = max(ymax_by_grp[grp], max(ys_c))
+    for grp in ("rms", "max"):
+        if not math.isfinite(ymin_by_grp[grp]):
+            ymin_by_grp[grp] = Y_SIGMA_FLOOR if sig_cal else 1.0
+        if ymax_by_grp[grp] <= 0.0:
+            ymax_by_grp[grp] = ymin_by_grp[grp] * 2.0
 
     xmax_zoom = max(active_xs) if active_xs else 8.0
     if vq_full and active_xs:
@@ -537,7 +635,7 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path, out_ll_pdf: Path
         shared_xlim = (0.0, max(0.35, xmax_zoom * 1.055))
 
     active_curve_count = sum(1 for k, *_ in CURVE_STYLES if curves.get(k))
-    est_items = active_curve_count + 1
+    est_items = active_curve_count + (1 if sig_cal else 0)
     ncol = 5 if est_items > 8 else 4
     n_leg_rows = max(1, math.ceil(est_items / ncol))
     leg_in = 0.19 * n_leg_rows + 0.14
@@ -568,14 +666,17 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path, out_ll_pdf: Path
                     ylab=yl,
                     title=ti,
                     shared_xlim=shared_xlim,
+                    ymin_val=ymin_by_grp[grp],
                     ymax_val=ymax_by_grp[grp],
+                    y_floor=y_floor,
+                    show_sigma_line=sig_cal,
                     log_x=vq_full,
                     show_xlabel=(idx >= 2),
                 )
             )
         _attach_top_legend(fig, hl_lists, lbl_ovr, ncol, x_center=0.544)
     else:
-        # 1 x 2 full-width grid for all scalar-sigma continuous datasets (log_x on VQ datasets)
+        # 1 x 2 full-width grid for all scalar-sigma / uncalibrated continuous datasets (log_x on VQ datasets)
         plot_h = 2.05
         fig_h = plot_h + leg_in + 0.42
         fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(9.25, fig_h))
@@ -598,7 +699,10 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path, out_ll_pdf: Path
                     ylab=yl,
                     title=ti,
                     shared_xlim=shared_xlim,
+                    ymin_val=ymin_by_grp[grp],
                     ymax_val=ymax_by_grp[grp],
+                    y_floor=y_floor,
+                    show_sigma_line=sig_cal,
                     log_x=vq_full,
                     show_xlabel=True,
                 )
@@ -666,10 +770,10 @@ def main() -> None:
         "\\appendix",
         "\\section{Per-Dataset Visual Profiles, Rate--Distortion Curves, and Producer Guidance}\\label{sec:appendix-corpus}",
         "",
-        f"This appendix documents all {data['num_datasets']} arrays in the ten-domain open development corpus (Sections~\\ref{{sec:app-dom-eo}}--\\allowbreak\\ref{{sec:app-dom-embeddings}}). All codecs are benchmarked at their neutral out-of-the-box default effort presets (\\texttt{{LPCodecD}} \\codeid{{Effort::Default}}, \\texttt{{Pcodec}} level~8, \\texttt{{Zstd}}/\\texttt{{Blosc+Zstd}} level~3, and library-default \\texttt{{OpenZL}}, \\texttt{{GeoZL}}, \\texttt{{LERC}}, \\texttt{{ZFP}}, and \\texttt{{SPERR}}). Each domain section opens with an autogenerated numerical summary table and then interleaves a dedicated, self-contained profile for every dataset combining: (1)~its three-panel visual diagnostic banner (representative spatial/spectral/waveform views, uncertainty or zoom slice, value histogram, and per-axis lag-1 neighbor correlations); (2)~for all $69$ continuous datasets, $\\sigma$-normalized logarithmic rate--distortion and worst-case error charts ($\\mathrm{{RMSE}}/\\sigma$ and $\\max |E|/\\sigma$, floored at $10^{{-3}}\\sigma$ so both the near-$\\sigma$ noise band and near-zero bitrates are zoomed without sub-thousandth-$\\sigma$ clutter) comparing subtractively dithered and undithered \\texttt{{LPCodecD}} against general scientific array codecs, domain-specific codecs (\\texttt{{JPEG~2000}}, \\texttt{{JPEG-LS}}, \\texttt{{PNG}}), and self-contained per-chunk vector quantizers extended into the sub-$0.1$-bit regime (\\texttt{{FAISS}} \\texttt{{ResidualQuantizer}} and \\texttt{{ProductQuantizer}}~\\cite{{douze2025faiss,jegou2011pq,babenko2014aq}}, plus \\texttt{{Tessera-VQ}}~\\cite{{samar2026tesseravq}} on geospatial foundation-model embeddings, counting exact codebook bytes inside each chunk on a logarithmic rate axis)---with four-panel comparisons adding elementwise $\\mathrm{{RMS}}(E/\\sigma)$ and $\\max |E/\\sigma|$ on all $29$ datasets carrying a spatially, spectrally, or channel-varying companion uncertainty map $\\sigma_i$ (the $30$th companion file, \\codeid{{argo\\_socean\\_temp\\_2d}}, carries a uniform $0.002\\,^\\circ\\text{{C}}$ quality-controlled error across all valid samples); (3)~a dedicated horizontal lossless codec comparison bar chart (showing both lossless bits per element and lossless compression ratio across \\texttt{{LPCodecD}}, \\texttt{{FLAC}}, \\texttt{{OpenZL}}, \\texttt{{GeoZL}}, \\texttt{{Pcodec}}, \\texttt{{JPEG~2000}}, \\texttt{{JPEG-LS}}, \\texttt{{PNG}}, \\texttt{{LERC}}, \\texttt{{ZFP}}, and \\texttt{{Blosc+Zstd}}); and (4)~source and license attribution plus holistic archive design guidance for data producers. Across all $77$ arrays weighted by thirteen worldwide scientific archive strata, formally verified \\texttt{{LPCodecD}} achieves ${gv_d[0]:.2f}\\times$ lossless storage compression, ${gv_d[1]:.2f}\\times$ dithered (${gv_u[1]:.2f}\\times$ undithered) at $\\pm 0.25\\sigma$, ${gv_d[2]:.2f}\\times$ (${gv_u[2]:.2f}\\times$) at $\\pm 0.50\\sigma$, ${gv_d[3]:.2f}\\times$ (${gv_u[3]:.2f}\\times$) at $\\pm 1.00\\sigma$, and ${gv_d[4]:.2f}\\times$ (${gv_u[4]:.2f}\\times$) at the vector-quantization cross-over (\\texttt{{VQ-Xovr}}).",
+        f"This appendix documents all {data['num_datasets']} arrays in the ten-domain open development corpus (Sections~\\ref{{sec:app-dom-eo}}--\\allowbreak\\ref{{sec:app-dom-embeddings}}). All codecs are benchmarked at their neutral out-of-the-box default effort presets (\\texttt{{LPCodec2}} \\codeid{{Effort::Default}}, \\texttt{{Pcodec}} level~8, \\texttt{{Zstd}}/\\texttt{{Blosc+Zstd}} level~3, and library-default \\texttt{{OpenZL}}, \\texttt{{GeoZL}}, \\texttt{{LERC}}, \\texttt{{ZFP}}, and \\texttt{{SPERR}}). Each domain section opens with an autogenerated numerical summary table and then interleaves a dedicated, self-contained profile for every dataset combining: (1)~its three-panel visual diagnostic banner (representative spatial/spectral/waveform views, uncertainty or zoom slice, value histogram, and per-axis lag-1 neighbor correlations); (2)~for all $69$ continuous datasets, logarithmic rate--distortion and worst-case error charts ($\\mathrm{{RMSE}}/\\sigma$ and $\\max |E|/\\sigma$ on the $65$ $\\sigma$-calibrated arrays---clipped from below at $10^{{-3}}\\sigma$ and tightly bounded to the active error range so both the near-$\\sigma$ noise band and near-zero bitrates are zoomed without empty decades---and stored-unit $\\mathrm{{RMSE}}$ and $\\max |E|$ on the four pre-quantized or noiseless arrays without a resolved $\\sigma$ floor: \\codeid{{jason3\\_altitude\\_1d}}, \\codeid{{pco\\_airq\\_pm25\\_1d}}, \\codeid{{cmip6\\_ocean\\_thetao\\_bitround\\_4d}}, and \\codeid{{tessera\\_embeddings\\_4d}}) comparing subtractively dithered and undithered \\texttt{{LPCodec2}} against general scientific array codecs, domain-specific codecs (\\texttt{{JPEG~2000}}, \\texttt{{JPEG-LS}}, \\texttt{{PNG}}), and self-contained per-chunk vector quantizers extended into the sub-$0.1$-bit regime (\\texttt{{FAISS}} \\texttt{{ResidualQuantizer}} and \\texttt{{ProductQuantizer}}~\\cite{{douze2025faiss,jegou2011pq,babenko2014aq}}, plus \\texttt{{Tessera-VQ}}~\\cite{{samar2026tesseravq}} on geospatial foundation-model embeddings, counting exact codebook bytes inside each chunk on a logarithmic rate axis)---with four-panel comparisons adding elementwise $\\mathrm{{RMS}}(E/\\sigma)$ and $\\max |E/\\sigma|$ on all $29$ datasets carrying a spatially, spectrally, or channel-varying companion uncertainty map $\\sigma_i$ (the $30$th companion file, \\codeid{{argo\\_socean\\_temp\\_2d}}, carries a uniform $0.002\\,^\\circ\\text{{C}}$ quality-controlled error across all valid samples); (3)~a dedicated horizontal lossless codec comparison bar chart (showing both lossless bits per element and lossless compression ratio across \\texttt{{LPCodec2}}, \\texttt{{FLAC}}, \\texttt{{OpenZL}}, \\texttt{{GeoZL}}, \\texttt{{Pcodec}}, \\texttt{{JPEG~2000}}, \\texttt{{JPEG-LS}}, \\texttt{{PNG}}, \\texttt{{LERC}}, \\texttt{{ZFP}}, and \\texttt{{Blosc+Zstd}}); and (4)~source and license attribution plus holistic archive design guidance for data producers. Across all $77$ arrays weighted by thirteen worldwide scientific archive strata, formally verified \\texttt{{LPCodec2}} achieves ${gv_d[0]:.2f}\\times$ lossless storage compression, ${gv_d[1]:.2f}\\times$ dithered (${gv_u[1]:.2f}\\times$ undithered) at $\\pm 0.25\\sigma$, ${gv_d[2]:.2f}\\times$ (${gv_u[2]:.2f}\\times$) at $\\pm 0.50\\sigma$, ${gv_d[3]:.2f}\\times$ (${gv_u[3]:.2f}\\times$) at $\\pm 1.00\\sigma$, and ${gv_d[4]:.2f}\\times$ (${gv_u[4]:.2f}\\times$) at the vector-quantization cross-over (\\texttt{{VQ-Xovr}}).",
         "",
         "\\paragraph{Reading $\\sigma$-normalized error curves, lossless bars, and upstream archive structure.}",
-        "Six recurring physical and archive-design effects shape individual $\\mathrm{RMSE}/\\sigma$ curves, $\\max |E|/\\sigma$ curves, and lossless bar charts across the profiles below: (i)~\\emph{bounded pointwise error vs.\\ unbounded transform and vector-quantization spikes}: subtractively dithered and undithered \\texttt{LPCodecD} hold $\\max |E| \\approx \\sqrt{3}\\,\\mathrm{RMSE}$ ($\\max |E/\\sigma| \\le \\tau_i/\\sigma_i$) strictly across every sample, whereas vector quantizers (\\texttt{FAISS RQ}, \\texttt{FAISS PQ}, \\texttt{Tessera-VQ}) and block/wavelet codecs without pointwise clipping (\\texttt{JPEG~2000} irreversible, \\texttt{ZFP} at coarse tolerances) can achieve low average $\\mathrm{RMSE}/\\sigma$ near $0$ bits per element while suffering $5\\times\\text{--}30\\times$ larger $\\max |E|/\\sigma$ on rare anomalies or sharp edges; (ii)~\\emph{native-grid lossless capping} (\\codeid{lossy\\_is\\_exact}): whenever a requested tolerance lies below IEEE~754 rounding spacing or finer than an archive's pre-existing quantization grid (such as bit-rounded \\texttt{cmip6\\_ocean\\_thetao\\_bitround\\_4d} or $0.01\\,\\text{K}$-scaled \\texttt{era5\\_sst\\_3d}), \\texttt{LPCodecD} automatically emits its smaller lossless payload; (iii)~\\emph{pre-existing archive quantization knees}: variables packed upstream onto binary or decimal grids---such as \\texttt{era5\\_mslp\\_3d} on a $1/128\\,\\text{Pa}$ grid---show a step-alignment inflection near $4\\text{--}8\\times$ the archive grid spacing; (iv)~\\emph{steep 1D slopes and sub-bit dither scaling}: on noiseless orbital trajectories such as \\texttt{jason3\\_altitude\\_1d}, lossless second-order differencing already reaches $2.45$ bits per sample so lossy steps activate only above $\\pm 16\\,\\text{mm}$, while below $\\approx 1$ bit per element undithered rounding shrinks quiet regions to $0$ ($100\\%$ attenuation bias) whereas unbiased subtractive dithering preserves $\\mathbb{E}[\\hat{X}_i \\mid X_i] = X_i$ with variance $\\Delta^2/12$; (v)~\\emph{partial $\\sigma$-maps across mixed surfaces}: on \\texttt{jason3\\_range\\_ocean\\_1d}, $24.3\\%$ of valid returns cross land or sea ice ($\\sigma_i = \\mathrm{NaN}$), which \\texttt{nan\\_sigma\\_policy = \"lossless\"} preserves bit-for-bit in the $\\sigma$-map panels while scoring $\\mathrm{RMS}(E/\\sigma)$ and $\\max |E/\\sigma|$ over valid ocean returns; and (vi)~\\emph{upstream lookup tables, per-gate gains, and multiplexed clocks in lossless mode}: on the few arrays where dictionary/token matching (\\texttt{OpenZL}) or multi-bin quantile coding (\\texttt{Pcodec}) leads losslessly by $\\ge 10\\%$, upstream processing expanded low-bit-depth discrete values onto irregular grids that leave empty gap bits between rungs---including non-linear rainfall lookup codes (\\texttt{goes18\\_abi\\_rrqpe\\_3d}, $1{,}720$ active \\texttt{uint16} values), rescaled thirteen-bit photomultiplier counts (\\texttt{cells3d\\_confocal\\_4d}, $8{,}563$ \\texttt{uint16} levels), per-range-gate fractional passband multipliers (\\texttt{jason3\\_waveforms\\_2d}, $\\approx 1002\\text{--}1045\\times$ across $104$ gates), discrete polar magnitude/phase converted to Cartesian \\texttt{complex64} (\\texttt{openneuro\\_mri\\_t2star\\_complex\\_3d}), and three sensor stations interleaved into one timestamp column (\\texttt{pco\\_airq\\_kafkats\\_1d}, \\texttt{pco\\_airq\\_timestamp\\_1d})---all of which vanish at zero per-chunk header cost when producers store raw detector/retrieval counts with Zarr or Climate-and-Forecast metadata and split multiplexed event streams by sensor.",
+        "Six recurring physical and archive-design effects shape individual $\\mathrm{RMSE}/\\sigma$ curves, $\\max |E|/\\sigma$ curves, and lossless bar charts across the profiles below: (i)~\\emph{bounded pointwise error vs.\\ unbounded transform and vector-quantization spikes}: subtractively dithered and undithered \\texttt{LPCodec2} hold $\\max |E| \\approx \\sqrt{3}\\,\\mathrm{RMSE}$ ($\\max |E/\\sigma| \\le \\tau_i/\\sigma_i$) strictly across every sample, whereas vector quantizers (\\texttt{FAISS RQ}, \\texttt{FAISS PQ}, \\texttt{Tessera-VQ}) and block/wavelet codecs without pointwise clipping (\\texttt{JPEG~2000} irreversible, \\texttt{ZFP} at coarse tolerances) can achieve low average $\\mathrm{RMSE}/\\sigma$ near $0$ bits per element while suffering $5\\times\\text{--}30\\times$ larger $\\max |E|/\\sigma$ on rare anomalies or sharp edges; (ii)~\\emph{native-grid lossless capping} (\\codeid{lossy\\_is\\_exact}): whenever a requested tolerance lies below IEEE~754 rounding spacing or finer than an archive's pre-existing quantization grid (such as bit-rounded \\texttt{cmip6\\_ocean\\_thetao\\_bitround\\_4d} or $0.01\\,\\text{K}$-scaled \\texttt{era5\\_sst\\_3d}), \\texttt{LPCodec2} automatically emits its smaller lossless payload; (iii)~\\emph{pre-existing archive quantization knees}: variables packed upstream onto binary or decimal grids---such as \\texttt{era5\\_mslp\\_3d} on a $1/128\\,\\text{Pa}$ grid---show a step-alignment inflection near $4\\text{--}8\\times$ the archive grid spacing; (iv)~\\emph{steep 1D slopes and sub-bit dither scaling}: on noiseless orbital trajectories such as \\texttt{jason3\\_altitude\\_1d}, lossless second-order differencing already reaches $2.45$ bits per sample so lossy steps activate only above $\\pm 16\\,\\text{mm}$, while below $\\approx 1$ bit per element undithered rounding shrinks quiet regions to $0$ ($100\\%$ attenuation bias) whereas unbiased subtractive dithering preserves $\\mathbb{E}[\\hat{X}_i \\mid X_i] = X_i$ with variance $\\Delta^2/12$; (v)~\\emph{partial $\\sigma$-maps across mixed surfaces}: on \\texttt{jason3\\_range\\_ocean\\_1d}, $24.3\\%$ of valid returns cross land or sea ice ($\\sigma_i = \\mathrm{NaN}$), which \\texttt{nan\\_sigma\\_policy = \"lossless\"} preserves bit-for-bit in the $\\sigma$-map panels while scoring $\\mathrm{RMS}(E/\\sigma)$ and $\\max |E/\\sigma|$ over valid ocean returns; and (vi)~\\emph{upstream lookup tables, per-gate gains, and multiplexed clocks in lossless mode}: on the few arrays where dictionary/token matching (\\texttt{OpenZL}) or multi-bin quantile coding (\\texttt{Pcodec}) leads losslessly by $\\ge 10\\%$, upstream processing expanded low-bit-depth discrete values onto irregular grids that leave empty gap bits between rungs---including non-linear rainfall lookup codes (\\texttt{goes18\\_abi\\_rrqpe\\_3d}, $1{,}720$ active \\texttt{uint16} values), rescaled thirteen-bit photomultiplier counts (\\texttt{cells3d\\_confocal\\_4d}, $8{,}563$ \\texttt{uint16} levels), per-range-gate fractional passband multipliers (\\texttt{jason3\\_waveforms\\_2d}, $\\approx 1002\\text{--}1045\\times$ across $104$ gates), discrete polar magnitude/phase converted to Cartesian \\texttt{complex64} (\\texttt{openneuro\\_mri\\_t2star\\_complex\\_3d}), and three sensor stations interleaved into one timestamp column (\\texttt{pco\\_airq\\_kafkats\\_1d}, \\texttt{pco\\_airq\\_timestamp\\_1d})---all of which vanish at zero per-chunk header cost when producers store raw detector/retrieval counts with Zarr or Climate-and-Forecast metadata and split multiplexed event streams by sensor.",
         "",
     ]
 
@@ -686,19 +790,19 @@ def main() -> None:
         lines.extend([
             f"\\subsection{{{tex_escape(dom_title)} ({len(dom_ds)} Datasets)}}\\label{{sec:app-dom-{dom_key}}}",
             "",
-            f"{tex_escape(dom_intro)} Table~\\ref{{tab:app-dom-{dom_key}}} summarizes lossless bits per element across \\texttt{{LPCodecD}} and external codecs alongside \\texttt{{LPCodecD}}'s calibrated bounded-error compression ratios (dithered / undithered) across the domain, followed by per-dataset visual profiles, $\\sigma$-normalized rate--error curves, lossless codec bar charts, and holistic producer guidance.",
+            f"{tex_escape(dom_intro)} Table~\\ref{{tab:app-dom-{dom_key}}} summarizes lossless bits per element across \\texttt{{LPCodec2}} and external codecs alongside \\texttt{{LPCodec2}}'s calibrated bounded-error compression ratios (dithered / undithered) across the domain, followed by per-dataset visual profiles, $\\sigma$-normalized rate--error curves, lossless codec bar charts, and holistic producer guidance.",
             "",
             "\\begin{table}[htbp]",
             "\\centering",
-            f"\\caption{{Autogenerated lossless bits per element and calibrated \\texttt{{LPCodecD}} lossy compression ratios (dithered / undithered) for {tex_escape(dom_title)} ({len(dom_ds)} datasets).}}\\label{{tab:app-dom-{dom_key}}}",
+            f"\\caption{{Autogenerated lossless bits per element and calibrated \\texttt{{LPCodec2}} lossy compression ratios (dithered / undithered) for {tex_escape(dom_title)} ({len(dom_ds)} datasets).}}\\label{{tab:app-dom-{dom_key}}}",
             "\\scriptsize",
             "\\setlength{\\tabcolsep}{2.4pt}",
             "\\renewcommand{\\arraystretch}{1.07}",
             f"\\sbox0{{\\begin{{tabular}}{{{col_spec}}}",
             "\\toprule",
-            f" & & \\multicolumn{{{ll_span}}}{{c}}{{\\textbf{{Lossless (bits / element)}}}} & \\multicolumn{{4}}{{c}}{{\\textbf{{LPCodecD Lossy Compression Ratio (Dithered / Undithered)}}}} \\\\",
+            f" & & \\multicolumn{{{ll_span}}}{{c}}{{\\textbf{{Lossless (bits / element)}}}} & \\multicolumn{{4}}{{c}}{{\\textbf{{LPCodec2 Lossy Compression Ratio (Dithered / Undithered)}}}} \\\\",
             f"\\cmidrule(lr){{3-{2 + ll_span}}}\\cmidrule(l){{{lossy_start}-{lossy_end}}}",
-            f"\\textbf{{Dataset}} & \\textbf{{Type \\& Shape}} & \\textbf{{LPCodecD}}{dom_hdr} & \\textbf{{OpenZL/GeoZL}} & \\textbf{{Pcodec}} & \\textbf{{Blosc+Zstd}} & \\textbf{{$\\pm 0.25\\sigma$}} & \\textbf{{$\\pm 0.50\\sigma$}} & \\textbf{{$\\pm 1.00\\sigma$}} & \\textbf{{VQ Cross-Over}} \\\\",
+            f"\\textbf{{Dataset}} & \\textbf{{Type \\& Shape}} & \\textbf{{LPCodec2}}{dom_hdr} & \\textbf{{OpenZL/GeoZL}} & \\textbf{{Pcodec}} & \\textbf{{Blosc+Zstd}} & \\textbf{{$\\pm 0.25\\sigma$}} & \\textbf{{$\\pm 0.50\\sigma$}} & \\textbf{{$\\pm 1.00\\sigma$}} & \\textbf{{VQ Cross-Over}} \\\\",
             "\\midrule",
         ])
 
@@ -769,13 +873,21 @@ def main() -> None:
                 u2 = u_rat[2] if len(u_rat) >= 5 else None
                 u3 = u_rat[3] if len(u_rat) >= 5 else None
                 u4 = u_rat[4] if len(u_rat) >= 5 else None
-                tier_line = (
-                    f"\\textbf{{LPCodecD calibrated lossy compression ratio (dithered / undithered):}} "
-                    f"$\\pm 0.25\\sigma$: \\textbf{{{fmt_ratio_pair(d_rat[1], u1)}}}; "
-                    f"$\\pm 0.50\\sigma$: \\textbf{{{fmt_ratio_pair(d_rat[2], u2)}}}; "
-                    f"$\\pm 1.00\\sigma$: \\textbf{{{fmt_ratio_pair(d_rat[3], u3)}}}; "
-                    f"VQ cross-over: \\textbf{{{fmt_ratio_pair(d_rat[4], u4)}}}."
-                )
+                if has_sigma_calibration(ds):
+                    tier_line = (
+                        f"\\textbf{{LPCodec2 calibrated lossy compression ratio (dithered / undithered):}} "
+                        f"$\\pm 0.25\\sigma$: \\textbf{{{fmt_ratio_pair(d_rat[1], u1)}}}; "
+                        f"$\\pm 0.50\\sigma$: \\textbf{{{fmt_ratio_pair(d_rat[2], u2)}}}; "
+                        f"$\\pm 1.00\\sigma$: \\textbf{{{fmt_ratio_pair(d_rat[3], u3)}}}; "
+                        f"VQ cross-over: \\textbf{{{fmt_ratio_pair(d_rat[4], u4)}}}."
+                    )
+                else:
+                    tier_line = (
+                        f"\\textbf{{LPCodec2 bounded-error regime:}} "
+                        f"Pre-quantized or noiseless in stored units (exact lossless \\textbf{{{fmt_ratio(d_rat[0])}}} "
+                        f"at $\\pm 0.25\\sigma\\text{{--}}\\pm 1.00\\sigma$); "
+                        f"VQ cross-over (dithered / undithered): \\textbf{{{fmt_ratio_pair(d_rat[4], u4)}}}."
+                    )
             else:
                 tier_line = "\\textbf{Operating regime:} Strictly lossless discrete classification, segmentation, or clock series."
 

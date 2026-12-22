@@ -156,12 +156,20 @@ def main() -> int:
     canonical_magic = m_rev0_magic.group(1)
     magic_checks = [
         (
+            "crates/lpcodec/src/decoder.rs MAGIC",
+            re.search(r'^pub const MAGIC:\s*\[u8;\s*8\]\s*=\s*\*b"([^"]+)";', (ROOT / "crates/lpcodec/src/decoder.rs").read_text(encoding="utf-8"), flags=re.MULTILINE),
+        ),
+        (
             "crates/lpcodec-lab/src/nd.rs MAGIC",
             re.search(r'^pub const MAGIC:\s*\[u8;\s*8\]\s*=\s*\*b"([^"]+)";', (ROOT / "crates/lpcodec-lab/src/nd.rs").read_text(encoding="utf-8"), flags=re.MULTILINE),
         ),
         (
             "crates/lpcodec-micro/src/lib.rs MAGIC",
             re.search(r'^pub const MAGIC:\s*&\[u8;\s*8\]\s*=\s*b"([^"]+)";', (ROOT / "crates/lpcodec-micro/src/lib.rs").read_text(encoding="utf-8"), flags=re.MULTILINE),
+        ),
+        (
+            "crates/lpcodec-micro/include/lpcodec_micro.h memcpy MAGIC",
+            re.search(r'memcpy\(out,\s*"([^"]+)",\s*8u\);', (ROOT / "crates/lpcodec-micro/include/lpcodec_micro.h").read_text(encoding="utf-8")),
         ),
         (
             "crates/lpcodec-capi/include/lpcodec.h LPCODEC_MAGIC",

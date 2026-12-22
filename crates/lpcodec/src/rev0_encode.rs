@@ -5257,7 +5257,7 @@ proof fn lemma_raw_rev0_decodes_via_parse_and_decode(
     }
 }
 
-/// Spec predicate recognizing the 24-byte streaming frame envelope (`b"LPCodecD\xFFFRM\0\0\0\0" + u64_le(frame_idx)`)
+/// Spec predicate recognizing the 24-byte streaming frame envelope (`b"LPCodec2\xFFFRM\0\0\0\0" + u64_le(frame_idx)`)
 /// emitted by `encode_subchunk_frame_at_index` whenever `chunk_key.is_some() && frame_idx > 0`.
 pub open spec fn has_streaming_frame_envelope_spec(bytes: Seq<u8>) -> bool {
     bytes.len() >= 24
@@ -5268,7 +5268,7 @@ pub open spec fn has_streaming_frame_envelope_spec(bytes: Seq<u8>) -> bool {
     && bytes[4] == 0x64u8
     && bytes[5] == 0x65u8
     && bytes[6] == 0x63u8
-    && bytes[7] == 0x44u8
+    && bytes[7] == 0x32u8
     && bytes[8] == 0xFFu8
     && bytes[9] == 0x46u8
     && bytes[10] == 0x52u8
@@ -5296,7 +5296,7 @@ fn has_streaming_frame_envelope_exec(bytes: &[u8]) -> (has: bool)
         && bytes[4] == 0x64
         && bytes[5] == 0x65
         && bytes[6] == 0x63
-        && bytes[7] == 0x44
+        && bytes[7] == 0x32
         && bytes[8] == 0xFF
         && bytes[9] == 0x46
         && bytes[10] == 0x52

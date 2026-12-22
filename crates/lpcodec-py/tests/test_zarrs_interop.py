@@ -286,7 +286,7 @@ def test_python_complex_and_step_over_sigma_alias_to_rust_zarrs(tmp_path: Path) 
     zjson_path = store_dir / "py_sigma_alias" / "zarr.json"
     meta = json.loads(zjson_path.read_text())
     for c in meta["codecs"]:
-        if c["name"] == "lpcodec-dev":
+        if c["name"] == "lpcodec":
             tol_d = c["configuration"]["tolerance"]
             tol_d["step_over_sigma"] = tol_d.pop("factor")
     zjson_path.write_text(json.dumps(meta, indent=2))

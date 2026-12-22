@@ -1449,7 +1449,7 @@ cz[:] = np.linspace(60.0, 83.0, 24)
         chunk_grid: { name: "regular", configuration: { chunk_shape: [4] } },
         chunk_key_encoding: { name: "default", configuration: { separator: "/" } },
         fill_value: 0,
-        codecs: [{ name: "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev", configuration: {} }],
+        codecs: [{ name: "https://github.com/OlliNiemitalo/LPCodec#lpcodec-v2", configuration: {} }],
       })
     );
     const legacyInfo = await inspectZarrCodec({

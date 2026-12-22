@@ -107,8 +107,8 @@ ZARR_V3_NATIVE_DTYPES = [
 def test_zarr_v3_all_native_dtypes_roundtrip_and_reopen(
     tmp_path: Any, dtype_name: str, fill_value: Any
 ) -> None:
-    assert LPCODEC_V3_NAME == "lpcodec-dev"
-    assert LPCODEC_V3_URI == "https://github.com/hamk-uas/LPCodec#lpcodec-dev"
+    assert LPCODEC_V3_NAME == "lpcodec"
+    assert LPCODEC_V3_URI == "https://github.com/hamk-uas/LPCodec#lpcodec-v2"
     store = LocalStore(tmp_path / f"store_{dtype_name}")
     codec = LpcodecCodec(effort="fast")
     arr = zarr.create_array(
@@ -125,7 +125,7 @@ def test_zarr_v3_all_native_dtypes_roundtrip_and_reopen(
         {
             "name": LPCODEC_V3_NAME,
             "configuration": {
-                "format": "LPCodecD",
+                "format": "LPCodec2",
                 "effort": "fast",
                 "tolerance": {"mode": "lossless"},
                 "nodata_mode": "fill_value",
@@ -918,12 +918,14 @@ def test_retired_magic_format_metadata_and_transcode_archive_script(tmp_path: An
     repo_root = Path(__file__).resolve().parents[3]
     script = repo_root / "scripts" / "transcode_archive.py"
 
-    # 1. Zarr v3 metadata writes `"format": "LPCodecD"`, and `"format": "LPCodec1"` or `b"LPCodec1"`
+    # 1. Zarr v3 metadata writes `"format": "LPCodec2"`, and `"format": "LPCodec1"` / `"LPCodecD"` or `b"LPCodec1"` / `b"LPCodecD"`
     #    chunk bytes raise an actionable migration error:
     c_dev = LpcodecCodec(effort="fast")
-    assert c_dev.to_dict()["configuration"]["format"] == "LPCodecD"  # type: ignore[index]
+    assert c_dev.to_dict()["configuration"]["format"] == "LPCodec2"  # type: ignore[index]
     with pytest.raises(ValueError, match="LPCodec1 Zarr array is retired.*0\\.5\\.0"):
         LpcodecCodec(format="LPCodec1")
+    with pytest.raises(ValueError, match="pre-freeze LPCodecD"):
+        LpcodecCodec(format="LPCodecD")
 
     rng = np.random.default_rng(7)
     sample = rng.integers(-500, 500, size=(128,), dtype=np.int16)
@@ -1134,10 +1136,12 @@ def test_zarr_v3_complex64_default_zero_fill_and_u64_hex_categorical_values() ->
     # 3. Canonical `hamk-uas` URI, legacy `OlliNiemitalo` URI read alias, `numcodecs.LPCodec`
     #    `complex64`/`128` round-trip, and `EncodeStats.mode_palette` / `chunk_raw_bypass`:
     for uri in (
-        "https://github.com/hamk-uas/LPCodec#lpcodec-dev",
-        "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev",
+        "https://github.com/hamk-uas/LPCodec#lpcodec-v2",
+        "https://github.com/OlliNiemitalo/LPCodec#lpcodec-v2",
     ):
         assert LpcodecCodec.from_dict({"name": uri, "configuration": {}}).effort == "default"
+    with pytest.raises(ValueError, match="pre-freeze LPCodecD"):
+        LpcodecCodec.from_dict({"name": "lpcodec-dev", "configuration": {}})
 
     nc = lpcodec.LPCodec(
         effort="fast",

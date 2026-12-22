@@ -663,14 +663,14 @@ pub extern "C" fn lpcodec_status_message(status: lpcodec_status_t) -> *const c_c
     let msg: &'static [u8] = match status {
         lpcodec_status_t::LPCODEC_OK => b"ok\0",
         lpcodec_status_t::LPCODEC_ERR_NULL_POINTER => b"null or misaligned pointer argument\0",
-        lpcodec_status_t::LPCODEC_ERR_TRUNCATED_INPUT => b"truncated LPCodecD bitstream\0",
-        lpcodec_status_t::LPCODEC_ERR_INVALID_HEADER => b"invalid LPCodecD header or bitstream\0",
-        lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG => b"invalid LPCodecD configuration\0",
+        lpcodec_status_t::LPCODEC_ERR_TRUNCATED_INPUT => b"truncated LPCodec2 bitstream\0",
+        lpcodec_status_t::LPCODEC_ERR_INVALID_HEADER => b"invalid LPCodec2 header or bitstream\0",
+        lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG => b"invalid LPCodec2 configuration\0",
         lpcodec_status_t::LPCODEC_ERR_SHAPE_MISMATCH => b"shape byte/element count mismatch\0",
         lpcodec_status_t::LPCODEC_ERR_ELEMENT_LIMIT_EXCEEDED => {
             b"decoded element count exceeds caller max_elements limit\0"
         }
-        lpcodec_status_t::LPCODEC_ERR_UNSUPPORTED_DTYPE => b"unsupported LPCodecD dtype\0",
+        lpcodec_status_t::LPCODEC_ERR_UNSUPPORTED_DTYPE => b"unsupported LPCodec2 dtype\0",
         lpcodec_status_t::LPCODEC_ERR_BUFFER_TOO_SMALL => b"destination buffer is too small\0",
         lpcodec_status_t::LPCODEC_ERR_INTERNAL_PANIC => b"unexpected internal panic caught at FFI boundary\0",
         lpcodec_status_t::LPCODEC_ERR_CALLBACK_ABORTED => b"subchunk visitor callback aborted iteration\0",

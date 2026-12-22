@@ -6,7 +6,7 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 publish = false
-description = "Zero-FPU, zero-heap, #![no_std] LPCodecD encoder & zero-transcode Zarr muxer for ESP32-C6 (RV32IMAC) and sensor nodes"
+description = "Zero-FPU, zero-heap, #![no_std] LPCodec2 encoder & zero-transcode Zarr muxer for ESP32-C6 (RV32IMAC) and sensor nodes"
 
 [dependencies]
 

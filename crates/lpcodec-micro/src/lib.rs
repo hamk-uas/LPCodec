@@ -25,8 +25,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-/// Living `LPCodecD` 8-byte magic header.
-pub const MAGIC: &[u8; 8] = b"LPCodecD";
+/// Frozen `LPCodec2` 8-byte magic header.
+pub const MAGIC: &[u8; 8] = b"LPCodec2";
 
 const SC_MODE_RAW_DENSE: u8 = 0x07; // `111` LSB-first on dense (`nodata = None`) chunks
 const COEF_DIVISOR: i32 = 16;

@@ -66,7 +66,11 @@ class LPCodec(Codec):
         if format != cur_fmt:
             if format == "LPCodec1":
                 raise ValueError(
-                    "LPCodec1 codec config is retired in lpcodec >= 0.6; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py"
+                    "LPCodec1 codec config is retired in lpcodec >= 2.0; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py"
+                )
+            if format == "LPCodecD":
+                raise ValueError(
+                    "pre-freeze LPCodecD codec config is retired in lpcodec >= 2.0; transcode via scripts/transcode_archive.py"
                 )
             raise ValueError(
                 f"Unsupported LPCodec format {format!r} (this build supports {cur_fmt!r}); upgrade lpcodec or transcode via scripts/transcode_archive.py"

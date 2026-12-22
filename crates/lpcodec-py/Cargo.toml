@@ -1,12 +1,12 @@
 [package]
 name = "lpcodec-py"
-version = "0.6.0"
+version = "2.0.0"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
 authors = ["Olli Niemitalo"]
 repository = "https://github.com/hamk-uas/LPCodec"
-description = "Python, numcodecs, and Zarr v3 bindings for LPCodecD (lpcodec-dev)"
+description = "Python, numcodecs, and Zarr v3 bindings for LPCodec2 (lpcodec)"
 publish = false
 
 [workspace]
@@ -16,5 +16,5 @@ name = "_lpcodec"
 crate-type = ["cdylib"]
 
 [dependencies]
-lpcodec = { version = "0.6.0", path = "../lpcodec" }
+lpcodec = { version = "2.0.0", path = "../lpcodec" }
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py311"] }

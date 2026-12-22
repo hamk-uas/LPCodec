@@ -43,7 +43,7 @@ use vstd::prelude::*;
 
 verus! {
 
-pub const MAGIC: [u8; 8] = *b"LPCodecD";
+pub const MAGIC: [u8; 8] = *b"LPCodec2";
 pub const MAX_CHANNEL_SLICES: usize = 32;
 pub const MAX_PER_SLICE_K: usize = 256;
 

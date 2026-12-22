@@ -1,8 +1,8 @@
 # lpcodec-wasm
 
-Zero-dependency WebAssembly (`wasm32-unknown-unknown`) package and [`zarrita`](https://github.com/manzt/zarrita.js) Zarr v3 plugin for **`"LPCodecD"`** (`"lpcodec-dev"`) — enabling browser-based scientific Zarr v3 viewers, Web Workers, and Node/Deno/Bun apps to decode (including HTTP range-request sub-chunk partial reads) and encode `"LPCodecD"` chunks.
+Zero-dependency WebAssembly (`wasm32-unknown-unknown`) package and [`zarrita`](https://github.com/manzt/zarrita.js) Zarr v3 plugin for **`"LPCodec2"`** (`"lpcodec"`) — enabling browser-based scientific Zarr v3 viewers, Web Workers, and Node/Deno/Bun apps to decode (including HTTP range-request sub-chunk partial reads) and encode `"LPCodec2"` chunks.
 
-> **Development Format Notice (`"LPCodecD"` / `"lpcodec-dev"`):** On `main`, bitstreams carry the 8-byte development magic `b"LPCodecD"` and register in Zarr v3 under `"lpcodec-dev"` (`https://github.com/hamk-uas/LPCodec#lpcodec-dev`). For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) on `lpcodec1`.
+> **Format Status (`"LPCodec2"` / `"lpcodec"`):** Bitstreams carry the frozen 8-byte magic `b"LPCodec2"` and register in Zarr v3 under `"lpcodec"` (`https://github.com/hamk-uas/LPCodec#lpcodec-v2`). For an evaluation-only `LPCodec1` (`v0.5.0`) implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) on `lpcodec1`.
 
 ## Quick Start with `zarrita` (Browser / Vite / Next.js / Node)
 
@@ -14,7 +14,7 @@ npm install lpcodec-wasm zarrita
 import * as zarr from "zarrita";
 import { registerLpcodec, get, getSubchunkBox, slice } from "lpcodec-wasm/zarrita";
 
-// 1. Register "lpcodec-dev" in zarrita's Zarr v3 codec registry (WASM loads lazily on first read)
+// 1. Register "lpcodec" in zarrita's Zarr v3 codec registry (WASM loads lazily on first read)
 registerLpcodec(zarr.registry);
 
 const store = new zarr.FetchStore("https://example.org/tropomi_ch4.zarr");

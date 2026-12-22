@@ -24,10 +24,10 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes, PySequence};
 
-/// Zarr v3 codec identifier for the in-development `"LPCodecD"` bitstream (matches `crates/lpcodec-zarrs`).
-pub const LPCODEC_V3_NAME: &str = "lpcodec-dev";
-/// Canonical URI alias for `"LPCodecD"` in Zarr v3 metadata (matches `crates/lpcodec-zarrs`).
-pub const LPCODEC_V3_URI: &str = "https://github.com/hamk-uas/LPCodec#lpcodec-dev";
+/// Zarr v3 codec identifier for the frozen `"LPCodec2"` bitstream (matches `crates/lpcodec-zarrs`).
+pub const LPCODEC_V3_NAME: &str = "lpcodec";
+/// Canonical URI alias for `"LPCodec2"` in Zarr v3 metadata (matches `crates/lpcodec-zarrs`).
+pub const LPCODEC_V3_URI: &str = "https://github.com/hamk-uas/LPCodec#lpcodec-v2";
 
 create_exception!(
     _lpcodec,

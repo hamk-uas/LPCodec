@@ -245,23 +245,24 @@ fn split_fn_sig_and_body(after_fn: &str) -> (&str, &str) {
 }
 
 #[test]
-fn lpcodecd_rev0_golden_wire_compatibility() {
+fn lpcodec2_rev0_golden_wire_compatibility() {
     use lpcodec::{Rev0Dtype, decode_array_rev0};
-    assert_eq!(MAGIC, *b"LPCodecD");
+    assert_eq!(MAGIC, *b"LPCodec2");
 
     // 1. Pinned U8 `[0, 3, 6, 9, 12, 15, 18, 21]` lossless chunk (`ChunkIntMult = 3`, 17 B):
     const GOLDEN_U8_LOSSLESS: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 68, 17, 160, 128, 64, 24, 62, 32, 112, 3,
+        76, 80, 67, 111, 100, 101, 99, 50, 17, 160, 128, 64, 24, 62, 32, 112, 3,
     ];
     let dec_u8 = decode_array(GOLDEN_U8_LOSSLESS, 8).expect("golden U8 decode failed");
     assert_eq!(dec_u8.dtype, Dtype::U8);
     assert_eq!(dec_u8.shape, &[8]);
     assert_eq!(dec_u8.data, &[0u8, 3, 6, 9, 12, 15, 18, 21]);
 
-    // Verify retired `LPCodec1` and reserved post-freeze magic bytes are rejected cleanly with actionable messages:
+    // Verify retired `LPCodec1`, pre-freeze `LPCodecD`, and future magic bytes are rejected cleanly with actionable messages:
     for (bad_suffix, expected_substr) in [
         (b'1', "LPCodec1 bitstream is retired"),
-        (b'0' + 2, "unsupported LPCodec format generation"),
+        (b'D', "pre-freeze LPCodecD bitstream is retired"),
+        (b'3', "unsupported LPCodec format generation"),
     ] {
         let mut wrong_magic = GOLDEN_U8_LOSSLESS.to_vec();
         wrong_magic[7] = bad_suffix;
@@ -278,7 +279,7 @@ fn lpcodecd_rev0_golden_wire_compatibility() {
 
     // 2. Multi-subchunk 2D I16 chunk (`[3, 8]`, `sc = [1, 8]`) exercising U8 directory + `ALL_NODATA` + `CONSTANT` + `LP` (32 B):
     const GOLDEN_MULTI_MODES: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 68, 34, 4, 0, 136, 1, 32, 0, 128, 131, 2, 0, 2, 6, 3, 73,
+        76, 80, 67, 111, 100, 101, 99, 50, 34, 4, 0, 136, 1, 32, 0, 128, 131, 2, 0, 2, 6, 3, 73,
         24, 0, 48, 124, 244, 1, 192, 199, 0,
     ];
     let expected_multi: Vec<u8> = (0..24)
@@ -300,7 +301,7 @@ fn lpcodecd_rev0_golden_wire_compatibility() {
 
     // 3. F32 `TzSqueeze` + non-canonical `NaN` payload (`0x7fc0_0abc`) + `-0.0` + `+Inf` (42 B):
     const GOLDEN_F32_TZSQUEEZE_NAN: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 68, 40, 128, 0, 8, 24, 24, 30, 2, 76, 1, 48, 18, 0, 36, 1,
+        76, 80, 67, 111, 100, 101, 99, 50, 40, 128, 0, 8, 24, 24, 30, 2, 76, 1, 48, 18, 0, 36, 1,
         80, 242, 255, 255, 255, 193, 10, 64, 252, 255, 2, 0, 0, 94, 0, 152, 4, 192, 9,
     ];
     let expected_f32: Vec<u8> = [
@@ -323,7 +324,7 @@ fn lpcodecd_rev0_golden_wire_compatibility() {
 
     // 4. F64 `DecimalScale` (`scale = 1e-4`) + `-0.0f64` + `+1` ULP residual (48 B):
     const GOLDEN_F64_DECIMAL_ULP: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 68, 41, 0, 1, 16, 40, 64, 34, 0, 172, 101, 136, 99, 93, 220,
+        76, 80, 67, 111, 100, 101, 99, 50, 41, 0, 1, 16, 40, 64, 34, 0, 172, 101, 136, 99, 93, 220,
         70, 227, 231, 0, 0, 64, 22, 0, 192, 240, 101, 58, 65, 120, 152, 144, 35, 34, 122, 227, 199,
         189, 17, 13, 135, 195,
     ];
@@ -370,7 +371,7 @@ fn lpcodecd_rev0_golden_wire_compatibility() {
 
     // 6. Pinned `ChunkLossySpec::IntUniform { step: 5 }` + `PIPE` closed-loop dither on `[64]` `I16` (36 B):
     const GOLDEN_DITHER_INT_ABS: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 68, 18, 48, 209, 140, 72, 4, 226, 157, 89, 21, 243, 174,
+        76, 80, 67, 111, 100, 101, 99, 50, 18, 48, 209, 140, 72, 4, 226, 157, 89, 21, 243, 174,
         106, 38, 192, 191, 123, 55, 0, 17, 2, 48, 134, 15, 80, 0, 191, 14,
     ];
     const GOLDEN_DITHER_INT_ABS_DEC: [i16; 64] = [
@@ -391,7 +392,7 @@ fn lpcodecd_rev0_golden_wire_compatibility() {
     // 7. Pinned `ChunkLossySpec::FloatRel` (`keepbits = 10` -> `k_wire = 11`, `drop_dith = 12`)
     //    crossing `16.0` octave boundary on `[4, 8]` `F32` (59 B):
     const GOLDEN_DITHER_FLOAT_REL: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 68, 40, 48, 209, 140, 72, 4, 226, 157, 89, 21, 243, 174,
+        76, 80, 67, 111, 100, 101, 99, 50, 40, 48, 209, 140, 72, 4, 226, 157, 89, 21, 243, 174,
         106, 38, 192, 191, 123, 55, 16, 0, 129, 2, 36, 66, 11, 12, 223, 35, 0, 145, 32, 8, 127,
         223, 191, 233, 109, 204, 90, 81, 91, 103, 104, 38, 54, 20, 42, 128, 131, 23, 96,
     ];
@@ -414,7 +415,7 @@ fn lpcodecd_rev0_golden_wire_compatibility() {
 
     // 8. Pinned `Rev0Dtype::IntBits(6)` LSB-packed `[4, 4]` sensor array via `decode_array_rev0` (25 B):
     const GOLDEN_INT6_PACKED: &[u8] = &[
-        76, 80, 67, 111, 100, 101, 99, 68, 92, 72, 8, 64, 0, 232, 234, 198, 244, 173, 247, 192,
+        76, 80, 67, 111, 100, 101, 99, 50, 92, 72, 8, 64, 0, 232, 234, 198, 244, 173, 247, 192,
         96, 36, 204, 35, 85,
     ];
     const GOLDEN_INT6_EXPECTED: &[u8] = &[232, 234, 198, 244, 173, 247, 192, 96, 36, 204, 35, 85];

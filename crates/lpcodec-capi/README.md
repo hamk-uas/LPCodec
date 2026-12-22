@@ -1,8 +1,8 @@
 # lpcodec-capi
 
-Panic-safe C99 / C++11 C-ABI bindings (`liblpcodec` + [`include/lpcodec.h`](./include/lpcodec.h)) backed by the Verus-verified **`"LPCodecD"`** Rust core (`crates/lpcodec`).
+Panic-safe C99 / C++11 C-ABI bindings (`liblpcodec` + [`include/lpcodec.h`](./include/lpcodec.h)) backed by the Verus-verified **`"LPCodec2"`** Rust core (`crates/lpcodec`).
 
-> **Development Format Notice (`"LPCodecD"`):** On `main`, bitstreams carry the 8-byte development magic `b"LPCodecD"`. For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) on `lpcodec1`.
+> **Format Status (`"LPCodec2"`):** Bitstreams carry the frozen 8-byte magic `b"LPCodec2"`. For an evaluation-only `LPCodec1` (`v0.5.0`) implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) on `lpcodec1`.
 
 ## Artifacts Built
 

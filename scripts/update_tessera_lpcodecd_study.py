@@ -541,7 +541,7 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
     fig, axes = plt.subplots(2, 2, figsize=(12.4, 9.8), dpi=180)
     fig.subplots_adjust(left=0.06, right=0.985, top=0.915, bottom=0.075, wspace=0.23, hspace=0.31)
     fig.suptitle(
-        "TESSERA v2 Holistic Single-Array Zarr v3 Storage & LPCodecD Compression (Wisconsin & California)",
+        "TESSERA v2 Holistic Single-Array Zarr v3 Storage & LPCodec2 Compression (Wisconsin & California)",
         fontsize=11.2,
         fontweight="bold",
         y=0.972,
@@ -601,12 +601,12 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
     ax_b.plot(
         [p["land_bytes_per_px"] for p in wi_dith_curve],
         [p["recall_k128"] for p in wi_dith_curve],
-        "-o", color="#1d4ed8", lw=2.2, ms=5.4, label="LPCodecD (dithered, single f32) — WI",
+        "-o", color="#1d4ed8", lw=2.2, ms=5.4, label="LPCodec2 (dithered, single f32) — WI",
     )
     ax_b.plot(
         [p["land_bytes_per_px"] for p in ca_dith_curve],
         [p["recall_k128"] for p in ca_dith_curve],
-        "--o", color="#0284c7", lw=1.6, ms=4.8, mfc="white", mew=1.3, label="LPCodecD (dithered, single f32) — CA",
+        "--o", color="#0284c7", lw=1.6, ms=4.8, mfc="white", mew=1.3, label="LPCodec2 (dithered, single f32) — CA",
     )
     # Historical LPCodec1 reference on WI
     lp1_wi_m = data["wi_driftless"]["methods"]
@@ -621,8 +621,8 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
 
     # Key baseline markers on WI
     for mkey, lbl, col, mk in [
-        ("LPD-Matryoshka-Graded", "LPCodecD Matryoshka-Graded (WI)", "#059669", "P"),
-        ("TESSERA-Int8+Scale-LPCodecD", "Int8+Scale + LPCodecD lossless (WI)", "#7c3aed", "D"),
+        ("LPD-Matryoshka-Graded", "LPCodec2 Matryoshka-Graded (WI)", "#059669", "P"),
+        ("TESSERA-Int8+Scale-LPCodecD", "Int8+Scale + LPCodec2 lossless (WI)", "#7c3aed", "D"),
         ("dClimate-ADR031-v2-Zstd1", "dClimate ADR-031 v2 (int8+scale, Zstd1)", "#d97706", "^"),
         ("dClimate-v1.1-Int8+Scale", "dClimate v1.1 (int8+scale, Zstd3)", "#b45309", "v"),
         ("PreCast-BF16+B2Shf", "bfloat16 + Blosc2-Shuffle", "#dc2626", "X"),
@@ -649,9 +649,9 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
         ("dClimate v1.1\n(band-last Zstd3)", lp1_wi_m["dClimate-v1.1-Int8+Scale"]["k16_1yr_bytes"] / 1000.0, lp1_wi_m["dClimate-v1.1-Int8+Scale"]["roi64_k32_bytes"] / 1000.0),
         ("dClimate ADR-031 v2\n(sharded int8+scale)", lp1_wi_m["dClimate-ADR031-v2-Zstd1"]["k16_1yr_bytes"] / 1000.0, lp1_wi_m["dClimate-ADR031-v2-Zstd1"]["roi64_k32_bytes"] / 1000.0),
         ("bfloat16 + Blosc2\n(single array)", lp1_wi_m["PreCast-BF16+B2Shf"]["k16_1yr_bytes"] / 1000.0, lp1_wi_m["PreCast-BF16+B2Shf"]["roi64_k32_bytes"] / 1000.0),
-        ("Int8+Scale +\nLPCodecD lossless", m_wi["TESSERA-Int8+Scale-LPCodecD"]["k16_1yr_bytes"] / 1000.0, m_wi["TESSERA-Int8+Scale-LPCodecD"]["roi64_k32_bytes"] / 1000.0),
-        ("LPCodecD 0.5σ\n(single float32)", m_wi["LPD-0.5sig-SubDith"]["k16_1yr_bytes"] / 1000.0, m_wi["LPD-0.5sig-SubDith"]["roi64_k32_bytes"] / 1000.0),
-        ("LPCodecD 1.0σ\n(single float32)", m_wi["LPD-1.0sig-SubDith"]["k16_1yr_bytes"] / 1000.0, m_wi["LPD-1.0sig-SubDith"]["roi64_k32_bytes"] / 1000.0),
+        ("Int8+Scale +\nLPCodec2 lossless", m_wi["TESSERA-Int8+Scale-LPCodecD"]["k16_1yr_bytes"] / 1000.0, m_wi["TESSERA-Int8+Scale-LPCodecD"]["roi64_k32_bytes"] / 1000.0),
+        ("LPCodec2 0.5σ\n(single float32)", m_wi["LPD-0.5sig-SubDith"]["k16_1yr_bytes"] / 1000.0, m_wi["LPD-0.5sig-SubDith"]["roi64_k32_bytes"] / 1000.0),
+        ("LPCodec2 1.0σ\n(single float32)", m_wi["LPD-1.0sig-SubDith"]["k16_1yr_bytes"] / 1000.0, m_wi["LPD-1.0sig-SubDith"]["roi64_k32_bytes"] / 1000.0),
         ("Tessera-VQ p=512\n(0.95 B/px tile)", lp1_wi_m["Tessera-VQ-RVQ-p512"]["k16_1yr_bytes"] / 1000.0, lp1_wi_m["Tessera-VQ-RVQ-p512"]["roi64_k32_bytes"] / 1000.0),
     ]
     yp = np.arange(len(io_items))
@@ -679,10 +679,10 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
     ax_d.spines["right"].set_visible(False)
     sp_items = [
         ("Int8+Scale\n(dClimate)", m_wi["Int8+Scale-Ref"]["terracing_pct"], m_wi["Int8+Scale-Ref"]["parcel_excess_256"]),
-        ("LPCodecD 0.5σ\nDithered", m_wi["LPD-0.5sig-SubDith"]["terracing_pct"], m_wi["LPD-0.5sig-SubDith"]["parcel_pooling_excess_vs_iid"]["M_256_511"]),
-        ("LPCodecD 0.5σ\nUndithered", m_wi["LPD-0.5sig-Undith"]["terracing_pct"], m_wi["LPD-0.5sig-Undith"]["parcel_pooling_excess_vs_iid"]["M_256_511"]),
-        ("LPCodecD 1.0σ\nDithered", m_wi["LPD-1.0sig-SubDith"]["terracing_pct"], m_wi["LPD-1.0sig-SubDith"]["parcel_pooling_excess_vs_iid"]["M_256_511"]),
-        ("LPCodecD 1.0σ\nUndithered", m_wi["LPD-1.0sig-Undith"]["terracing_pct"], m_wi["LPD-1.0sig-Undith"]["parcel_pooling_excess_vs_iid"]["M_256_511"]),
+        ("LPCodec2 0.5σ\nDithered", m_wi["LPD-0.5sig-SubDith"]["terracing_pct"], m_wi["LPD-0.5sig-SubDith"]["parcel_pooling_excess_vs_iid"]["M_256_511"]),
+        ("LPCodec2 0.5σ\nUndithered", m_wi["LPD-0.5sig-Undith"]["terracing_pct"], m_wi["LPD-0.5sig-Undith"]["parcel_pooling_excess_vs_iid"]["M_256_511"]),
+        ("LPCodec2 1.0σ\nDithered", m_wi["LPD-1.0sig-SubDith"]["terracing_pct"], m_wi["LPD-1.0sig-SubDith"]["parcel_pooling_excess_vs_iid"]["M_256_511"]),
+        ("LPCodec2 1.0σ\nUndithered", m_wi["LPD-1.0sig-Undith"]["terracing_pct"], m_wi["LPD-1.0sig-Undith"]["parcel_pooling_excess_vs_iid"]["M_256_511"]),
         ("Tessera-VQ\n(p=512, 0.95 B)", data["wi_driftless"]["cross_revisit_and_spatial_stats"]["codecs"]["Tessera-VQ-RVQ-p512"]["terracing_pct"], lp1_wi_m["Tessera-VQ-RVQ-p512"]["parcel_pooling_excess_vs_iid"]["M_256_511"]),
     ]
     xp = np.arange(len(sp_items))
@@ -717,17 +717,17 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.8), dpi=180)
     fig.subplots_adjust(left=0.065, right=0.985, top=0.82, bottom=0.14, wspace=0.22)
     fig.suptitle(
-        "Rate–Distortion & Similarity-Search Crossover on TESSERA v2 (WI Driftless, 100% Land): LPCodecD vs. Vector Quantization",
+        "Rate–Distortion & Similarity-Search Crossover on TESSERA v2 (WI Driftless, 100% Land): LPCodec2 vs. Vector Quantization",
         fontsize=10.5,
         fontweight="bold",
         y=0.965,
     )
 
     curves_to_plot = [
-        (wi["rd_sweep_dith"], "LPCodecD (dithered, strict |e|≤τ, white error)", "#1d4ed8", "-", "o", 2.1),
-        (wi["rd_sweep_undith"], "LPCodecD (undithered, strict |e|≤τ)", "#0284c7", "--", "o", 1.65),
-        (wi["pca_sweep_dith"], "Global PCA + LPCodecD (dithered, L₂-rotated)", "#059669", "-", "P", 1.75),
-        (wi["pca_sweep_undith"], "Global PCA + LPCodecD (undithered, L₂-rotated)", "#10b981", ":", "P", 1.5),
+        (wi["rd_sweep_dith"], "LPCodec2 (dithered, strict |e|≤τ, white error)", "#1d4ed8", "-", "o", 2.1),
+        (wi["rd_sweep_undith"], "LPCodec2 (undithered, strict |e|≤τ)", "#0284c7", "--", "o", 1.65),
+        (wi["pca_sweep_dith"], "Global PCA + LPCodec2 (dithered, L₂-rotated)", "#059669", "-", "P", 1.75),
+        (wi["pca_sweep_undith"], "Global PCA + LPCodec2 (undithered, L₂-rotated)", "#10b981", ":", "P", 1.5),
         (xo_wi["rvq_multistage_sweep"], "Deep Multi-Stage RVQ (S=1..68, p=512)", "#e11d48", "--", "H", 1.65),
         (xo_wi["pq_subspace_sweep"], "FAISS Product Quantizer (M=2..64 subspaces)", "#db2777", "-.", "d", 1.5),
         (xo_wi["vq_2stage_tile_sweep"], "Tessera-VQ 2-Stage (p=512→32, k=20/256)", "#7c2d12", "-", "p", 1.7),
@@ -1053,12 +1053,12 @@ def main() -> None:
     panel_order = [
         ("FP32-GroundTruth", "FP32 Ground Truth"),
         ("dClimate-ADR031-v2", "dClimate ADR-031 v2 (int8+scale)"),
-        ("LPD-0.5sig-SubDith", "LPCodecD 0.5σ (Dithered)"),
-        ("LPD-Matryoshka-Graded", "LPCodecD Matryoshka (Dithered)"),
-        ("LPD-1.0sig-SubDith", "LPCodecD 1.0σ (Dithered)"),
-        ("LPD-1.0sig-Undith", "LPCodecD 1.0σ (Undithered)"),
-        ("LPD-Coarse-Undith", "LPCodecD Coarse (e=0.32, Undith)"),
-        ("GlobalPCA+LPD-LowRate", "Global PCA + LPCodecD (Undith)"),
+        ("LPD-0.5sig-SubDith", "LPCodec2 0.5σ (Dithered)"),
+        ("LPD-Matryoshka-Graded", "LPCodec2 Matryoshka (Dithered)"),
+        ("LPD-1.0sig-SubDith", "LPCodec2 1.0σ (Dithered)"),
+        ("LPD-1.0sig-Undith", "LPCodec2 1.0σ (Undithered)"),
+        ("LPD-Coarse-Undith", "LPCodec2 Coarse (e=0.32, Undith)"),
+        ("GlobalPCA+LPD-LowRate", "Global PCA + LPCodec2 (Undith)"),
         ("Tessera-VQ-p128", "Tessera-VQ (p=128, k=20/256)"),
         ("Tessera-VQ-p512", "Tessera-VQ (p=512, k=20/256)"),
     ]

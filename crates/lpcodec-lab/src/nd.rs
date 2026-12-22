@@ -49,14 +49,14 @@ use crate::subexp::{
     write_signed_subexp, write_unsigned_subexp,
 };
 
-pub const MAGIC: [u8; 8] = *b"LPCodecD";
+pub const MAGIC: [u8; 8] = *b"LPCodec2";
 /// In-flight positional streaming frame envelope (`16`-byte prefix + `u64_le(frame_idx)`) emitted by
 /// [`encode_subchunk_frame_at_index`] whenever `chunk_key.is_some() && frame_idx > 0`, ensuring
 /// [`mux_subchunk_frames`] verifies exact `Threefry` frame offsets and standalone `decode_array`
 /// rejects un-muxed non-zero-origin dithered frames instead of silently decoding at `origin = 0`.
-pub const STREAMING_FRAME_ENVELOPE_PREFIX: [u8; 16] = *b"LPCodecD\xFFFRM\0\0\0\0";
+pub const STREAMING_FRAME_ENVELOPE_PREFIX: [u8; 16] = *b"LPCodec2\xFFFRM\0\0\0\0";
 /// Internal lab-only header magic used strictly when `lpcodec-bench` ablation modes override Phase-1A
-/// research flags (`coef_shift != 4`, `kalman_ma != Off`, etc.), keeping `b"LPCodecD"` 100% pure Revision 0.
+/// research flags (`coef_shift != 4`, `kalman_ma != Off`, etc.), keeping `b"LPCodec2"` 100% pure Revision 0.
 const LAB_ABLATION_MAGIC: [u8; 8] = *b"LPCodecA";
 const MAX_CHANNEL_SLICES: usize = 32;
 const MAX_PER_SLICE_K: usize = 256;
@@ -7746,8 +7746,16 @@ fn parse_chunk_header_ext(
         let raw_ovr = reader.read_aligned_bytes(4)?;
         let parsed = LabResearchOverrides::from_bytes(raw_ovr)?;
         (parsed, Some(parsed))
+    } else if &magic[..7] == b"LPCodec" && magic[7] == b'1' {
+        return Err(LpcodecError::InvalidHeader(
+            "LPCodec1 bitstream is retired in lpcodec >= 2.0; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py",
+        ));
+    } else if &magic[..7] == b"LPCodec" && magic[7] == b'D' {
+        return Err(LpcodecError::InvalidHeader(
+            "pre-freeze LPCodecD bitstream is retired in lpcodec >= 2.0; transcode via scripts/transcode_archive.py",
+        ));
     } else {
-        return Err(LpcodecError::InvalidHeader("bad magic"));
+        return Err(LpcodecError::InvalidHeader("bad LPCodec2 magic"));
     };
     let dtype = Dtype::read_header(&mut reader)?;
     let ndim = reader.read_bits(4)? as usize;

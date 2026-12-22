@@ -1,5 +1,5 @@
 /*
- * lpcodec.h — C99 / C++11 C-ABI for the formally verified LPCodecD array codec.
+ * lpcodec.h — C99 / C++11 C-ABI for the formally verified LPCodec2 array codec.
  *
  * Copyright 2026 HAMK Häme University of Applied Sciences
  * SPDX-License-Identifier: Apache-2.0
@@ -22,11 +22,11 @@ extern "C" {
 #define LPCODEC_API
 #endif
 
-#define LPCODEC_VERSION_MAJOR 0
-#define LPCODEC_VERSION_MINOR 6
+#define LPCODEC_VERSION_MAJOR 2
+#define LPCODEC_VERSION_MINOR 0
 #define LPCODEC_VERSION_PATCH 0
 #define LPCODEC_WIRE_VERSION 0
-#define LPCODEC_MAGIC "LPCodecD"
+#define LPCODEC_MAGIC "LPCodec2"
 #define LPCODEC_MAGIC_LEN 8
 #define LPCODEC_MAX_NDIM 15
 

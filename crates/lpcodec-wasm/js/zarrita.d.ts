@@ -32,12 +32,12 @@ export declare class LpcodecZarritaCodec {
   encode(chunk: ZarritaLikeChunk): Promise<Uint8Array>;
 }
 
-/** Construct a complete Zarr v3 `"lpcodec-dev"` codec metadata entry `{ name, configuration }` for `zarrita.create(...)`. */
+/** Construct a complete Zarr v3 `"lpcodec"` codec metadata entry `{ name, configuration }` for `zarrita.create(...)`. */
 export declare function lpcodecCodecConfig(
   configuration?: Record<string, unknown>
-): { name: "lpcodec-dev"; configuration: Record<string, unknown> };
+): { name: "lpcodec"; configuration: Record<string, unknown> };
 
-/** Parsed `"lpcodec-dev"` compression metadata read from a Zarr v3 array's `zarr.json` (unsharded or `sharding_indexed`). */
+/** Parsed `"lpcodec"` compression metadata read from a Zarr v3 array's `zarr.json` (unsharded or `sharding_indexed`). */
 export interface LpcodecZarrCodecInfo {
   configuration: Record<string, unknown>;
   isSharded: boolean;
@@ -46,13 +46,13 @@ export interface LpcodecZarrCodecInfo {
   indexLocation: "start" | "end" | null;
 }
 
-/** Read back the normalized `"lpcodec-dev"` compression options stored in `arr`'s `zarr.json` (unwrapping `sharding_indexed` automatically). */
+/** Read back the normalized `"lpcodec"` compression options stored in `arr`'s `zarr.json` (unwrapping `sharding_indexed` automatically). */
 export declare function inspectZarrCodec(
   arr: { readonly store: RangeReadableStore; readonly path: string; readonly chunks?: readonly number[] },
   options?: { storeOptions?: { signal?: AbortSignal } }
 ): Promise<LpcodecZarrCodecInfo | null>;
 
-/** Register `"lpcodec-dev"` and its canonical extension URI in `zarrita`'s `registry` map. */
+/** Register `"lpcodec"` and its canonical extension URI in `zarrita`'s `registry` map. */
 export declare function registerLpcodec<
   R extends Map<string, () => unknown>
 >(

@@ -1,14 +1,13 @@
-# LPCodec (`main` Development Branch)
+# LPCodec (`v2.0.0` — `LPCodec2`)
 
 **LPCodec** is a compressor and decompressor (codec) for multi-dimensional numerical arrays — from 1D sensor time series and 2D images up to 3D, 4D, and 5D scientific data cubes stored in chunked formats such as [Zarr v3](https://zarr.dev/) or NumPy. It is designed for multidisciplinary scientific and engineering data across Earth observation, weather and climate modeling, oceanography, astronomy, medical and biological imaging, audio/telemetry streams, and machine-learning representations.
 
 LPCodec supports both **exact lossless compression** (recovering every bit of the original `1`–`64`-bit integers—including sub-byte machine-learning formats such as `int4`/`uint4`/`int2` and `10`–`24`-bit sensor integers—or `16`/`32`/`64`-bit IEEE 754 floating-point numbers) and **error-bounded lossy compression**, where every reconstructed value is guaranteed to stay within a user-specified accuracy tolerance (and optional physical `[min, max]`, non-negative `≥ 0`, or strictly positive `> 0` bounds) while the compression error behaves like clean, independent measurement noise rather than artificial smoothing or blocky artifacts.
 
-> [!IMPORTANT]
-> **Active Development Status (`"LPCodecD"`):**
-> - [HAMK's LPCodec repository](https://github.com/hamk-uas/LPCodec) hosts ongoing `LPCodecD` development on `main` and the work toward `LPCodec2`. The current development format uses the 8-byte header **`"LPCodecD"`** (`b"LPCodecD"`, experimental Zarr v3 / Python codec name `"lpcodec-dev"`).
-> - The final next-generation format name is **reserved** and will **not** be used in files or APIs until the format specification is frozen and its implementation is mathematically verified.
-> - `main` no longer supports the earlier **`LPCodec1` (`b"LPCodec1"`)** format. For evaluation or benchmarking (not production storage), the [`v0.5.0` release](https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.5.0) and final `LPCodec1` commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) remain available in Olli Niemitalo's original repository.
+> [!NOTE]
+> **Format Status (`"LPCodec2"` Frozen Wire Specification):**
+> - [HAMK's LPCodec repository](https://github.com/hamk-uas/LPCodec) implements the frozen, deductively verified **`"LPCodec2"`** bitstream format (`b"LPCodec2"`, Zarr v3 / Python / `numcodecs` codec name `"lpcodec"`, URI `"https://github.com/hamk-uas/LPCodec#lpcodec-v2"`) with permanent reader backward compatibility.
+> - `main` no longer supports the earlier evaluation-only **`LPCodec1` (`b"LPCodec1"`)** format (or pre-freeze `"LPCodecD"` test streams). For historical `LPCodec1` benchmarking, see the [`v0.5.0` release](https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.5.0) and reference commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) in Olli Niemitalo's original repository, or migrate existing stores via [`scripts/transcode_archive.py`](scripts/transcode_archive.py).
 
 ---
 
@@ -89,7 +88,7 @@ rel_buf = lpcodec.encode(
     dither=Dither.auto_with_relative(),
 )
 
-# 3. Zarr v3 array ("lpcodec-dev") with sub-chunk partial reads & reader-side half-precision narrowing
+# 3. Zarr v3 array ("lpcodec") with sub-chunk partial reads & reader-side half-precision narrowing
 store = zarr.storage.MemoryStore()
 arr = zarr.create_array(
     store=store,
@@ -108,7 +107,7 @@ f16_view = lpcodec.zarr_view(zarr.open_array(store=store, mode="r"), out_dtype="
 sub_f16 = f16_view[4:8, 16:32, 16:32]
 ```
 
-`numcodecs` (`lpcodec.LPCodec`, `codec_id = "lpcodec-dev"`) is registered automatically via Python entry points for Zarr v2 and direct buffer pipelines. For spatially or spectrally varying uncertainty fields (`noise_sigma_map` / `max_error_map`), cloud sharding (`lpcodec.sharded_codec` + `lpcodec.write_zarr`), zero-drift re-tiling (`lpcodec.reencode`), streaming frame concatenation (`encode_subchunk_frame_at_index`, `mux_subchunk_frames`), and `1`–`64`-bit packed integers (`encode_packed`, `decode_packed`), see [crates/lpcodec-py/README.md](crates/lpcodec-py/README.md).
+`numcodecs` (`lpcodec.LPCodec`, `codec_id = "lpcodec"`) is registered automatically via Python entry points for Zarr v2 and direct buffer pipelines. For spatially or spectrally varying uncertainty fields (`noise_sigma_map` / `max_error_map`), cloud sharding (`lpcodec.sharded_codec` + `lpcodec.write_zarr`), zero-drift re-tiling (`lpcodec.reencode`), streaming frame concatenation (`encode_subchunk_frame_at_index`, `mux_subchunk_frames`), and `1`–`64`-bit packed integers (`encode_packed`, `decode_packed`), see [crates/lpcodec-py/README.md](crates/lpcodec-py/README.md).
 
 ### Browser / WebAssembly & `zarrita.js` (`lpcodec-wasm`)
 
@@ -150,7 +149,7 @@ let store = Arc::new(MemoryStore::new());
 let array = ArrayBuilder::new(vec![64, 64], vec![64, 64], data_type::float32(), FillValue::from(f32::NAN))
     .array_to_bytes_codec(Arc::new(LpcodecCodec::default()))
     .build(store.clone(), "/temperature")?;
-array.store_metadata()?; // auto-discovered on reopen via `"lpcodec-dev"` plugin registration
+array.store_metadata()?; // auto-discovered on reopen via `"lpcodec"` plugin registration
 ```
 
 ### Command-Line (`lpcodec-cli`), C99 / C++11 (`lpcodec-capi`) & Embedded Sensors (`lpcodec-micro`)
@@ -179,7 +178,7 @@ lpcodec verify temperature.lpc --expected temperature.npy
 | **Error-Bounded Lossy Modes** | `Absolute`, `per_axis_absolute`, `Relative` (`keepbits`, `relative_max_error`, `relative_db`), `AbsAndRel` (`abs_and_rel`, `abs_and_rel_max_error`, `abs_and_rel_db`), `from_cf_physical_error`, `from_scale_offset_error`, `from_noise_sigma`, `$C^0$ SmoothKnot` `max_error_map` / `noise_sigma_map` | Mathematically proved per-sample error bounds in integer arithmetic (`\|x_hat - x\| <= max_error`, `\|x_hat - x\| * (2^(p+1)+1) <= \|x\|`, or `max(abs_err, rel_err * \|x\|)`); automatic promotion to lossless (`lossy_is_exact`) whenever lossless is smaller. |
 | **Subtractive Dithering & Zero-Drift Re-Tiling** | `DitherMode::Auto`, `AutoWithRelative`, `Seeded(key)`, `SeededWithRelative(key)`, `None`, `derive_chunk_key`, `reencode_preserving_dither` | Chunk-global `Threefry-4x32-12` subtractive dithering gives unbiased, spatially uncorrelated error with seamless tile borders and **exact zero additional error** across arbitrary `subchunk_shape` and axis-order re-encoding. |
 | **Reader-Side `out_dtype` & Streaming** | `NearestEven`, `Truncate`, `Stochastic { seed }`, `saturate_overflow`, `nodata_to_nan`, `zarr_view`, `iter_subchunks`, `mux_subchunk_frames` | Integer-only per-subchunk `Float -> Float`, `Int -> Float` (with unclipped dither widening), and saturating `Int -> Int` conversions inside `<= 16 MiB` scratch memory, matching full-chunk decode bit-for-bit. |
-| **Search Effort Presets** | `Effort::Fast`, `Effort::Default`, `Effort::Best` | All presets emit standard `"LPCodecD"` bitstreams decoded by the exact same integer decoder and are byte-identical across CPU thread counts (`1T == MT`). |
+| **Search Effort Presets** | `Effort::Fast`, `Effort::Default`, `Effort::Best` | All presets emit standard `"LPCodec2"` bitstreams decoded by the exact same integer decoder and are byte-identical across CPU thread counts (`1T == MT`). |
 
 ### Practitioner Guide
 
@@ -196,7 +195,7 @@ lpcodec verify temperature.lpc --expected temperature.npy
    - In Python Zarr v3 on S3/GCS/Azure, prefer `lpcodec.sharded_codec(chunk_shape=..., max_subchunk_shape=...)` (`index_location="start"` avoids cloud suffix-range penalties, and `max_subchunk_shape` bounds time-axis tile length for fast single-timestep reads).
    - To re-compress or re-tile an existing lossy chunk (`subchunk_shape` or `Effort` change, or merging `LPCodec-Micro` sensor packets at a gateway), always call **`reencode` (`reencode_preserving_dither`)** rather than `decode` followed by a fresh `encode`, guaranteeing **zero additional error** across arbitrarily many generations.
    - Keep one full-precision canonical archive (`float32`, `float64`, or `int16`) on disk and let memory-constrained machine-learning or browser clients narrow at read time via `out_dtype="float16"` / `"bfloat16"` (`zarr_view`, `retrieve_subset_as`, `getSubchunkBox`, with `Stochastic` rounding when averaging downstream).
-4. **Cross-generation format migration without package-name duplication (`LPCodec1 -> LPCodecD` & future generations):**
+4. **Cross-generation format migration without package-name duplication (`LPCodec1 -> LPCodec2` & future generations):**
    - Package names on PyPI (`lpcodec`), crates.io (`lpcodec`), and npm (`lpcodec-wasm`) stay constant across format generations; Zarr/`numcodecs` metadata records `"format"` alongside the 8-byte chunk header magic, and decoders emit an explicit migration message if handed a retired bitstream.
    - To inspect or transcode `.lpc` files and Zarr v2/v3 stores (unsharded or `sharding_indexed`) in Python without installing two `lpcodec` versions in one environment, run [`scripts/transcode_archive.py`](scripts/transcode_archive.py) (`python3 scripts/transcode_archive.py --inspect store.zarr` or `python3 scripts/transcode_archive.py old.zarr -o new.zarr --old-version 0.5.0`, which streams chunks through an isolated `uv` / virtualenv worker and automatically replays chunk-global `dither_chunk_key` seeds on lossy chunks so error is not doubled). For single-binary Rust pipelines using Cargo's `package = "lpcodec"` aliasing, see [`crates/lpcodec-bench/examples/transcode_v1_to_dev.rs`](crates/lpcodec-bench/examples/transcode_v1_to_dev.rs); for standalone CLI binaries, pipe `lpcodec-old decode in.lpc -o - --format npy | lpcodec encode - -o out.lpc`.
 
@@ -204,19 +203,19 @@ lpcodec verify temperature.lpc --expected temperature.npy
 
 ## Repository Structure & Development Commands
 
-**[crates/lpcodec](crates/lpcodec)** implements the formally verified **`"LPCodecD"` (`b"LPCodecD"`) Revision-0** core (`4,105 verified, 0 errors` in Verus, zero dependencies, `0` `unsafe`), **[crates/lpcodec-lab](crates/lpcodec-lab)** hosts research ablations and algorithm experiments, and **[crates/lpcodec-bench](crates/lpcodec-bench)** pins historical `lpcodec = 0.5.0` from crates.io alongside external codecs (`OpenZL`, `GeoZL`, `Pcodec`, `LERC`, `JPEG-LS`, `SPERR`, `Quant+Pcodec`, `Compression Safeguards`, `SZ3`, `ZFP`, `MGARD`; see [docs/experiments/error_bounded_codecs.md](docs/experiments/error_bounded_codecs.md) and the holistic geospatial foundation-model case study in [docs/experiments/tessera_v2_case_study.md](docs/experiments/tessera_v2_case_study.md)).
+**[crates/lpcodec](crates/lpcodec)** implements the formally verified **`"LPCodec2"` (`b"LPCodec2"`) Revision-0** core (`4,105 verified, 0 errors` in Verus, zero dependencies, `0` `unsafe`), **[crates/lpcodec-lab](crates/lpcodec-lab)** hosts research ablations and algorithm experiments, and **[crates/lpcodec-bench](crates/lpcodec-bench)** pins historical `lpcodec = 0.5.0` from crates.io alongside external codecs (`OpenZL`, `GeoZL`, `Pcodec`, `LERC`, `JPEG-LS`, `SPERR`, `Quant+Pcodec`, `Compression Safeguards`, `SZ3`, `ZFP`, `MGARD`; see [docs/experiments/error_bounded_codecs.md](docs/experiments/error_bounded_codecs.md) and the holistic geospatial foundation-model case study in [docs/experiments/tessera_v2_case_study.md](docs/experiments/tessera_v2_case_study.md)).
 
 | Path | Purpose |
 | :--- | :--- |
-| [crates/lpcodec](crates/lpcodec) | Formally verified **`LPCodecD`** (`b"LPCodecD"`) Revision-0 core Rust crate (`4,105 verified, 0 errors` in Verus, zero runtime dependencies, `1`–`64`-bit integers + floats + partial reads + zero-transcode muxing). |
-| [crates/lpcodec-lab](crates/lpcodec-lab) | Experimental research & ablation crate matching `LPCodecD` Revision-0 ([docs/format_spec.md](docs/format_spec.md)). |
-| [crates/lpcodec-bench](crates/lpcodec-bench) | Command-line benchmark runner comparing verified `LPCodecD`, pinned `LPCodec1 v0.5.0`, and external codecs across the 77-array corpus (`Lossless`, `±0.25σ`/`±0.50σ`/`±1.00σ`, Matryoshka-weighted tiers, `VQ-Xovr`, and 13-stratum `GLOBAL-VOL` worldwide scientific archive weighting). |
-| [crates/lpcodec-zarrs](crates/lpcodec-zarrs) | Plugin (`"lpcodec-dev"`) for the Rust `zarrs` Zarr v3 library, including HTTP byte-range partial tile reads. |
-| [crates/lpcodec-py](crates/lpcodec-py) | Python bindings (`"lpcodec-dev"`) for NumPy, Zarr v3, and `numcodecs`. |
-| [crates/lpcodec-wasm](crates/lpcodec-wasm) | WebAssembly package and JavaScript/TypeScript `zarrita.js` Zarr v3 browser plugin (`"lpcodec-dev"`). |
+| [crates/lpcodec](crates/lpcodec) | Formally verified **`LPCodec2`** (`b"LPCodec2"`) Revision-0 core Rust crate (`4,105 verified, 0 errors` in Verus, zero runtime dependencies, `1`–`64`-bit integers + floats + partial reads + zero-transcode muxing). |
+| [crates/lpcodec-lab](crates/lpcodec-lab) | Experimental research & ablation crate matching `LPCodec2` Revision-0 ([docs/format_spec.md](docs/format_spec.md)). |
+| [crates/lpcodec-bench](crates/lpcodec-bench) | Command-line benchmark runner comparing verified `LPCodec2`, pinned `LPCodec1 v0.5.0`, and external codecs across the 77-array corpus (`Lossless`, `±0.25σ`/`±0.50σ`/`±1.00σ`, Matryoshka-weighted tiers, `VQ-Xovr`, and 13-stratum `GLOBAL-VOL` worldwide scientific archive weighting). |
+| [crates/lpcodec-zarrs](crates/lpcodec-zarrs) | Plugin (`"lpcodec"`) for the Rust `zarrs` Zarr v3 library, including HTTP byte-range partial tile reads. |
+| [crates/lpcodec-py](crates/lpcodec-py) | Python bindings (`"lpcodec"`) for NumPy, Zarr v3, and `numcodecs`. |
+| [crates/lpcodec-wasm](crates/lpcodec-wasm) | WebAssembly package and JavaScript/TypeScript `zarrita.js` Zarr v3 browser plugin (`"lpcodec"`). |
 | [crates/lpcodec-cli](crates/lpcodec-cli) & [crates/lpcodec-capi](crates/lpcodec-capi) | Standalone `lpcodec` command-line tool (`mux`, `slice`, `inspect`) and C99/C++11 shared/static library (`include/lpcodec.h`). |
-| [crates/lpcodec-micro](crates/lpcodec-micro) | Zero-allocation `b"LPCodecD"` Rust (`#![no_std]`) and single-header C99 (`lpcodec_micro.h`) encoder for low-power 32-bit `RV32IMAC` microcontrollers without floating-point hardware (`1..=32`-bit packed & `i32` ADC sensors, `12.4 KiB` full / `4.8 KiB` minimal `.text`). |
-| [docs/](docs) | Design overview ([design.md](docs/design.md)), `b"LPCodecD"` wire specification & compatibility contract ([format_spec.md](docs/format_spec.md)), research roadmap ([lpcodec2_guidance.md](docs/lpcodec2_guidance.md)), 77-dataset guide & global volume census ([sample_datasets.md](docs/sample_datasets.md)), and experiment reports. |
+| [crates/lpcodec-micro](crates/lpcodec-micro) | Zero-allocation `b"LPCodec2"` Rust (`#![no_std]`) and single-header C99 (`lpcodec_micro.h`) encoder for low-power 32-bit `RV32IMAC` microcontrollers without floating-point hardware (`1..=32`-bit packed & `i32` ADC sensors, `12.4 KiB` full / `4.8 KiB` minimal `.text`). |
+| [docs/](docs) | Design overview ([design.md](docs/design.md)), `b"LPCodec2"` wire specification & compatibility contract ([format_spec.md](docs/format_spec.md)), research roadmap ([lpcodec2_guidance.md](docs/lpcodec2_guidance.md)), 77-dataset guide & global volume census ([sample_datasets.md](docs/sample_datasets.md)), and experiment reports. |
 | [paper/](paper) | Standalone technical paper draft ([main.tex](paper/main.tex), [main.pdf](paper/main.pdf), [metadata.json](paper/metadata.json), [CHANGELOG.md](paper/CHANGELOG.md)), written from scratch for a multidisciplinary audience. |
 | [AGENTS.md](AGENTS.md) | Contributor and AI-agent guide covering naming rules, plain-language documentation standards, mathematical invariants, and verification workflow. |
 
@@ -225,7 +224,7 @@ lpcodec verify temperature.lpc --expected temperature.npy
 python3 scripts/check_release_versions.py
 cargo test --workspace --locked
 
-# Benchmark LPCodecD / LPCodec1 lossless, standard-error (±0.25σ..±1.00σ, VQ-Xovr), and Effort presets
+# Benchmark LPCodec2 / LPCodec1 lossless, standard-error (±0.25σ..±1.00σ, VQ-Xovr), and Effort presets
 cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode prod
 cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode tolerance
 cargo run --release -p lpcodec-bench --bin lpcodec-bench -- --mode efforts-d
@@ -250,7 +249,7 @@ python3 scripts/check-paper
 ## Documentation & Standalone Paper
 
 - **How LPCodec Works (Accessible Overview):** [docs/design.md](docs/design.md)
-- **`LPCodecD` Bitstream Format, Compatibility & Extendability Specification:** [docs/format_spec.md](docs/format_spec.md)
+- **`LPCodec2` Bitstream Format, Compatibility & Extendability Specification:** [docs/format_spec.md](docs/format_spec.md)
 - **Research Roadmap & Design Trade-Offs:** [docs/lpcodec2_guidance.md](docs/lpcodec2_guidance.md)
 - **77-Dataset Corpus Guide & Global Volume Weighting:** [docs/sample_datasets.md](docs/sample_datasets.md)
 - **Standalone Technical Paper Draft:** [paper/main.tex](paper/main.tex) ([paper/CHANGELOG.md](paper/CHANGELOG.md)) — written from scratch for a broad scientific and engineering readership, with zero exposition dependencies on the earlier `LPCodec1` report (`aixiv.261209.000004 v1.7`).

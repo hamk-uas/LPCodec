@@ -70,7 +70,7 @@ use crate::subexp::{decode_signed_subexp_spec, decode_unsigned_subexp_spec};
 
 verus! {
 
-pub const REV0_MAGIC: [u8; 8] = *b"LPCodecD";
+pub const REV0_MAGIC: [u8; 8] = *b"LPCodec2";
 
 #[inline]
 pub(crate) fn bad_magic_header_error(magic: &[u8]) -> (err: LpcodecError)
@@ -87,7 +87,11 @@ pub(crate) fn bad_magic_header_error(magic: &[u8]) -> (err: LpcodecError)
     {
         if magic[7] == b'1' {
             LpcodecError::InvalidHeader(
-                "LPCodec1 bitstream is retired in lpcodec >= 0.6; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py",
+                "LPCodec1 bitstream is retired in lpcodec >= 2.0; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py",
+            )
+        } else if magic[7] == b'D' {
+            LpcodecError::InvalidHeader(
+                "pre-freeze LPCodecD bitstream is retired in lpcodec >= 2.0; transcode via scripts/transcode_archive.py",
             )
         } else {
             LpcodecError::InvalidHeader(
@@ -95,7 +99,7 @@ pub(crate) fn bad_magic_header_error(magic: &[u8]) -> (err: LpcodecError)
             )
         }
     } else {
-        LpcodecError::InvalidHeader("bad LPCodecD magic")
+        LpcodecError::InvalidHeader("bad LPCodec2 magic")
     }
 }
 

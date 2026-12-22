@@ -520,7 +520,7 @@ fn cli_lpcodecd_mux_and_valid_range() {
         .output()
         .unwrap();
     assert!(insp.status.success());
-    assert!(String::from_utf8_lossy(&insp.stdout).contains("\"format\":\"LPCodecD\""));
+    assert!(String::from_utf8_lossy(&insp.stdout).contains("\"format\":\"LPCodec2\""));
     assert!(
         Command::new(bin)
             .args([

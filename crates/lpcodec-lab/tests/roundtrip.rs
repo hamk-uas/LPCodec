@@ -447,7 +447,7 @@ fn smooth_quadratic_curve_with_jump_and_nodata() {
 
 #[test]
 fn audit_regressions_zero_dim_overflow_tile_dos_and_bitround_max() {
-    assert_eq!(&lpcodec_lab::MAGIC, b"LPCodecD");
+    assert_eq!(&lpcodec_lab::MAGIC, b"LPCodec2");
 
     // 1. Zero-dimension with huge trailing dims must NOT overflow stride computation.
     let mut w = BitWriter::new();

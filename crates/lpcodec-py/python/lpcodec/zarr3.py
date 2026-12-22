@@ -1,7 +1,7 @@
-"""Zarr v3 `ArrayBytesCodec` + partial-decode adapter for `LPCodecD` (`lpcodec-dev`).
+"""Zarr v3 `ArrayBytesCodec` + partial-decode adapter for `LPCodec2` (`lpcodec`).
 
 Matches `crates/lpcodec-zarrs` metadata and semantics 1-to-1:
-- Codec name: `"lpcodec-dev"` (URI alias `"https://github.com/hamk-uas/LPCodec#lpcodec-dev"`).
+- Codec name: `"lpcodec"` (URI alias `"https://github.com/hamk-uas/LPCodec#lpcodec-v2"`).
 - Configuration keys: `effort`, `tolerance`, `nodata_mode`, `subchunk_target_elems`,
   optional `subchunk_shape`, `max_subchunk_shape`, `dim_order`, `dither`, `valid_range`,
   `categorical_values`, `preserve_signed_zero`, `preserve_zero_in_lossy`.
@@ -93,7 +93,15 @@ from ._types import (
 )
 
 _CURRENT_FORMAT: str = MAGIC.decode("ascii")
-_LEGACY_LPCODEC_V3_URI: str = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev"
+_LEGACY_LPCODEC_V3_URI: str = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-v2"
+_RETIRED_DEV_NAMES: frozenset[str] = frozenset(
+    {
+        "lpcodec-dev",
+        "https://github.com/hamk-uas/LPCodec#lpcodec-dev",
+        "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev",
+    }
+)
+_RETIRED_V1_URI: str = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-v1"
 
 _ALLOWED_CONFIG_KEYS: frozenset[str] = frozenset(
     {
@@ -395,7 +403,11 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
         if format != _CURRENT_FORMAT:
             if format == "LPCodec1":
                 raise ValueError(
-                    "LPCodec1 Zarr array is retired in lpcodec >= 0.6; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py"
+                    "LPCodec1 Zarr array is retired in lpcodec >= 2.0; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py"
+                )
+            if format == "LPCodecD":
+                raise ValueError(
+                    "pre-freeze LPCodecD Zarr array is retired in lpcodec >= 2.0; transcode via scripts/transcode_archive.py"
                 )
             raise ValueError(
                 f"Unsupported LPCodec Zarr format {format!r} (this build supports {_CURRENT_FORMAT!r}); upgrade lpcodec or transcode via scripts/transcode_archive.py"
@@ -433,6 +445,14 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
         if not isinstance(data, dict):
             raise TypeError(f"Expected dict for LpcodecCodec metadata, got {type(data).__name__}")
         name = data.get("name")
+        if name == _RETIRED_V1_URI:
+            raise ValueError(
+                "LPCodec1 Zarr array is retired in lpcodec >= 2.0; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py"
+            )
+        if name in _RETIRED_DEV_NAMES:
+            raise ValueError(
+                "pre-freeze LPCodecD ('lpcodec-dev') Zarr array is retired in lpcodec >= 2.0; transcode via scripts/transcode_archive.py"
+            )
         if name not in (LPCODEC_V3_NAME, LPCODEC_V3_URI, _LEGACY_LPCODEC_V3_URI):
             raise ValueError(
                 f"Expected codec name {LPCODEC_V3_NAME!r} or {LPCODEC_V3_URI!r}, got {name!r}"
@@ -2472,6 +2492,9 @@ def write_zarr(
 register_codec(LPCODEC_V3_NAME, LpcodecCodec)
 register_codec(LPCODEC_V3_URI, LpcodecCodec)
 register_codec(_LEGACY_LPCODEC_V3_URI, LpcodecCodec)
+for _dev_n in _RETIRED_DEV_NAMES:
+    register_codec(_dev_n, LpcodecCodec)
+register_codec(_RETIRED_V1_URI, LpcodecCodec)
 
 __all__ = [
     "LPCODEC_V3_NAME",

@@ -8,7 +8,7 @@ Generates:
   - /c/index.html        C99 / C++11 FFI (lpcodec.h) & Embedded MCU C99 (lpcodec_micro.h) API reference
   - /wasm/index.html     WebAssembly & zarrita.js TypeScript/JS API reference
   - /cli/index.html      Command-line interface (lpcodec) reference
-  - /spec/index.html     LPCodecD Revision-0 wire format specification
+  - /spec/index.html     LPCodec2 Revision-0 wire format specification
   - /verification/       Verus deductive formal verification & TCB reference
   - /paper/main.pdf      Technical paper PDF
   - /.nojekyll           Disables Jekyll processing on GitHub Pages
@@ -33,9 +33,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 RUST_CRATES = [
     ("lpcodec", "lpcodec", "Formally verified core ND lossless & error-bounded codec, 1..=64-bit integer & float pipelines, partial box decode, and zero-drift re-encode."),
-    ("lpcodec-zarrs", "lpcodec_zarrs", "Zarr v3 array-to-bytes codec plugin for Rust zarrs (sync & async partial sub-chunk decoding, complex64/128 adapter, \"lpcodec-dev\")."),
+    ("lpcodec-zarrs", "lpcodec_zarrs", "Zarr v3 array-to-bytes codec plugin for Rust zarrs (sync & async partial sub-chunk decoding, complex64/128 adapter, \"lpcodec\")."),
     ("lpcodec-micro", "lpcodec_micro", "#![no_std], zero-FPU Rust encoder & zero-transcode multi-packet Zarr v3 chunk muxer for 1..=32-bit RV32IMAC / ESP32-C6 MCUs."),
-    ("lpcodec-wasm", "lpcodec_wasm", "Zero-dependency wasm32-unknown-unknown exports powering browser & Node.js LPCodecD encode, decode, and HTTP Range box reads."),
+    ("lpcodec-wasm", "lpcodec_wasm", "Zero-dependency wasm32-unknown-unknown exports powering browser & Node.js LPCodec2 encode, decode, and HTTP Range box reads."),
 ]
 
 
@@ -522,7 +522,7 @@ def render_topbar(root_rel: str, version: str, active: str) -> str:
         ("c", "C / Embedded", f"{prefix}c/index.html"),
         ("wasm", "WASM / JS", f"{prefix}wasm/index.html"),
         ("cli", "CLI", f"{prefix}cli/index.html"),
-        ("spec", "LPCodecD Spec", f"{prefix}spec/index.html"),
+        ("spec", "LPCodec2 Spec", f"{prefix}spec/index.html"),
         ("verification", "Verification", f"{prefix}verification/index.html"),
         ("paper", "Paper (PDF)", f"{prefix}paper/main.pdf"),
         ("github", "GitHub ↗", "https://github.com/hamk-uas/LPCodec"),
@@ -535,7 +535,7 @@ def render_topbar(root_rel: str, version: str, active: str) -> str:
   <a class="topbar-brand" href="{prefix}index.html">
     <span>LPCodec Docs</span>
     <span class="badge">v{html.escape(version)}</span>
-    <span class="badge badge-ok">LPCodecD · Verus Verified</span>
+    <span class="badge badge-ok">LPCodec2 · Verus Verified</span>
   </a>
   <nav class="topnav">{nav_html}</nav>
 </header>"""
@@ -558,7 +558,7 @@ def page_shell(title: str, root_rel: str, version: str, active: str, body: str, 
   {render_topbar(root_rel, version, active)}
   {body}
   <footer>
-    LPCodec v{html.escape(version)} · Development wire format <code>LPCodecD</code> (<code>lpcodec-dev</code>) ·
+    LPCodec v{html.escape(version)} · Frozen wire format <code>LPCodec2</code> (<code>lpcodec</code>) ·
     <a href="https://github.com/hamk-uas/LPCodec">hamk-uas/LPCodec</a> ·
     Licensed under the Apache License, Version 2.0 · 2026 HAMK Häme University of Applied Sciences
   </footer>
@@ -1056,14 +1056,14 @@ def build_portal_index(out_dir: Path, version: str) -> None:
   <section class="hero">
     <h1>LPCodec API Documentation</h1>
     <p>Unified multi-language API reference and wire-format documentation for <strong>LPCodec v{html.escape(version)}</strong>
-       (<code>LPCodecD</code> / Zarr &amp; Python codec ID <code>&quot;lpcodec-dev&quot;</code>) — a formally verified
+       (<code>LPCodec2</code> / Zarr &amp; Python codec ID <code>&quot;lpcodec&quot;</code>) — a formally verified
        multi-dimensional lossless and error-bounded array codec for Zarr v3, scientific computing, browsers, and embedded sensors.</p>
-    <div style="margin:0.9rem 0 1.1rem;padding:0.8rem 1rem;border-radius:8px;border:1px solid #d4a72c;background:rgba(212,167,44,0.12);font-size:0.93rem;">
-      <strong>Active Development Notice (<code>LPCodecD</code> on HAMK's <code>main</code>):</strong>
-      <code>LPCodecD</code> (<code>b&quot;LPCodecD&quot;</code>, codec ID <code>&quot;lpcodec-dev&quot;</code>) is the living
-      pre-freeze format; the final next-generation format name remains reserved until
-      explicit specification freeze. Users needing an evaluation-only <code>LPCodec1</code> implementation should refer to
-      the <a href="https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.5.0"><code>v0.5.0</code> release in Olli Niemitalo's original repository</a>.
+    <div style="margin:0.9rem 0 1.1rem;padding:0.8rem 1rem;border-radius:8px;border:1px solid #2da44e;background:rgba(45,164,78,0.10);font-size:0.93rem;">
+      <strong>Frozen Wire Format (<code>LPCodec2</code> · <code>v{html.escape(version)}</code>):</strong>
+      <code>LPCodec2</code> (<code>b&quot;LPCodec2&quot;</code>, codec ID <code>&quot;lpcodec&quot;</code>) is frozen with permanent
+      Revision-0 reader backward compatibility and deductive Verus verification. Users needing an evaluation-only
+      <code>LPCodec1</code> implementation should refer to the
+      <a href="https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.5.0"><code>v0.5.0</code> release in Olli Niemitalo's original repository</a>.
     </div>
     <div class="pill-row">
       <span class="badge badge-ok">4,105 Verus Verified Items · 0 Errors</span>
@@ -1101,7 +1101,7 @@ def build_portal_index(out_dir: Path, version: str) -> None:
       <div>
         <h2><a href="./python/lpcodec.html">Python, Zarr v3 &amp; NumCodecs</a> <span class="badge">pdoc</span></h2>
         <p>Zero-<code>unsafe</code> PyO3 (<code>abi3-py311</code>) bindings for NumPy, Zarr-Python v3
-           (<code>"lpcodec-dev"</code>), <code>numcodecs</code>, reader-side <code>out_dtype</code> views, sub-chunk streaming, and zero-drift re-encoding.</p>
+           (<code>"lpcodec"</code>), <code>numcodecs</code>, reader-side <code>out_dtype</code> views, sub-chunk streaming, and zero-drift re-encoding.</p>
         <div class="symbol-links">
           <a href="./python/lpcodec.html#encode">lpcodec.encode</a>
           <a href="./python/lpcodec.html#decode">lpcodec.decode</a>
@@ -1174,16 +1174,16 @@ def build_portal_index(out_dir: Path, version: str) -> None:
 
     <div class="card">
       <div>
-        <h2><a href="./spec/index.html">Wire Spec &amp; Verification</a> <span class="badge">LPCodecD</span></h2>
-        <p><code>LPCodecD</code> Revision-0 bitstream specification, deductive Verus formal verification architecture,
+        <h2><a href="./spec/index.html">Wire Spec &amp; Verification</a> <span class="badge">LPCodec2</span></h2>
+        <p><code>LPCodec2</code> Revision-0 bitstream specification, deductive Verus formal verification architecture,
            trust boundary table, and technical paper.</p>
         <div class="symbol-links">
-          <a href="./spec/index.html">LPCodecD Bitstream Spec</a>
+          <a href="./spec/index.html">LPCodec2 Bitstream Spec</a>
           <a href="./verification/index.html">Verus Proofs &amp; TCB</a>
           <a href="./paper/main.pdf">Technical Paper (PDF)</a>
         </div>
       </div>
-      <div style="margin-top:1rem;"><a href="./spec/index.html">Read LPCodecD specification →</a></div>
+      <div style="margin-top:1rem;"><a href="./spec/index.html">Read LPCodec2 specification →</a></div>
     </div>
   </section>
 
@@ -1276,7 +1276,7 @@ def main() -> None:
 
     for slug, title, md_rel, active in [
         ("cli", "CLI Reference (lpcodec)", "crates/lpcodec-cli/README.md", "cli"),
-        ("spec", "LPCodecD Wire Format Specification", "docs/format_spec.md", "spec"),
+        ("spec", "LPCodec2 Wire Format Specification", "docs/format_spec.md", "spec"),
         ("verification", "Verus Formal Verification & Trust Model", "docs/verification.md", "verification"),
     ]:
         sec_dir = out_dir / slug

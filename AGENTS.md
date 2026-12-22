@@ -1,18 +1,18 @@
 # Research, Architectural & Branch Guidance for Agents (`main`)
 
-This document covers the **`main`** branch of [HAMK's LPCodec repository](https://github.com/hamk-uas/LPCodec), which hosts ongoing `LPCodecD` development and the work toward `LPCodec2` (see [README.md](./README.md) and [docs/lpcodec2_guidance.md](./docs/lpcodec2_guidance.md)).
+This document covers the **`main`** branch of [HAMK's LPCodec repository](https://github.com/hamk-uas/LPCodec), which hosts the frozen, deductively verified **`LPCodec2`** (`v2.0.0`) array codec (see [README.md](./README.md), [docs/format_spec.md](./docs/format_spec.md), and [docs/lpcodec2_guidance.md](./docs/lpcodec2_guidance.md)).
 
 ---
 
 ## 1. Branch Charter, Format Identifiers & Documentation Policy
 
-1. **Living development format identifier (`"LPCodecD"` — never `"LPCodec2"` until freeze):**
-   - All in-development bitstreams, 8-byte magic headers (`b"LPCodecD"`), CLI inspection labels, and experimental Zarr/Python registrations (`"lpcodec-dev"`) MUST use **`"LPCodecD"`**.
-   - **Never** emit, register, or expose `"LPCodec2"` (`b"LPCodec2"`) as a format identifier until the specification is explicitly frozen and deductively verified.
+1. **Frozen wire format identifier (`"LPCodec2"` — permanent Revision-0 reader backward compatibility):**
+   - All production bitstreams, 8-byte magic headers (`b"LPCodec2"`), CLI inspection labels, and Zarr v3 / Python / `numcodecs` registrations (`"lpcodec"`, URI `"https://github.com/hamk-uas/LPCodec#lpcodec-v2"`, `"format": "LPCodec2"`) use the frozen **`"LPCodec2"`** format identifier.
+   - Pre-freeze `"LPCodecD"` (`"lpcodec-dev"`) and retired `"LPCodec1"` (`b"LPCodec1"`) streams are rejected with an actionable migration message pointing to [`scripts/transcode_archive.py`](./scripts/transcode_archive.py); experimental ablations inside `crates/lpcodec-lab` use internal `b"LPCodecA"` only when overriding research flags.
 2. **`LPCodec1` deprecation & reference commit:**
-   - `crates/lpcodec` implements the formally verified **`"LPCodecD"` (`b"LPCodecD"`) Revision-0** engine (`4,105 verified, 0 errors` in Verus), matching `crates/lpcodec-lab` across all lossless, lossy, partial-read, arbitrary-bit-depth (`1..=64`-bit), and zero-transcode muxing modes, while ecosystem Zarr/Python bindings register under `"lpcodec-dev"`.
+   - `crates/lpcodec` implements the formally verified **`"LPCodec2"` (`b"LPCodec2"`) Revision-0** engine (`4,105 verified, 0 errors` in Verus), matching `crates/lpcodec-lab` across all lossless, lossy, partial-read, arbitrary-bit-depth (`1..=64`-bit), and zero-transcode muxing modes, while ecosystem Zarr/Python bindings register under `"lpcodec"`.
    - **`LPCodec1` format support is retired on `main`** rather than carried forward as dual-format code. The `lpcodec1` branch preserves the final evaluation-only `LPCodec1` commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f). Direct users to the [`v0.5.0` release](https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.5.0) in Olli Niemitalo's original repository.
-   - Do **not** push `v*` git tags from `main` while the format is `"LPCodecD"` (`.github/workflows/release.yml` publishes `v*` tags; `.github/workflows/docs.yml` deploys GitHub Pages strictly from `main`).
+   - Do **not** push `v*` git tags remotely unless explicitly requested (`.github/workflows/release.yml` publishes `v*` tags; `.github/workflows/docs.yml` deploys GitHub Pages from `main`).
 3. **Ground-up, plain-language documentation & standalone paper (`paper/`) for a multidisciplinary audience:**
    - All documentation (`README.md`, `docs/`, `AGENTS.md`) and the technical paper (`paper/main.tex`, `paper/metadata.json`, `paper/CHANGELOG.md`) on `main` are authored **from scratch** rather than patching `LPCodec1` text.
    - **Audience & plain-language rule (mandatory):** Write for a **multidisciplinary audience**. Do **not** assume that a reader is simultaneously a domain specialist in every data-intensive field (Earth observation, climate, oceanography, astronomy, medical imaging, microscopy, audio, tabular telemetry, machine learning) **and** a specialist in data compression, information theory, digital signal processing, IEEE 754 computer arithmetic, or formal verification:

@@ -145,8 +145,8 @@ fn zarrs_v3_all_12_dtypes_roundtrip_and_auto_open() {
             .expect("build Zarr v3 array");
         array.store_metadata().expect("store zarr.json");
 
-        // Verify metadata JSON contains `"lpcodec-dev"`.
-        assert_eq!(LPCODEC_V3_NAME, "lpcodec-dev");
+        // Verify metadata JSON contains `"lpcodec"`.
+        assert_eq!(LPCODEC_V3_NAME, "lpcodec");
         let meta_json = serde_json::to_string(array.metadata()).unwrap();
         assert!(
             meta_json.contains(LPCODEC_V3_NAME),
@@ -728,7 +728,7 @@ fn zarrs_v3_dither_signed_zero_exact_special_and_inf_metadata_roundtrip() {
     // `preserve_zero_in_lossy`) into Zarr v3 JSON while deserializing older minimal `zarr.json` cleanly.
     let def_codec = LpcodecCodec::default();
     let def_json = serde_json::to_value(def_codec.configuration_typed()).unwrap();
-    assert_eq!(def_json["format"], serde_json::json!("LPCodecD"));
+    assert_eq!(def_json["format"], serde_json::json!("LPCodec2"));
     assert_eq!(def_json["dither"], serde_json::json!({"mode": "auto"}));
     assert_eq!(def_json["preserve_signed_zero"], serde_json::json!(true));
     assert_eq!(def_json["preserve_zero_in_lossy"], serde_json::json!(false));

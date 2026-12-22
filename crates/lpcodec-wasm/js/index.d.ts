@@ -189,12 +189,12 @@ export interface DecodedPackedChunk {
   toTypedArray(): LpcodecTypedArray;
 }
 
-/** Canonical Zarr v3 codec identifier (`"lpcodec-dev"`). */
-export declare const LPCODEC_V3_NAME: "lpcodec-dev";
-/** Canonical Zarr v3 extension URI (`"https://github.com/hamk-uas/LPCodec#lpcodec-dev"`). */
-export declare const LPCODEC_V3_URI: "https://github.com/hamk-uas/LPCodec#lpcodec-dev";
-/** 8-byte wire magic prefix (`"LPCodecD"`). */
-export declare const MAGIC: "LPCodecD";
+/** Canonical Zarr v3 codec identifier (`"lpcodec"`). */
+export declare const LPCODEC_V3_NAME: "lpcodec";
+/** Canonical Zarr v3 extension URI (`"https://github.com/hamk-uas/LPCodec#lpcodec-v2"`). */
+export declare const LPCODEC_V3_URI: "https://github.com/hamk-uas/LPCodec#lpcodec-v2";
+/** 8-byte wire magic prefix (`"LPCodec2"`). */
+export declare const MAGIC: "LPCodec2";
 /** Default anti-zip-bomb element cap (`268_435_456` elements). */
 export declare const DEFAULT_MAX_ELEMENTS: number;
 

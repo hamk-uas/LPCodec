@@ -1,8 +1,8 @@
 # lpcodec
 
-Formally verified, integer-only decoding, zero-dependency Rust core implementing the **`"LPCodecD"`** Revision-0 multi-dimensional linear-predictive array chunk codec.
+Formally verified, integer-only decoding, zero-dependency Rust core implementing the **`"LPCodec2"`** Revision-0 multi-dimensional linear-predictive array chunk codec.
 
-> **Development Format Notice (`"LPCodecD"`):** On `main`, bitstreams carry the 8-byte development magic `b"LPCodecD"` (`"lpcodec-dev"` in Zarr v3 / Python). For an evaluation-only `LPCodec1` implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) on `lpcodec1`.
+> **Format Status (`"LPCodec2"`):** Bitstreams carry the frozen 8-byte magic `b"LPCodec2"` (`"lpcodec"` in Zarr v3 / Python). For an evaluation-only `LPCodec1` (`v0.5.0`) implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) on `lpcodec1`.
 
 ## Features
 
@@ -38,9 +38,9 @@ assert_eq!(decoded_f32.dtype, Dtype::F32);
 
 ## Ecosystem & Specifications
 
-- **Zarr v3 (`zarrs`) plugin:** [`lpcodec-zarrs`](../lpcodec-zarrs/README.md) (`"lpcodec-dev"`)
+- **Zarr v3 (`zarrs`) plugin:** [`lpcodec-zarrs`](../lpcodec-zarrs/README.md) (`"lpcodec"`)
 - **Python / NumPy / `numcodecs` / Zarr-Python v3:** [`lpcodec-py`](../lpcodec-py/README.md)
-- **Wire specification (`"LPCodecD"`):** [`docs/format_spec.md`](../../docs/format_spec.md)
+- **Wire specification (`"LPCodec2"`):** [`docs/format_spec.md`](../../docs/format_spec.md)
 - **Verification & trust boundary:** [`docs/verification.md`](../../docs/verification.md)
 
 ## License

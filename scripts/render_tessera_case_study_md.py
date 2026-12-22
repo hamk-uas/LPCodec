@@ -131,7 +131,7 @@ def main() -> None:
         "1. an `int8` array of rounded integer codes (`[-127, +127]`, `128 B/px` uncompressed), and",
         "2. a separate `float32` array of per-pixel scale factors (`max |x_c| / 127`, `4 B/px` uncompressed), marking open-water pixels with `0` codes plus `NaN` scales.",
         "",
-        "Looking at the storage pipeline holistically reveals three practical bottlenecks in that two-array convention—and how **`LPCodecD`** (the in-development `b\"LPCodecD\"` / `\"lpcodec-dev\"` format toward frozen `LPCodec2`) resolves all three at once:",
+        "Looking at the storage pipeline holistically reveals three practical bottlenecks in that two-array convention—and how **`LPCodec2`** (`b\"LPCodec2\"`, Zarr v3 codec `\"lpcodec\"`) resolves all three at once:",
         "",
         "- **Precision matched to physical satellite revisit uncertainty (`2.5×–3.8×` smaller stores):** Splitting a single year's clear satellite passes into odd-numbered vs. even-numbered dates shows that natural cloud timing causes an intrinsic per-channel uncertainty of **`σ_obs ≈ 0.082–0.097`** across agricultural, estuarine, and cloudy maritime landscapes. The `int8 + scale` format (`RMSE ≈ 0.0087`, `~101–111 B/px` compressed in `dClimate`) records **`~10×` finer precision than the satellite time series itself supports**. Compressing the native `float32` embeddings directly with `LPCodecD` at **`±0.5σ_obs`** (`RMSE = 0.028`, raising total revisit variance by `< 4.2%`) shrinks pure-land storage to **`40.4 B/px`** (**`36.9 B/px`** with Matryoshka channel-graded tolerances, and **`29.5 B/px`** at `±1.0σ_obs`).",
         "- **Simpler single-array Zarr v3 ergonomics, fast partial reads, and reader-side narrowing:** Keeping **one canonical `float32` Zarr v3 array** (`[year, band, y, x]`) eliminates dual-array metadata conventions and extra cloud HTTP requests for `scales`. Inside each Zarr chunk (`[1, 16, 128, 128]`), `LPCodecD` indexes independent `[1, 1, 64, 64]` sub-chunks (`640 m × 640 m` tiles): all-water chunks take `0 B`, coastal water sub-chunks take `1 B`, fetching a `64×64` farm parcel across `K = 32` channels reads just **`40.4 kB`** (`12×–45×` less I/O than `dClimate`), and memory-constrained Python, Rust, C, or browser WebAssembly (`zarrita.js`) clients can decode directly into `bfloat16` or `float16` (`zarr_view`, `iter_zarr_subchunks` inside an `8 KiB` buffer) without materializing `float32`.",
@@ -305,14 +305,25 @@ def main() -> None:
         "",
         "| Workflow & Goal | Recommended Representation | `WI` Size (`B/px`) | Why Choose It |",
         "| :--- | :--- | :---: | :--- |",
-        f"| **Canonical TESSERA v2 Zarr v3 archive** *(after `LPCodecD` freezes as `LPCodec2`; pilot with `\"lpcodec-dev\"` today, or keep `dClimate ADR-031 v2` until freeze)* | **Single `float32` Zarr v3 array + `LPCodecD` (`0.5σ_obs` or `Matryoshka-Graded`, dithered)** | **`{wi_m['LPD-Matryoshka-Graded']['land_bytes_per_px']:.1f}–{wi_m['LPD-0.5sig-SubDith']['land_bytes_per_px']:.1f} B/px`** | Eliminates split `int8 + scale` arrays; `2.5×–2.8×` smaller than `dClimate`; strict `|e| ≤ τ`; `0.000%` terracing; `40 kB` `64×64` parcel reads; on-demand `bfloat16`/`float16` views across Python, Rust, C, and JS/WASM; Verus-verified integer decoder. |",
+        f"| **Canonical TESSERA v2 Zarr v3 archive** | **Single `float32` Zarr v3 array + `LPCodec2` (`0.5σ_obs` or `Matryoshka-Graded`, dithered)** | **`{wi_m['LPD-Matryoshka-Graded']['land_bytes_per_px']:.1f}–{wi_m['LPD-0.5sig-SubDith']['land_bytes_per_px']:.1f} B/px`** | Eliminates split `int8 + scale` arrays; `2.5×–2.8×` smaller than `dClimate`; strict `|e| ≤ τ`; `0.000%` terracing; `40 kB` `64×64` parcel reads; on-demand `bfloat16`/`float16` views across Python, Rust, C, and JS/WASM; Verus-verified integer decoder. |",
         f"| **Drop-in lossless mirror of existing `int8 + scale` stores** | **`Int8 + Scale` + Lossless `LPCodecD`** | **`{wi_m['TESSERA-Int8+Scale-LPCodecD']['land_bytes_per_px']:.1f} B/px`** | `100%` bit-for-bit identical to `int8 + scale` (`33%–39%` smaller than `dClimate` `Zstd + Pcodec`, `4.4×` smaller parcel I/O). |",
         f"| **Fast regional mapping / similarity search on leading Matryoshka prefixes** | **Single `float32` `LPCodecD` on `K = 16` or `32` (`0.5σ–1.0σ`)** | **`{wi_k16_10['land_bytes_per_px']:.1f}–{wi_k16_05['land_bytes_per_px']:.1f} B/px`** | Retains `{wi_k16_10['k16_recall_at_10']:.2f}–{wi_k16_05['k16_recall_at_10']:.2f}` `K = 16 Recall@10`, strict error bounds, and sub-chunk random access at `>700 MB/s` CPU decode. |",
         "| **Sub-byte global preview, offline laptop/browser cache, or compressed-domain linear probes** | **`Tessera-VQ` (`p = 512`)** *(any model)* or **`GeoRVQ`** *(trained `v1.1`)* | **`0.12–0.95 B/px`** | `500×–4,000×` compression and tiny indexed RAM footprint for coarse land-cover mapping, trading away fine-grained similarity search (`Recall@10 ≤ 0.45`), rare-anomaly bounds, and (`GeoRVQ`) zero-shot cross-model generality. |",
         "",
     ]
 
-    OUT_MD.write_text("\n".join(lines), encoding="utf-8")
+    OUT_MD.write_text(
+        "\n".join(lines)
+        .replace("TESSERA-Int8+Scale-LPCodecD", "__KEY_I8_LPD__")
+        .replace("FP32-Lossless-LPCodecD", "__KEY_FP32_LPD__")
+        .replace("update_tessera_lpcodecd_study.py", "__SCRIPT_LPD__")
+        .replace("LPCodecD", "LPCodec2")
+        .replace("v0.6.0", "v2.0.0")
+        .replace("__KEY_I8_LPD__", "TESSERA-Int8+Scale-LPCodecD")
+        .replace("__KEY_FP32_LPD__", "FP32-Lossless-LPCodecD")
+        .replace("__SCRIPT_LPD__", "update_tessera_lpcodecd_study.py"),
+        encoding="utf-8",
+    )
     print(f"Wrote {OUT_MD} ({len(lines)} lines)")
 
 

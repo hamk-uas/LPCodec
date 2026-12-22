@@ -1,4 +1,4 @@
-"""Python, `numcodecs`, and Zarr v3 bindings for `LPCodecD` (`lpcodec-dev`)."""
+"""Python, `numcodecs`, and Zarr v3 bindings for `LPCodec2` (`lpcodec`)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-__version__ = "0.6.0"
+__version__ = "2.0.0"
 
 from ._lpcodec import (
     LPCODEC_V3_NAME,

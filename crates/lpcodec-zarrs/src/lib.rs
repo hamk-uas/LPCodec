@@ -1,8 +1,8 @@
-//! Zarr v3 (`zarrs`) `ArrayToBytes` codec adapter for `"LPCodecD"` (`"lpcodec-dev"`).
+//! Zarr v3 (`zarrs`) `ArrayToBytes` codec adapter for `"LPCodec2"` (`"lpcodec"`).
 //!
 //! Features:
-//! - Automatic `zarrs` plugin registration under V3 name `"lpcodec-dev"` (and URI alias
-//!   `"https://github.com/hamk-uas/LPCodec#lpcodec-dev"`), so `Array::open` automatically
+//! - Automatic `zarrs` plugin registration under V3 name `"lpcodec"` (and URI alias
+//!   `"https://github.com/hamk-uas/LPCodec#lpcodec-v2"`), so `Array::open` automatically
 //!   instantiates `LpcodecCodec` from Zarr v3 metadata.
 //! - Supports all 12 scalar LPCodec dtypes (`int8..uint64`, `float16`, `bfloat16`, `float32`,
 //!   `float64`) plus `complex64` and `complex128` via a zero-copy trailing `(..., 2)` component axis.
@@ -55,12 +55,16 @@ use zarrs_codec::{
     PartialDecoderCapability, PartialEncoderCapability, RecommendedConcurrency,
 };
 
-/// Zarr v3 codec identifier for the in-development `"LPCodecD"` bitstream.
-pub const LPCODEC_V3_NAME: &str = "lpcodec-dev";
-/// Canonical URI alias for `"LPCodecD"` in Zarr v3 metadata.
-pub const LPCODEC_V3_URI: &str = "https://github.com/hamk-uas/LPCodec#lpcodec-dev";
+/// Zarr v3 codec identifier for the frozen `"LPCodec2"` bitstream.
+pub const LPCODEC_V3_NAME: &str = "lpcodec";
+/// Canonical URI alias for `"LPCodec2"` in Zarr v3 metadata.
+pub const LPCODEC_V3_URI: &str = "https://github.com/hamk-uas/LPCodec#lpcodec-v2";
 /// Legacy repository URI alias retained for read backward compatibility.
-pub const LPCODEC_V3_LEGACY_URI: &str = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev";
+pub const LPCODEC_V3_LEGACY_URI: &str = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-v2";
+const RETIRED_DEV_V3_NAME: &str = "lpcodec-dev";
+const RETIRED_DEV_V3_URI: &str = "https://github.com/hamk-uas/LPCodec#lpcodec-dev";
+const RETIRED_DEV_LEGACY_URI: &str = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev";
+const RETIRED_V1_URI: &str = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-v1";
 
 /// Encoder effort level in Zarr v3 JSON metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -958,7 +962,13 @@ impl LpcodecCodec {
         if config.format != supported_fmt {
             if config.format == "LPCodec1" {
                 return Err(PluginCreateError::Other(
-                    "LPCodec1 Zarr array is retired in lpcodec >= 0.6; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py"
+                    "LPCodec1 Zarr array is retired in lpcodec >= 2.0; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py"
+                        .into(),
+                ));
+            }
+            if config.format == "LPCodecD" {
+                return Err(PluginCreateError::Other(
+                    "pre-freeze LPCodecD Zarr array is retired in lpcodec >= 2.0; transcode via scripts/transcode_archive.py"
                         .into(),
                 ));
             }
@@ -1426,7 +1436,14 @@ fn le_to_ne_vec(mut v: Vec<u8>, bw: usize) -> Vec<u8> {
 }
 
 zarrs::plugin::impl_extension_aliases!(LpcodecCodec,
-    v3: LPCODEC_V3_NAME, [LPCODEC_V3_URI, LPCODEC_V3_LEGACY_URI]
+    v3: LPCODEC_V3_NAME, [
+        LPCODEC_V3_URI,
+        LPCODEC_V3_LEGACY_URI,
+        RETIRED_DEV_V3_NAME,
+        RETIRED_DEV_V3_URI,
+        RETIRED_DEV_LEGACY_URI,
+        RETIRED_V1_URI
+    ]
 );
 
 inventory::submit! {
@@ -1435,6 +1452,19 @@ inventory::submit! {
 
 impl CodecTraitsV3 for LpcodecCodec {
     fn create(metadata: &MetadataV3) -> Result<Codec, PluginCreateError> {
+        let name = metadata.name();
+        if name == RETIRED_V1_URI {
+            return Err(PluginCreateError::Other(
+                "LPCodec1 Zarr array is retired in lpcodec >= 2.0; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py"
+                    .into(),
+            ));
+        }
+        if name == RETIRED_DEV_V3_NAME || name == RETIRED_DEV_V3_URI || name == RETIRED_DEV_LEGACY_URI {
+            return Err(PluginCreateError::Other(
+                "pre-freeze LPCodecD ('lpcodec-dev') Zarr array is retired in lpcodec >= 2.0; transcode via scripts/transcode_archive.py"
+                    .into(),
+            ));
+        }
         let config: LpcodecCodecConfiguration = metadata.to_typed_configuration()?;
         let codec = Arc::new(LpcodecCodec::new_with_configuration(&config)?);
         Ok(Codec::ArrayToBytes(codec))

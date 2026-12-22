@@ -19,7 +19,7 @@ import {
 } from "./index.mjs";
 
 const FLOAT_DTYPES = new Set(["float16", "bfloat16", "float32", "float64"]);
-const LEGACY_LPCODEC_V3_URI = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev";
+const LEGACY_LPCODEC_V3_URI = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-v2";
 const VALID_V3_NAMES = new Set([LPCODEC_V3_NAME, LPCODEC_V3_URI, LEGACY_LPCODEC_V3_URI]);
 const JSON_DECODER = new TextDecoder();
 const SHARD_EMPTY_SENTINEL = 0xffff_ffff_ffff_ffffn;
@@ -141,7 +141,12 @@ export class LpcodecZarritaCodec {
     if (fmt !== MAGIC) {
       if (fmt === "LPCodec1") {
         throw new Error(
-          "LPCodec1 Zarr array is retired in lpcodec >= 0.6; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py"
+          "LPCodec1 Zarr array is retired in lpcodec >= 2.0; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py"
+        );
+      }
+      if (fmt === "LPCodecD") {
+        throw new Error(
+          "pre-freeze LPCodecD Zarr array is retired in lpcodec >= 2.0; transcode via scripts/transcode_archive.py"
         );
       }
       throw new Error(
@@ -259,7 +264,12 @@ function normalizeZarrCodecConfig(rawCfg = {}) {
   if (fmt !== MAGIC) {
     if (fmt === "LPCodec1") {
       throw new Error(
-        "LPCodec1 Zarr array is retired in lpcodec >= 0.6; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py"
+        "LPCodec1 Zarr array is retired in lpcodec >= 2.0; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py"
+      );
+    }
+    if (fmt === "LPCodecD") {
+      throw new Error(
+        "pre-freeze LPCodecD Zarr array is retired in lpcodec >= 2.0; transcode via scripts/transcode_archive.py"
       );
     }
     throw new Error(
@@ -344,7 +354,7 @@ export function registerLpcodec(registry, options = {}) {
   registry.set(LPCODEC_V3_NAME, loader);
   registry.set(LPCODEC_V3_URI, loader);
   registry.set(LEGACY_LPCODEC_V3_URI, loader);
-  registry.set("numcodecs.lpcodec-dev", loader);
+  registry.set("numcodecs.lpcodec", loader);
   return registry;
 }
 

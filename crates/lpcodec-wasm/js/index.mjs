@@ -5,9 +5,9 @@
 
 import { readFileUrl } from "#file-loader";
 
-export const LPCODEC_V3_NAME = "lpcodec-dev";
-export const LPCODEC_V3_URI = "https://github.com/hamk-uas/LPCodec#lpcodec-dev";
-export const MAGIC = "LPCodecD";
+export const LPCODEC_V3_NAME = "lpcodec";
+export const LPCODEC_V3_URI = "https://github.com/hamk-uas/LPCodec#lpcodec-v2";
+export const MAGIC = "LPCodec2";
 export const DEFAULT_MAX_ELEMENTS = 268_435_455; // (isize::MAX / 8) on 32-bit wasm32
 
 const LPW_OK = 0;

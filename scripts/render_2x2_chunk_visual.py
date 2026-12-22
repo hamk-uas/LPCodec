@@ -263,10 +263,10 @@ def main() -> None:
         return encode_decode_2x2_chunks(rgb, one)
 
     codec_specs = [
-        ("LPCodecD\n(Pixel Dithered)", "lpcodecd", 1.0, 6500.0, True, codec_lpcodecd),
-        ("LPCodecD\n(Pixel Undithered)", "lpcodecd_undith", 1.0, 6500.0, True, codec_lpcodecd_undith),
-        ("DCT + LPCodecD\n(5D Dithered)", "dct5d_lpcodecd", 1.2, 7.0, True, codec_dct5d_lpcodecd),
-        ("DCT + LPCodecD\n(5D Undithered)", "dct5d_undith", 0.2, 4.2, True, codec_dct5d_undith),
+        ("LPCodec2\n(Pixel Dithered)", "lpcodecd", 1.0, 6500.0, True, codec_lpcodecd),
+        ("LPCodec2\n(Pixel Undithered)", "lpcodecd_undith", 1.0, 6500.0, True, codec_lpcodecd_undith),
+        ("DCT + LPCodec2\n(5D Dithered)", "dct5d_lpcodecd", 1.2, 7.0, True, codec_dct5d_lpcodecd),
+        ("DCT + LPCodec2\n(5D Undithered)", "dct5d_undith", 0.2, 4.2, True, codec_dct5d_undith),
         ("GeoZL-Linear", "geozl_linear", 1.0, 4500.0, True, codec_geozl_linear),
         ("SPERR 3D\n(Wavelet)", "sperr", 0.08, 6.0, False, codec_sperr),
         ("ZFP 3D\n(4x4x4 Transform)", "zfp", 0.20, 3.50, False, codec_zfp),

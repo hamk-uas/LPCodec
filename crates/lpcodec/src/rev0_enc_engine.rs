@@ -14621,10 +14621,10 @@ pub(crate) mod nd {
         write_signed_subexp, write_unsigned_subexp,
     };
 
-    pub(crate) const MAGIC: [u8; 8] = *b"LPCodecD";
-    pub(crate) const STREAMING_FRAME_ENVELOPE_PREFIX: [u8; 16] = *b"LPCodecD\xFFFRM\0\0\0\0";
+    pub(crate) const MAGIC: [u8; 8] = *b"LPCodec2";
+    pub(crate) const STREAMING_FRAME_ENVELOPE_PREFIX: [u8; 16] = *b"LPCodec2\xFFFRM\0\0\0\0";
     /// Internal lab-only header magic used strictly when `lpcodec-bench` ablation modes override Phase-1A
-    /// research flags (`coef_shift != 4`, `kalman_ma != Off`, etc.), keeping `b"LPCodecD"` 100% pure Revision 0.
+    /// research flags (`coef_shift != 4`, `kalman_ma != Off`, etc.), keeping `b"LPCodec2"` 100% pure Revision 0.
     const LAB_ABLATION_MAGIC: [u8; 8] = *b"LPCodecA";
     const MAX_CHANNEL_SLICES: usize = 32;
     const MAX_PER_SLICE_K: usize = 256;
@@ -22180,7 +22180,11 @@ pub(crate) mod nd {
             (parsed, Some(parsed))
         } else if &magic[..7] == b"LPCodec" && magic[7] == b'1' {
             return Err(LpcodecError::InvalidHeader(
-                "LPCodec1 bitstream is retired in lpcodec >= 0.6; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py",
+                "LPCodec1 bitstream is retired in lpcodec >= 2.0; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py",
+            ));
+        } else if &magic[..7] == b"LPCodec" && magic[7] == b'D' {
+            return Err(LpcodecError::InvalidHeader(
+                "pre-freeze LPCodecD bitstream is retired in lpcodec >= 2.0; transcode via scripts/transcode_archive.py",
             ));
         } else if &magic[..7] == b"LPCodec" {
             return Err(LpcodecError::InvalidHeader(
