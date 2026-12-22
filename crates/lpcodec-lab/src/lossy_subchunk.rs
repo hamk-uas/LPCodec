@@ -26,7 +26,7 @@ use crate::nd::Effort;
 use crate::order::permute_slice;
 use crate::quant::{
     ResolvedValidRange, canonicalize_float_zero_raw, clamp_raw_to_valid_range,
-    float_abs_elem_within_bound,
+    float_abs_elem_within_bound, raw_step_next_down, raw_step_next_up, raw_within_valid_range,
 };
 use crate::step_map::{
     ChunkLossySpec, compand_dither_recon_raw, eval_subchunk_knot_levels_perm, float_q4_sbits,
@@ -229,14 +229,67 @@ fn read_lossy_masks_and_pt(
     ))
 }
 
+/// Finalize a reconstructed foreground element: clamp to `valid_range`, and when `!has_active_dither`,
+/// nudge 1 representable unit (`+1` / `+1 ULP`, then `-1` / `-1 ULP`, repeating past adjacent
+/// semantic-protected `categorical_values`) if the unshifted lattice point landed on `nodata` or a
+/// protected `categorical_values` entry. Matches `finalize_lossy_fg_elem_rev0` bit-for-bit.
+#[inline]
+fn finalize_lossy_fg_raw(
+    dtype: Dtype,
+    nodata: NodataValue,
+    sem_cat_dict: Option<&ChunkCategoricalDict>,
+    valid_range: ResolvedValidRange,
+    has_active_dither: bool,
+    raw: u64,
+) -> u64 {
+    let rc0 = clamp_raw_to_valid_range(dtype, raw & dtype.width_mask(), valid_range);
+    if has_active_dither {
+        return rc0;
+    }
+    let sem_active = sem_cat_dict.filter(|sd| sd.is_semantic_protected);
+    let is_forbidden = |v: u64| -> bool {
+        nodata.is_nodata_raw(dtype, v) || sem_active.is_some_and(|sd| sd.contains(dtype, v))
+    };
+    if !is_forbidden(rc0) {
+        return rc0;
+    }
+    let max_steps = sem_active.map_or(2, |sd| sd.symbols.len() + 2);
+    let mut up_cur = Some(rc0);
+    let mut dn_cur = Some(rc0);
+    for _ in 0..max_steps {
+        up_cur = up_cur
+            .and_then(|u| raw_step_next_up(dtype, u))
+            .filter(|&u1| raw_within_valid_range(dtype, u1, valid_range));
+        if let Some(u1) = up_cur
+            && !is_forbidden(u1)
+        {
+            return u1;
+        }
+        dn_cur = dn_cur
+            .and_then(|d| raw_step_next_down(dtype, d))
+            .filter(|&d1| raw_within_valid_range(dtype, d1, valid_range));
+        if let Some(d1) = dn_cur
+            && !is_forbidden(d1)
+        {
+            return d1;
+        }
+        if up_cur.is_none() && dn_cur.is_none() {
+            break;
+        }
+    }
+    rc0
+}
+
 /// Assemble reconstructed permuted raw words respecting `nodata_valid`, `cat_overlay`, `bg_raw`,
-/// `outlier_mask`, and chunk-level `valid_range`.
+/// `outlier_mask`, chunk-level `valid_range`, and undithered `nodata` / `categorical_values` nudging.
 #[allow(clippy::too_many_arguments)]
 fn assemble_lossy_output(
     n: usize,
     dtype: Dtype,
     nodata: NodataValue,
+    sem_cat_dict: Option<&ChunkCategoricalDict>,
     valid_range: ResolvedValidRange,
+    use_dither: bool,
     nodata_valid: &[bool],
     all_canon: bool,
     nan_payloads: &[u64],
@@ -274,7 +327,14 @@ fn assemble_lossy_output(
             out.push(clamp_raw_to_valid_range(dtype, pt, valid_range));
         } else {
             let rh = recon_fg(i) & dtype.width_mask();
-            out.push(clamp_raw_to_valid_range(dtype, rh, valid_range));
+            out.push(finalize_lossy_fg_raw(
+                dtype,
+                nodata,
+                sem_cat_dict,
+                valid_range,
+                use_dither,
+                rh,
+            ));
         }
     }
     Ok(out)
@@ -291,10 +351,27 @@ fn choose_float_lattice_q(
     q0: i64,
     bound_i: f64,
     valid_range: ResolvedValidRange,
+    use_dither: bool,
     mut recon_unclamped: impl FnMut(i64) -> u64,
 ) -> Option<i64> {
+    let wm = dtype.width_mask();
     let (q_near, q_far) = if q0.abs() <= MAX_FLOAT_ABS_Q - 2 {
-        let x0 = raw_float_to_f64(dtype, recon_unclamped(q0) & dtype.width_mask());
+        let rh0_raw = recon_unclamped(q0) & wm;
+        let rh0 = finalize_lossy_fg_raw(
+            dtype,
+            nodata,
+            exact_policy.sem_cat_dict,
+            valid_range,
+            use_dither,
+            rh0_raw,
+        );
+        if rh0 == rh0_raw
+            && !exact_policy.is_forbidden_recon(dtype, nodata, rh0)
+            && float_abs_elem_within_bound(dtype, r0, rh0, bound_i)
+        {
+            return Some(q0);
+        }
+        let x0 = raw_float_to_f64(dtype, rh0_raw);
         if x >= x0 {
             (q0 + 1, q0 - 1)
         } else {
@@ -303,37 +380,19 @@ fn choose_float_lattice_q(
     } else {
         (q0 - 1, q0 + 1)
     };
-    if valid_range.is_none() {
-        for cq in [q0, q_near, q_far] {
-            if cq.abs() <= MAX_FLOAT_ABS_Q - 2 {
-                let rh = recon_unclamped(cq);
-                if !exact_policy.is_forbidden_recon(dtype, nodata, rh)
-                    && float_abs_elem_within_bound(dtype, r0, rh, bound_i)
-                {
-                    return Some(cq);
-                }
-            }
-        }
-        return None;
-    }
-
-    if q0.abs() <= MAX_FLOAT_ABS_Q - 2 {
-        let rh0_raw = recon_unclamped(q0) & dtype.width_mask();
-        let rh0_clamped = clamp_raw_to_valid_range(dtype, rh0_raw, valid_range);
-        if rh0_clamped == rh0_raw
-            && !exact_policy.is_forbidden_recon(dtype, nodata, rh0_raw)
-            && float_abs_elem_within_bound(dtype, r0, rh0_raw, bound_i)
-        {
-            return Some(q0);
-        }
-    }
 
     let mut best_q: Option<i64> = None;
     let mut best_err = f64::INFINITY;
     for cq in [q0, q_near, q_far] {
         if cq.abs() <= MAX_FLOAT_ABS_Q - 2 {
-            let rh_raw = recon_unclamped(cq);
-            let rh = clamp_raw_to_valid_range(dtype, rh_raw, valid_range);
+            let rh = finalize_lossy_fg_raw(
+                dtype,
+                nodata,
+                exact_policy.sem_cat_dict,
+                valid_range,
+                use_dither,
+                recon_unclamped(cq),
+            );
             if !exact_policy.is_forbidden_recon(dtype, nodata, rh)
                 && float_abs_elem_within_bound(dtype, r0, rh, bound_i)
             {
@@ -360,14 +419,21 @@ fn choose_float_lattice_q_reencode_or_bound(
     bound_i: Option<f64>,
     reencode_exact: bool,
     valid_range: ResolvedValidRange,
+    use_dither: bool,
     mut recon_unclamped: impl FnMut(i64) -> u64,
 ) -> Option<i64> {
     if reencode_exact {
         let target = r0 & dtype.width_mask();
         for cq in [q0, q0 - 1, q0 + 1, q0 - 2, q0 + 2] {
             if cq.abs() <= MAX_FLOAT_ABS_Q - 2 {
-                let rh = clamp_raw_to_valid_range(dtype, recon_unclamped(cq), valid_range)
-                    & dtype.width_mask();
+                let rh = finalize_lossy_fg_raw(
+                    dtype,
+                    nodata,
+                    exact_policy.sem_cat_dict,
+                    valid_range,
+                    use_dither,
+                    recon_unclamped(cq),
+                );
                 if !exact_policy.is_forbidden_recon(dtype, nodata, rh) && rh == target {
                     return Some(cq);
                 }
@@ -389,6 +455,7 @@ fn choose_float_lattice_q_reencode_or_bound(
         q0,
         b,
         valid_range,
+        use_dither,
         recon_unclamped,
     )
 }
@@ -405,13 +472,19 @@ fn choose_int_lattice_q(
     elem_e: f64,
     reencode_exact: bool,
     valid_range: ResolvedValidRange,
+    use_dither: bool,
 ) -> Option<i64> {
     let mask = dtype.width_mask();
     if reencode_exact {
         for cq in [qi, qi.saturating_add(1), qi.saturating_sub(1)] {
-            let r_hat =
-                clamp_raw_to_valid_range(dtype, int_dither_recon(dtype, cq, st, d), valid_range)
-                    & mask;
+            let r_hat = finalize_lossy_fg_raw(
+                dtype,
+                nodata,
+                exact_policy.sem_cat_dict,
+                valid_range,
+                use_dither,
+                int_dither_recon(dtype, cq, st, d),
+            ) & mask;
             if !exact_policy.is_forbidden_recon(dtype, nodata, r_hat) && r_hat == r0 {
                 return Some(cq);
             }
@@ -421,34 +494,60 @@ fn choose_int_lattice_q(
     if !elem_e.is_finite() || elem_e < 1.0 {
         return None;
     }
-    let r_hat0 = int_dither_recon(dtype, qi, st, d) & mask;
+    let r_hat0_raw = int_dither_recon(dtype, qi, st, d) & mask;
+    let r_hat0 = finalize_lossy_fg_raw(
+        dtype,
+        nodata,
+        exact_policy.sem_cat_dict,
+        valid_range,
+        use_dither,
+        r_hat0_raw,
+    ) & mask;
+    let int_err = |rh: u64| -> f64 {
+        if dtype.is_unsigned_int() {
+            rh.abs_diff(r0) as f64
+        } else {
+            (int_raw_to_signed(dtype, rh) as i128 - int_raw_to_signed(dtype, r0) as i128).abs()
+                as f64
+        }
+    };
+    if r_hat0 == r_hat0_raw
+        && !exact_policy.is_forbidden_recon(dtype, nodata, r_hat0)
+        && int_err(r_hat0) <= elem_e
+    {
+        return Some(qi);
+    }
     let x_ge_hat0 = if dtype.is_unsigned_int() {
-        r0 >= r_hat0
+        r0 >= r_hat0_raw
     } else {
-        int_raw_to_signed(dtype, r0) >= int_raw_to_signed(dtype, r_hat0)
+        int_raw_to_signed(dtype, r0) >= int_raw_to_signed(dtype, r_hat0_raw)
     };
     let (q_near, q_far) = if x_ge_hat0 {
         (qi.saturating_add(1), qi.saturating_sub(1))
     } else {
         (qi.saturating_sub(1), qi.saturating_add(1))
     };
+    let mut best_q: Option<i64> = None;
+    let mut best_err = f64::INFINITY;
     for cq in [qi, q_near, q_far] {
-        let r_hat =
-            clamp_raw_to_valid_range(dtype, int_dither_recon(dtype, cq, st, d), valid_range) & mask;
+        let r_hat = finalize_lossy_fg_raw(
+            dtype,
+            nodata,
+            exact_policy.sem_cat_dict,
+            valid_range,
+            use_dither,
+            int_dither_recon(dtype, cq, st, d),
+        ) & mask;
         if exact_policy.is_forbidden_recon(dtype, nodata, r_hat) {
             continue;
         }
-        let err_abs = if dtype.is_unsigned_int() {
-            r_hat.abs_diff(r0) as f64
-        } else {
-            (int_raw_to_signed(dtype, r_hat) as i128 - int_raw_to_signed(dtype, r0) as i128).abs()
-                as f64
-        };
-        if err_abs <= elem_e {
-            return Some(cq);
+        let err_abs = int_err(r_hat);
+        if err_abs <= elem_e && err_abs < best_err {
+            best_err = err_abs;
+            best_q = Some(cq);
         }
     }
-    None
+    best_q
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -748,7 +847,9 @@ fn reconstruct_subchunk_perm_from_fg(
     n: usize,
     dtype: Dtype,
     nodata: NodataValue,
+    sem_cat_dict: Option<&ChunkCategoricalDict>,
     valid_range: ResolvedValidRange,
+    use_dither: bool,
     nodata_valid: &[bool],
     nan_payloads: &[u64],
     cat_overlay: &[Option<u64>],
@@ -763,7 +864,9 @@ fn reconstruct_subchunk_perm_from_fg(
         n,
         dtype,
         nodata,
+        sem_cat_dict,
         valid_range,
+        use_dither,
         nodata_valid,
         all_canon,
         nan_payloads,
@@ -1013,7 +1116,9 @@ pub fn try_encode_lossy_subchunk(
                     n,
                     dtype,
                     nodata,
+                    exact_policy.sem_cat_dict,
                     valid_range,
+                    true,
                     base_nodata_valid,
                     nan_payloads,
                     &cat_overlay,
@@ -1143,6 +1248,7 @@ pub fn try_encode_lossy_subchunk(
                         Some(bound_i),
                         reencode_exact,
                         valid_range,
+                        use_dither,
                         |cq| {
                             compand_dither_recon_raw(
                                 dtype,
@@ -1204,7 +1310,9 @@ pub fn try_encode_lossy_subchunk(
                     n,
                     dtype,
                     nodata,
+                    exact_policy.sem_cat_dict,
                     valid_range,
+                    use_dither,
                     base_nodata_valid,
                     nan_payloads,
                     &cat_overlay,
@@ -1289,6 +1397,7 @@ pub fn try_encode_lossy_subchunk(
                         elem_e,
                         reencode_exact,
                         valid_range,
+                        use_dither,
                     ) {
                         q_perm[i] = cq;
                         d_vec[i] = d;
@@ -1337,7 +1446,9 @@ pub fn try_encode_lossy_subchunk(
                     n,
                     dtype,
                     nodata,
+                    exact_policy.sem_cat_dict,
                     valid_range,
+                    use_dither,
                     base_nodata_valid,
                     nan_payloads,
                     &cat_overlay,
@@ -1425,6 +1536,7 @@ pub fn try_encode_lossy_subchunk(
                         elem_e,
                         reencode_exact,
                         valid_range,
+                        use_dither,
                         |cq| {
                             if use_dither {
                                 float_abs_dither_recon(dtype, cq, sbits, bb, r64)
@@ -1480,7 +1592,9 @@ pub fn try_encode_lossy_subchunk(
                     n,
                     dtype,
                     nodata,
+                    exact_policy.sem_cat_dict,
                     valid_range,
+                    use_dither,
                     base_nodata_valid,
                     nan_payloads,
                     &cat_overlay,
@@ -1548,13 +1662,19 @@ pub fn try_encode_lossy_subchunk(
                     }
                     let st = elem_steps[i];
                     if st <= 1 {
-                        let r_clamped =
-                            clamp_raw_to_valid_range(dtype, r0, valid_range) & dtype.width_mask();
+                        let r_clamped = finalize_lossy_fg_raw(
+                            dtype,
+                            nodata,
+                            exact_policy.sem_cat_dict,
+                            valid_range,
+                            use_dither,
+                            r0,
+                        );
                         if exact_policy.is_forbidden_recon(dtype, nodata, r_clamped)
                             || (reencode_exact && r_clamped != r0)
                         {
                             outlier_mask[i] = true;
-                            pt_words.push(r_clamped);
+                            pt_words.push(clamp_raw_to_valid_range(dtype, r0, valid_range));
                         } else {
                             q_perm[i] = int_raw_to_signed(dtype, r0);
                         }
@@ -1574,6 +1694,7 @@ pub fn try_encode_lossy_subchunk(
                             elem_e,
                             reencode_exact,
                             valid_range,
+                            use_dither,
                         ) {
                             q_perm[i] = cq;
                             d_vec[i] = d;
@@ -1623,7 +1744,9 @@ pub fn try_encode_lossy_subchunk(
                     n,
                     dtype,
                     nodata,
+                    exact_policy.sem_cat_dict,
                     valid_range,
+                    use_dither,
                     base_nodata_valid,
                     nan_payloads,
                     &cat_overlay,
@@ -1721,6 +1844,7 @@ pub fn try_encode_lossy_subchunk(
                         elem_e,
                         reencode_exact,
                         valid_range,
+                        use_dither,
                         |cq| {
                             if use_dither {
                                 float_abs_dither_recon(dtype, cq, sbits, bb, r64)
@@ -1776,7 +1900,9 @@ pub fn try_encode_lossy_subchunk(
                     n,
                     dtype,
                     nodata,
+                    exact_policy.sem_cat_dict,
                     valid_range,
+                    use_dither,
                     base_nodata_valid,
                     nan_payloads,
                     &cat_overlay,
@@ -1863,13 +1989,19 @@ pub fn try_encode_lossy_subchunk(
                     }
                     let st = elem_steps[i];
                     if st <= 1 {
-                        let r_clamped =
-                            clamp_raw_to_valid_range(dtype, r0, valid_range) & dtype.width_mask();
+                        let r_clamped = finalize_lossy_fg_raw(
+                            dtype,
+                            nodata,
+                            exact_policy.sem_cat_dict,
+                            valid_range,
+                            use_dither,
+                            r0,
+                        );
                         if exact_policy.is_forbidden_recon(dtype, nodata, r_clamped)
                             || (reencode_exact && r_clamped != r0)
                         {
                             outlier_mask[i] = true;
-                            pt_words.push(r_clamped);
+                            pt_words.push(clamp_raw_to_valid_range(dtype, r0, valid_range));
                         } else {
                             q_perm[i] = int_raw_to_signed(dtype, r0);
                         }
@@ -1889,6 +2021,7 @@ pub fn try_encode_lossy_subchunk(
                             elem_e,
                             reencode_exact,
                             valid_range,
+                            use_dither,
                         ) {
                             q_perm[i] = cq;
                             d_vec[i] = d;
@@ -1956,7 +2089,9 @@ pub fn try_encode_lossy_subchunk(
                     n,
                     dtype,
                     nodata,
+                    exact_policy.sem_cat_dict,
                     valid_range,
+                    use_dither,
                     base_nodata_valid,
                     nan_payloads,
                     &cat_overlay,
@@ -2067,6 +2202,7 @@ pub fn try_encode_lossy_subchunk(
                         elem_e,
                         reencode_exact,
                         valid_range,
+                        use_dither,
                         |cq| {
                             if use_dither {
                                 float_abs_dither_recon(dtype, cq, sbits, bb, r64)
@@ -2139,7 +2275,9 @@ pub fn try_encode_lossy_subchunk(
                     n,
                     dtype,
                     nodata,
+                    exact_policy.sem_cat_dict,
                     valid_range,
+                    use_dither,
                     base_nodata_valid,
                     nan_payloads,
                     &cat_overlay,
@@ -2224,7 +2362,9 @@ pub fn decode_lossy_subchunk_ext(
                 n,
                 dtype,
                 nodata,
+                sem_cat_dict,
                 valid_range,
+                true,
                 &nodata_valid,
                 all_canon,
                 &nan_payloads,
@@ -2282,7 +2422,9 @@ pub fn decode_lossy_subchunk_ext(
                 n,
                 dtype,
                 nodata,
+                sem_cat_dict,
                 valid_range,
+                use_dither,
                 &nodata_valid,
                 all_canon,
                 &nan_payloads,
@@ -2349,7 +2491,9 @@ pub fn decode_lossy_subchunk_ext(
                 n,
                 dtype,
                 nodata,
+                sem_cat_dict,
                 valid_range,
+                use_dither,
                 &nodata_valid,
                 all_canon,
                 &nan_payloads,
@@ -2393,7 +2537,9 @@ pub fn decode_lossy_subchunk_ext(
                 n,
                 dtype,
                 nodata,
+                sem_cat_dict,
                 valid_range,
+                use_dither,
                 &nodata_valid,
                 all_canon,
                 &nan_payloads,
@@ -2457,7 +2603,9 @@ pub fn decode_lossy_subchunk_ext(
                 n,
                 dtype,
                 nodata,
+                sem_cat_dict,
                 valid_range,
+                use_dither,
                 &nodata_valid,
                 all_canon,
                 &nan_payloads,
@@ -2508,7 +2656,9 @@ pub fn decode_lossy_subchunk_ext(
                 n,
                 dtype,
                 nodata,
+                sem_cat_dict,
                 valid_range,
+                use_dither,
                 &nodata_valid,
                 all_canon,
                 &nan_payloads,
@@ -2610,7 +2760,9 @@ pub fn decode_lossy_subchunk_ext(
                 n,
                 dtype,
                 nodata,
+                sem_cat_dict,
                 valid_range,
+                use_dither,
                 &nodata_valid,
                 all_canon,
                 &nan_payloads,
@@ -2693,7 +2845,9 @@ pub fn decode_lossy_subchunk_ext(
                 n,
                 dtype,
                 nodata,
+                sem_cat_dict,
                 valid_range,
+                use_dither,
                 &nodata_valid,
                 all_canon,
                 &nan_payloads,

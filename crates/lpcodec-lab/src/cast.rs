@@ -471,6 +471,108 @@ pub(crate) fn f64_bits_to_int_raw(bits: u64, dtype: Dtype) -> u64 {
     raw_unmasked & wm
 }
 
+#[inline]
+fn nudge_dst_dtype_1unit(dst_dtype: Dtype, c0: u64) -> u64 {
+    let wm = dst_dtype.width_mask();
+    let r = c0 & wm;
+    if dst_dtype.is_float() {
+        let (sign_bit, mag_mask, inf_bits): (u64, u64, u64) = match dst_dtype {
+            Dtype::F16 => (0x8000, 0x7FFF, 0x7C00),
+            Dtype::BF16 => (0x8000, 0x7FFF, 0x7F80),
+            Dtype::F32 => (0x8000_0000, 0x7FFF_FFFF, 0x7F80_0000),
+            _ => (0x8000_0000_0000_0000, 0x7FFF_FFFF_FFFF_FFFF, 0x7FF0_0000_0000_0000),
+        };
+        let mag = r & mag_mask;
+        let sb = r & sign_bit;
+        if mag == 0 {
+            (sb | 1) & wm
+        } else if mag == 1 {
+            (sb | 2) & wm
+        } else if mag >= inf_bits {
+            (sb | (inf_bits - 1)) & wm
+        } else {
+            (sb | (mag - 1)) & wm
+        }
+    } else if dst_dtype.is_unsigned_int() {
+        if r < wm { (r + 1) & wm } else { wm - 1 }
+    } else {
+        let max_pos: u64 = match dst_dtype {
+            Dtype::I8 => 0x7F,
+            Dtype::I16 => 0x7FFF,
+            Dtype::I32 => 0x7FFF_FFFF,
+            _ => 0x7FFF_FFFF_FFFF_FFFF,
+        };
+        if r != max_pos {
+            r.wrapping_add(1) & wm
+        } else {
+            max_pos - 1
+        }
+    }
+}
+
+#[inline]
+fn cast_raw_unprotected(
+    src: Dtype,
+    dst_spec: DecodeOutputSpec,
+    r: u64,
+    rand_u64: u64,
+) -> u64 {
+    let dst = dst_spec.out_dtype;
+    if src == dst {
+        r & src.width_mask()
+    } else if src.is_float() {
+        let f64_b = widen_float_to_f64_bits(src, r);
+        f64_bits_to_float_cast(
+            f64_b,
+            dst,
+            dst_spec.rounding,
+            rand_u64,
+            dst_spec.saturate_overflow,
+        )
+    } else if dst.is_float() {
+        int_to_float_cast(
+            src,
+            r,
+            dst,
+            dst_spec.rounding,
+            rand_u64,
+            dst_spec.saturate_overflow,
+        )
+    } else {
+        int_to_int_cast(src, r, dst)
+    }
+}
+
+#[inline]
+fn cast_dst_nodata_sentinel(src: Dtype, dst_spec: DecodeOutputSpec, nd_raw: u64) -> u64 {
+    let det_rounding = match dst_spec.rounding {
+        RoundingMode::Truncate => RoundingMode::Truncate,
+        _ => RoundingMode::NearestEven,
+    };
+    let det_spec = DecodeOutputSpec {
+        out_dtype: dst_spec.out_dtype,
+        rounding: det_rounding,
+        saturate_overflow: dst_spec.saturate_overflow,
+        nodata_to_nan: false,
+    };
+    cast_raw_unprotected(src, det_spec, nd_raw & src.width_mask(), 0)
+}
+
+#[inline]
+fn cast_collides_dst_nd(dst: Dtype, c0: u64, dst_nd: u64) -> bool {
+    if dst.is_float() && raw_float_is_nan(dst, dst_nd) {
+        return false;
+    }
+    if c0 == dst_nd {
+        return true;
+    }
+    if dst.is_float() && dst_nd == 0 {
+        let mag_mask = (1u64 << (dst.bit_width() - 1)) - 1;
+        return (c0 & mag_mask) == 0;
+    }
+    false
+}
+
 /// Convert a single raw `src_dtype` element to `dst_spec` using 100% FPU-free integer arithmetic.
 #[inline]
 pub fn cast_raw_element(
@@ -482,6 +584,10 @@ pub fn cast_raw_element(
 ) -> Result<u64, LpcodecError> {
     let src = src_dtype.canonicalize()?;
     let dst = dst_spec.out_dtype.canonicalize()?;
+    let dst_spec = DecodeOutputSpec {
+        out_dtype: dst,
+        ..dst_spec
+    };
     if !dst_spec.is_supported_from(src) {
         return Err(LpcodecError::InvalidConfig(
             "float-to-integer reader-side out_dtype conversion is not supported",
@@ -492,59 +598,45 @@ pub fn cast_raw_element(
         return Ok(canonical_qnan_bits(dst));
     }
     if src == dst {
-        return Ok(if src.is_float() && raw_float_is_nan(src, r) {
-            canonical_qnan_bits(dst)
-        } else {
-            r
-        });
+        return Ok(r);
     }
-    if src.is_float() {
-        let f64_b = widen_float_to_f64_bits(src, r);
-        Ok(f64_bits_to_float_cast(
-            f64_b,
-            dst,
-            dst_spec.rounding,
-            rand_u64,
-            dst_spec.saturate_overflow,
-        ))
-    } else if dst.is_float() {
-        Ok(int_to_float_cast(
-            src,
-            r,
-            dst,
-            dst_spec.rounding,
-            rand_u64,
-            dst_spec.saturate_overflow,
-        ))
-    } else {
-        Ok(int_to_int_cast(src, r, dst))
+    match nodata {
+        NodataValue::Bits(nd_raw) if !(dst_spec.nodata_to_nan && dst.is_float()) => {
+            let nd_m = nd_raw & src.width_mask();
+            let dst_nd = cast_dst_nodata_sentinel(src, dst_spec, nd_m);
+            if r == nd_m {
+                return Ok(dst_nd);
+            }
+            let c0 = cast_raw_unprotected(src, dst_spec, r, rand_u64);
+            let src_ok = !src.is_float() || crate::dtype::raw_float_is_finite(src, r);
+            if src_ok && cast_collides_dst_nd(dst, c0, dst_nd) {
+                Ok(nudge_dst_dtype_1unit(dst, c0))
+            } else {
+                Ok(c0)
+            }
+        }
+        _ => Ok(cast_raw_unprotected(src, dst_spec, r, rand_u64)),
     }
 }
 
-/// Convert an unclipped wide signed integer `val` (`i128`, e.g. from `int_dither_recon_wide`
-/// near native `[T_min, T_max]` rails) directly into `dst_spec` using 100% FPU-free integer arithmetic.
 #[inline]
-pub fn cast_wide_int_element(
-    val: i128,
-    dst_spec: DecodeOutputSpec,
-    rand_u64: u64,
-) -> Result<u64, LpcodecError> {
-    let dst = dst_spec.out_dtype.canonicalize()?;
+fn cast_wide_int_raw_unprotected(val: i128, dst_spec: DecodeOutputSpec, rand_u64: u64) -> u64 {
+    let dst = dst_spec.out_dtype;
     if dst.is_float() {
         if val == 0 {
-            return Ok(0);
+            return 0;
         }
         let sign_bit = if val < 0 { 1u64 } else { 0u64 };
         let mag = val.unsigned_abs();
         if mag <= (u64::MAX as u128) {
-            return Ok(sign_mag_to_float_cast(
+            return sign_mag_to_float_cast(
                 sign_bit,
                 mag as u64,
                 dst,
                 dst_spec.rounding,
                 rand_u64,
                 dst_spec.saturate_overflow,
-            ));
+            );
         }
         // `mag in [2^64, 2^65)`: shift by `b - mbits` directly in `u128`.
         let b = 127 - mag.leading_zeros();
@@ -561,13 +653,12 @@ pub fn cast_wide_int_element(
         let clamp_fin = dst_spec.saturate_overflow || matches!(dst_spec.rounding, RoundingMode::Truncate);
         let ovf_out = sign_out | (if clamp_fin { max_fin_mag } else { inf_mag });
         if b > bias {
-            return Ok(ovf_out & wm);
+            return ovf_out & wm;
         }
         let exp_out = (bias + b) as u64;
         let rsh = b - mbits;
         let shifted = (mag >> rsh) as u64;
         let rem128 = mag & ((1u128 << rsh) - 1);
-        // Normalize remainder to top <=63 bits for `round_carry_le63`:
         let (rem64, eff_sh) = if rsh <= 63 {
             (rem128 as u64, rsh)
         } else {
@@ -588,19 +679,54 @@ pub fn cast_wide_int_element(
         } else {
             sign_out | (exp_out << mbits) | (m_full & mbits_mask)
         };
-        Ok(raw_unmasked & wm)
+        raw_unmasked & wm
     } else if dst.is_unsigned_int() {
         let max_u = dst.width_mask() as i128;
-        Ok(val.clamp(0, max_u) as u64)
+        val.clamp(0, max_u) as u64
     } else {
         let dst_w = dst.bit_width();
         if dst_w == 64 {
-            Ok((val.clamp(i64::MIN as i128, i64::MAX as i128) as i64) as u64)
+            (val.clamp(i64::MIN as i128, i64::MAX as i128) as i64) as u64
         } else {
             let lim = 1i128 << (dst_w - 1);
             let clamped = val.clamp(-lim, lim - 1) as i64;
-            Ok(int_signed_to_raw(dst, clamped) & dst.width_mask())
+            int_signed_to_raw(dst, clamped) & dst.width_mask()
         }
+    }
+}
+
+/// Convert an unclipped wide signed integer `val` (`i128`, e.g. from `int_dither_recon_wide`
+/// near native `[T_min, T_max]` rails) directly into `dst_spec` using 100% FPU-free integer arithmetic.
+#[inline]
+pub fn cast_wide_int_element(
+    src_dtype: Dtype,
+    nodata: NodataValue,
+    val: i128,
+    dst_spec: DecodeOutputSpec,
+    rand_u64: u64,
+) -> Result<u64, LpcodecError> {
+    let src = src_dtype.canonicalize()?;
+    let dst = dst_spec.out_dtype.canonicalize()?;
+    let dst_spec = DecodeOutputSpec {
+        out_dtype: dst,
+        ..dst_spec
+    };
+    if src.is_float() || !dst_spec.is_supported_from(src) {
+        return Err(LpcodecError::InvalidConfig(
+            "invalid source/destination dtype for wide-integer conversion",
+        ));
+    }
+    let c0 = cast_wide_int_raw_unprotected(val, dst_spec, rand_u64);
+    match nodata {
+        NodataValue::Bits(nd_raw) if !(dst_spec.nodata_to_nan && dst.is_float()) => {
+            let dst_nd = cast_dst_nodata_sentinel(src, dst_spec, nd_raw);
+            if cast_collides_dst_nd(dst, c0, dst_nd) {
+                Ok(nudge_dst_dtype_1unit(dst, c0))
+            } else {
+                Ok(c0)
+            }
+        }
+        _ => Ok(c0),
     }
 }
 

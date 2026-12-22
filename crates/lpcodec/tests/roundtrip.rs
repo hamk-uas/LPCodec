@@ -3275,3 +3275,103 @@ fn lossy_is_exact_lossless_cap_and_monotonic_nodata_step_selection() {
     }
 }
 
+#[test]
+fn undithered_nodata_and_categorical_1unit_nudge_preserves_strict_bounds_and_retiles() {
+    // 1. Signed `I16` with `nodata = 0` AND `categorical_values = [1]`:
+    //    `q = 0` nudges `0 -> 1 (forbidden!) -> 2` when `|2 - x| <= tau`, while boundary `x = -1`
+    //    at `tau = 1` (`|2 - (-1)| = 3 > 1`) routes via `pt_words` (`-1`) so `max_error` is NEVER exceeded.
+    let shape = [8usize, 16];
+    let n = 8 * 16;
+    let mut raw_i16 = Vec::with_capacity(n * 2);
+    for idx in 0..n {
+        let v: i16 = match idx % 8 {
+            0 => 0,  // nodata
+            1 => 1,  // semantic categorical
+            2 => -1, // boundary negative adjacent to nodata=0
+            3 => 2,
+            4 => 3,
+            5 => 12,
+            6 => -11,
+            _ => 40 + ((idx % 17) as i16),
+        };
+        raw_i16.extend_from_slice(&v.to_le_bytes());
+    }
+    let nd0 = NodataValue::from_int(Dtype::I16, 0);
+    for &tau in &[1i16, 15i16, 37i16] {
+        let cfg = EncodeConfig {
+            nodata: nd0,
+            categorical_values: vec![1u64],
+            tolerance: Tolerance::Absolute {
+                max_error: tau as f64,
+            },
+            dither: lpcodec::DitherMode::None,
+            ..EncodeConfig::default()
+        };
+        let (enc, _) = encode_array(&raw_i16, Dtype::I16, &shape, &cfg).unwrap();
+        let dec = decode_array(&enc, n).unwrap();
+        for i in 0..n {
+            let a = i16::from_le_bytes(raw_i16[i * 2..i * 2 + 2].try_into().unwrap());
+            let b = i16::from_le_bytes(dec.data[i * 2..i * 2 + 2].try_into().unwrap());
+            assert_eq!(a == 0, b == 0, "nodata <-> nodata violated at i={i}: {a} -> {b}");
+            assert_eq!(a == 1, b == 1, "cat <-> cat violated at i={i}: {a} -> {b}");
+            if a != 0 && a != 1 {
+                assert!(
+                    (a as i32 - b as i32).abs() <= tau as i32,
+                    "strict max_error={tau} violated at i={i}: {a} -> {b}"
+                );
+            }
+        }
+        // Zero-drift decode-blind re-tiling (`[8, 16] -> [4, 8]`):
+        let (reenc, _) = lpcodec::reencode_preserving_dither(
+            &enc,
+            n,
+            &EncodeConfig {
+                subchunk_shape: Some(vec![4, 8]),
+                ..EncodeConfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(decode_array(&reenc, n).unwrap().data, dec.data);
+    }
+
+    // 2. Float `F32` with `nodata = +0.0f32` (`sdo_hmi_bvec_4d` quiet-field regime, including exact `-5.0f32` edge):
+    let mut raw_f32 = Vec::with_capacity(n * 4);
+    for idx in 0..n {
+        let v: f32 = match idx % 8 {
+            0 => 0.0,
+            1 => -5.0, // exact negative edge where `+min_subnormal - (-5.0) > 5.0`
+            2 => 5.0,
+            3 => 1e-6,
+            4 => -1e-6,
+            5 => -0.25,
+            6 => 0.35,
+            _ => 12.5,
+        };
+        raw_f32.extend_from_slice(&v.to_le_bytes());
+    }
+    let cfg_f = EncodeConfig {
+        nodata: NodataValue::Bits(0.0f32.to_bits() as u64),
+        tolerance: Tolerance::Absolute { max_error: 5.0 },
+        dither: lpcodec::DitherMode::None,
+        ..EncodeConfig::default()
+    };
+    let (enc_f, _) = encode_array(&raw_f32, Dtype::F32, &shape, &cfg_f).unwrap();
+    let dec_f = decode_array(&enc_f, n).unwrap();
+    for i in 0..n {
+        let a_bits = u32::from_le_bytes(raw_f32[i * 4..i * 4 + 4].try_into().unwrap());
+        let b_bits = u32::from_le_bytes(dec_f.data[i * 4..i * 4 + 4].try_into().unwrap());
+        if a_bits == 0.0f32.to_bits() {
+            assert_eq!(b_bits, 0.0f32.to_bits());
+        } else {
+            assert_ne!(b_bits, 0.0f32.to_bits());
+            let a = f32::from_bits(a_bits) as f64;
+            let b = f32::from_bits(b_bits) as f64;
+            assert!(
+                (b - a).abs() <= 5.0,
+                "float max_error=5.0 violated at i={i}: {a} -> {b}"
+            );
+        }
+    }
+}
+
+

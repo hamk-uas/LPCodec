@@ -1086,21 +1086,311 @@ pub(crate) fn int_to_int_cast(src: Dtype, raw: u64, dst: Dtype) -> (res: u64)
     }
 }
 
-/// Complete, pure, FPU-free mathematical specification of single-element reader-side conversion.
-#[verifier::opaque]
-pub open spec fn spec_cast_elem(
+#[inline]
+fn float_is_nan_exec(dtype: Dtype, raw: u64) -> (res: bool)
+    ensures
+        res == float_is_nan_spec(dtype, raw),
+{
+    let r = raw & dtype.width_mask();
+    match dtype {
+        Dtype::F16 => (r & 0x7C00) == 0x7C00 && (r & 0x03FF) != 0,
+        Dtype::BF16 => (r & 0x7F80) == 0x7F80 && (r & 0x007F) != 0,
+        Dtype::F32 => (r & 0x7F80_0000) == 0x7F80_0000 && (r & 0x007F_FFFF) != 0,
+        Dtype::F64 => {
+            (r & 0x7FF0_0000_0000_0000) == 0x7FF0_0000_0000_0000
+                && (r & 0x000F_FFFF_FFFF_FFFF) != 0
+        }
+        _ => false,
+    }
+}
+
+#[inline]
+fn float_is_finite_exec(dtype: Dtype, raw: u64) -> (res: bool)
+    ensures
+        res == float_is_finite_spec(dtype, raw),
+{
+    let r = raw & dtype.width_mask();
+    match dtype {
+        Dtype::F16 => (r & 0x7C00) != 0x7C00,
+        Dtype::BF16 => (r & 0x7F80) != 0x7F80,
+        Dtype::F32 => (r & 0x7F80_0000) != 0x7F80_0000,
+        Dtype::F64 => (r & 0x7FF0_0000_0000_0000) != 0x7FF0_0000_0000_0000,
+        _ => false,
+    }
+}
+
+/// Step a non-`NaN` `dst_dtype` raw bit pattern `c0` by 1 unit (`1 LSB` on integers, `1 ULP` on
+/// floats, mapping `±0.0 -> +min_subnormal` and `±Inf -> ±MAX_FINITE`), guaranteeing `res != c0`
+/// and finiteness on all floats so valid source elements never collide with a converted `nodata` sentinel.
+pub open spec fn nudge_dst_dtype_1unit_spec(dst_dtype: Dtype, c0: u64) -> u64 {
+    let wm = dst_dtype.width_mask_spec();
+    let r = c0 & wm;
+    if dst_dtype.is_float_spec() {
+        let (sign_bit, mag_mask, inf_bits): (u64, u64, u64) = match dst_dtype {
+            Dtype::F16 => (0x8000u64, 0x7FFFu64, 0x7C00u64),
+            Dtype::BF16 => (0x8000u64, 0x7FFFu64, 0x7F80u64),
+            Dtype::F32 => (0x8000_0000u64, 0x7FFF_FFFFu64, 0x7F80_0000u64),
+            _ => (0x8000_0000_0000_0000u64, 0x7FFF_FFFF_FFFF_FFFFu64, 0x7FF0_0000_0000_0000u64),
+        };
+        let mag = r & mag_mask;
+        let sb = r & sign_bit;
+        if mag == 0u64 {
+            (sb | 1u64) & wm
+        } else if mag == 1u64 {
+            (sb | 2u64) & wm
+        } else if mag >= inf_bits {
+            (sb | sub(inf_bits, 1u64)) & wm
+        } else {
+            (sb | sub(mag, 1u64)) & wm
+        }
+    } else if dst_dtype.is_unsigned_int_spec() {
+        if r < wm {
+            add(r, 1u64) & wm
+        } else {
+            sub(wm, 1u64)
+        }
+    } else {
+        let max_pos: u64 = match dst_dtype {
+            Dtype::I8 => 0x7Fu64,
+            Dtype::I16 => 0x7FFFu64,
+            Dtype::I32 => 0x7FFF_FFFFu64,
+            _ => 0x7FFF_FFFF_FFFF_FFFFu64,
+        };
+        if r != max_pos {
+            r.wrapping_add(1u64) & wm
+        } else {
+            sub(max_pos, 1u64)
+        }
+    }
+}
+
+pub proof fn lemma_nudge_dst_dtype_1unit_props(dst_dtype: Dtype, c0: u64)
+    requires
+        (c0 & dst_dtype.width_mask_spec()) == c0,
+        !float_is_nan_spec(dst_dtype, c0),
+    ensures
+        ({
+            let res = nudge_dst_dtype_1unit_spec(dst_dtype, c0);
+            (res & dst_dtype.width_mask_spec()) == res
+            && res != c0
+            && !float_is_nan_spec(dst_dtype, res)
+            && (dst_dtype.is_float_spec()
+                ==> float_is_finite_spec(dst_dtype, res)
+                    && (float_is_zero_cast_spec(dst_dtype, c0)
+                        ==> !float_is_zero_cast_spec(dst_dtype, res)))
+        }),
+{
+    let res = nudge_dst_dtype_1unit_spec(dst_dtype, c0);
+    match dst_dtype {
+        Dtype::U8 => {
+            assert((c0 & 0xFFu64) == c0 ==> ({
+                let o: u64 = if c0 < 0xFFu64 { add(c0, 1u64) & 0xFFu64 } else { 0xFEu64 };
+                (o & 0xFFu64) == o && o != c0
+            })) by (bit_vector);
+        }
+        Dtype::U16 => {
+            assert((c0 & 0xFFFFu64) == c0 ==> ({
+                let o: u64 = if c0 < 0xFFFFu64 { add(c0, 1u64) & 0xFFFFu64 } else { 0xFFFEu64 };
+                (o & 0xFFFFu64) == o && o != c0
+            })) by (bit_vector);
+        }
+        Dtype::U32 => {
+            assert((c0 & 0xFFFF_FFFFu64) == c0 ==> ({
+                let o: u64 = if c0 < 0xFFFF_FFFFu64 { add(c0, 1u64) & 0xFFFF_FFFFu64 } else { 0xFFFF_FFFEu64 };
+                (o & 0xFFFF_FFFFu64) == o && o != c0
+            })) by (bit_vector);
+        }
+        Dtype::U64 => {
+            assert((c0 & 0xFFFF_FFFF_FFFF_FFFFu64) == c0 ==> ({
+                let o: u64 = if c0 < 0xFFFF_FFFF_FFFF_FFFFu64 { add(c0, 1u64) & 0xFFFF_FFFF_FFFF_FFFFu64 } else { 0xFFFF_FFFF_FFFF_FFFEu64 };
+                (o & 0xFFFF_FFFF_FFFF_FFFFu64) == o && o != c0
+            })) by (bit_vector);
+        }
+        Dtype::I8 => {
+            assert((c0 & 0xFFu64) == c0 ==> ({
+                let o: u64 = if c0 != 0x7Fu64 { c0.wrapping_add(1u64) & 0xFFu64 } else { 0x7Eu64 };
+                (o & 0xFFu64) == o && o != c0
+            })) by (bit_vector);
+        }
+        Dtype::I16 => {
+            assert((c0 & 0xFFFFu64) == c0 ==> ({
+                let o: u64 = if c0 != 0x7FFFu64 { c0.wrapping_add(1u64) & 0xFFFFu64 } else { 0x7FFEu64 };
+                (o & 0xFFFFu64) == o && o != c0
+            })) by (bit_vector);
+        }
+        Dtype::I32 => {
+            assert((c0 & 0xFFFF_FFFFu64) == c0 ==> ({
+                let o: u64 = if c0 != 0x7FFF_FFFFu64 { c0.wrapping_add(1u64) & 0xFFFF_FFFFu64 } else { 0x7FFF_FFFEu64 };
+                (o & 0xFFFF_FFFFu64) == o && o != c0
+            })) by (bit_vector);
+        }
+        Dtype::I64 => {
+            assert((c0 & 0xFFFF_FFFF_FFFF_FFFFu64) == c0 ==> ({
+                let o: u64 = if c0 != 0x7FFF_FFFF_FFFF_FFFFu64 { c0.wrapping_add(1u64) & 0xFFFF_FFFF_FFFF_FFFFu64 } else { 0x7FFF_FFFF_FFFF_FFFEu64 };
+                (o & 0xFFFF_FFFF_FFFF_FFFFu64) == o && o != c0
+            })) by (bit_vector);
+        }
+        Dtype::F16 => {
+            assert((c0 & 0xFFFFu64) == c0 && !((c0 & 0x7C00u64) == 0x7C00u64 && (c0 & 0x03FFu64) != 0u64) ==> ({
+                let mag = c0 & 0x7FFFu64;
+                let sb = c0 & 0x8000u64;
+                let o: u64 = if mag == 0u64 {
+                    (sb | 1u64) & 0xFFFFu64
+                } else if mag == 1u64 {
+                    (sb | 2u64) & 0xFFFFu64
+                } else if mag >= 0x7C00u64 {
+                    (sb | 0x7BFFu64) & 0xFFFFu64
+                } else {
+                    (sb | sub(mag, 1u64)) & 0xFFFFu64
+                };
+                (o & 0xFFFFu64) == o && o != c0 && (o & 0x7FFFu64) != 0u64 && (o & 0x7C00u64) != 0x7C00u64
+            })) by (bit_vector);
+        }
+        Dtype::BF16 => {
+            assert((c0 & 0xFFFFu64) == c0 && !((c0 & 0x7F80u64) == 0x7F80u64 && (c0 & 0x007Fu64) != 0u64) ==> ({
+                let mag = c0 & 0x7FFFu64;
+                let sb = c0 & 0x8000u64;
+                let o: u64 = if mag == 0u64 {
+                    (sb | 1u64) & 0xFFFFu64
+                } else if mag == 1u64 {
+                    (sb | 2u64) & 0xFFFFu64
+                } else if mag >= 0x7F80u64 {
+                    (sb | 0x7F7Fu64) & 0xFFFFu64
+                } else {
+                    (sb | sub(mag, 1u64)) & 0xFFFFu64
+                };
+                (o & 0xFFFFu64) == o && o != c0 && (o & 0x7FFFu64) != 0u64 && (o & 0x7F80u64) != 0x7F80u64
+            })) by (bit_vector);
+        }
+        Dtype::F32 => {
+            assert((c0 & 0xFFFF_FFFFu64) == c0 && !((c0 & 0x7F80_0000u64) == 0x7F80_0000u64 && (c0 & 0x007F_FFFFu64) != 0u64) ==> ({
+                let mag = c0 & 0x7FFF_FFFFu64;
+                let sb = c0 & 0x8000_0000u64;
+                let o: u64 = if mag == 0u64 {
+                    (sb | 1u64) & 0xFFFF_FFFFu64
+                } else if mag == 1u64 {
+                    (sb | 2u64) & 0xFFFF_FFFFu64
+                } else if mag >= 0x7F80_0000u64 {
+                    (sb | 0x7F7F_FFFFu64) & 0xFFFF_FFFFu64
+                } else {
+                    (sb | sub(mag, 1u64)) & 0xFFFF_FFFFu64
+                };
+                (o & 0xFFFF_FFFFu64) == o && o != c0 && (o & 0x7FFF_FFFFu64) != 0u64 && (o & 0x7F80_0000u64) != 0x7F80_0000u64
+            })) by (bit_vector);
+        }
+        Dtype::F64 => {
+            assert((c0 & 0xFFFF_FFFF_FFFF_FFFFu64) == c0
+                && !((c0 & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (c0 & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)
+                ==> ({
+                    let mag = c0 & 0x7FFF_FFFF_FFFF_FFFFu64;
+                    let sb = c0 & 0x8000_0000_0000_0000u64;
+                    let o: u64 = if mag == 0u64 {
+                        (sb | 1u64) & 0xFFFF_FFFF_FFFF_FFFFu64
+                    } else if mag == 1u64 {
+                        (sb | 2u64) & 0xFFFF_FFFF_FFFF_FFFFu64
+                    } else if mag >= 0x7FF0_0000_0000_0000u64 {
+                        (sb | 0x7FEF_FFFF_FFFF_FFFFu64) & 0xFFFF_FFFF_FFFF_FFFFu64
+                    } else {
+                        (sb | sub(mag, 1u64)) & 0xFFFF_FFFF_FFFF_FFFFu64
+                    };
+                    (o & 0xFFFF_FFFF_FFFF_FFFFu64) == o && o != c0 && (o & 0x7FFF_FFFF_FFFF_FFFFu64) != 0u64 && (o & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64
+                })) by (bit_vector);
+        }
+    }
+    assert(res == nudge_dst_dtype_1unit_spec(dst_dtype, c0));
+}
+
+#[inline]
+fn nudge_dst_dtype_1unit(dst_dtype: Dtype, c0: u64) -> (res: u64)
+    requires
+        (c0 & dst_dtype.width_mask_spec()) == c0,
+        !float_is_nan_spec(dst_dtype, c0),
+    ensures
+        res == nudge_dst_dtype_1unit_spec(dst_dtype, c0),
+        (res & dst_dtype.width_mask_spec()) == res,
+        res != c0,
+{
+    let wm = dst_dtype.width_mask();
+    let r = c0 & wm;
+    let res: u64 = if dst_dtype.is_float() {
+        let (sign_bit, mag_mask, inf_bits): (u64, u64, u64) = match dst_dtype {
+            Dtype::F16 => (0x8000, 0x7FFF, 0x7C00),
+            Dtype::BF16 => (0x8000, 0x7FFF, 0x7F80),
+            Dtype::F32 => (0x8000_0000, 0x7FFF_FFFF, 0x7F80_0000),
+            _ => (0x8000_0000_0000_0000, 0x7FFF_FFFF_FFFF_FFFF, 0x7FF0_0000_0000_0000),
+        };
+        let mag = r & mag_mask;
+        let sb = r & sign_bit;
+        if mag == 0 {
+            (sb | 1) & wm
+        } else if mag == 1 {
+            (sb | 2) & wm
+        } else if mag >= inf_bits {
+            (sb | (inf_bits - 1)) & wm
+        } else {
+            (sb | (mag - 1)) & wm
+        }
+    } else if dst_dtype.is_unsigned_int() {
+        if r < wm {
+            (r + 1) & wm
+        } else {
+            wm - 1
+        }
+    } else {
+        let max_pos: u64 = match dst_dtype {
+            Dtype::I8 => 0x7F,
+            Dtype::I16 => 0x7FFF,
+            Dtype::I32 => 0x7FFF_FFFF,
+            _ => 0x7FFF_FFFF_FFFF_FFFF,
+        };
+        if r != max_pos {
+            r.wrapping_add(1) & wm
+        } else {
+            max_pos - 1
+        }
+    };
+    proof {
+        lemma_nudge_dst_dtype_1unit_props(dst_dtype, c0);
+        if dst_dtype.is_float_spec() {
+            let (_, mag_mask, inf_bits): (u64, u64, u64) = match dst_dtype {
+                Dtype::F16 => (0x8000u64, 0x7FFFu64, 0x7C00u64),
+                Dtype::BF16 => (0x8000u64, 0x7FFFu64, 0x7F80u64),
+                Dtype::F32 => (0x8000_0000u64, 0x7FFF_FFFFu64, 0x7F80_0000u64),
+                _ => (0x8000_0000_0000_0000u64, 0x7FFF_FFFF_FFFF_FFFFu64, 0x7FF0_0000_0000_0000u64),
+            };
+            let mag = r & mag_mask;
+            assert((inf_bits == 0x7C00u64 || inf_bits == 0x7F80u64 || inf_bits == 0x7F80_0000u64 || inf_bits == 0x7FF0_0000_0000_0000u64)
+                ==> sub(inf_bits, 1u64) == inf_bits - 1u64
+                    && (mag >= 2u64 ==> sub(mag, 1u64) == mag - 1u64))
+                by (bit_vector);
+        } else if dst_dtype.is_unsigned_int_spec() {
+            assert((wm == 0xFFu64 || wm == 0xFFFFu64 || wm == 0xFFFF_FFFFu64 || wm == 0xFFFF_FFFF_FFFF_FFFFu64)
+                ==> sub(wm, 1u64) == wm - 1u64 && (r < wm ==> add(r, 1u64) == r + 1u64))
+                by (bit_vector);
+        } else {
+            let max_pos: u64 = match dst_dtype {
+                Dtype::I8 => 0x7Fu64,
+                Dtype::I16 => 0x7FFFu64,
+                Dtype::I32 => 0x7FFF_FFFFu64,
+                _ => 0x7FFF_FFFF_FFFF_FFFFu64,
+            };
+            assert((max_pos == 0x7Fu64 || max_pos == 0x7FFFu64 || max_pos == 0x7FFF_FFFFu64 || max_pos == 0x7FFF_FFFF_FFFF_FFFFu64)
+                ==> sub(max_pos, 1u64) == max_pos - 1u64)
+                by (bit_vector);
+        }
+    }
+    res
+}
+
+pub open spec fn spec_cast_raw_unprotected(
     src_dtype: Dtype,
     dst_spec: DecodeOutputSpec,
-    nodata: NodataValue,
-    raw_bits: u64,
+    r: u64,
     rand_u64: u64,
 ) -> u64 {
-    let r = raw_bits & src_dtype.width_mask_spec();
     let dst_dtype = dst_spec.out_dtype;
-    if dst_spec.nodata_to_nan && dst_dtype.is_float_spec() && nodata.is_nodata_raw_spec(src_dtype, r) {
-        canonical_qnan_bits_spec(dst_dtype)
-    } else if src_dtype == dst_dtype {
-        r
+    if src_dtype == dst_dtype {
+        r & src_dtype.width_mask_spec()
     } else if src_dtype.is_float_spec() && dst_dtype.is_float_spec() {
         let f64_bits = widen_float_to_f64_bits_spec(src_dtype, r);
         f64_bits_to_float_cast_spec(
@@ -1126,34 +1416,164 @@ pub open spec fn spec_cast_elem(
     }
 }
 
-#[inline]
-pub(crate) fn cast_elem(
+proof fn lemma_spec_cast_raw_unprotected_masked(
     src_dtype: Dtype,
     dst_spec: DecodeOutputSpec,
-    nodata: NodataValue,
-    raw_bits: u64,
+    r_in: u64,
+    rand_u64: u64,
+)
+    ensures
+        (spec_cast_raw_unprotected(src_dtype, dst_spec, r_in & src_dtype.width_mask_spec(), rand_u64)
+            & dst_spec.out_dtype.width_mask_spec())
+            == spec_cast_raw_unprotected(src_dtype, dst_spec, r_in & src_dtype.width_mask_spec(), rand_u64),
+{
+    let dst = dst_spec.out_dtype;
+    let dst_wm: u64 = match dst {
+        Dtype::I8 | Dtype::U8 => 0xFFu64,
+        Dtype::I16 | Dtype::U16 | Dtype::F16 | Dtype::BF16 => 0xFFFFu64,
+        Dtype::I32 | Dtype::U32 | Dtype::F32 => 0xFFFF_FFFFu64,
+        Dtype::I64 | Dtype::U64 | Dtype::F64 => 0xFFFF_FFFF_FFFF_FFFFu64,
+    };
+    assert(dst_wm == dst.width_mask_spec());
+    lemma_mask_idempotent(r_in, src_dtype);
+    lemma_mask_idempotent(0u64, dst);
+    let r = r_in & src_dtype.width_mask_spec();
+    let out = spec_cast_raw_unprotected(src_dtype, dst_spec, r, rand_u64);
+    if src_dtype == dst {
+        lemma_mask_idempotent(r, dst);
+    } else if src_dtype.is_float_spec() && dst.is_float_spec() {
+        if matches!(dst, Dtype::F64) {
+            assert((out & 0xFFFF_FFFF_FFFF_FFFFu64) == out) by (bit_vector);
+        } else {
+            let f64_b = widen_float_to_f64_bits_spec(src_dtype, r);
+            let rtag = rounding_tag_spec(dst_spec.rounding);
+            let sat = dst_spec.saturate_overflow;
+            match dst {
+                Dtype::F16 => {
+                    assert((out & 0xFFFFu64) == out) by (bit_vector)
+                        requires out == f64_bits_to_narrow_bv_spec(f64_b, 16u32, 0x1Fu64, 10u32, 15u64, 0xFFFFu64, rtag, rand_u64, sat);
+                }
+                Dtype::BF16 => {
+                    assert((out & 0xFFFFu64) == out) by (bit_vector)
+                        requires out == f64_bits_to_narrow_bv_spec(f64_b, 16u32, 0xFFu64, 7u32, 127u64, 0xFFFFu64, rtag, rand_u64, sat);
+                }
+                _ => {
+                    assert((out & 0xFFFF_FFFFu64) == out) by (bit_vector)
+                        requires out == f64_bits_to_narrow_bv_spec(f64_b, 32u32, 0xFFu64, 23u32, 127u64, 0xFFFF_FFFFu64, rtag, rand_u64, sat);
+                }
+            }
+        }
+    } else if !src_dtype.is_float_spec() && dst.is_float_spec() {
+        let (sign_bit, mag): (u64, u64) = if src_dtype.is_unsigned_int_spec() {
+            (0u64, r)
+        } else {
+            let sval: i64 = int_raw_to_signed_spec(src_dtype, r);
+            (if sval < 0i64 { 1u64 } else { 0u64 }, if sval < 0i64 { sub(0u64, sval as u64) } else { sval as u64 })
+        };
+        if mag != 0u64 {
+            let lz: u32 = clz64_spec(mag);
+            let b: u32 = sub(63u32, lz);
+            let (w, emax_raw, mbits, bias): (u32, u64, u32, u32) = match dst {
+                Dtype::F16 => (16u32, 0x1Fu64, 10u32, 15u32),
+                Dtype::BF16 => (16u32, 0xFFu64, 7u32, 127u32),
+                Dtype::F32 => (32u32, 0xFFu64, 23u32, 127u32),
+                _ => (64u32, 0x7FFu64, 52u32, 1023u32),
+            };
+            let sign_out: u64 = (sign_bit & 1u64) << sub(w, 1u32);
+            let inf_mag: u64 = emax_raw << mbits;
+            let max_fin_mag: u64 = sub(inf_mag, 1u64);
+            let clamp_fin: bool = dst_spec.saturate_overflow || matches!(dst_spec.rounding, RoundingMode::Truncate);
+            let ovf_out: u64 = sign_out | (if clamp_fin { max_fin_mag } else { inf_mag });
+            if b > bias {
+                lemma_mask_idempotent(ovf_out, dst);
+            } else {
+                let exp_out: u64 = add(bias, b) as u64;
+                let mbits_mask: u64 = sub(1u64 << mbits, 1u64);
+                let raw_unmasked: u64 = if b <= mbits {
+                    let lsh: u32 = sub(mbits, b);
+                    let mant: u64 = (mag << lsh) & mbits_mask;
+                    sign_out | (exp_out << mbits) | mant
+                } else {
+                    let rsh: u32 = sub(b, mbits);
+                    let shifted: u64 = mag >> rsh;
+                    let rem: u64 = mag & sub(1u64 << rsh, 1u64);
+                    let round_up: u64 = round_carry_le63_spec(shifted, rem, rsh, dst_spec.rounding, rand_u64);
+                    let m_full: u64 = add(shifted, round_up);
+                    if m_full >= (1u64 << add(mbits, 1u32)) {
+                        let e_next: u64 = add(exp_out, 1u64);
+                        if e_next >= emax_raw {
+                            ovf_out
+                        } else {
+                            sign_out | (e_next << mbits)
+                        }
+                    } else {
+                        let mant: u64 = m_full & mbits_mask;
+                        sign_out | (exp_out << mbits) | mant
+                    }
+                };
+                lemma_mask_idempotent(raw_unmasked, dst);
+            }
+        }
+    } else if !src_dtype.is_float_spec() && !dst.is_float_spec() {
+        if src_dtype.is_unsigned_int_spec() {
+            if dst.is_unsigned_int_spec() {
+                assert(((dst_wm == 0xFFu64) || (dst_wm == 0xFFFFu64)
+                    || (dst_wm == 0xFFFF_FFFFu64) || (dst_wm == 0xFFFF_FFFF_FFFF_FFFFu64))
+                    ==> ((if r > dst_wm { dst_wm } else { r }) & dst_wm) == (if r > dst_wm { dst_wm } else { r }))
+                    by (bit_vector);
+            } else {
+                let dst_w: u32 = dst.bit_width_spec();
+                assert(((dst_w == 8u32 && dst_wm == 0xFFu64)
+                    || (dst_w == 16u32 && dst_wm == 0xFFFFu64)
+                    || (dst_w == 32u32 && dst_wm == 0xFFFF_FFFFu64)
+                    || (dst_w == 64u32 && dst_wm == 0xFFFF_FFFF_FFFF_FFFFu64))
+                    ==> ({
+                        let mp = sub(1u64 << sub(dst_w, 1u32), 1u64);
+                        ((if r > mp { mp } else { r }) & dst_wm) == (if r > mp { mp } else { r })
+                    }))
+                    by (bit_vector);
+            }
+        } else if dst.is_unsigned_int_spec() {
+            let sval: i64 = int_raw_to_signed_spec(src_dtype, r);
+            if sval > 0i64 {
+                let u: u64 = sval as u64;
+                assert(((dst_wm == 0xFFu64) || (dst_wm == 0xFFFFu64)
+                    || (dst_wm == 0xFFFF_FFFFu64) || (dst_wm == 0xFFFF_FFFF_FFFF_FFFFu64))
+                    ==> ((if u > dst_wm { dst_wm } else { u }) & dst_wm) == (if u > dst_wm { dst_wm } else { u }))
+                    by (bit_vector);
+            }
+        } else if dst.bit_width_spec() == 64u32 {
+            assert((out & 0xFFFF_FFFF_FFFF_FFFFu64) == out) by (bit_vector);
+        } else {
+            let sval: i64 = int_raw_to_signed_spec(src_dtype, r);
+            let dst_w = dst.bit_width_spec();
+            let lim: i64 = (1u64 << sub(dst_w, 1u32)) as i64;
+            let lo: i64 = sub(0i64, lim);
+            let hi: i64 = sub(lim, 1i64);
+            let clamped: i64 = if sval < lo { lo } else if sval > hi { hi } else { sval };
+            lemma_mask_idempotent(int_signed_to_raw_spec(dst, clamped), dst);
+        }
+    }
+}
+
+#[inline]
+fn cast_raw_unprotected(
+    src_dtype: Dtype,
+    dst_spec: DecodeOutputSpec,
+    r: u64,
     rand_u64: u64,
 ) -> (res: u64)
     requires
         dst_spec.is_supported_from_spec(src_dtype),
+        (r & src_dtype.width_mask_spec()) == r,
     ensures
-        res == spec_cast_elem(src_dtype, dst_spec, nodata, raw_bits, rand_u64),
+        res == spec_cast_raw_unprotected(src_dtype, dst_spec, r, rand_u64),
         (res & dst_spec.out_dtype.width_mask_spec()) == res,
 {
-    let src_wm = src_dtype.width_mask();
-    let r = raw_bits & src_wm;
     let dst_dtype = dst_spec.out_dtype;
-    proof { reveal(spec_cast_elem); }
-    if dst_spec.nodata_to_nan && dst_dtype.is_float() && nodata.is_nodata_raw(src_dtype, r) {
-        return canonical_qnan_bits(dst_dtype);
-    }
-    if src_dtype.eq_dtype(dst_dtype) {
-        proof {
-            assert(((raw_bits & src_wm) & src_wm) == (raw_bits & src_wm)) by (bit_vector);
-        }
-        return r;
-    }
-    if src_dtype.is_float() {
+    let out: u64 = if src_dtype.eq_dtype(dst_dtype) {
+        r
+    } else if src_dtype.is_float() {
         let f64_bits = widen_float_to_f64_bits(src_dtype, r);
         f64_bits_to_float_cast(
             f64_bits,
@@ -1173,6 +1593,202 @@ pub(crate) fn cast_elem(
         )
     } else {
         int_to_int_cast(src_dtype, r, dst_dtype)
+    };
+    proof {
+        lemma_spec_cast_raw_unprotected_masked(src_dtype, dst_spec, r, rand_u64);
+    }
+    out
+}
+
+pub open spec fn spec_cast_dst_nodata_sentinel(
+    src_dtype: Dtype,
+    dst_spec: DecodeOutputSpec,
+    nd_raw: u64,
+) -> u64 {
+    let det_rounding = match dst_spec.rounding {
+        RoundingMode::Truncate => RoundingMode::Truncate,
+        _ => RoundingMode::NearestEven,
+    };
+    let det_spec = DecodeOutputSpec {
+        out_dtype: dst_spec.out_dtype,
+        rounding: det_rounding,
+        saturate_overflow: dst_spec.saturate_overflow,
+        nodata_to_nan: false,
+    };
+    spec_cast_raw_unprotected(src_dtype, det_spec, nd_raw & src_dtype.width_mask_spec(), 0u64)
+}
+
+#[inline]
+fn cast_dst_nodata_sentinel(
+    src_dtype: Dtype,
+    dst_spec: DecodeOutputSpec,
+    nd_raw: u64,
+) -> (res: u64)
+    requires
+        dst_spec.is_supported_from_spec(src_dtype),
+    ensures
+        res == spec_cast_dst_nodata_sentinel(src_dtype, dst_spec, nd_raw),
+        (res & dst_spec.out_dtype.width_mask_spec()) == res,
+{
+    let src_wm = src_dtype.width_mask();
+    let nd_m = nd_raw & src_wm;
+    proof { assert(((nd_raw & src_wm) & src_wm) == (nd_raw & src_wm)) by (bit_vector); }
+    let det_rounding = match dst_spec.rounding {
+        RoundingMode::Truncate => RoundingMode::Truncate,
+        _ => RoundingMode::NearestEven,
+    };
+    let det_spec = DecodeOutputSpec {
+        out_dtype: dst_spec.out_dtype,
+        rounding: det_rounding,
+        saturate_overflow: dst_spec.saturate_overflow,
+        nodata_to_nan: false,
+    };
+    cast_raw_unprotected(src_dtype, det_spec, nd_m, 0)
+}
+
+pub open spec fn float_is_zero_cast_spec(dtype: Dtype, raw: u64) -> bool {
+    let r = raw & dtype.width_mask_spec();
+    match dtype {
+        Dtype::F16 | Dtype::BF16 => (r & 0x7FFFu64) == 0u64,
+        Dtype::F32 => (r & 0x7FFF_FFFFu64) == 0u64,
+        Dtype::F64 => (r & 0x7FFF_FFFF_FFFF_FFFFu64) == 0u64,
+        _ => false,
+    }
+}
+
+#[inline]
+fn float_is_zero_cast_exec(dtype: Dtype, raw: u64) -> (res: bool)
+    ensures
+        res == float_is_zero_cast_spec(dtype, raw),
+{
+    let r = raw & dtype.width_mask();
+    match dtype {
+        Dtype::F16 | Dtype::BF16 => (r & 0x7FFF) == 0,
+        Dtype::F32 => (r & 0x7FFF_FFFF) == 0,
+        Dtype::F64 => (r & 0x7FFF_FFFF_FFFF_FFFF) == 0,
+        _ => false,
+    }
+}
+
+pub open spec fn cast_collides_dst_nd_spec(dst_dtype: Dtype, c0: u64, dst_nd: u64) -> bool {
+    !float_is_nan_spec(dst_dtype, dst_nd)
+        && (c0 == dst_nd
+            || (dst_dtype.is_float_spec()
+                && dst_nd == 0u64
+                && float_is_zero_cast_spec(dst_dtype, c0)))
+}
+
+#[inline]
+fn cast_collides_dst_nd_exec(dst_dtype: Dtype, c0: u64, dst_nd: u64) -> (res: bool)
+    ensures
+        res == cast_collides_dst_nd_spec(dst_dtype, c0, dst_nd),
+        res ==> !float_is_nan_spec(dst_dtype, c0),
+{
+    if float_is_nan_exec(dst_dtype, dst_nd) {
+        return false;
+    }
+    if c0 == dst_nd {
+        return true;
+    }
+    if dst_dtype.is_float() && dst_nd == 0 && float_is_zero_cast_exec(dst_dtype, c0) {
+        proof {
+            match dst_dtype {
+                Dtype::F16 => assert(((c0 & 0xFFFFu64) & 0x7FFFu64) == 0u64 ==> !(((c0 & 0xFFFFu64) & 0x7C00u64) == 0x7C00u64 && ((c0 & 0xFFFFu64) & 0x03FFu64) != 0u64)) by (bit_vector),
+                Dtype::BF16 => assert(((c0 & 0xFFFFu64) & 0x7FFFu64) == 0u64 ==> !(((c0 & 0xFFFFu64) & 0x7F80u64) == 0x7F80u64 && ((c0 & 0xFFFFu64) & 0x007Fu64) != 0u64)) by (bit_vector),
+                Dtype::F32 => assert(((c0 & 0xFFFF_FFFFu64) & 0x7FFF_FFFFu64) == 0u64 ==> !(((c0 & 0xFFFF_FFFFu64) & 0x7F80_0000u64) == 0x7F80_0000u64 && ((c0 & 0xFFFF_FFFFu64) & 0x007F_FFFFu64) != 0u64)) by (bit_vector),
+                Dtype::F64 => assert(((c0 & 0xFFFF_FFFF_FFFF_FFFFu64) & 0x7FFF_FFFF_FFFF_FFFFu64) == 0u64 ==> !(((c0 & 0xFFFF_FFFF_FFFF_FFFFu64) & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && ((c0 & 0xFFFF_FFFF_FFFF_FFFFu64) & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)) by (bit_vector),
+                _ => {}
+            }
+        }
+        return true;
+    }
+    false
+}
+
+/// Complete, pure, FPU-free mathematical specification of single-element reader-side conversion.
+#[verifier::opaque]
+pub open spec fn spec_cast_elem(
+    src_dtype: Dtype,
+    dst_spec: DecodeOutputSpec,
+    nodata: NodataValue,
+    raw_bits: u64,
+    rand_u64: u64,
+) -> u64 {
+    let r = raw_bits & src_dtype.width_mask_spec();
+    let dst_dtype = dst_spec.out_dtype;
+    if dst_spec.nodata_to_nan && dst_dtype.is_float_spec() && nodata.is_nodata_raw_spec(src_dtype, r) {
+        canonical_qnan_bits_spec(dst_dtype)
+    } else if src_dtype == dst_dtype {
+        r
+    } else {
+        match nodata {
+            NodataValue::Bits(nd_raw)
+                if !(dst_spec.nodata_to_nan && dst_dtype.is_float_spec()) =>
+            {
+                let nd_m = nd_raw & src_dtype.width_mask_spec();
+                let dst_nd = spec_cast_dst_nodata_sentinel(src_dtype, dst_spec, nd_m);
+                if r == nd_m {
+                    dst_nd
+                } else {
+                    let c0 = spec_cast_raw_unprotected(src_dtype, dst_spec, r, rand_u64);
+                    if (!src_dtype.is_float_spec() || float_is_finite_spec(src_dtype, r))
+                        && cast_collides_dst_nd_spec(dst_dtype, c0, dst_nd)
+                    {
+                        nudge_dst_dtype_1unit_spec(dst_dtype, c0)
+                    } else {
+                        c0
+                    }
+                }
+            }
+            _ => spec_cast_raw_unprotected(src_dtype, dst_spec, r, rand_u64),
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn cast_elem(
+    src_dtype: Dtype,
+    dst_spec: DecodeOutputSpec,
+    nodata: NodataValue,
+    raw_bits: u64,
+    rand_u64: u64,
+) -> (res: u64)
+    requires
+        dst_spec.is_supported_from_spec(src_dtype),
+    ensures
+        res == spec_cast_elem(src_dtype, dst_spec, nodata, raw_bits, rand_u64),
+        (res & dst_spec.out_dtype.width_mask_spec()) == res,
+{
+    let src_wm = src_dtype.width_mask();
+    let r = raw_bits & src_wm;
+    let dst_dtype = dst_spec.out_dtype;
+    proof {
+        reveal(spec_cast_elem);
+        assert(((raw_bits & src_wm) & src_wm) == (raw_bits & src_wm)) by (bit_vector);
+    }
+    if dst_spec.nodata_to_nan && dst_dtype.is_float() && nodata.is_nodata_raw(src_dtype, r) {
+        return canonical_qnan_bits(dst_dtype);
+    }
+    if src_dtype.eq_dtype(dst_dtype) {
+        return r;
+    }
+    match nodata {
+        NodataValue::Bits(nd_raw) if !(dst_spec.nodata_to_nan && dst_dtype.is_float()) => {
+            let nd_m = nd_raw & src_wm;
+            proof { assert(((nd_raw & src_wm) & src_wm) == (nd_raw & src_wm)) by (bit_vector); }
+            let dst_nd = cast_dst_nodata_sentinel(src_dtype, dst_spec, nd_m);
+            if r == nd_m {
+                return dst_nd;
+            }
+            let c0 = cast_raw_unprotected(src_dtype, dst_spec, r, rand_u64);
+            let src_ok = !src_dtype.is_float() || float_is_finite_exec(src_dtype, r);
+            if src_ok && cast_collides_dst_nd_exec(dst_dtype, c0, dst_nd) {
+                nudge_dst_dtype_1unit(dst_dtype, c0)
+            } else {
+                c0
+            }
+        }
+        _ => cast_raw_unprotected(src_dtype, dst_spec, r, rand_u64),
     }
 }
 
@@ -1203,8 +1819,7 @@ pub(crate) fn cast_elem_checked(
 /// Pure, FPU-free mathematical specification of unclipped `i128 -> dst_spec` conversion
 /// (used on active integer subtractive-dither foreground elements when `out_dtype != src_dtype`
 /// and `valid_range` is unset, avoiding `[T_min, T_max]` rail-clamping bias).
-#[verifier::opaque]
-pub open spec fn spec_cast_wide_int_elem(
+pub open spec fn spec_cast_wide_int_raw_unprotected(
     val: i128,
     dst_spec: DecodeOutputSpec,
     rand_u64: u64,
@@ -1318,39 +1933,86 @@ pub open spec fn spec_cast_wide_int_elem(
     }
 }
 
+/// Pure, FPU-free mathematical specification of unclipped `i128 -> dst_spec` conversion
+/// on active integer subtractive-dither foreground elements, nudging 1 unit off `dst_nd` if
+/// `nodata == Bits(nd_raw)` and `!(nodata_to_nan && dst.is_float())` so valid foreground elements
+/// never collide with a converted `nodata` sentinel.
+#[verifier::opaque]
+pub open spec fn spec_cast_wide_int_elem(
+    src_dtype: Dtype,
+    nodata: NodataValue,
+    val: i128,
+    dst_spec: DecodeOutputSpec,
+    rand_u64: u64,
+) -> u64 {
+    let dst = dst_spec.out_dtype;
+    let c0 = spec_cast_wide_int_raw_unprotected(val, dst_spec, rand_u64);
+    match nodata {
+        NodataValue::Bits(nd_raw) if !(dst_spec.nodata_to_nan && dst.is_float_spec()) => {
+            let dst_nd = spec_cast_dst_nodata_sentinel(src_dtype, dst_spec, nd_raw);
+            if cast_collides_dst_nd_spec(dst, c0, dst_nd) {
+                nudge_dst_dtype_1unit_spec(dst, c0)
+            } else {
+                c0
+            }
+        }
+        _ => c0,
+    }
+}
+
 pub(crate) proof fn lemma_spec_cast_wide_int_elem_masked(
+    src_dtype: Dtype,
+    nodata: NodataValue,
     val: i128,
     dst_spec: DecodeOutputSpec,
     rand_u64: u64,
 )
     ensures
-        (spec_cast_wide_int_elem(val, dst_spec, rand_u64) & dst_spec.out_dtype.width_mask_spec())
-            == spec_cast_wide_int_elem(val, dst_spec, rand_u64),
+        (spec_cast_wide_int_elem(src_dtype, nodata, val, dst_spec, rand_u64)
+            & dst_spec.out_dtype.width_mask_spec())
+            == spec_cast_wide_int_elem(src_dtype, nodata, val, dst_spec, rand_u64),
 {
     reveal(spec_cast_wide_int_elem);
     let dst = dst_spec.out_dtype;
     let wm = dst.width_mask_spec();
-    let cv = spec_cast_wide_int_elem(val, dst_spec, rand_u64);
+    let c0 = spec_cast_wide_int_raw_unprotected(val, dst_spec, rand_u64);
     assert(((0u64 & wm) == 0u64) && ((wm & wm) == wm)) by (bit_vector);
     assert forall|x: u64| #![trigger (x & wm)] ((x & wm) & wm) == (x & wm) by {
         assert(((x & wm) & wm) == (x & wm)) by (bit_vector);
     };
     if !dst.is_float_spec() && !dst.is_unsigned_int_spec() && dst.bit_width_spec() == 64u32 {
-        assert(wm == 0xFFFF_FFFF_FFFF_FFFFu64 ==> (cv & wm) == cv) by (bit_vector);
+        assert(wm == 0xFFFF_FFFF_FFFF_FFFFu64 ==> (c0 & wm) == c0) by (bit_vector);
+    }
+    assert((c0 & wm) == c0);
+    if let NodataValue::Bits(nd_raw) = nodata {
+        if !(dst_spec.nodata_to_nan && dst.is_float_spec()) {
+            let dst_nd = spec_cast_dst_nodata_sentinel(src_dtype, dst_spec, nd_raw);
+            if cast_collides_dst_nd_spec(dst, c0, dst_nd) {
+                if c0 != dst_nd {
+                    match dst {
+                        Dtype::F16 => assert((c0 & 0xFFFFu64) == c0 && (c0 & 0x7FFFu64) == 0u64 ==> !((c0 & 0x7C00u64) == 0x7C00u64 && (c0 & 0x03FFu64) != 0u64)) by (bit_vector),
+                        Dtype::BF16 => assert((c0 & 0xFFFFu64) == c0 && (c0 & 0x7FFFu64) == 0u64 ==> !((c0 & 0x7F80u64) == 0x7F80u64 && (c0 & 0x007Fu64) != 0u64)) by (bit_vector),
+                        Dtype::F32 => assert((c0 & 0xFFFF_FFFFu64) == c0 && (c0 & 0x7FFF_FFFFu64) == 0u64 ==> !((c0 & 0x7F80_0000u64) == 0x7F80_0000u64 && (c0 & 0x007F_FFFFu64) != 0u64)) by (bit_vector),
+                        Dtype::F64 => assert((c0 & 0xFFFF_FFFF_FFFF_FFFFu64) == c0 && (c0 & 0x7FFF_FFFF_FFFF_FFFFu64) == 0u64 ==> !((c0 & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (c0 & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)) by (bit_vector),
+                        _ => {}
+                    }
+                }
+                lemma_nudge_dst_dtype_1unit_props(dst, c0);
+            }
+        }
     }
 }
 
 #[inline]
-pub(crate) fn cast_wide_int_elem(
+fn cast_wide_int_raw_unprotected(
     val: i128,
     dst_spec: DecodeOutputSpec,
     rand_u64: u64,
 ) -> (res: u64)
     ensures
-        res == spec_cast_wide_int_elem(val, dst_spec, rand_u64),
+        res == spec_cast_wide_int_raw_unprotected(val, dst_spec, rand_u64),
         (res & dst_spec.out_dtype.width_mask_spec()) == res,
 {
-    proof { reveal(spec_cast_wide_int_elem); }
     let dst = dst_spec.out_dtype;
     let wm = dst.width_mask();
     if dst.is_float() {
@@ -1548,6 +2210,37 @@ pub(crate) fn cast_wide_int_elem(
             proof { assert(((raw_s & wm) & wm) == (raw_s & wm)) by (bit_vector); }
             out
         }
+    }
+}
+
+#[inline]
+pub(crate) fn cast_wide_int_elem(
+    src_dtype: Dtype,
+    nodata: NodataValue,
+    val: i128,
+    dst_spec: DecodeOutputSpec,
+    rand_u64: u64,
+) -> (res: u64)
+    requires
+        !src_dtype.is_float_spec(),
+        dst_spec.is_supported_from_spec(src_dtype),
+    ensures
+        res == spec_cast_wide_int_elem(src_dtype, nodata, val, dst_spec, rand_u64),
+        (res & dst_spec.out_dtype.width_mask_spec()) == res,
+{
+    proof { reveal(spec_cast_wide_int_elem); }
+    let dst = dst_spec.out_dtype;
+    let c0 = cast_wide_int_raw_unprotected(val, dst_spec, rand_u64);
+    match nodata {
+        NodataValue::Bits(nd_raw) if !(dst_spec.nodata_to_nan && dst.is_float()) => {
+            let dst_nd = cast_dst_nodata_sentinel(src_dtype, dst_spec, nd_raw);
+            if cast_collides_dst_nd_exec(dst, c0, dst_nd) {
+                nudge_dst_dtype_1unit(dst, c0)
+            } else {
+                c0
+            }
+        }
+        _ => c0,
     }
 }
 
@@ -1927,16 +2620,8 @@ pub proof fn lemma_cast_elem_width_and_identity(
 {
     reveal(spec_cast_elem);
     let dst = dst_spec.out_dtype;
-    let dst_wm: u64 = match dst {
-        Dtype::I8 | Dtype::U8 => 0xFFu64,
-        Dtype::I16 | Dtype::U16 | Dtype::F16 | Dtype::BF16 => 0xFFFFu64,
-        Dtype::I32 | Dtype::U32 | Dtype::F32 => 0xFFFF_FFFFu64,
-        Dtype::I64 | Dtype::U64 | Dtype::F64 => 0xFFFF_FFFF_FFFF_FFFFu64,
-    };
-    assert(dst_wm == dst.width_mask_spec());
     lemma_mask_idempotent(raw_bits, src_dtype);
     lemma_mask_idempotent(0u64, dst);
-    let out = spec_cast_elem(src_dtype, dst_spec, nodata, raw_bits, rand_u64);
     let r = raw_bits & src_dtype.width_mask_spec();
     if dst_spec.nodata_to_nan && dst.is_float_spec() && nodata.is_nodata_raw_spec(src_dtype, r) {
         match dst {
@@ -1948,118 +2633,193 @@ pub proof fn lemma_cast_elem_width_and_identity(
         }
     } else if src_dtype == dst {
         lemma_mask_idempotent(raw_bits, dst);
-    } else if src_dtype.is_float_spec() && dst.is_float_spec() {
-        if matches!(dst, Dtype::F64) {
-            assert((out & 0xFFFF_FFFF_FFFF_FFFFu64) == out) by (bit_vector);
-        } else {
-            let f64_b = widen_float_to_f64_bits_spec(src_dtype, r);
-            let rtag = rounding_tag_spec(dst_spec.rounding);
-            let sat = dst_spec.saturate_overflow;
-            match dst {
-                Dtype::F16 => {
-                    assert((out & 0xFFFFu64) == out) by (bit_vector)
-                        requires out == f64_bits_to_narrow_bv_spec(f64_b, 16u32, 0x1Fu64, 10u32, 15u64, 0xFFFFu64, rtag, rand_u64, sat);
-                }
-                Dtype::BF16 => {
-                    assert((out & 0xFFFFu64) == out) by (bit_vector)
-                        requires out == f64_bits_to_narrow_bv_spec(f64_b, 16u32, 0xFFu64, 7u32, 127u64, 0xFFFFu64, rtag, rand_u64, sat);
-                }
-                _ => {
-                    assert((out & 0xFFFF_FFFFu64) == out) by (bit_vector)
-                        requires out == f64_bits_to_narrow_bv_spec(f64_b, 32u32, 0xFFu64, 23u32, 127u64, 0xFFFF_FFFFu64, rtag, rand_u64, sat);
-                }
-            }
-        }
-    } else if !src_dtype.is_float_spec() && dst.is_float_spec() {
-        let (sign_bit, mag): (u64, u64) = if src_dtype.is_unsigned_int_spec() {
-            (0u64, r)
-        } else {
-            let sval: i64 = int_raw_to_signed_spec(src_dtype, r);
-            (if sval < 0i64 { 1u64 } else { 0u64 }, if sval < 0i64 { sub(0u64, sval as u64) } else { sval as u64 })
-        };
-        if mag != 0u64 {
-            let lz: u32 = clz64_spec(mag);
-            let b: u32 = sub(63u32, lz);
-            let (w, emax_raw, mbits, bias): (u32, u64, u32, u32) = match dst {
-                Dtype::F16 => (16u32, 0x1Fu64, 10u32, 15u32),
-                Dtype::BF16 => (16u32, 0xFFu64, 7u32, 127u32),
-                Dtype::F32 => (32u32, 0xFFu64, 23u32, 127u32),
-                _ => (64u32, 0x7FFu64, 52u32, 1023u32),
-            };
-            let sign_out: u64 = (sign_bit & 1u64) << sub(w, 1u32);
-            let inf_mag: u64 = emax_raw << mbits;
-            let max_fin_mag: u64 = sub(inf_mag, 1u64);
-            let clamp_fin: bool = dst_spec.saturate_overflow || matches!(dst_spec.rounding, RoundingMode::Truncate);
-            let ovf_out: u64 = sign_out | (if clamp_fin { max_fin_mag } else { inf_mag });
-            if b > bias {
-                lemma_mask_idempotent(ovf_out, dst);
-            } else {
-                let exp_out: u64 = add(bias, b) as u64;
-                let mbits_mask: u64 = sub(1u64 << mbits, 1u64);
-                let raw_unmasked: u64 = if b <= mbits {
-                    let lsh: u32 = sub(mbits, b);
-                    let mant: u64 = (mag << lsh) & mbits_mask;
-                    sign_out | (exp_out << mbits) | mant
-                } else {
-                    let rsh: u32 = sub(b, mbits);
-                    let shifted: u64 = mag >> rsh;
-                    let rem: u64 = mag & sub(1u64 << rsh, 1u64);
-                    let round_up: u64 = round_carry_le63_spec(shifted, rem, rsh, dst_spec.rounding, rand_u64);
-                    let m_full: u64 = add(shifted, round_up);
-                    if m_full >= (1u64 << add(mbits, 1u32)) {
-                        let e_next: u64 = add(exp_out, 1u64);
-                        if e_next >= emax_raw {
-                            ovf_out
-                        } else {
-                            sign_out | (e_next << mbits)
-                        }
-                    } else {
-                        let mant: u64 = m_full & mbits_mask;
-                        sign_out | (exp_out << mbits) | mant
-                    }
+    } else {
+        lemma_spec_cast_raw_unprotected_masked(src_dtype, dst_spec, raw_bits, rand_u64);
+        if let NodataValue::Bits(nd_raw) = nodata {
+            if !(dst_spec.nodata_to_nan && dst.is_float_spec()) {
+                let det_rounding = match dst_spec.rounding {
+                    RoundingMode::Truncate => RoundingMode::Truncate,
+                    _ => RoundingMode::NearestEven,
                 };
-                lemma_mask_idempotent(raw_unmasked, dst);
+                let det_spec = DecodeOutputSpec {
+                    out_dtype: dst,
+                    rounding: det_rounding,
+                    saturate_overflow: dst_spec.saturate_overflow,
+                    nodata_to_nan: false,
+                };
+                lemma_mask_idempotent(nd_raw, src_dtype);
+                lemma_spec_cast_raw_unprotected_masked(src_dtype, det_spec, nd_raw, 0u64);
+                let nd_m = nd_raw & src_dtype.width_mask_spec();
+                let dst_nd = spec_cast_dst_nodata_sentinel(src_dtype, dst_spec, nd_m);
+                if r != nd_m {
+                    let c0 = spec_cast_raw_unprotected(src_dtype, dst_spec, r, rand_u64);
+                    if (!src_dtype.is_float_spec() || float_is_finite_spec(src_dtype, r))
+                        && cast_collides_dst_nd_spec(dst, c0, dst_nd)
+                    {
+                        if c0 != dst_nd {
+                            match dst {
+                                Dtype::F16 => assert((c0 & 0xFFFFu64) == c0 && (c0 & 0x7FFFu64) == 0u64 ==> !((c0 & 0x7C00u64) == 0x7C00u64 && (c0 & 0x03FFu64) != 0u64)) by (bit_vector),
+                                Dtype::BF16 => assert((c0 & 0xFFFFu64) == c0 && (c0 & 0x7FFFu64) == 0u64 ==> !((c0 & 0x7F80u64) == 0x7F80u64 && (c0 & 0x007Fu64) != 0u64)) by (bit_vector),
+                                Dtype::F32 => assert((c0 & 0xFFFF_FFFFu64) == c0 && (c0 & 0x7FFF_FFFFu64) == 0u64 ==> !((c0 & 0x7F80_0000u64) == 0x7F80_0000u64 && (c0 & 0x007F_FFFFu64) != 0u64)) by (bit_vector),
+                                Dtype::F64 => assert((c0 & 0xFFFF_FFFF_FFFF_FFFFu64) == c0 && (c0 & 0x7FFF_FFFF_FFFF_FFFFu64) == 0u64 ==> !((c0 & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (c0 & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)) by (bit_vector),
+                                _ => {}
+                            }
+                        }
+                        lemma_nudge_dst_dtype_1unit_props(dst, c0);
+                    }
+                }
             }
         }
-    } else if !src_dtype.is_float_spec() && !dst.is_float_spec() {
-        if src_dtype.is_unsigned_int_spec() {
-            if dst.is_unsigned_int_spec() {
-                assert(((dst_wm == 0xFFu64) || (dst_wm == 0xFFFFu64)
-                    || (dst_wm == 0xFFFF_FFFFu64) || (dst_wm == 0xFFFF_FFFF_FFFF_FFFFu64))
-                    ==> ((if r > dst_wm { dst_wm } else { r }) & dst_wm) == (if r > dst_wm { dst_wm } else { r }))
-                    by (bit_vector);
-            } else {
-                let dst_w: u32 = dst.bit_width_spec();
-                assert(((dst_w == 8u32 && dst_wm == 0xFFu64)
-                    || (dst_w == 16u32 && dst_wm == 0xFFFFu64)
-                    || (dst_w == 32u32 && dst_wm == 0xFFFF_FFFFu64)
-                    || (dst_w == 64u32 && dst_wm == 0xFFFF_FFFF_FFFF_FFFFu64))
-                    ==> ({
-                        let mp = sub(1u64 << sub(dst_w, 1u32), 1u64);
-                        ((if r > mp { mp } else { r }) & dst_wm) == (if r > mp { mp } else { r })
-                    }))
-                    by (bit_vector);
-            }
-        } else if dst.is_unsigned_int_spec() {
-            let sval: i64 = int_raw_to_signed_spec(src_dtype, r);
-            if sval > 0i64 {
-                let u: u64 = sval as u64;
-                assert(((dst_wm == 0xFFu64) || (dst_wm == 0xFFFFu64)
-                    || (dst_wm == 0xFFFF_FFFFu64) || (dst_wm == 0xFFFF_FFFF_FFFF_FFFFu64))
-                    ==> ((if u > dst_wm { dst_wm } else { u }) & dst_wm) == (if u > dst_wm { dst_wm } else { u }))
-                    by (bit_vector);
-            }
-        } else if dst.bit_width_spec() == 64u32 {
-            assert((out & 0xFFFF_FFFF_FFFF_FFFFu64) == out) by (bit_vector);
-        } else {
-            let sval: i64 = int_raw_to_signed_spec(src_dtype, r);
-            let dst_w = dst.bit_width_spec();
-            let lim: i64 = (1u64 << sub(dst_w, 1u32)) as i64;
-            let lo: i64 = sub(0i64, lim);
-            let hi: i64 = sub(lim, 1i64);
-            let clamped: i64 = if sval < lo { lo } else if sval > hi { hi } else { sval };
-            lemma_mask_idempotent(int_signed_to_raw_spec(dst, clamped), dst);
+    }
+}
+
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(30))]
+proof fn lemma_cast_raw_unprotected_float_special_and_saturate(
+    src_dtype: Dtype,
+    dst_spec: DecodeOutputSpec,
+    r: u64,
+    rand_u64: u64,
+)
+    requires
+        src_dtype.is_float_spec(),
+        dst_spec.out_dtype.is_float_spec(),
+        src_dtype != dst_spec.out_dtype,
+        (r & src_dtype.width_mask_spec()) == r,
+    ensures
+        ({
+            let dst = dst_spec.out_dtype;
+            let out = spec_cast_raw_unprotected(src_dtype, dst_spec, r, rand_u64);
+            (float_is_nan_spec(src_dtype, r) ==> float_is_nan_spec(dst, out))
+            && (float_is_inf_spec(src_dtype, r) ==> (
+                float_is_inf_spec(dst, out)
+                && float_sign_bit_spec(dst, out) == float_sign_bit_spec(src_dtype, r)
+            ))
+            && ((float_is_finite_spec(src_dtype, r)
+                && (dst_spec.saturate_overflow || matches!(dst_spec.rounding, RoundingMode::Truncate)))
+                ==> float_is_finite_spec(dst, out))
+        }),
+{
+    let dst = dst_spec.out_dtype;
+    lemma_spec_cast_raw_unprotected_masked(src_dtype, dst_spec, r, rand_u64);
+    let out = spec_cast_raw_unprotected(src_dtype, dst_spec, r, rand_u64);
+    assert((out & dst.width_mask_spec()) == out);
+    let f64_b = widen_float_to_f64_bits_spec(src_dtype, r);
+    match src_dtype {
+        Dtype::F16 => {
+            assert(
+                (((r & 0x7C00u64) == 0x7C00u64 && (r & 0x03FFu64) != 0u64)
+                    ==> (f64_b & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64
+                        && (f64_b & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)
+                && (((r & 0x7FFFu64) == 0x7C00u64)
+                    ==> (f64_b & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
+                        && ((f64_b >> 63u32) & 1u64) == ((r >> 15u32) & 1u64))
+                && (((r & 0x7C00u64) != 0x7C00u64)
+                    ==> (f64_b & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64)
+            ) by (bit_vector)
+                requires (r & 0xFFFFu64) == r, f64_b == widen_f16_to_f64_bits_spec(r);
         }
+        Dtype::BF16 => {
+            let r32 = (r & 0xFFFFu64) << 16u32;
+            assert(
+                (((r & 0x7F80u64) == 0x7F80u64 && (r & 0x007Fu64) != 0u64)
+                    ==> (f64_b & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64
+                        && (f64_b & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)
+                && (((r & 0x7FFFu64) == 0x7F80u64)
+                    ==> (f64_b & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
+                        && ((f64_b >> 63u32) & 1u64) == ((r >> 15u32) & 1u64))
+                && (((r & 0x7F80u64) != 0x7F80u64)
+                    ==> (f64_b & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64)
+            ) by (bit_vector)
+                requires (r & 0xFFFFu64) == r, r32 == ((r & 0xFFFFu64) << 16u32), f64_b == widen_f32_to_f64_bits_spec(r32);
+        }
+        Dtype::F32 => {
+            assert(
+                (((r & 0x7F80_0000u64) == 0x7F80_0000u64 && (r & 0x007F_FFFFu64) != 0u64)
+                    ==> (f64_b & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64
+                        && (f64_b & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)
+                && (((r & 0x7FFF_FFFFu64) == 0x7F80_0000u64)
+                    ==> (f64_b & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
+                        && ((f64_b >> 63u32) & 1u64) == ((r >> 31u32) & 1u64))
+                && (((r & 0x7F80_0000u64) != 0x7F80_0000u64)
+                    ==> (f64_b & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64)
+            ) by (bit_vector)
+                requires (r & 0xFFFF_FFFFu64) == r, f64_b == widen_f32_to_f64_bits_spec(r);
+        }
+        Dtype::F64 => {
+            assert(f64_b == f64_bits_to_f64_canon_bv_spec(r));
+            assert(
+                (((r & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (r & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)
+                    ==> (f64_b & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64
+                        && (f64_b & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)
+                && (((r & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64)
+                    ==> (f64_b & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
+                        && ((f64_b >> 63u32) & 1u64) == ((r >> 63u32) & 1u64))
+                && (((r & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64)
+                    ==> (f64_b & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64)
+            ) by (bit_vector)
+                requires f64_b == f64_bits_to_f64_canon_bv_spec(r);
+        }
+        _ => {}
+    }
+
+    let rtag: u8 = rounding_tag_spec(dst_spec.rounding);
+    let sat: bool = dst_spec.saturate_overflow;
+    let clamp_fin: bool = sat || (rtag == 1u8);
+    assert(clamp_fin == (dst_spec.saturate_overflow || matches!(dst_spec.rounding, RoundingMode::Truncate)));
+    match dst {
+        Dtype::F64 => {
+            assert(
+                ((f64_b & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (f64_b & 0x000F_FFFF_FFFF_FFFFu64) != 0u64
+                    ==> (out & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (out & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)
+                && ((f64_b & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
+                    ==> (out & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
+                        && ((out >> 63u32) & 1u64) == ((f64_b >> 63u32) & 1u64))
+                && ((f64_b & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64
+                    ==> (out & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64)
+            ) by (bit_vector)
+                requires out == f64_bits_to_f64_canon_bv_spec(f64_b);
+        }
+        Dtype::F16 => {
+            assert(
+                ((f64_b & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (f64_b & 0x000F_FFFF_FFFF_FFFFu64) != 0u64
+                    ==> (out & 0x7C00u64) == 0x7C00u64 && (out & 0x03FFu64) != 0u64)
+                && ((f64_b & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
+                    ==> (out & 0x7FFFu64) == 0x7C00u64 && ((out >> 15u32) & 1u64) == ((f64_b >> 63u32) & 1u64))
+                && (((f64_b & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64 && clamp_fin)
+                    ==> (out & 0x7C00u64) != 0x7C00u64)
+            ) by (bit_vector)
+                requires
+                    clamp_fin == (sat || (rtag == 1u8)),
+                    out == f64_bits_to_narrow_bv_spec(f64_b, 16u32, 0x1Fu64, 10u32, 15u64, 0xFFFFu64, rtag, rand_u64, sat);
+        }
+        Dtype::BF16 => {
+            assert(
+                ((f64_b & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (f64_b & 0x000F_FFFF_FFFF_FFFFu64) != 0u64
+                    ==> (out & 0x7F80u64) == 0x7F80u64 && (out & 0x007Fu64) != 0u64)
+                && ((f64_b & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
+                    ==> (out & 0x7FFFu64) == 0x7F80u64 && ((out >> 15u32) & 1u64) == ((f64_b >> 63u32) & 1u64))
+                && (((f64_b & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64 && clamp_fin)
+                    ==> (out & 0x7F80u64) != 0x7F80u64)
+            ) by (bit_vector)
+                requires
+                    clamp_fin == (sat || (rtag == 1u8)),
+                    out == f64_bits_to_narrow_bv_spec(f64_b, 16u32, 0xFFu64, 7u32, 127u64, 0xFFFFu64, rtag, rand_u64, sat);
+        }
+        Dtype::F32 => {
+            assert(
+                ((f64_b & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (f64_b & 0x000F_FFFF_FFFF_FFFFu64) != 0u64
+                    ==> (out & 0x7F80_0000u64) == 0x7F80_0000u64 && (out & 0x007F_FFFFu64) != 0u64)
+                && ((f64_b & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
+                    ==> (out & 0x7FFF_FFFFu64) == 0x7F80_0000u64 && ((out >> 31u32) & 1u64) == ((f64_b >> 63u32) & 1u64))
+                && (((f64_b & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64 && clamp_fin)
+                    ==> (out & 0x7F80_0000u64) != 0x7F80_0000u64)
+            ) by (bit_vector)
+                requires
+                    clamp_fin == (sat || (rtag == 1u8)),
+                    out == f64_bits_to_narrow_bv_spec(f64_b, 32u32, 0xFFu64, 23u32, 127u64, 0xFFFF_FFFFu64, rtag, rand_u64, sat);
+        }
+        _ => {}
     }
 }
 
@@ -2119,134 +2879,132 @@ pub proof fn lemma_cast_float_special_and_saturate(
         return;
     }
     if src_dtype == dst {
-        let sm: u64 = match src_dtype {
-            Dtype::I8 | Dtype::U8 => 0xFFu64,
-            Dtype::I16 | Dtype::U16 | Dtype::F16 | Dtype::BF16 => 0xFFFFu64,
-            Dtype::I32 | Dtype::U32 | Dtype::F32 => 0xFFFF_FFFFu64,
-            Dtype::I64 | Dtype::U64 | Dtype::F64 => 0xFFFF_FFFF_FFFF_FFFFu64,
-        };
-        assert(sm == src_dtype.width_mask_spec());
-        assert(((raw_bits & sm) & sm) == (raw_bits & sm)) by (bit_vector);
         return;
     }
-    // Step 1: `widen_float_to_f64_bits_spec` preserves NaN, ±Inf (with sign), and finiteness!
-    let f64_b = widen_float_to_f64_bits_spec(src_dtype, r);
-    match src_dtype {
-        Dtype::F16 => {
-            assert(
-                (((r & 0x7C00u64) == 0x7C00u64 && (r & 0x03FFu64) != 0u64)
-                    ==> (f64_b & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64
-                        && (f64_b & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)
-                && (((r & 0x7FFFu64) == 0x7C00u64)
-                    ==> (f64_b & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
-                        && ((f64_b >> 63u32) & 1u64) == ((r >> 15u32) & 1u64))
-                && (((r & 0x7C00u64) != 0x7C00u64)
-                    ==> (f64_b & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64)
-            ) by (bit_vector)
-                requires r == (raw_bits & 0xFFFFu64), f64_b == widen_f16_to_f64_bits_spec(r);
+    lemma_cast_raw_unprotected_float_special_and_saturate(src_dtype, dst_spec, r, rand_u64);
+    if let NodataValue::Bits(nd_raw) = nodata {
+        if !(dst_spec.nodata_to_nan && dst.is_float_spec()) {
+            lemma_mask_idempotent(nd_raw, src_dtype);
+            let nd_m = nd_raw & src_dtype.width_mask_spec();
+            let det_rounding = match dst_spec.rounding {
+                RoundingMode::Truncate => RoundingMode::Truncate,
+                _ => RoundingMode::NearestEven,
+            };
+            let det_spec = DecodeOutputSpec {
+                out_dtype: dst,
+                rounding: det_rounding,
+                saturate_overflow: dst_spec.saturate_overflow,
+                nodata_to_nan: false,
+            };
+            if r == nd_m {
+                lemma_cast_raw_unprotected_float_special_and_saturate(src_dtype, det_spec, nd_m, 0u64);
+            } else {
+                let dst_nd = spec_cast_dst_nodata_sentinel(src_dtype, dst_spec, nd_m);
+                let c0 = spec_cast_raw_unprotected(src_dtype, dst_spec, r, rand_u64);
+                if float_is_finite_spec(src_dtype, r) {
+                    assert(!float_is_nan_spec(src_dtype, r) && !float_is_inf_spec(src_dtype, r)) by {
+                        match src_dtype {
+                            Dtype::F16 => assert(((r & 0x7C00u64) != 0x7C00u64) ==> !((r & 0x7C00u64) == 0x7C00u64 && (r & 0x03FFu64) != 0u64) && !((r & 0x7FFFu64) == 0x7C00u64)) by (bit_vector),
+                            Dtype::BF16 => assert(((r & 0x7F80u64) != 0x7F80u64) ==> !((r & 0x7F80u64) == 0x7F80u64 && (r & 0x007Fu64) != 0u64) && !((r & 0x7FFFu64) == 0x7F80u64)) by (bit_vector),
+                            Dtype::F32 => assert(((r & 0x7F80_0000u64) != 0x7F80_0000u64) ==> !((r & 0x7F80_0000u64) == 0x7F80_0000u64 && (r & 0x007F_FFFFu64) != 0u64) && !((r & 0x7FFF_FFFFu64) == 0x7F80_0000u64)) by (bit_vector),
+                            Dtype::F64 => assert(((r & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64) ==> !((r & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (r & 0x000F_FFFF_FFFF_FFFFu64) != 0u64) && !((r & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64)) by (bit_vector),
+                            _ => {}
+                        }
+                    };
+                    if cast_collides_dst_nd_spec(dst, c0, dst_nd) {
+                        lemma_spec_cast_raw_unprotected_masked(src_dtype, dst_spec, r, rand_u64);
+                        if c0 != dst_nd {
+                            match dst {
+                                Dtype::F16 => assert((c0 & 0xFFFFu64) == c0 && (c0 & 0x7FFFu64) == 0u64 ==> !((c0 & 0x7C00u64) == 0x7C00u64 && (c0 & 0x03FFu64) != 0u64)) by (bit_vector),
+                                Dtype::BF16 => assert((c0 & 0xFFFFu64) == c0 && (c0 & 0x7FFFu64) == 0u64 ==> !((c0 & 0x7F80u64) == 0x7F80u64 && (c0 & 0x007Fu64) != 0u64)) by (bit_vector),
+                                Dtype::F32 => assert((c0 & 0xFFFF_FFFFu64) == c0 && (c0 & 0x7FFF_FFFFu64) == 0u64 ==> !((c0 & 0x7F80_0000u64) == 0x7F80_0000u64 && (c0 & 0x007F_FFFFu64) != 0u64)) by (bit_vector),
+                                Dtype::F64 => assert((c0 & 0xFFFF_FFFF_FFFF_FFFFu64) == c0 && (c0 & 0x7FFF_FFFF_FFFF_FFFFu64) == 0u64 ==> !((c0 & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (c0 & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)) by (bit_vector),
+                                _ => {}
+                            }
+                        }
+                        lemma_nudge_dst_dtype_1unit_props(dst, c0);
+                    }
+                }
+            }
         }
-        Dtype::BF16 => {
-            let r32 = (r & 0xFFFFu64) << 16u32;
-            assert(
-                (((r & 0x7F80u64) == 0x7F80u64 && (r & 0x007Fu64) != 0u64)
-                    ==> (f64_b & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64
-                        && (f64_b & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)
-                && (((r & 0x7FFFu64) == 0x7F80u64)
-                    ==> (f64_b & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
-                        && ((f64_b >> 63u32) & 1u64) == ((r >> 15u32) & 1u64))
-                && (((r & 0x7F80u64) != 0x7F80u64)
-                    ==> (f64_b & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64)
-            ) by (bit_vector)
-                requires r == (raw_bits & 0xFFFFu64), r32 == ((r & 0xFFFFu64) << 16u32), f64_b == widen_f32_to_f64_bits_spec(r32);
-        }
-        Dtype::F32 => {
-            assert(
-                (((r & 0x7F80_0000u64) == 0x7F80_0000u64 && (r & 0x007F_FFFFu64) != 0u64)
-                    ==> (f64_b & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64
-                        && (f64_b & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)
-                && (((r & 0x7FFF_FFFFu64) == 0x7F80_0000u64)
-                    ==> (f64_b & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
-                        && ((f64_b >> 63u32) & 1u64) == ((r >> 31u32) & 1u64))
-                && (((r & 0x7F80_0000u64) != 0x7F80_0000u64)
-                    ==> (f64_b & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64)
-            ) by (bit_vector)
-                requires r == (raw_bits & 0xFFFF_FFFFu64), f64_b == widen_f32_to_f64_bits_spec(r);
-        }
-        Dtype::F64 => {
-            assert(f64_b == f64_bits_to_f64_canon_bv_spec(r));
-            assert(
-                (((r & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (r & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)
-                    ==> (f64_b & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64
-                        && (f64_b & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)
-                && (((r & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64)
-                    ==> (f64_b & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
-                        && ((f64_b >> 63u32) & 1u64) == ((r >> 63u32) & 1u64))
-                && (((r & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64)
-                    ==> (f64_b & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64)
-            ) by (bit_vector)
-                requires f64_b == f64_bits_to_f64_canon_bv_spec(r);
-        }
-        _ => {}
     }
+}
 
-    // Step 2: `f64_bits_to_float_cast_spec(f64_b, dst, ...)` preserves NaN, ±Inf, and saturated finiteness!
-    let rtag: u8 = rounding_tag_spec(dst_spec.rounding);
-    let sat: bool = dst_spec.saturate_overflow;
-    let clamp_fin: bool = sat || (rtag == 1u8);
-    assert(clamp_fin == (dst_spec.saturate_overflow || matches!(dst_spec.rounding, RoundingMode::Truncate)));
-    match dst {
-        Dtype::F64 => {
-            assert(
-                ((f64_b & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (f64_b & 0x000F_FFFF_FFFF_FFFFu64) != 0u64
-                    ==> (out & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (out & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)
-                && ((f64_b & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
-                    ==> (out & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
-                        && ((out >> 63u32) & 1u64) == ((f64_b >> 63u32) & 1u64))
-                && ((f64_b & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64
-                    ==> (out & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64)
-            ) by (bit_vector)
-                requires out == f64_bits_to_f64_canon_bv_spec(f64_b);
+/// **THEOREM 4 (Bidirectional Nodata Preservation in Reader-Side `out_dtype` Conversion)**:
+/// Whenever `nodata == NodataValue::Bits(nd_raw)` and `!(dst_spec.nodata_to_nan && dst.is_float())`:
+/// 1. Every `nodata` element (`r == nd_m`) maps deterministically to `dst_nd` regardless of
+///    `rand_u64` (even under `RoundingMode::Stochastic`).
+/// 2. Every non-`nodata` integer or finite float (`r != nd_m`) maps strictly to `out != dst_nd`
+///    (and non-zero when `dst_nd == +0.0` on floats, so `-0.0` never aliases `+0.0` `nodata`)
+///    whenever `dst_nd` is not `NaN` — never creating false `nodata` holes via rounding,
+///    underflow, or saturation!
+pub proof fn lemma_cast_elem_nodata_bidirectional(
+    src_dtype: Dtype,
+    dst_spec: DecodeOutputSpec,
+    nd_raw: u64,
+    raw_bits: u64,
+    rand_u64: u64,
+)
+    requires
+        dst_spec.is_supported_from_spec(src_dtype),
+        !(dst_spec.nodata_to_nan && dst_spec.out_dtype.is_float_spec()),
+    ensures
+        ({
+            let dst = dst_spec.out_dtype;
+            let nodata = NodataValue::Bits(nd_raw);
+            let nd_m = nd_raw & src_dtype.width_mask_spec();
+            let r = raw_bits & src_dtype.width_mask_spec();
+            let dst_nd = if src_dtype == dst {
+                nd_m
+            } else {
+                spec_cast_dst_nodata_sentinel(src_dtype, dst_spec, nd_m)
+            };
+            let out = spec_cast_elem(src_dtype, dst_spec, nodata, raw_bits, rand_u64);
+            (r == nd_m ==> out == dst_nd)
+            && ((r != nd_m
+                && (!src_dtype.is_float_spec() || float_is_finite_spec(src_dtype, r))
+                && !float_is_nan_spec(dst, dst_nd))
+                ==> out != dst_nd
+                    && (src_dtype != dst && dst.is_float_spec() && dst_nd == 0u64
+                        ==> !float_is_zero_cast_spec(dst, out)))
+        }),
+{
+    reveal(spec_cast_elem);
+    let dst = dst_spec.out_dtype;
+    lemma_mask_idempotent(nd_raw, src_dtype);
+    lemma_mask_idempotent(raw_bits, src_dtype);
+    let nd_m = nd_raw & src_dtype.width_mask_spec();
+    let r = raw_bits & src_dtype.width_mask_spec();
+    if src_dtype != dst {
+        let dst_nd = spec_cast_dst_nodata_sentinel(src_dtype, dst_spec, nd_m);
+        if r != nd_m {
+            let c0 = spec_cast_raw_unprotected(src_dtype, dst_spec, r, rand_u64);
+            lemma_spec_cast_raw_unprotected_masked(src_dtype, dst_spec, r, rand_u64);
+            if (!src_dtype.is_float_spec() || float_is_finite_spec(src_dtype, r))
+                && cast_collides_dst_nd_spec(dst, c0, dst_nd)
+            {
+                if c0 != dst_nd {
+                    match dst {
+                        Dtype::F16 => assert((c0 & 0xFFFFu64) == c0 && (c0 & 0x7FFFu64) == 0u64 ==> !((c0 & 0x7C00u64) == 0x7C00u64 && (c0 & 0x03FFu64) != 0u64)) by (bit_vector),
+                        Dtype::BF16 => assert((c0 & 0xFFFFu64) == c0 && (c0 & 0x7FFFu64) == 0u64 ==> !((c0 & 0x7F80u64) == 0x7F80u64 && (c0 & 0x007Fu64) != 0u64)) by (bit_vector),
+                        Dtype::F32 => assert((c0 & 0xFFFF_FFFFu64) == c0 && (c0 & 0x7FFF_FFFFu64) == 0u64 ==> !((c0 & 0x7F80_0000u64) == 0x7F80_0000u64 && (c0 & 0x007F_FFFFu64) != 0u64)) by (bit_vector),
+                        Dtype::F64 => assert((c0 & 0xFFFF_FFFF_FFFF_FFFFu64) == c0 && (c0 & 0x7FFF_FFFF_FFFF_FFFFu64) == 0u64 ==> !((c0 & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (c0 & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)) by (bit_vector),
+                        _ => {}
+                    }
+                }
+                lemma_nudge_dst_dtype_1unit_props(dst, c0);
+                if dst.is_float_spec() && dst_nd == 0u64 {
+                    match dst {
+                        Dtype::F16 | Dtype::BF16 => assert(((0u64 & 0xFFFFu64) & 0x7FFFu64) == 0u64 && (c0 == 0u64 ==> ((c0 & 0xFFFFu64) & 0x7FFFu64) == 0u64)) by (bit_vector),
+                        Dtype::F32 => assert(((0u64 & 0xFFFF_FFFFu64) & 0x7FFF_FFFFu64) == 0u64 && (c0 == 0u64 ==> ((c0 & 0xFFFF_FFFFu64) & 0x7FFF_FFFFu64) == 0u64)) by (bit_vector),
+                        Dtype::F64 => assert(((0u64 & 0xFFFF_FFFF_FFFF_FFFFu64) & 0x7FFF_FFFF_FFFF_FFFFu64) == 0u64 && (c0 == 0u64 ==> ((c0 & 0xFFFF_FFFF_FFFF_FFFFu64) & 0x7FFF_FFFF_FFFF_FFFFu64) == 0u64)) by (bit_vector),
+                        _ => {}
+                    }
+                    assert(float_is_zero_cast_spec(dst, 0u64));
+                    assert(float_is_zero_cast_spec(dst, c0));
+                }
+            }
         }
-        Dtype::F16 => {
-            assert(
-                ((f64_b & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (f64_b & 0x000F_FFFF_FFFF_FFFFu64) != 0u64
-                    ==> (out & 0x7C00u64) == 0x7C00u64 && (out & 0x03FFu64) != 0u64)
-                && ((f64_b & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
-                    ==> (out & 0x7FFFu64) == 0x7C00u64 && ((out >> 15u32) & 1u64) == ((f64_b >> 63u32) & 1u64))
-                && (((f64_b & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64 && clamp_fin)
-                    ==> (out & 0x7C00u64) != 0x7C00u64)
-            ) by (bit_vector)
-                requires
-                    clamp_fin == (sat || (rtag == 1u8)),
-                    out == f64_bits_to_narrow_bv_spec(f64_b, 16u32, 0x1Fu64, 10u32, 15u64, 0xFFFFu64, rtag, rand_u64, sat);
-        }
-        Dtype::BF16 => {
-            assert(
-                ((f64_b & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (f64_b & 0x000F_FFFF_FFFF_FFFFu64) != 0u64
-                    ==> (out & 0x7F80u64) == 0x7F80u64 && (out & 0x007Fu64) != 0u64)
-                && ((f64_b & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
-                    ==> (out & 0x7FFFu64) == 0x7F80u64 && ((out >> 15u32) & 1u64) == ((f64_b >> 63u32) & 1u64))
-                && (((f64_b & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64 && clamp_fin)
-                    ==> (out & 0x7F80u64) != 0x7F80u64)
-            ) by (bit_vector)
-                requires
-                    clamp_fin == (sat || (rtag == 1u8)),
-                    out == f64_bits_to_narrow_bv_spec(f64_b, 16u32, 0xFFu64, 7u32, 127u64, 0xFFFFu64, rtag, rand_u64, sat);
-        }
-        Dtype::F32 => {
-            assert(
-                ((f64_b & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64 && (f64_b & 0x000F_FFFF_FFFF_FFFFu64) != 0u64
-                    ==> (out & 0x7F80_0000u64) == 0x7F80_0000u64 && (out & 0x007F_FFFFu64) != 0u64)
-                && ((f64_b & 0x7FFF_FFFF_FFFF_FFFFu64) == 0x7FF0_0000_0000_0000u64
-                    ==> (out & 0x7FFF_FFFFu64) == 0x7F80_0000u64 && ((out >> 31u32) & 1u64) == ((f64_b >> 63u32) & 1u64))
-                && (((f64_b & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64 && clamp_fin)
-                    ==> (out & 0x7F80_0000u64) != 0x7F80_0000u64)
-            ) by (bit_vector)
-                requires
-                    clamp_fin == (sat || (rtag == 1u8)),
-                    out == f64_bits_to_narrow_bv_spec(f64_b, 32u32, 0xFFu64, 23u32, 127u64, 0xFFFF_FFFFu64, rtag, rand_u64, sat);
-        }
-        _ => {}
     }
 }
 

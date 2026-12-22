@@ -505,6 +505,100 @@ pub fn clamp_raw_to_valid_range(dtype: Dtype, raw: u64, range: ResolvedValidRang
     cur
 }
 
+/// Check whether width-masked `raw` lies inside `range` (rejecting non-finite floats and `-0.0`
+/// when `range.min_raw == Some(+0.0)`), matching `raw_within_valid_range_rev0` bit-for-bit.
+#[inline]
+pub fn raw_within_valid_range(dtype: Dtype, raw: u64, range: ResolvedValidRange) -> bool {
+    let rc = raw & dtype.width_mask();
+    if dtype.is_float() && !raw_float_is_finite(dtype, rc) {
+        return false;
+    }
+    if range.is_none() {
+        return true;
+    }
+    if let Some(lo) = range.min_raw
+        && raw_elem_cmp(dtype, rc, lo).is_lt()
+    {
+        return false;
+    }
+    if let Some(hi) = range.max_raw
+        && raw_elem_cmp(dtype, rc, hi).is_gt()
+    {
+        return false;
+    }
+    true
+}
+
+/// Step 1 representable finite unit upward (`+1` on integers, `+1 ULP` in real value on floats,
+/// stepping `±0.0 -> +min_subnormal` and `-min_subnormal -> +0.0` so `-0.0` is never emitted).
+#[inline]
+pub fn raw_step_next_up(dtype: Dtype, raw: u64) -> Option<u64> {
+    let wm = dtype.width_mask();
+    let rc = raw & wm;
+    if dtype.is_float() {
+        let (sign_bit, mag_mask, inf_bits): (u64, u64, u64) = match dtype {
+            Dtype::F16 => (0x8000, 0x7FFF, 0x7C00),
+            Dtype::BF16 => (0x8000, 0x7FFF, 0x7F80),
+            Dtype::F32 => (0x8000_0000, 0x7FFF_FFFF, 0x7F80_0000),
+            _ => (0x8000_0000_0000_0000, 0x7FFF_FFFF_FFFF_FFFF, 0x7FF0_0000_0000_0000),
+        };
+        let mag = rc & mag_mask;
+        let neg = (rc & sign_bit) != 0;
+        if mag >= inf_bits {
+            None
+        } else if !neg {
+            (mag < inf_bits - 1).then_some((mag + 1) & wm)
+        } else if mag == 0 {
+            Some(1)
+        } else if mag == 1 {
+            Some(0)
+        } else {
+            Some((sign_bit | (mag - 1)) & wm)
+        }
+    } else if dtype.is_unsigned_int() {
+        (rc < wm).then_some((rc + 1) & wm)
+    } else {
+        let w = dtype.bit_width();
+        let max_pos = (1u64 << (w - 1)) - 1;
+        (rc != max_pos).then_some(rc.wrapping_add(1) & wm)
+    }
+}
+
+/// Step 1 representable finite unit downward (`-1` on integers, `-1 ULP` in real value on floats,
+/// stepping `±0.0 -> -min_subnormal` and `+min_subnormal -> +0.0`).
+#[inline]
+pub fn raw_step_next_down(dtype: Dtype, raw: u64) -> Option<u64> {
+    let wm = dtype.width_mask();
+    let rc = raw & wm;
+    if dtype.is_float() {
+        let (sign_bit, mag_mask, inf_bits): (u64, u64, u64) = match dtype {
+            Dtype::F16 => (0x8000, 0x7FFF, 0x7C00),
+            Dtype::BF16 => (0x8000, 0x7FFF, 0x7F80),
+            Dtype::F32 => (0x8000_0000, 0x7FFF_FFFF, 0x7F80_0000),
+            _ => (0x8000_0000_0000_0000, 0x7FFF_FFFF_FFFF_FFFF, 0x7FF0_0000_0000_0000),
+        };
+        let mag = rc & mag_mask;
+        let neg = (rc & sign_bit) != 0;
+        if mag >= inf_bits {
+            None
+        } else if neg {
+            (mag < inf_bits - 1).then_some((sign_bit | (mag + 1)) & wm)
+        } else if mag == 0 {
+            Some((sign_bit | 1) & wm)
+        } else if mag == 1 {
+            Some(0)
+        } else {
+            Some((mag - 1) & wm)
+        }
+    } else if dtype.is_unsigned_int() {
+        (rc > 0).then_some((rc - 1) & wm)
+    } else {
+        let w = dtype.bit_width();
+        let min_neg = 1u64 << (w - 1);
+        (rc != min_neg).then_some(rc.wrapping_sub(1) & wm)
+    }
+}
+
 /// Check whether a valid finite input element `raw` lies inside `range` (treating IEEE-754 `-0.0`
 /// as mathematically equal to `+0.0` when `0.0` lies in `range`).
 #[inline]

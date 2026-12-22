@@ -3,24 +3,24 @@
   "num_datasets": 77,
   "global_vol_lpcodecd_ratios": [
     2.2284480885169664,
-    6.716848587479926,
-    8.117026703614336,
-    9.87481019902114,
-    17.287080504758357
+    6.716595466254155,
+    8.117771766067335,
+    9.87288102621914,
+    17.287770792487837
   ],
   "global_vol_lpcodecd_undith_ratios": [
     2.2284480885169664,
-    6.807151482005496,
-    8.261529038257775,
-    10.143399920540174,
-    19.21725139403865
+    6.826712783561401,
+    8.306897973399302,
+    10.221872603443249,
+    19.703925259762443
   ],
   "global_vol_lpcodec1_ratios": [
     2.1495124323646446,
-    5.366099178609904,
-    6.135575034328194,
-    6.970585963394972,
-    9.091026217259856
+    5.366120462220866,
+    6.1360018549640385,
+    6.969694218660086,
+    9.091029310303005
   ],
   "datasets": [
     {
@@ -315,6 +315,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 825.0,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 14073.97220972,
       "standard_error": {
         "kind": "companion_array",
@@ -341,10 +342,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.481704950425179,
-          4.328246153846154,
-          4.81805726811892,
-          5.611680695735429,
-          10.551155115511552
+          4.327979816626669,
+          4.819377826504042,
+          5.611009174311927,
+          10.624471299093656
         ],
         "lpcodecd_undith_ratios": [
           2.481704950425179,
@@ -353,7 +354,7 @@
           5.616161616161616,
           11.103323072065672
         ],
-        "vq_xovr_bits_per_el": 3.0328432905849234,
+        "vq_xovr_bits_per_el": 3.01191457900873,
         "vq_xovr_undith_bits_per_el": 2.8820200756390935
       },
       "lossless": {
@@ -1159,8 +1160,7 @@
             "z_rmse": 9.980589012412125
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "ligo_gw150914_strain_1d",
@@ -1198,10 +1198,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.2150137468522446,
-          6.4160558037080095,
-          7.1308658766725035,
-          8.024964747434742,
-          54.254462668805296
+          6.416085247897791,
+          7.130853753287623,
+          8.024934039211034,
+          53.67541143047273
         ],
         "lpcodecd_undith_ratios": [
           1.2150137468522446,
@@ -1210,7 +1210,7 @@
           8.025210421685248,
           57.659211195578955
         ],
-        "vq_xovr_bits_per_el": 1.17962646484375,
+        "vq_xovr_bits_per_el": 1.192352294921875,
         "vq_xovr_undith_bits_per_el": 1.1099700927734375
       },
       "lossless": {
@@ -1687,6 +1687,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 60.50238803,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 195.70349284,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -1703,10 +1704,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           3.5133691429768077,
-          7.64516187830601,
-          9.71937512238133,
-          13.043105365042098,
-          23.66668171353767
+          7.645370912146582,
+          9.720456323111062,
+          13.03090810520282,
+          23.637805348835244
         ],
         "lpcodecd_undith_ratios": [
           3.5133691429768077,
@@ -1715,7 +1716,7 @@
           13.42626254219411,
           25.77232410311869
         ],
-        "vq_xovr_bits_per_el": 1.35211181640625,
+        "vq_xovr_bits_per_el": 1.3537635803222656,
         "vq_xovr_undith_bits_per_el": 1.2416419982910156
       },
       "lossless": {
@@ -2047,8 +2048,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "pam_audiomoth_bird_1d",
@@ -2069,6 +2069,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 122.66237573,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 273.54010931,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -2085,10 +2086,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.7734760037304576,
-          5.025094940270291,
-          6.89670861765294,
-          10.116942013763257,
-          18.520185716306766
+          5.024845067277092,
+          6.898781933814811,
+          10.110176348857252,
+          18.52364015256276
         ],
         "lpcodecd_undith_ratios": [
           1.7734760037304576,
@@ -2097,7 +2098,7 @@
           10.340314841044588,
           30.888527807718916
         ],
-        "vq_xovr_bits_per_el": 0.8639222222222223,
+        "vq_xovr_bits_per_el": 0.8637611111111111,
         "vq_xovr_undith_bits_per_el": 0.5179916666666666
       },
       "lossless": {
@@ -2467,8 +2468,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "pam_bat_ultrasound_1d",
@@ -2489,6 +2489,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 57.02142872,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 171.24055624,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -2505,10 +2506,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.7129963835444828,
-          3.552110894577527,
-          4.460803184167071,
-          5.913987649624875,
-          10.124075364623959
+          3.5522196803458077,
+          4.461312471076085,
+          5.909018792216583,
+          10.138473193052754
         ],
         "lpcodecd_undith_ratios": [
           1.7129963835444828,
@@ -2517,7 +2518,7 @@
           6.0366415114602825,
           13.691116927694702
         ],
-        "vq_xovr_bits_per_el": 1.580391238088565,
+        "vq_xovr_bits_per_el": 1.5781468960201794,
         "vq_xovr_undith_bits_per_el": 1.1686409578195067
       },
       "lossless": {
@@ -2845,8 +2846,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "pco_airq_kafkats_1d",
@@ -2867,6 +2867,7 @@
       "is_multiplicative": false,
       "has_lossy": false,
       "sigma_scalar": 0.0,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 0.0,
       "standard_error": {
         "kind": "exact_discrete",
@@ -2925,8 +2926,7 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "pco_airq_p03_1d",
@@ -2947,6 +2947,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 11.93471764,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 33.35854992,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -2963,10 +2964,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           3.017069709095238,
-          3.5006565778905365,
-          4.590785469866358,
-          6.2597069026441075,
-          10.583671135722684
+          3.5002846993235206,
+          4.589711159152198,
+          6.259778255682293,
+          10.522024588855182
         ],
         "lpcodecd_undith_ratios": [
           3.017069709095238,
@@ -2975,7 +2976,7 @@
           6.462402033467486,
           11.656108277145343
         ],
-        "vq_xovr_bits_per_el": 1.5117627706699783,
+        "vq_xovr_bits_per_el": 1.5206199020811102,
         "vq_xovr_undith_bits_per_el": 1.3726708451543745
       },
       "lossless": {
@@ -3222,8 +3223,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "pco_airq_pm25_1d",
@@ -3244,6 +3244,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 0.33151993,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 1.30921189,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -3263,7 +3264,7 @@
           11.479858686790559,
           11.479858686790559,
           11.479858686790559,
-          23.404449369246507
+          23.296558160581466
         ],
         "lpcodecd_undith_ratios": [
           11.473622631260055,
@@ -3272,7 +3273,7 @@
           11.479858686790559,
           27.437064916897047
         ],
-        "vq_xovr_bits_per_el": 0.6836306954960467,
+        "vq_xovr_bits_per_el": 0.6867967315048504,
         "vq_xovr_undith_bits_per_el": 0.5831527551675705
       },
       "lossless": {
@@ -3449,8 +3450,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "pco_airq_timestamp_1d",
@@ -3471,6 +3471,7 @@
       "is_multiplicative": false,
       "has_lossy": false,
       "sigma_scalar": 0.0,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 0.0,
       "standard_error": {
         "kind": "exact_discrete",
@@ -3529,8 +3530,7 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "tess_wasp18b_lc_1d",
@@ -3551,6 +3551,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 12.62581825,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 25.6834773,
       "standard_error": {
         "kind": "companion_array",
@@ -3577,10 +3578,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.18045561921312,
-          10.1534960171956,
-          13.715456874466268,
-          19.581565471836136,
-          29.930674617964964
+          10.129162462159435,
+          13.678078691875319,
+          19.392417290509538,
+          29.68724584103512
         ],
         "lpcodecd_undith_ratios": [
           2.18045561921312,
@@ -3589,7 +3590,7 @@
           20.030930406585185,
           23.67452830188679
         ],
-        "vq_xovr_bits_per_el": 1.0691372783422992,
+        "vq_xovr_bits_per_el": 1.0779039649332536,
         "vq_xovr_undith_bits_per_el": 1.3516636780235107
       },
       "lossless": {
@@ -4045,8 +4046,7 @@
             "z_rmse": 1.3232633166195353
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "wmap_cmb_healpix_1d",
@@ -4067,6 +4067,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 0.06065843,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 0.13264965,
       "standard_error": {
         "kind": "companion_array",
@@ -4093,10 +4094,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.2107810010649136,
-          8.646444989589561,
-          11.542028762169986,
-          16.149951869392783,
-          26.092255628339835
+          8.646658887848965,
+          11.540536153048226,
+          16.084982685161393,
+          25.958546080197056
         ],
         "lpcodecd_undith_ratios": [
           1.2107810010649136,
@@ -4105,7 +4106,7 @@
           16.74265915151128,
           29.53818417420209
         ],
-        "vq_xovr_bits_per_el": 1.2264175415039062,
+        "vq_xovr_bits_per_el": 1.2327346801757812,
         "vq_xovr_undith_bits_per_el": 1.083343505859375
       },
       "lossless": {
@@ -4731,8 +4732,7 @@
             "z_rmse": 0.3708343011642519
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "xiph_ed_audio_mono_1d",
@@ -4753,6 +4753,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 10.21081398,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 222.39033278,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -4769,10 +4770,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.7381820969054624,
-          2.320509964293959,
-          2.7624998321397674,
-          3.25550086389463,
-          8.85738230522601
+          2.32063150184744,
+          2.7625515040797994,
+          3.2551549843713,
+          8.859657488102526
         ],
         "lpcodecd_undith_ratios": [
           1.7381820969054624,
@@ -4781,7 +4782,7 @@
           3.2726566130958537,
           9.791305796419033
         ],
-        "vq_xovr_bits_per_el": 1.8064027777777778,
+        "vq_xovr_bits_per_el": 1.805938888888889,
         "vq_xovr_undith_bits_per_el": 1.6341027777777777
       },
       "lossless": {
@@ -5088,8 +5089,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "argo_socean_psal_2d",
@@ -5112,6 +5112,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 0.01,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 0.02,
       "standard_error": {
         "kind": "companion_array",
@@ -5139,10 +5140,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           4.072737114535582,
-          21.92886743476479,
-          27.183922321327763,
-          33.20937931034483,
-          42.78038379530917
+          21.962873432155074,
+          27.316541865214433,
+          33.14537444933921,
+          43.0404004290311
         ],
         "lpcodecd_undith_ratios": [
           4.072737114535582,
@@ -5151,7 +5152,7 @@
           53.712883435582825,
           85.72832472850276
         ],
-        "vq_xovr_bits_per_el": 0.748006379585327,
+        "vq_xovr_bits_per_el": 0.7434875066454014,
         "vq_xovr_undith_bits_per_el": 0.3732721956406167
       },
       "lossless": {
@@ -5731,8 +5732,7 @@
             "z_rmse": 2.1625484590964703
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "argo_socean_temp_2d",
@@ -5755,6 +5755,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 0.002,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 0.00889285,
       "standard_error": {
         "kind": "companion_array",
@@ -5782,10 +5783,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.860989477811908,
-          8.060933759646451,
-          9.562064377767628,
-          11.5120131965861,
-          17.612230715774842
+          8.065119083509195,
+          9.571948237819786,
+          11.50788643533123,
+          17.609654415798136
         ],
         "lpcodecd_undith_ratios": [
           2.860989477811908,
@@ -5794,7 +5795,7 @@
           12.12021142713315,
           20.922702585270475
         ],
-        "vq_xovr_bits_per_el": 1.8169191919191918,
+        "vq_xovr_bits_per_el": 1.8171850079744816,
         "vq_xovr_undith_bits_per_el": 1.5294391281233386
       },
       "lossless": {
@@ -6276,8 +6277,7 @@
             "z_rmse": 2.2849388085124462
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "chime_frb_waterfall_2d",
@@ -6300,6 +6300,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 7.69858391,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 21.79577477,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -6316,10 +6317,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.6157561798009743,
-          38.25035110438288,
-          50.91492943156804,
-          72.87682149889957,
-          150.6610790488278
+          38.26035344628371,
+          50.876227135255775,
+          72.99096235280469,
+          149.58643809886112
         ],
         "lpcodecd_undith_ratios": [
           2.6157561798009743,
@@ -6328,7 +6329,7 @@
           76.18342758194785,
           281.7995162590701
         ],
-        "vq_xovr_bits_per_el": 0.4247945149739583,
+        "vq_xovr_bits_per_el": 0.4278462727864583,
         "vq_xovr_undith_bits_per_el": 0.22711181640625
       },
       "lossless": {
@@ -6920,8 +6921,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "cloudnet_lidar_beta_2d",
@@ -6944,6 +6944,7 @@
       "is_multiplicative": true,
       "has_lossy": true,
       "sigma_scalar": 0.122018,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 0.244036,
       "standard_error": {
         "kind": "metadata_multiplicative",
@@ -7481,8 +7482,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "cloudnet_radar_z_2d",
@@ -7533,10 +7533,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           6.415489650688148,
-          18.419892654341794,
-          21.031336810266986,
-          24.351840213901298,
-          37.14606917827917
+          18.43104357827918,
+          21.026149497580395,
+          24.34321743500708,
+          37.12827302660232
         ],
         "lpcodecd_undith_ratios": [
           6.415489650688148,
@@ -7545,7 +7545,7 @@
           24.389881037531257,
           37.78756903873261
         ],
-        "vq_xovr_bits_per_el": 0.861463963963964,
+        "vq_xovr_bits_per_el": 0.8618768768768769,
         "vq_xovr_undith_bits_per_el": 0.8468393393393393
       },
       "lossless": {
@@ -8281,6 +8281,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 0.52022284,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 1.27642136,
       "standard_error": {
         "kind": "companion_array",
@@ -8308,10 +8309,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.4845936309440184,
-          9.677078936260026,
-          12.305806676716484,
-          16.77595872784854,
-          27.514218846889857
+          9.677918678746574,
+          12.302082991733023,
+          16.767233497897237,
+          27.631023884614613
         ],
         "lpcodecd_undith_ratios": [
           1.4845936309440184,
@@ -8320,7 +8321,7 @@
           17.170676902911712,
           35.38157482947993
         ],
-        "vq_xovr_bits_per_el": 1.1630350175693687,
+        "vq_xovr_bits_per_el": 1.1581185023627771,
         "vq_xovr_undith_bits_per_el": 0.904425542227069
       },
       "lossless": {
@@ -9089,8 +9090,7 @@
             "z_rmse": 2.4363616114118827
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "esa_worldcover_2d",
@@ -9113,6 +9113,7 @@
       "is_multiplicative": false,
       "has_lossy": false,
       "sigma_scalar": 0.0,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 0.0,
       "standard_error": {
         "kind": "exact_discrete",
@@ -9179,8 +9180,7 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "jason3_waveforms_2d",
@@ -9203,6 +9203,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 634.32277256,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 9042.39093067,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -9219,10 +9220,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.2452382426924897,
-          4.736629083550159,
-          5.502069811747231,
-          6.529416047485659,
-          16.20650757568552
+          4.737234841113181,
+          5.501892153697126,
+          6.528240297306617,
+          16.235538489390287
         ],
         "lpcodecd_undith_ratios": [
           2.2452382426924897,
@@ -9231,7 +9232,7 @@
           6.651894533842394,
           18.694783038016347
         ],
-        "vq_xovr_bits_per_el": 1.9745154747596154,
+        "vq_xovr_bits_per_el": 1.9709848257211537,
         "vq_xovr_undith_bits_per_el": 1.7117074819711537
       },
       "lossless": {
@@ -10047,8 +10048,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "porotomo_das_2d",
@@ -10088,10 +10088,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.3109245588530376,
-          6.633002568244021,
-          8.180538724391347,
-          10.268277874615642,
-          19.76257727295572
+          6.633401198375035,
+          8.182517655321307,
+          10.268680102630393,
+          19.752897886395317
         ],
         "lpcodecd_undith_ratios": [
           1.3109245588530376,
@@ -10100,7 +10100,7 @@
           10.487280655695075,
           22.217554515758806
         ],
-        "vq_xovr_bits_per_el": 1.6192220052083333,
+        "vq_xovr_bits_per_el": 1.6200154622395833,
         "vq_xovr_undith_bits_per_el": 1.4403025309244792
       },
       "lossless": {
@@ -10838,6 +10838,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 8.52496276,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 37.80635657,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -10854,10 +10855,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.335626238062439,
-          3.5522191728451835,
-          4.325689614159104,
-          5.546933247626647,
-          11.389096089618235
+          3.55206580669284,
+          4.3257227361804285,
+          5.546236197405168,
+          11.398057730072903
         ],
         "lpcodecd_undith_ratios": [
           2.335626238062439,
@@ -10866,7 +10867,7 @@
           5.598062544509023,
           12.08379083662498
         ],
-        "vq_xovr_bits_per_el": 1.404852489969318,
+        "vq_xovr_bits_per_el": 1.4037479348595705,
         "vq_xovr_undith_bits_per_el": 1.3240877979702619
       },
       "lossless": {
@@ -11338,8 +11339,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "tropomi_co_2d",
@@ -11390,10 +11390,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.2708527054748333,
-          9.549850746268657,
-          11.661442006269592,
-          14.74353656850546,
-          19.50256035113387
+          9.55327281414238,
+          11.657617607404438,
+          14.751014385835486,
+          19.477625570776254
         ],
         "lpcodecd_undith_ratios": [
           2.2708527054748333,
@@ -11402,7 +11402,7 @@
           14.815912564256935,
           19.693444136657433
         ],
-        "vq_xovr_bits_per_el": 1.6408102025506377,
+        "vq_xovr_bits_per_el": 1.6429107276819206,
         "vq_xovr_undith_bits_per_el": 1.6249062265566392
       },
       "lossless": {
@@ -12138,10 +12138,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.8820583042052537,
-          11.222113091062157,
-          13.442581621076515,
-          16.45763670970729,
-          20.320121951219512
+          11.221719457013574,
+          13.4375,
+          16.41288733839524,
+          20.348556163338
         ],
         "lpcodecd_undith_ratios": [
           2.8820583042052537,
@@ -12150,7 +12150,7 @@
           16.52735444542026,
           20.870245939069736
         ],
-        "vq_xovr_bits_per_el": 1.5747936984246063,
+        "vq_xovr_bits_per_el": 1.5725931482870719,
         "vq_xovr_undith_bits_per_el": 1.5332833208302075
       },
       "lossless": {
@@ -12858,6 +12858,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 0.00671849,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 0.02919058,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -12874,10 +12875,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.1923752645266494,
-          6.854098679447855,
-          8.61276379040919,
-          11.346260387811634,
-          26.421811218061784
+          6.8535050997232,
+          8.613347461977929,
+          11.339205285838645,
+          26.507975832343202
         ],
         "lpcodecd_undith_ratios": [
           1.1923752645266494,
@@ -12886,7 +12887,7 @@
           11.49603122396176,
           38.0642889554406
         ],
-        "vq_xovr_bits_per_el": 1.21112060546875,
+        "vq_xovr_bits_per_el": 1.207183837890625,
         "vq_xovr_undith_bits_per_el": 0.8406829833984375
       },
       "lossless": {
@@ -13594,8 +13595,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "xiph_ed_audio_stereo_2d",
@@ -13618,6 +13618,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 10.40972594,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 222.39033278,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -13634,10 +13635,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.8162632181630105,
-          2.459699993466422,
-          2.9542233854476803,
-          3.5066838550996833,
-          9.31871459980489
+          2.459556101364456,
+          2.9545453962566013,
+          3.5066561020534333,
+          9.321640285022099
         ],
         "lpcodecd_undith_ratios": [
           1.8162632181630105,
@@ -13646,7 +13647,7 @@
           3.5303538413590148,
           10.304418645630864
         ],
-        "vq_xovr_bits_per_el": 1.716975,
+        "vq_xovr_bits_per_el": 1.716436111111111,
         "vq_xovr_undith_bits_per_el": 1.5527319444444445
       },
       "lossless": {
@@ -14147,8 +14148,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "allen_brain_ccfv3_3d",
@@ -14173,6 +14173,7 @@
       "is_multiplicative": false,
       "has_lossy": false,
       "sigma_scalar": 0.0,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 0.0,
       "standard_error": {
         "kind": "exact_discrete",
@@ -14235,8 +14236,7 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "aviris_cuprite_3d",
@@ -14290,20 +14290,20 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.3913970030778513,
-          3.816346160845291,
-          4.828981128897707,
-          6.360959478091616,
-          11.6249006186194
+          3.816506892300621,
+          4.825190804567477,
+          6.360733474297203,
+          11.629191996489077
         ],
         "lpcodecd_undith_ratios": [
           2.3913970030778513,
-          3.8152313350756493,
-          4.8305224509727145,
-          6.357945578302003,
-          11.606298365954164
+          3.8169097725984513,
+          4.837223524883914,
+          6.373801878092452,
+          11.845180614010173
         ],
-        "vq_xovr_bits_per_el": 1.3763558523995536,
-        "vq_xovr_undith_bits_per_el": 1.3785618373325892
+        "vq_xovr_bits_per_el": 1.3758479527064733,
+        "vq_xovr_undith_bits_per_el": 1.3507603236607142
       },
       "lossless": {
         "lpcodecd": {
@@ -14452,74 +14452,74 @@
             "z_rmse": 0.13414015409765365
           },
           {
-            "bpe": 4.094046456473214,
-            "bytes": 1878152,
-            "rmse": 1.9927286286261694,
+            "bpe": 4.0939788818359375,
+            "bytes": 1878121,
+            "rmse": 1.9927319740197544,
             "tau": 3.0,
-            "z_rmse": 0.18972662309233598
+            "z_rmse": 0.1897266304851925
           },
           {
-            "bpe": 3.5399039132254466,
-            "bytes": 1623938,
-            "rmse": 3.1737137345132913,
+            "bpe": 3.5396946498325894,
+            "bytes": 1623842,
+            "rmse": 3.173719615979716,
             "tau": 5.0,
-            "z_rmse": 0.3003308308343301
+            "z_rmse": 0.3003308393224531
           },
           {
-            "bpe": 3.042229788643973,
-            "bytes": 1395629,
-            "rmse": 4.874865629424728,
+            "bpe": 3.041632516043527,
+            "bytes": 1395355,
+            "rmse": 4.8749066851852625,
             "tau": 8.0,
-            "z_rmse": 0.4652554686681217
+            "z_rmse": 0.4652555167946729
           },
           {
-            "bpe": 2.709357125418527,
-            "bytes": 1242923,
-            "rmse": 6.613799580857644,
+            "bpe": 2.7083042689732144,
+            "bytes": 1242440,
+            "rmse": 6.613857056914457,
             "tau": 11.0,
-            "z_rmse": 0.6299182621317391
+            "z_rmse": 0.6299183359206278
           },
           {
-            "bpe": 2.476891653878348,
-            "bytes": 1136279,
-            "rmse": 8.358767590029702,
+            "bpe": 2.4763031005859375,
+            "bytes": 1136009,
+            "rmse": 8.358816062711929,
             "tau": 14.0,
-            "z_rmse": 0.7946047196467416
+            "z_rmse": 0.7946047811531811
           },
           {
-            "bpe": 2.0709032331194197,
-            "bytes": 950031,
-            "rmse": 13.531683262825755,
+            "bpe": 2.0708443777901784,
+            "bytes": 950004,
+            "rmse": 13.531946678038707,
             "tau": 23.0,
-            "z_rmse": 1.2878081016125251
+            "z_rmse": 1.2878086557255002
           },
           {
-            "bpe": 1.700071062360491,
-            "bytes": 779911,
-            "rmse": 24.592027852756434,
+            "bpe": 1.6980111258370536,
+            "bytes": 778966,
+            "rmse": 24.594042659808554,
             "tau": 42.0,
-            "z_rmse": 2.3294133845633103
+            "z_rmse": 2.329417590383604
           },
           {
             "tau": 102,
-            "bytes": 590554,
-            "bpe": 1.2873055594308036,
-            "rmse": 59.136054071539114,
-            "z_rmse": 5.615442768354552
+            "bytes": 570006,
+            "bpe": 1.2425144740513392,
+            "rmse": 59.3088622528856,
+            "z_rmse": 5.61556667506161
           },
           {
             "tau": 204,
-            "bytes": 423351,
-            "bpe": 0.9228319440569196,
-            "rmse": 117.88301166979572,
-            "z_rmse": 11.216227534467016
+            "bytes": 397479,
+            "bpe": 0.8664354596819196,
+            "rmse": 117.98043211812569,
+            "z_rmse": 11.216308944977001
           },
           {
             "tau": 409,
-            "bytes": 280727,
-            "bpe": 0.6119362967354911,
-            "rmse": 236.19545090899925,
-            "z_rmse": 22.515082910539604
+            "bytes": 245036,
+            "bpe": 0.5341360909598214,
+            "rmse": 236.32121740107627,
+            "z_rmse": 22.515273458830688
           }
         ],
         "lpcodecd_sigmap": [
@@ -14764,116 +14764,116 @@
             "z_rmse": 0.0011372046730347457
           },
           {
-            "bpe": 6.426090785435268,
-            "bytes": 2947982,
-            "rmse": 3.200938480590743,
+            "bpe": 6.4259185791015625,
+            "bytes": 2947903,
+            "rmse": 2.8211585824629393,
             "sigma_mult": 0.015033363205357812,
-            "z_rmse": 0.00290634577315312
+            "z_rmse": 0.002877318711268391
           },
           {
-            "bpe": 6.403291974748884,
-            "bytes": 2937523,
-            "rmse": 4.847266412681314,
+            "bpe": 6.402912684849331,
+            "bytes": 2937349,
+            "rmse": 4.53278992937139,
             "sigma_mult": 0.024805049288840388,
-            "z_rmse": 0.005134179711336211
+            "z_rmse": 0.005113049023410581
           },
           {
-            "bpe": 6.308704921177456,
-            "bytes": 2894131,
-            "rmse": 8.308986603714809,
+            "bpe": 6.307665143694196,
+            "bytes": 2893654,
+            "rmse": 6.323575951559562,
             "sigma_mult": 0.04092833132658664,
-            "z_rmse": 0.011679770088173426
+            "z_rmse": 0.011588217326901825
           },
           {
-            "bpe": 5.999720982142857,
-            "bytes": 2752384,
-            "rmse": 13.11982023253112,
+            "bpe": 5.9980010986328125,
+            "bytes": 2751595,
+            "rmse": 5.1919007712027945,
             "sigma_mult": 0.06753174668886795,
-            "z_rmse": 0.026104491616006704
+            "z_rmse": 0.025899742959010954
           },
           {
-            "bpe": 5.585996355329241,
-            "bytes": 2562587,
-            "rmse": 21.516715315391536,
+            "bpe": 5.582000732421875,
+            "bytes": 2560754,
+            "rmse": 17.000885684627484,
             "sigma_mult": 0.11142738203663212,
-            "z_rmse": 0.05168506477834297
+            "z_rmse": 0.051777445914868
           },
           {
-            "bpe": 4.538999285016741,
-            "bytes": 2082275,
-            "rmse": 38.6103390506224,
+            "bpe": 4.536416190011161,
+            "bytes": 2081090,
+            "rmse": 15.347928411791075,
             "sigma_mult": 0.183855180360443,
-            "z_rmse": 0.10503665008668708
+            "z_rmse": 0.10451720518195803
           },
           {
-            "bpe": 4.193716866629464,
-            "bytes": 1923876,
-            "rmse": 50.28582085390091,
+            "bpe": 4.191872732979911,
+            "bytes": 1923030,
+            "rmse": 41.92951389954965,
             "sigma_mult": 0.25,
-            "z_rmse": 0.144806714952342
+            "z_rmse": 0.1446576240703965
           },
           {
-            "bpe": 3.3122711181640625,
-            "bytes": 1519511,
-            "rmse": 100.16218568966566,
+            "bpe": 3.307682582310268,
+            "bytes": 1517406,
+            "rmse": 51.80432898387962,
             "sigma_mult": 0.5,
-            "z_rmse": 0.29219415017501915
+            "z_rmse": 0.2919502392544305
           },
           {
-            "bpe": 2.7345995221819197,
-            "bytes": 1254503,
-            "rmse": 160.7178568537117,
+            "bpe": 2.729677472795759,
+            "bytes": 1252245,
+            "rmse": 57.84804138562136,
             "sigma_mult": 0.8259004520766547,
-            "z_rmse": 0.4762485333660506
+            "z_rmse": 0.4734267872061772
           },
           {
-            "bpe": 2.1675545828683034,
-            "bytes": 994370,
-            "rmse": 274.9932279619679,
+            "bpe": 2.155949183872768,
+            "bytes": 989046,
+            "rmse": 126.3419140454995,
             "sigma_mult": 1.3627357459264802,
-            "z_rmse": 0.806985312096892
+            "z_rmse": 0.8024500874205184
           },
           {
-            "bpe": 1.861448015485491,
-            "bytes": 853943,
-            "rmse": 409.2713006105878,
+            "bpe": 1.8421282087053572,
+            "bytes": 845080,
+            "rmse": 184.23446127068934,
             "sigma_mult": 2.0,
-            "z_rmse": 1.1593259793134736
+            "z_rmse": 1.1511264296137123
           },
           {
-            "bpe": 1.4524318150111608,
-            "bytes": 666306,
-            "rmse": 735.5517178452502,
+            "bpe": 1.4202205113002233,
+            "bytes": 651529,
+            "rmse": 555.5540971892382,
             "sigma_mult": 3.710048068284842,
-            "z_rmse": 2.147250875730253
+            "z_rmse": 2.139031781898311
           },
           {
-            "bpe": 1.2124546595982142,
-            "bytes": 556216,
-            "rmse": 1305.4858396659406,
+            "bpe": 1.1838030133928572,
+            "bytes": 543072,
+            "rmse": 620.114076472254,
             "sigma_mult": 6.121579312669988,
-            "z_rmse": 3.5322848361083983
+            "z_rmse": 3.534952650618463
           },
           {
             "sigma_mult": 8.625,
-            "bytes": 481026,
-            "bpe": 1.048553466796875,
-            "rmse": 1942.1564858713205,
-            "z_rmse": 4.998557168637838
+            "bytes": 467706,
+            "bpe": 1.0195181710379464,
+            "rmse": 647.0557243145699,
+            "z_rmse": 4.965063137463755
           },
           {
             "sigma_mult": 17.25,
-            "bytes": 382672,
-            "bpe": 0.8341587611607143,
-            "rmse": 2143.1134969366735,
-            "z_rmse": 10.092321831707178
+            "bytes": 360715,
+            "bpe": 0.7862962995256696,
+            "rmse": 1044.3863166914139,
+            "z_rmse": 9.972139915183217
           },
           {
             "sigma_mult": 34.5,
-            "bytes": 317214,
-            "bpe": 0.6914716448102679,
-            "rmse": 2855.052593729561,
-            "z_rmse": 20.547496165180025
+            "bytes": 281893,
+            "bpe": 0.6144779750279018,
+            "rmse": 1255.075593323751,
+            "z_rmse": 19.980573908512913
           }
         ],
         "geozl_linear": [
@@ -15189,6 +15189,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 0.00517486,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 0.01034972,
       "standard_error": {
         "kind": "companion_array",
@@ -15217,10 +15218,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.218906620618546,
-          9.863890992385082,
-          13.206912187011941,
-          17.893635719831742,
-          24.876805276299947
+          9.8658747566935,
+          13.206142898749222,
+          17.83868937241626,
+          24.86331208189953
         ],
         "lpcodecd_undith_ratios": [
           1.218906620618546,
@@ -15229,7 +15230,7 @@
           18.00826070155854,
           25.84107718799962
         ],
-        "vq_xovr_bits_per_el": 1.2863388061523438,
+        "vq_xovr_bits_per_el": 1.2870368957519531,
         "vq_xovr_undith_bits_per_el": 1.2383384704589844
       },
       "lossless": {
@@ -16142,8 +16143,7 @@
             "z_rmse": 0.1336224783587702
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "era5_mslp_3d",
@@ -16168,6 +16168,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 0.54120772,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 10.96314844,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -16184,10 +16185,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.72708869434162,
-          4.732049356864754,
-          5.293846507248535,
-          6.448586283756437,
-          14.261149853624701
+          4.732415088698144,
+          5.293390524899313,
+          6.447342258888759,
+          14.267371366127653
         ],
         "lpcodecd_undith_ratios": [
           2.72708869434162,
@@ -16196,7 +16197,7 @@
           6.530902562461632,
           15.508539893973499
         ],
-        "vq_xovr_bits_per_el": 2.2438583374023438,
+        "vq_xovr_bits_per_el": 2.242879867553711,
         "vq_xovr_undith_bits_per_el": 2.0633792877197266
       },
       "lossless": {
@@ -16715,8 +16716,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "era5_precip_6hr_3d",
@@ -16758,10 +16758,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.5206013589616212,
-          4.4850951436377535,
-          5.089501510115774,
-          5.839627928217045,
-          11.721400765161402
+          4.48488652530425,
+          5.089382629463315,
+          5.838743884049336,
+          11.720663787478465
         ],
         "lpcodecd_undith_ratios": [
           1.5206013589616212,
@@ -16770,7 +16770,7 @@
           6.042712280987366,
           12.712959216303174
         ],
-        "vq_xovr_bits_per_el": 2.7300491333007812,
+        "vq_xovr_bits_per_el": 2.7302207946777344,
         "vq_xovr_undith_bits_per_el": 2.5171165466308594
       },
       "lossless": {
@@ -17320,10 +17320,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           18.43477916897872,
-          23.275439365604345,
-          24.51622971924405,
-          26.927040968635545,
-          33.40225134288183
+          23.285679983899957,
+          24.51207471140936,
+          26.88458222631024,
+          33.2273420449099
         ],
         "lpcodecd_undith_ratios": [
           18.43477916897872,
@@ -17332,7 +17332,7 @@
           86.65827832357104,
           102.46504128597255
         ],
-        "vq_xovr_bits_per_el": 0.9580192565917969,
+        "vq_xovr_bits_per_el": 0.9630622863769531,
         "vq_xovr_undith_bits_per_el": 0.3123016357421875
       },
       "lossless": {
@@ -17665,10 +17665,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.3712758635260929,
-          5.268524543214094,
-          6.17558428402684,
-          7.379943194039817,
-          17.4927754735198
+          5.268476564106928,
+          6.176029861899758,
+          7.379871776543685,
+          17.46444178420861
         ],
         "lpcodecd_undith_ratios": [
           1.3712758635260929,
@@ -17677,7 +17677,7 @@
           7.500835377627796,
           18.953622572788113
         ],
-        "vq_xovr_bits_per_el": 1.8293266296386719,
+        "vq_xovr_bits_per_el": 1.8322944641113281,
         "vq_xovr_undith_bits_per_el": 1.6883316040039062
       },
       "lossless": {
@@ -18424,6 +18424,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 376.81570885,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 753.6314177,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -18440,10 +18441,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.624855587469314,
-          4.133495685690509,
-          5.014998469543924,
-          6.200922531046718,
-          7.658199558872935
+          4.133350852757996,
+          5.012984529478133,
+          6.201550061574007,
+          7.660201172750119
         ],
         "lpcodecd_undith_ratios": [
           1.624855587469314,
@@ -18452,7 +18453,7 @@
           6.510575943970263,
           8.313044274884472
         ],
-        "vq_xovr_bits_per_el": 2.089263916015625,
+        "vq_xovr_bits_per_el": 2.088717990451389,
         "vq_xovr_undith_bits_per_el": 1.9246860080295138
       },
       "lossless": {
@@ -19222,8 +19223,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "goes18_abi_rrqpe_3d",
@@ -19265,20 +19265,20 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           4.261060616322384,
-          7.001065310349534,
-          8.405179277900785,
-          10.189384761892422,
-          15.748693336181404
+          7.003257783430869,
+          8.40357757284977,
+          10.184700260305373,
+          15.743491360183105
         ],
         "lpcodecd_undith_ratios": [
           4.261060616322384,
-          7.991464195347986,
-          9.348318880719876,
+          7.99201914591989,
+          9.349226477301547,
           11.220183333531489,
-          18.096368907911085
+          18.100881146833512
         ],
-        "vq_xovr_bits_per_el": 1.0159573025173612,
-        "vq_xovr_undith_bits_per_el": 0.8841552734375
+        "vq_xovr_bits_per_el": 1.0162929958767362,
+        "vq_xovr_undith_bits_per_el": 0.8839348687065972
       },
       "lossless": {
         "lpcodecd": {
@@ -19435,16 +19435,16 @@
             "z_rmse": null
           },
           {
-            "bpe": 2.702053493923611,
-            "bytes": 796868,
-            "rmse": 2.769010474833654,
+            "bpe": 2.701931423611111,
+            "bytes": 796832,
+            "rmse": 2.769025169612373,
             "tau": 8.0,
             "z_rmse": null
           },
           {
-            "bpe": 2.4682854546440973,
-            "bytes": 727927,
-            "rmse": 4.397760532245316,
+            "bpe": 2.4681498209635415,
+            "bytes": 727887,
+            "rmse": 4.397769784695754,
             "tau": 14.0,
             "z_rmse": null
           },
@@ -19456,23 +19456,23 @@
             "z_rmse": null
           },
           {
-            "bpe": 2.00213623046875,
-            "bytes": 590454,
-            "rmse": 14.45213645326632,
+            "bpe": 2.0019972059461804,
+            "bytes": 590413,
+            "rmse": 14.452139268773932,
             "tau": 42.0,
             "z_rmse": null
           },
           {
-            "bpe": 1.7731526692708333,
-            "bytes": 522924,
-            "rmse": 24.09828082082386,
+            "bpe": 1.7729865180121527,
+            "bytes": 522875,
+            "rmse": 24.098282509330318,
             "tau": 73.0,
             "z_rmse": null
           },
           {
-            "bpe": 1.5323554144965277,
-            "bytes": 451910,
-            "rmse": 43.13486666383627,
+            "bpe": 1.5321994357638888,
+            "bytes": 451864,
+            "rmse": 43.13492074764418,
             "tau": 127.0,
             "z_rmse": null
           },
@@ -19498,9 +19498,9 @@
             "z_rmse": null
           },
           {
-            "bpe": 0.8841552734375,
-            "bytes": 260748,
-            "rmse": 218.08197739495068,
+            "bpe": 0.8839348687065972,
+            "bytes": 260683,
+            "rmse": 218.0822445768535,
             "tau": 656.0,
             "z_rmse": null
           }
@@ -19904,6 +19904,7 @@
       "is_multiplicative": false,
       "has_lossy": false,
       "sigma_scalar": 0.0,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 0.0,
       "standard_error": {
         "kind": "exact_discrete",
@@ -19974,8 +19975,7 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "hsi_indian_pines_3d",
@@ -20029,10 +20029,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.3146899416400886,
-          3.3027628141110053,
-          4.169312767367716,
-          5.300850026913947,
-          9.879577233976818
+          3.3027498436004605,
+          4.168238222992319,
+          5.300499230135576,
+          9.892034500969796
         ],
         "lpcodecd_undith_ratios": [
           2.3146899416400886,
@@ -20041,7 +20041,7 @@
           5.377877420204705,
           10.588205670544392
         ],
-        "vq_xovr_bits_per_el": 1.6195024970273484,
+        "vq_xovr_bits_per_el": 1.617463020214031,
         "vq_xovr_undith_bits_per_el": 1.5111153388822829
       },
       "lossless": {
@@ -21097,10 +21097,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.4043380776978176,
-          3.658142098362037,
-          4.61259787535738,
-          6.111372877510776,
-          8.870487199535924
+          3.6577221227363004,
+          4.612400682202264,
+          6.109510564489525,
+          8.878498458060065
         ],
         "lpcodecd_undith_ratios": [
           2.4043380776978176,
@@ -21109,7 +21109,7 @@
           6.114433170131608,
           9.073829836488246
         ],
-        "vq_xovr_bits_per_el": 1.803734072333374,
+        "vq_xovr_bits_per_el": 1.8021065246088885,
         "vq_xovr_undith_bits_per_el": 1.7633127674115963
       },
       "lossless": {
@@ -22032,10 +22032,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.88348870183179,
-          3.5163388349975473,
-          4.6979448215938,
-          5.899345091740904,
-          11.100292748147213
+          3.516698105632598,
+          4.6982345357472335,
+          5.896047929613331,
+          11.105201241575635
         ],
         "lpcodecd_undith_ratios": [
           2.88348870183179,
@@ -22044,7 +22044,7 @@
           6.138256096490895,
           13.140482097169649
         ],
-        "vq_xovr_bits_per_el": 1.4414034262898707,
+        "vq_xovr_bits_per_el": 1.440766326691967,
         "vq_xovr_undith_bits_per_el": 1.2176113388903949
       },
       "lossless": {
@@ -22844,6 +22844,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 71.0,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 142.0,
       "standard_error": {
         "kind": "companion_array",
@@ -22873,9 +22874,9 @@
         "lpcodecd_ratios": [
           2.2273135929932426,
           4.964420575196212,
-          6.280153732929921,
-          7.962743759666146,
-          9.859426150587328
+          6.283493556964615,
+          7.9572436301470395,
+          9.865230841691734
         ],
         "lpcodecd_undith_ratios": [
           2.2273135929932426,
@@ -22884,7 +22885,7 @@
           8.415823501479345,
           11.595661692543848
         ],
-        "vq_xovr_bits_per_el": 1.6228125,
+        "vq_xovr_bits_per_el": 1.6218576388888888,
         "vq_xovr_undith_bits_per_el": 1.3798263888888889
       },
       "lossless": {
@@ -23607,8 +23608,7 @@
             "z_rmse": 3.775751819411976
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "janelia_fibsem_3d",
@@ -23633,6 +23633,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 2.4710037,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 8.89561331,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -23650,9 +23651,9 @@
         "lpcodecd_ratios": [
           1.6973621165227075,
           1.6973621165227075,
-          2.5462307103918023,
-          3.151929421136085,
-          5.15902012782225
+          2.5462028874300513,
+          3.15176836406974,
+          5.156559199008596
         ],
         "lpcodecd_undith_ratios": [
           1.6973621165227075,
@@ -23661,7 +23662,7 @@
           3.153355968086802,
           5.355396888630119
         ],
-        "vq_xovr_bits_per_el": 1.5506820678710938,
+        "vq_xovr_bits_per_el": 1.551422119140625,
         "vq_xovr_undith_bits_per_el": 1.4938201904296875
       },
       "lossless": {
@@ -24100,8 +24101,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "janelia_organelle_seg_3d",
@@ -24126,6 +24126,7 @@
       "is_multiplicative": false,
       "has_lossy": false,
       "sigma_scalar": 0.0,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 0.0,
       "standard_error": {
         "kind": "exact_discrete",
@@ -24196,8 +24197,7 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "jwst_smacs0723_nircam_3d",
@@ -24222,6 +24222,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 0.00227749,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 0.00455498,
       "standard_error": {
         "kind": "companion_array",
@@ -24250,10 +24251,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.6089001454579677,
-          8.105749756497271,
-          10.305854139570236,
-          13.116873694349582,
-          16.322196682353795
+          8.110305567873606,
+          10.298026968366676,
+          13.121798000275307,
+          16.332111520689477
         ],
         "lpcodecd_undith_ratios": [
           1.6089001454579677,
@@ -24262,7 +24263,7 @@
           14.364382748464577,
           20.53923751444596
         ],
-        "vq_xovr_bits_per_el": 1.9605204264322917,
+        "vq_xovr_bits_per_el": 1.9593302408854167,
         "vq_xovr_undith_bits_per_el": 1.5579935709635417
       },
       "lossless": {
@@ -24912,8 +24913,7 @@
             "z_rmse": 2.054800645131359
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "jwst_stephans_quintet_ifu_3d",
@@ -24938,6 +24938,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 12.1893034,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 24.3786068,
       "standard_error": {
         "kind": "companion_array",
@@ -24966,10 +24967,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.2001235855570784,
-          14.722502627717477,
-          18.963510400865044,
+          14.71706553343771,
+          18.964061180444777,
           25.332465858084234,
-          33.21931747025673
+          33.23154259942214
         ],
         "lpcodecd_undith_ratios": [
           2.2001235855570784,
@@ -24978,7 +24979,7 @@
           25.498972615085133,
           34.26543785498892
         ],
-        "vq_xovr_bits_per_el": 0.9632949270752339,
+        "vq_xovr_bits_per_el": 0.9629405527673712,
         "vq_xovr_undith_bits_per_el": 0.9338856294620768
       },
       "lossless": {
@@ -25698,8 +25699,7 @@
             "z_rmse": 2.6089719281221373
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "medical_ct_abdo_3d",
@@ -25724,6 +25724,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 4.70439679,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 11.11951664,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -25740,10 +25741,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           5.520776245131542,
-          6.883622233221162,
-          7.786671741698737,
-          9.020830486789968,
-          11.477671818026021
+          6.886726895735475,
+          7.7870187537716795,
+          9.01717982653718,
+          11.47705397154007
         ],
         "lpcodecd_undith_ratios": [
           5.520776245131542,
@@ -25752,7 +25753,7 @@
           9.353109287596375,
           12.929947539520617
         ],
-        "vq_xovr_bits_per_el": 1.3940109330248953,
+        "vq_xovr_bits_per_el": 1.3940859770874643,
         "vq_xovr_undith_bits_per_el": 1.2374373485349195
       },
       "lossless": {
@@ -26220,8 +26221,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "miranda_density_3d",
@@ -26246,6 +26246,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 6.77949e-05,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 0.00722201,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -26262,10 +26263,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.4643934484839005,
-          12.201435475571316,
-          13.251618097226253,
-          14.37048542270057,
-          26.134061957685635
+          12.203486617849649,
+          13.251766961425476,
+          14.37896631514366,
+          26.15854665870835
         ],
         "lpcodecd_undith_ratios": [
           1.4643934484839005,
@@ -26274,7 +26275,7 @@
           14.562896329795771,
           30.976863269428137
         ],
-        "vq_xovr_bits_per_el": 2.4489113136574074,
+        "vq_xovr_bits_per_el": 2.4466191044560186,
         "vq_xovr_undith_bits_per_el": 2.066058123553241
       },
       "lossless": {
@@ -27045,8 +27046,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "mri_kspace_complex_3d",
@@ -27071,6 +27071,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 4.34462e-06,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 1.33014e-05,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -27087,10 +27088,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.1472114006933753,
-          15.378374454242936,
-          19.86571484866397,
-          27.33692237502444,
-          53.249372835393416
+          15.374992118779884,
+          19.867408632649155,
+          27.333145651516574,
+          53.272909247019015
         ],
         "lpcodecd_undith_ratios": [
           1.1472114006933753,
@@ -27099,7 +27100,7 @@
           28.216198179870943,
           73.79556906792781
         ],
-        "vq_xovr_bits_per_el": 1.20189208984375,
+        "vq_xovr_bits_per_el": 1.201361083984375,
         "vq_xovr_undith_bits_per_el": 0.8672607421875
       },
       "lossless": {
@@ -27801,8 +27802,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "noaa_oisst_3d",
@@ -27827,6 +27827,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 13.0,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 26.0,
       "standard_error": {
         "kind": "companion_array",
@@ -27855,10 +27856,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           5.933089650140559,
-          10.153830333686713,
-          12.695341796486373,
-          15.748462064251537,
-          19.116894610927496
+          10.150587112288667,
+          12.708899937944825,
+          15.711292870591711,
+          19.031229995112785
         ],
         "lpcodecd_undith_ratios": [
           5.933089650140559,
@@ -27867,7 +27868,7 @@
           18.33989298191306,
           24.676754273745843
         ],
-        "vq_xovr_bits_per_el": 0.8369560185185185,
+        "vq_xovr_bits_per_el": 0.8407233796296296,
         "vq_xovr_undith_bits_per_el": 0.648383487654321
       },
       "lossless": {
@@ -28519,8 +28520,7 @@
             "z_rmse": 2.146280859717484
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "noaa_ssh_sla_3d",
@@ -28545,6 +28545,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 0.00306404,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 0.02379577,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -28561,10 +28562,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           7.467411239768963,
-          13.797396221452681,
-          16.94191881552144,
-          21.54709748083242,
-          48.291456693378024
+          13.797721892892548,
+          16.940516013645546,
+          21.562994034695727,
+          48.144862397195
         ],
         "lpcodecd_undith_ratios": [
           7.467411239768963,
@@ -28573,7 +28574,7 @@
           21.643402324142198,
           51.89448319594166
         ],
-        "vq_xovr_bits_per_el": 1.3252861765252157,
+        "vq_xovr_bits_per_el": 1.3293214854785576,
         "vq_xovr_undith_bits_per_el": 1.2332717479495978
       },
       "lossless": {
@@ -28934,8 +28935,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "nyx_baryon_density_3d",
@@ -28960,6 +28960,7 @@
       "is_multiplicative": true,
       "has_lossy": true,
       "sigma_scalar": 0.00238982,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 0.11792331,
       "standard_error": {
         "kind": "empirical_multiplicative",
@@ -29556,8 +29557,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "openneuro_mri_t1w_3d",
@@ -29582,6 +29582,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 9.3425398,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 22.23903328,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -29598,20 +29599,20 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.935545742930117,
-          4.59089568559762,
-          5.553018292863758,
-          6.9534512613316135,
-          9.53948852760638
+          4.5906705772171446,
+          5.5555743936306206,
+          6.949631712784752,
+          9.538308382405594
         ],
         "lpcodecd_undith_ratios": [
           2.935545742930117,
-          4.2935657442427395,
-          4.790839391086185,
-          5.758865098655362,
-          8.701944845369722
+          4.714643768722321,
+          5.861157045488897,
+          7.50260443498071,
+          12.313334686116685
         ],
-        "vq_xovr_bits_per_el": 1.67723876953125,
-        "vq_xovr_undith_bits_per_el": 1.83866943359375
+        "vq_xovr_bits_per_el": 1.6774462890625,
+        "vq_xovr_undith_bits_per_el": 1.299404296875
       },
       "lossless": {
         "lpcodecd": {
@@ -29732,72 +29733,72 @@
             "z_rmse": null
           },
           {
-            "bpe": 4.16104736328125,
-            "bytes": 1704365,
+            "bpe": 4.01926025390625,
+            "bytes": 1646289,
             "rmse": 0.8135638960005992,
             "tau": 1.0,
             "z_rmse": null
           },
           {
-            "bpe": 3.72650634765625,
-            "bytes": 1526377,
-            "rmse": 1.3993633637645513,
+            "bpe": 3.393681640625,
+            "bytes": 1390052,
+            "rmse": 1.403248582318949,
             "tau": 2.0,
             "z_rmse": null
           },
           {
-            "bpe": 3.598203125,
-            "bytes": 1473824,
-            "rmse": 1.961746859918388,
+            "bpe": 3.02280517578125,
+            "bytes": 1238141,
+            "rmse": 1.9796509292315807,
             "tau": 3.0,
             "z_rmse": null
           },
           {
-            "bpe": 3.33970703125,
-            "bytes": 1367944,
-            "rmse": 2.0216735491903925,
+            "bpe": 2.72983642578125,
+            "bytes": 1118141,
+            "rmse": 2.5528231026848354,
             "tau": 4.0,
             "z_rmse": null
           },
           {
-            "bpe": 3.2733251953125,
-            "bytes": 1340754,
-            "rmse": 2.5956881704769885,
+            "bpe": 2.53076171875,
+            "bytes": 1036600,
+            "rmse": 3.124214387512301,
             "tau": 5.0,
             "z_rmse": null
           },
           {
-            "bpe": 2.72989990234375,
-            "bytes": 1118167,
-            "rmse": 3.434200760399198,
+            "bpe": 2.207119140625,
+            "bytes": 904036,
+            "rmse": 4.898731402019061,
             "tau": 8.0,
             "z_rmse": null
           },
           {
-            "bpe": 2.17981201171875,
-            "bytes": 892851,
-            "rmse": 6.091412771776235,
+            "bpe": 1.7532958984375,
+            "bytes": 718150,
+            "rmse": 8.553412636904008,
             "tau": 14.0,
             "z_rmse": null
           },
           {
-            "bpe": 1.97401611328125,
-            "bytes": 808557,
-            "rmse": 8.214756844459039,
+            "bpe": 1.50588623046875,
+            "bytes": 616811,
+            "rmse": 10.666612113342415,
             "tau": 18.0,
             "z_rmse": null
           },
           {
-            "bpe": 1.83866943359375,
-            "bytes": 753119,
-            "rmse": 10.536338645597334,
+            "bpe": 1.299404296875,
+            "bytes": 532236,
+            "rmse": 12.499577876208168,
             "tau": 22.0,
             "z_rmse": null
           },
           {
-            "bpe": 1.820888671875,
-            "bytes": 745836,
-            "rmse": 20.189610211193898,
+            "bpe": 0.907099609375,
+            "bytes": 371548,
+            "rmse": 18.688565257290406,
             "tau": 37.0,
             "z_rmse": null
           }
@@ -30120,8 +30121,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "openneuro_mri_t2star_complex_3d",
@@ -30163,10 +30163,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.317165289615839,
-          5.885203748233043,
-          7.110194948296321,
-          8.863531196112621,
-          20.203776493256264
+          5.885144764709491,
+          7.1094959302187615,
+          8.864580238593847,
+          20.176147444663584
         ],
         "lpcodecd_undith_ratios": [
           1.317165289615839,
@@ -30175,7 +30175,7 @@
           8.902355293391365,
           22.83679695095866
         ],
-        "vq_xovr_bits_per_el": 1.5838623046875,
+        "vq_xovr_bits_per_el": 1.586031232561384,
         "vq_xovr_undith_bits_per_el": 1.401247297014509
       },
       "lossless": {
@@ -30818,6 +30818,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 6.7945744,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 13.5891488,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -30834,10 +30835,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           5.284827623892592,
-          7.397114363578308,
-          9.690779457416,
-          11.848922395079379,
-          14.877416849619905
+          7.396438799429459,
+          9.692420110162013,
+          11.86728710540549,
+          14.835385804514592
         ],
         "lpcodecd_undith_ratios": [
           5.284827623892592,
@@ -30846,7 +30847,7 @@
           12.211682008696473,
           17.266912920710475
         ],
-        "vq_xovr_bits_per_el": 1.0754555150082237,
+        "vq_xovr_bits_per_el": 1.0785024542557566,
         "vq_xovr_undith_bits_per_el": 0.9266277112458882
       },
       "lossless": {
@@ -31296,8 +31297,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "tessera_scales_3d",
@@ -31322,6 +31322,7 @@
       "is_multiplicative": true,
       "has_lossy": true,
       "sigma_scalar": 0.04495975,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 0.13054582,
       "standard_error": {
         "kind": "empirical_multiplicative",
@@ -32079,8 +32080,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "totalseg_ct_organs_3d",
@@ -32105,6 +32105,7 @@
       "is_multiplicative": false,
       "has_lossy": false,
       "sigma_scalar": 0.0,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 0.0,
       "standard_error": {
         "kind": "exact_discrete",
@@ -32175,8 +32176,7 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "tropomi_co_ak_3d",
@@ -32218,10 +32218,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.8093429026575953,
-          6.387314496325901,
-          7.326377888821151,
-          8.503380340876788,
-          17.88859926807548
+          6.387722203717738,
+          7.3273239691624035,
+          8.502053684660929,
+          17.916666666666668
         ],
         "lpcodecd_undith_ratios": [
           2.8093429026575953,
@@ -32230,7 +32230,7 @@
           8.654387415916903,
           19.405221499462336
         ],
-        "vq_xovr_bits_per_el": 1.7888488372093023,
+        "vq_xovr_bits_per_el": 1.786046511627907,
         "vq_xovr_undith_bits_per_el": 1.6490406976744185
       },
       "lossless": {
@@ -32651,6 +32651,7 @@
       "is_multiplicative": false,
       "has_lossy": false,
       "sigma_scalar": 0.0,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 0.0,
       "standard_error": {
         "kind": "exact_discrete",
@@ -32721,8 +32722,7 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "alma_antennae_vis_4d",
@@ -32749,6 +32749,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 0.26310422,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 0.6934553,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -32765,10 +32766,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.8375531564165377,
-          12.76122523616641,
-          16.671901397150165,
-          23.019771662442803,
-          39.739559830327096
+          12.759393900088174,
+          16.66676279740447,
+          23.009689893545545,
+          39.826853251670094
         ],
         "lpcodecd_undith_ratios": [
           1.8375531564165377,
@@ -32777,7 +32778,7 @@
           23.974487282532603,
           54.60994666997396
         ],
-        "vq_xovr_bits_per_el": 0.8052429401993355,
+        "vq_xovr_bits_per_el": 0.8034779900332226,
         "vq_xovr_undith_bits_per_el": 0.5859738372093023
       },
       "lossless": {
@@ -33226,8 +33227,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "cells3d_confocal_4d",
@@ -33254,6 +33254,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 404.16662598,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 808.33325196,
       "standard_error": {
         "kind": "empirical_per_slice",
@@ -33283,10 +33284,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.416889412894034,
-          3.8167343206741715,
-          4.917431284445317,
-          6.644799878330081,
-          8.994167295683798
+          3.8176125358614765,
+          4.919935437858939,
+          6.6357729888452,
+          9.004980935041736
         ],
         "lpcodecd_undith_ratios": [
           1.416889412894034,
@@ -33295,7 +33296,7 @@
           6.717197341246047,
           9.684646076547953
         ],
-        "vq_xovr_bits_per_el": 1.7789306640625,
+        "vq_xovr_bits_per_el": 1.77679443359375,
         "vq_xovr_undith_bits_per_el": 1.652099609375
       },
       "lossless": {
@@ -34425,8 +34426,7 @@
             "z_rmse": 10.13901289121382
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "cmip6_ocean_thetao_4d",
@@ -34470,10 +34470,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           3.14831717604558,
-          7.868152664586839,
-          8.98438079145041,
-          10.270943595113518,
-          20.201343048093545
+          7.843299956117605,
+          8.976486762072412,
+          10.269810979092087,
+          20.14398710400131
         ],
         "lpcodecd_undith_ratios": [
           3.14831717604558,
@@ -34482,7 +34482,7 @@
           10.525591958665505,
           22.311168495803745
         ],
-        "vq_xovr_bits_per_el": 1.584053096064815,
+        "vq_xovr_bits_per_el": 1.5885633680555555,
         "vq_xovr_undith_bits_per_el": 1.4342592592592593
       },
       "lossless": {
@@ -34942,7 +34942,7 @@
           11.399959025212379,
           11.399959025212379,
           11.399959025212379,
-          20.671739958363805
+          20.645643052826614
         ],
         "lpcodecd_undith_ratios": [
           11.399959025212379,
@@ -34951,7 +34951,7 @@
           11.399959025212379,
           23.00136489490309
         ],
-        "vq_xovr_bits_per_el": 1.5480070891203703,
+        "vq_xovr_bits_per_el": 1.5499638310185184,
         "vq_xovr_undith_bits_per_el": 1.3912217881944444
       },
       "lossless": {
@@ -35288,10 +35288,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.768863459655569,
-          6.472691140077705,
-          8.021582943414696,
-          10.28330685683268,
-          24.64755697992946
+          6.472167053053992,
+          8.021707588526988,
+          10.289541172249757,
+          24.66944493669248
         ],
         "lpcodecd_undith_ratios": [
           1.768863459655569,
@@ -35300,7 +35300,7 @@
           10.392637944180638,
           27.587607379994925
         ],
-        "vq_xovr_bits_per_el": 1.2983031148303115,
+        "vq_xovr_bits_per_el": 1.2971511958262307,
         "vq_xovr_undith_bits_per_el": 1.159941112660778
       },
       "lossless": {
@@ -36052,6 +36052,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 0.0084106,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 0.02042311,
       "standard_error": {
         "kind": "companion_array",
@@ -36081,10 +36082,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.3632631243378661,
-          8.199535620665998,
-          10.67635043123014,
-          15.209565117664047,
-          23.385185405504167
+          8.200164787601297,
+          10.674290125222678,
+          15.221111670381822,
+          23.384042776931558
         ],
         "lpcodecd_undith_ratios": [
           1.3632631243378661,
@@ -36093,7 +36094,7 @@
           15.341888382945095,
           24.28524466467955
         ],
-        "vq_xovr_bits_per_el": 1.3683876969591255,
+        "vq_xovr_bits_per_el": 1.368454561311704,
         "vq_xovr_undith_bits_per_el": 1.3176725391011106
       },
       "lossless": {
@@ -36909,8 +36910,7 @@
             "z_rmse": 0.08161931352050318
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "exafel_diffraction_4d",
@@ -36937,6 +36937,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 3.19026303,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 53.37367987,
       "standard_error": {
         "kind": "companion_array",
@@ -36966,9 +36967,9 @@
         "lpcodecd_ratios": [
           2.1525719324847223,
           2.2213867565036773,
-          2.573703951662376,
-          2.848343821050954,
-          8.04787817605697
+          2.5735449925149374,
+          2.8483588324997573,
+          8.055417467794866
         ],
         "lpcodecd_undith_ratios": [
           2.1525719324847223,
@@ -36977,7 +36978,7 @@
           2.848378259315441,
           8.240178295164595
         ],
-        "vq_xovr_bits_per_el": 1.988101664809139,
+        "vq_xovr_bits_per_el": 1.9862409445528002,
         "vq_xovr_undith_bits_per_el": 1.941705558651435
       },
       "lossless": {
@@ -37652,8 +37653,7 @@
             "z_rmse": 10.032760022422117
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "goes18_abi_radm_4d",
@@ -37680,6 +37680,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 10.34115028,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 20.68230056,
       "standard_error": {
         "kind": "empirical_per_slice",
@@ -37709,10 +37710,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           3.533283238591372,
-          5.220631409144695,
-          6.364250294872755,
-          7.227396637108975,
-          9.884300325210916
+          5.215974266077484,
+          6.369308052323551,
+          7.223936122574112,
+          9.877301750028652
         ],
         "lpcodecd_undith_ratios": [
           3.533283238591372,
@@ -37721,7 +37722,7 @@
           8.064945603058073,
           12.049273763559478
         ],
-        "vq_xovr_bits_per_el": 1.6187286376953125,
+        "vq_xovr_bits_per_el": 1.6198755900065105,
         "vq_xovr_undith_bits_per_el": 1.327880859375
       },
       "lossless": {
@@ -38334,8 +38335,7 @@
             "z_rmse": 20.37434177406725
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "hls_s30_ard_4d",
@@ -38362,6 +38362,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 26.93394089,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 169.01665291,
       "standard_error": {
         "kind": "empirical_per_slice",
@@ -38391,10 +38392,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.8923269016556006,
-          5.514061546875329,
-          6.779805381639493,
-          8.401714674892833,
-          16.28927616231653
+          5.515656807410486,
+          6.780404531581397,
+          8.403151053423125,
+          16.242973764244812
         ],
         "lpcodecd_undith_ratios": [
           2.8923269016556006,
@@ -38403,7 +38404,7 @@
           8.626397523192646,
           18.68381180341695
         ],
-        "vq_xovr_bits_per_el": 0.9822413126627604,
+        "vq_xovr_bits_per_el": 0.9850413004557291,
         "vq_xovr_undith_bits_per_el": 0.8563563028971354
       },
       "lossless": {
@@ -39198,8 +39199,7 @@
             "z_rmse": 4.296374848540131
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "hls_s30_sits_4d",
@@ -39226,6 +39226,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 31.4496994,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 186.80787953,
       "standard_error": {
         "kind": "empirical_per_slice",
@@ -39255,10 +39256,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.926251588158315,
-          3.52889250110007,
-          4.362491120155349,
-          5.40280296784831,
-          10.060152666262914
+          3.530471255132974,
+          4.36523117448367,
+          5.403450279364155,
+          10.051822809321587
         ],
         "lpcodecd_undith_ratios": [
           1.926251588158315,
@@ -39267,7 +39268,7 @@
           5.573814803026971,
           11.376080500142393
         ],
-        "vq_xovr_bits_per_el": 1.590433120727539,
+        "vq_xovr_bits_per_el": 1.5917510986328125,
         "vq_xovr_undith_bits_per_el": 1.4064598083496094
       },
       "lossless": {
@@ -40048,8 +40049,7 @@
             "z_rmse": 3.864311308998004
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "hls_s30_sits_clear_4d",
@@ -40076,6 +40076,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 40.47504044,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 117.86687637,
       "standard_error": {
         "kind": "empirical_per_slice",
@@ -40105,10 +40106,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           3.68125164016223,
-          7.646451102447544,
-          9.375742416012267,
-          11.583947149655186,
-          16.632941862286525
+          7.645280329412237,
+          9.386632291792552,
+          11.587931632290799,
+          16.596775852926978
         ],
         "lpcodecd_undith_ratios": [
           3.68125164016223,
@@ -40117,7 +40118,7 @@
           12.467370642569982,
           18.05111961335359
         ],
-        "vq_xovr_bits_per_el": 0.9619464874267578,
+        "vq_xovr_bits_per_el": 0.9640426635742188,
         "vq_xovr_undith_bits_per_el": 0.8863716125488281
       },
       "lossless": {
@@ -40912,8 +40913,7 @@
             "z_rmse": 2.8026117727389783
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "openneuro_fmri_bold_4d",
@@ -40940,6 +40940,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 10.28958696,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 20.57917392,
       "standard_error": {
         "kind": "empirical_scalar",
@@ -40956,20 +40957,20 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.8890199799943574,
-          4.729271617716193,
-          6.441216912283925,
-          8.390780597313096,
-          9.97229337234126
+          4.729214456654084,
+          6.441440153466647,
+          8.395897730108949,
+          9.99871556832067
         ],
         "lpcodecd_undith_ratios": [
           2.8890199799943574,
-          4.758172444580985,
-          6.6021979973801646,
-          8.683008587538287,
-          9.062316959967525
+          4.758196807874005,
+          6.607162060436606,
+          8.93990291968477,
+          11.81403272352814
         ],
-        "vq_xovr_bits_per_el": 1.6044453770661158,
-        "vq_xovr_undith_bits_per_el": 1.7655529011707989
+        "vq_xovr_bits_per_el": 1.6002055354683196,
+        "vq_xovr_undith_bits_per_el": 1.3543216253443526
       },
       "lossless": {
         "lpcodecd": {
@@ -41082,58 +41083,58 @@
             "z_rmse": null
           },
           {
-            "bpe": 3.3626355888429753,
-            "bytes": 3124830,
-            "rmse": 1.4146597507746392,
+            "bpe": 3.3626183712121214,
+            "bytes": 3124814,
+            "rmse": 1.4146598482974333,
             "tau": 2.0,
             "z_rmse": null
           },
           {
-            "bpe": 2.945030561294766,
-            "bytes": 2736758,
-            "rmse": 1.9997498600196268,
+            "bpe": 2.9448982007575757,
+            "bytes": 2736635,
+            "rmse": 1.999752136669081,
             "tau": 3.0,
             "z_rmse": null
           },
           {
-            "bpe": 2.4234353477961434,
-            "bytes": 2252050,
-            "rmse": 3.161415882128406,
+            "bpe": 2.421614583333333,
+            "bytes": 2250358,
+            "rmse": 3.1615161851776246,
             "tau": 5.0,
             "z_rmse": null
           },
           {
-            "bpe": 1.9874806301652892,
-            "bytes": 1846926,
-            "rmse": 4.88651093595913,
+            "bpe": 1.9669249311294765,
+            "bytes": 1827824,
+            "rmse": 4.88948011848105,
             "tau": 8.0,
             "z_rmse": null
           },
           {
-            "bpe": 1.8426792785812671,
-            "bytes": 1712365,
-            "rmse": 6.04006543966351,
+            "bpe": 1.789728607093664,
+            "bytes": 1663159,
+            "rmse": 6.051138771482353,
             "tau": 10.0,
             "z_rmse": null
           },
           {
-            "bpe": 1.7369189049586777,
-            "bytes": 1614084,
-            "rmse": 8.322115484185264,
+            "bpe": 1.5659628960055096,
+            "bytes": 1455218,
+            "rmse": 8.380661499336986,
             "tau": 14.0,
             "z_rmse": null
           },
           {
-            "bpe": 1.7655529011707989,
-            "bytes": 1640693,
-            "rmse": 11.661874007356761,
+            "bpe": 1.3543216253443526,
+            "bytes": 1258544,
+            "rmse": 11.869166050069412,
             "tau": 20.0,
             "z_rmse": null
           },
           {
-            "bpe": 1.6675598312672177,
-            "bytes": 1549630,
-            "rmse": 19.66300398395583,
+            "bpe": 0.9354500258264463,
+            "bytes": 869295,
+            "rmse": 24.45744099480487,
             "tau": 41.0,
             "z_rmse": null
           }
@@ -41349,8 +41350,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "sdo_hmi_bvec_4d",
@@ -41377,6 +41377,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 55.02847672,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 110.05695344,
       "standard_error": {
         "kind": "empirical_per_slice",
@@ -41406,20 +41407,20 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.3959685415739935,
-          10.10625009638071,
-          13.448876170714884,
-          19.671783412405258,
-          30.355574998070043
+          10.10744506935091,
+          13.446254784533561,
+          19.669290577099115,
+          30.393272322532773
         ],
         "lpcodecd_undith_ratios": [
           1.3959685415739935,
-          8.003593193016071,
-          10.039950500189795,
-          12.798166929215867,
-          14.523141775848442
+          10.121190229622238,
+          13.556336490527269,
+          20.334060751481555,
+          42.92438687140674
         ],
-        "vq_xovr_bits_per_el": 1.0541720920138888,
-        "vq_xovr_undith_bits_per_el": 2.2033799913194443
+        "vq_xovr_bits_per_el": 1.0528645833333334,
+        "vq_xovr_undith_bits_per_el": 0.7454969618055556
       },
       "lossless": {
         "lpcodecd": {
@@ -41557,95 +41558,95 @@
             "z_rmse": 0.0
           },
           {
-            "bpe": 16.738582356770834,
-            "bytes": 6170511,
-            "rmse": 6.324351173921562e-05,
+            "bpe": 16.73845757378472,
+            "bytes": 6170465,
+            "rmse": 6.324368836218688e-05,
             "tau": 0.00011005695344,
-            "z_rmse": 7.477768778765043e-06
+            "z_rmse": 7.47782192019866e-06
           },
           {
-            "bpe": 14.172664388020833,
-            "bytes": 5224611,
-            "rmse": 0.0004765449060995549,
+            "bpe": 14.170423719618055,
+            "bytes": 5223785,
+            "rmse": 0.0004765593939506655,
             "tau": 0.0008254271508,
-            "z_rmse": 5.6180402719521075e-05
+            "z_rmse": 5.618481417796068e-05
           },
           {
-            "bpe": 11.819276258680556,
-            "bytes": 4357058,
-            "rmse": 0.003175020667292395,
+            "bpe": 11.80490451388889,
+            "bytes": 4351760,
+            "rmse": 0.0031756123290638326,
             "tau": 0.005502847672000001,
-            "z_rmse": 0.0003739626360820263
+            "z_rmse": 0.0003741450418160853
           },
           {
-            "bpe": 9.674555121527778,
-            "bytes": 3566428,
-            "rmse": 0.019048249166631996,
+            "bpe": 9.599755859375,
+            "bytes": 3538854,
+            "rmse": 0.019068774680920626,
             "tau": 0.033017086031999994,
-            "z_rmse": 0.0022406178657220738
+            "z_rmse": 0.0022469602203260813
           },
           {
-            "bpe": 7.920005967881944,
-            "bytes": 2919631,
-            "rmse": 0.09485363692929687,
+            "bpe": 7.596563042534722,
+            "bytes": 2800397,
+            "rmse": 0.09531308172058692,
             "tau": 0.16508543016000002,
-            "z_rmse": 0.011086066417662266
+            "z_rmse": 0.011226226014677326
           },
           {
-            "bpe": 6.688178168402778,
-            "bytes": 2465530,
-            "rmse": 0.3415282722627292,
+            "bpe": 5.629755316840278,
+            "bytes": 2075353,
+            "rmse": 0.4763516392619955,
             "tau": 0.8254271508,
-            "z_rmse": 0.04107683360672992
+            "z_rmse": 0.056090142066667514
           },
           {
-            "bpe": 5.012038845486111,
-            "bytes": 1847638,
-            "rmse": 0.9638595803422026,
+            "bpe": 4.163519965277778,
+            "bytes": 1534840,
+            "rmse": 1.5867685505752416,
             "tau": 2.7514238360000003,
-            "z_rmse": 0.13943980294436112
+            "z_rmse": 0.18679484574129604
           },
           {
-            "bpe": 4.030569118923611,
-            "bytes": 1485829,
-            "rmse": 2.8857176000676756,
+            "bpe": 3.0859781901041665,
+            "bytes": 1137615,
+            "rmse": 3.88147338763537,
             "tau": 6.87855959,
-            "z_rmse": 0.4600673694286343
+            "z_rmse": 0.43676752121516327
           },
           {
-            "bpe": 3.3859347873263888,
-            "bytes": 1248191,
-            "rmse": 6.801534435896452,
+            "bpe": 2.2950981987847223,
+            "bytes": 846065,
+            "rmse": 7.271740804260442,
             "tau": 13.75711918,
-            "z_rmse": 1.136320370605001
+            "z_rmse": 0.6786227299433526
           },
           {
-            "bpe": 2.8063368055555555,
-            "bytes": 1034528,
-            "rmse": 15.676801120480206,
+            "bpe": 1.6471761067708333,
+            "bytes": 607215,
+            "rmse": 13.681672517517784,
             "tau": 27.51423836,
-            "z_rmse": 2.6396695647945267
+            "z_rmse": 0.9275559892073618
           },
           {
-            "bpe": 2.318603515625,
-            "bytes": 854730,
-            "rmse": 35.29436010196183,
+            "bpe": 1.0786349826388888,
+            "bytes": 397628,
+            "rmse": 26.663202522146726,
             "tau": 55.02847672,
-            "z_rmse": 5.76562199348631
+            "z_rmse": 1.3020978127919298
           },
           {
-            "bpe": 2.109746636284722,
-            "bytes": 777737,
-            "rmse": 79.66937316813446,
+            "bpe": 0.4952446831597222,
+            "bytes": 182567,
+            "rmse": 50.94904522314186,
             "tau": 110.05695344,
-            "z_rmse": 12.12294890701015
+            "z_rmse": 1.9495655617051362
           },
           {
-            "bpe": 2.0793077256944446,
-            "bytes": 766516,
-            "rmse": 182.09922749825282,
+            "bpe": 0.05346137152777778,
+            "bytes": 19708,
+            "rmse": 62.206119089851406,
             "tau": 220.11390688,
-            "z_rmse": 24.967727252244007
+            "z_rmse": 2.7179438618766003
           }
         ],
         "lpcodecd_sigmap": [
@@ -41757,95 +41758,95 @@
             "z_rmse": 0.0
           },
           {
-            "bpe": 17.718343098958332,
-            "bytes": 6531690,
-            "rmse": 5.309220524690883e-05,
+            "bpe": 17.71831597222222,
+            "bytes": 6531680,
+            "rmse": 5.309223358196883e-05,
             "sigma_mult": 2e-06,
-            "z_rmse": 1.14717674862681e-06
+            "z_rmse": 1.1471772249001315e-06
           },
           {
-            "bpe": 15.169818793402778,
-            "bytes": 5592202,
-            "rmse": 0.00039948539342770213,
+            "bpe": 15.169571940104166,
+            "bytes": 5592111,
+            "rmse": 0.00039948795319714255,
             "sigma_mult": 1.5e-05,
-            "z_rmse": 8.653357405092462e-06
+            "z_rmse": 8.6534068864534e-06
           },
           {
-            "bpe": 12.789816623263889,
-            "bytes": 4714838,
-            "rmse": 0.0026642189128380338,
+            "bpe": 12.786870659722222,
+            "bytes": 4713752,
+            "rmse": 0.002664301420944684,
             "sigma_mult": 0.0001,
-            "z_rmse": 5.771343641753302e-05
+            "z_rmse": 5.771557942826339e-05
           },
           {
-            "bpe": 10.581740993923612,
-            "bytes": 3900853,
-            "rmse": 0.01598144946198047,
+            "bpe": 10.564531792534723,
+            "bytes": 3894509,
+            "rmse": 0.015984446129726566,
             "sigma_mult": 0.0006,
-            "z_rmse": 0.0003461989648845948
+            "z_rmse": 0.00034627127867448913
           },
           {
-            "bpe": 8.64643283420139,
-            "bytes": 3187421,
-            "rmse": 0.07989872577745626,
+            "bpe": 8.569683159722222,
+            "bytes": 3159128,
+            "rmse": 0.0799765857418028,
             "sigma_mult": 0.003,
-            "z_rmse": 0.001730687354467305
+            "z_rmse": 0.0017325765700637707
           },
           {
-            "bpe": 6.949552408854166,
-            "bytes": 2561883,
-            "rmse": 0.397720028293705,
+            "bpe": 6.606825086805555,
+            "bytes": 2435540,
+            "rmse": 0.399577458138914,
             "sigma_mult": 0.015,
-            "z_rmse": 0.008614613984844982
+            "z_rmse": 0.008658698959411367
           },
           {
-            "bpe": 6.002403428819444,
-            "bytes": 2212726,
-            "rmse": 1.1150451771196517,
+            "bpe": 5.097073025173611,
+            "bytes": 1878985,
+            "rmse": 1.3315590942714448,
             "sigma_mult": 0.05,
-            "z_rmse": 0.023039785802487087
+            "z_rmse": 0.02885643316926803
           },
           {
-            "bpe": 5.1557427300347225,
-            "bytes": 1900613,
-            "rmse": 2.090179828202299,
+            "bpe": 3.994582790798611,
+            "bytes": 1472563,
+            "rmse": 3.329545139395214,
             "sigma_mult": 0.125,
-            "z_rmse": 0.045517497947774384
+            "z_rmse": 0.0721191556900079
           },
           {
-            "bpe": 3.9982042100694444,
-            "bytes": 1473898,
-            "rmse": 3.9843501937656436,
+            "bpe": 3.1616834852430555,
+            "bytes": 1165523,
+            "rmse": 6.6554100108030685,
             "sigma_mult": 0.25,
-            "z_rmse": 0.08769930342065317
+            "z_rmse": 0.14417285089037965
           },
           {
-            "bpe": 3.1872667100694443,
-            "bytes": 1174954,
-            "rmse": 9.045011169511593,
+            "bpe": 2.360519748263889,
+            "bytes": 870182,
+            "rmse": 13.296715776390421,
             "sigma_mult": 0.5,
-            "z_rmse": 0.20063077593139167
+            "z_rmse": 0.2880387747813501
           },
           {
-            "bpe": 2.500358072916667,
-            "bytes": 921732,
-            "rmse": 21.704459289681953,
+            "bpe": 1.5737141927083333,
+            "bytes": 580134,
+            "rmse": 26.71953108934402,
             "sigma_mult": 1.0,
-            "z_rmse": 0.4844844979679973
+            "z_rmse": 0.574409513102636
           },
           {
-            "bpe": 2.2033799913194443,
-            "bytes": 812254,
-            "rmse": 54.77689239462125,
+            "bpe": 0.7454969618055556,
+            "bytes": 274820,
+            "rmse": 51.101689635557776,
             "sigma_mult": 2.0,
-            "z_rmse": 1.2183752021881167
+            "z_rmse": 1.06251680340234
           },
           {
-            "bpe": 2.1461073133680557,
-            "bytes": 791141,
-            "rmse": 139.26974536254914,
+            "bpe": 0.1775580512152778,
+            "bytes": 65455,
+            "rmse": 61.19128256132606,
             "sigma_mult": 4.0,
-            "z_rmse": 3.03616690926637
+            "z_rmse": 1.3373593816250615
           }
         ],
         "geozl_linear": [
@@ -42234,8 +42235,7 @@
             "z_rmse": 0.2722379693884074
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "sentinel1_rtc_4d",
@@ -42262,6 +42262,7 @@
       "is_multiplicative": true,
       "has_lossy": true,
       "sigma_scalar": 0.068466,
+      "sigma_is_varying": false,
       "vq_crossover_max_error": 0.45,
       "standard_error": {
         "kind": "empirical_multiplicative",
@@ -42873,8 +42874,7 @@
             "z_rmse": null
           }
         ]
-      },
-      "sigma_is_varying": false
+      }
     },
     {
       "name": "sentinel2_l2a_4d",
@@ -42901,6 +42901,7 @@
       "is_multiplicative": false,
       "has_lossy": true,
       "sigma_scalar": 12.2376461,
+      "sigma_is_varying": true,
       "vq_crossover_max_error": 106.74735973,
       "standard_error": {
         "kind": "empirical_per_slice",
@@ -42930,20 +42931,20 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           2.0662573205432375,
-          3.0478471507165263,
-          3.7396553953146245,
-          4.6941565679853525,
-          10.295322276196064
+          3.0485914914556225,
+          3.737929030837907,
+          4.6952495667787595,
+          10.354695442437349
         ],
         "lpcodecd_undith_ratios": [
           2.0662573205432375,
-          3.051532530951458,
-          3.756250111944977,
-          4.75010419120445,
-          10.4738460001748
+          3.053820967613933,
+          3.7610768418211475,
+          4.7656750826888095,
+          12.526143517578335
         ],
-        "vq_xovr_bits_per_el": 1.5541038513183594,
-        "vq_xovr_undith_bits_per_el": 1.5276145935058594
+        "vq_xovr_bits_per_el": 1.5451927185058594,
+        "vq_xovr_undith_bits_per_el": 1.2773284912109375
       },
       "lossless": {
         "lpcodecd": {
@@ -43064,74 +43065,74 @@
             "z_rmse": 0.0
           },
           {
-            "bpe": 6.480266571044922,
-            "bytes": 1698763,
+            "bpe": 6.4770050048828125,
+            "bytes": 1697908,
             "rmse": 0.8165406720710379,
             "tau": 1.0,
             "z_rmse": 0.06164559045813367
           },
           {
-            "bpe": 5.747814178466797,
-            "bytes": 1506755,
-            "rmse": 1.411517975787316,
+            "bpe": 5.744113922119141,
+            "bytes": 1505785,
+            "rmse": 1.4115235497900662,
             "tau": 2.0,
-            "z_rmse": 0.10651772425990909
+            "z_rmse": 0.10651831363415498
           },
           {
-            "bpe": 5.275665283203125,
-            "bytes": 1382984,
-            "rmse": 1.9985138602640227,
+            "bpe": 5.271656036376953,
+            "bytes": 1381933,
+            "rmse": 1.9985387934009469,
             "tau": 3.0,
-            "z_rmse": 0.15091510676841502
+            "z_rmse": 0.1509177177771469
           },
           {
-            "bpe": 4.645282745361328,
-            "bytes": 1217733,
-            "rmse": 3.152126744156955,
+            "bpe": 4.6401824951171875,
+            "bytes": 1216396,
+            "rmse": 3.1522392150279432,
             "tau": 5.0,
-            "z_rmse": 0.23805962060132219
+            "z_rmse": 0.23807130479344146
           },
           {
-            "bpe": 4.072208404541016,
-            "bytes": 1067505,
-            "rmse": 4.890868346826616,
+            "bpe": 4.064876556396484,
+            "bytes": 1065583,
+            "rmse": 4.891378416640081,
             "tau": 8.0,
-            "z_rmse": 0.36917776959881476
+            "z_rmse": 0.3692301954025425
           },
           {
-            "bpe": 3.5907516479492188,
-            "bytes": 941294,
-            "rmse": 7.196529706458571,
+            "bpe": 3.5796737670898438,
+            "bytes": 938390,
+            "rmse": 7.198199182987241,
             "tau": 12.0,
-            "z_rmse": 0.5430086884574311
+            "z_rmse": 0.5431772572790006
           },
           {
-            "bpe": 2.847270965576172,
-            "bytes": 746395,
-            "rmse": 14.129923887417306,
+            "bpe": 2.8174896240234375,
+            "bytes": 738588,
+            "rmse": 14.143060667108017,
             "tau": 24.0,
-            "z_rmse": 1.0663011207516475
+            "z_rmse": 1.0676007402032992
           },
           {
-            "bpe": 2.33251953125,
-            "bytes": 611456,
-            "rmse": 24.488134209620835,
+            "bpe": 2.2654151916503906,
+            "bytes": 593865,
+            "rmse": 24.54655063025153,
             "tau": 42.0,
-            "z_rmse": 1.84685247714473
+            "z_rmse": 1.8524699885713192
           },
           {
-            "bpe": 1.9728927612304688,
-            "bytes": 517182,
-            "rmse": 42.209051667021406,
+            "bpe": 1.8217201232910156,
+            "bytes": 477553,
+            "rmse": 42.44526774424053,
             "tau": 73.0,
-            "z_rmse": 3.1791240454029985
+            "z_rmse": 3.2019697516229426
           },
           {
-            "bpe": 1.7803192138671875,
-            "bytes": 466700,
-            "rmse": 60.71400706577343,
+            "bpe": 1.5152626037597656,
+            "bytes": 397217,
+            "rmse": 61.32944020643445,
             "tau": 106.0,
-            "z_rmse": 4.565173082815516
+            "z_rmse": 4.6254998205232445
           }
         ],
         "lpcodecd_sigmap": [
@@ -43264,88 +43265,88 @@
             "z_rmse": 0.013847988642985169
           },
           {
-            "bpe": 6.299591064453125,
-            "bytes": 1651400,
+            "bpe": 6.296295166015625,
+            "bytes": 1650536,
             "rmse": 0.9998435850301307,
             "sigma_mult": 0.09335543376523465,
             "z_rmse": 0.06468349703812533
           },
           {
-            "bpe": 6.176578521728516,
-            "bytes": 1619153,
+            "bpe": 6.173309326171875,
+            "bytes": 1618296,
             "rmse": 1.2231812721264346,
             "sigma_mult": 0.125,
             "z_rmse": 0.06896544596265533
           },
           {
-            "bpe": 6.089511871337891,
-            "bytes": 1596329,
+            "bpe": 6.086215972900391,
+            "bytes": 1595465,
             "rmse": 1.4746309350582634,
             "sigma_mult": 0.15403646571263718,
             "z_rmse": 0.0744187796893297
           },
           {
-            "bpe": 5.243267059326172,
-            "bytes": 1374491,
-            "rmse": 2.5816786190940095,
+            "bpe": 5.239337921142578,
+            "bytes": 1373461,
+            "rmse": 2.5816816666522575,
             "sigma_mult": 0.25,
-            "z_rmse": 0.13880631076292702
+            "z_rmse": 0.13880676303973263
           },
           {
-            "bpe": 4.496086120605469,
-            "bytes": 1178622,
-            "rmse": 4.334341085807355,
+            "bpe": 4.4911651611328125,
+            "bytes": 1177332,
+            "rmse": 4.334377995301745,
             "sigma_mult": 0.4193642779026546,
-            "z_rmse": 0.23679099836983933
+            "z_rmse": 0.23679628965404792
           },
           {
-            "bpe": 3.820781707763672,
-            "bytes": 1001595,
-            "rmse": 7.178643751713263,
+            "bpe": 3.8136024475097656,
+            "bytes": 999713,
+            "rmse": 7.178909909634057,
             "sigma_mult": 0.6919510585393801,
-            "z_rmse": 0.3987275265196494
+            "z_rmse": 0.3987640069687094
           },
           {
-            "bpe": 3.36834716796875,
-            "bytes": 882992,
-            "rmse": 10.373387595534352,
+            "bpe": 3.357341766357422,
+            "bytes": 880107,
+            "rmse": 10.374242760699513,
             "sigma_mult": 1.0,
-            "z_rmse": 0.5779373356688747
+            "z_rmse": 0.5780543357269725
           },
           {
-            "bpe": 2.6765899658203125,
-            "bytes": 701652,
-            "rmse": 19.468787131325776,
+            "bpe": 2.6505699157714844,
+            "bytes": 694831,
+            "rmse": 19.47530887118035,
             "sigma_mult": 1.883836756873462,
-            "z_rmse": 1.0824374306423112
+            "z_rmse": 1.083303840408583
           },
           {
-            "bpe": 2.2061729431152344,
-            "bytes": 578335,
-            "rmse": 32.240437294101035,
+            "bpe": 2.15264892578125,
+            "bytes": 564304,
+            "rmse": 32.26694063777563,
             "sigma_mult": 3.108330648841212,
-            "z_rmse": 1.793998535627336
+            "z_rmse": 1.7974136003219932
           },
           {
-            "bpe": 1.9963493347167969,
-            "bytes": 523331,
-            "rmse": 41.25056326636446,
+            "bpe": 1.9169273376464844,
+            "bytes": 502511,
+            "rmse": 41.30378198905559,
             "sigma_mult": 4.0,
-            "z_rmse": 2.304708076601251
+            "z_rmse": 2.311468770030831
           },
           {
-            "bpe": 1.8367271423339844,
-            "bytes": 481487,
-            "rmse": 53.442235289102584,
+            "bpe": 1.7243881225585938,
+            "bytes": 452038,
+            "rmse": 53.53457032666423,
             "sigma_mult": 5.128745570587999,
-            "z_rmse": 2.9572172748749375
+            "z_rmse": 2.9690651950184654
           },
           {
-            "bpe": 1.5362892150878906,
-            "bytes": 402729,
-            "rmse": 86.71655142124891,
+            "bpe": 1.2998733520507812,
+            "bytes": 340754,
+            "rmse": 87.0774127129572,
             "sigma_mult": 8.4624301914702,
-            "z_rmse": 4.835807791522428
+            "z_rmse": 4.879200766726524
           }
         ],
         "geozl_linear": [
@@ -43657,8 +43658,7 @@
             "z_rmse": 4.714135401973305
           }
         ]
-      },
-      "sigma_is_varying": true
+      }
     },
     {
       "name": "tessera_embeddings_4d",
@@ -43705,7 +43705,7 @@
           1.3833622743633096,
           1.3833622743633096,
           1.3833622743633096,
-          5.592567724929494
+          5.600499922554732
         ],
         "lpcodecd_undith_ratios": [
           1.3833622743633096,
@@ -43714,7 +43714,7 @@
           1.3833622743633096,
           5.975934619977989
         ],
-        "vq_xovr_bits_per_el": 1.430469936794705,
+        "vq_xovr_bits_per_el": 1.4284439086914062,
         "vq_xovr_undith_bits_per_el": 1.3387027316623263
       },
       "lossless": {
@@ -44338,10 +44338,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.3370108561301761,
-          9.74348884075057,
-          12.945182944707643,
-          17.60474462588432,
-          24.28531146231099
+          9.746432202257504,
+          12.925655134370537,
+          17.648040931735558,
+          24.320797877737995
         ],
         "lpcodecd_undith_ratios": [
           1.3370108561301761,
@@ -44350,7 +44350,7 @@
           18.872900631975863,
           28.65265106619895
         ],
-        "vq_xovr_bits_per_el": 1.3176689147949219,
+        "vq_xovr_bits_per_el": 1.3157463073730469,
         "vq_xovr_undith_bits_per_el": 1.1168251037597656
       },
       "lossless": {
@@ -45414,9 +45414,9 @@
         "lpcodecd_ratios": [
           2.2908802918830937,
           2.2908802918830937,
-          3.171779410185559,
-          4.437515340798483,
-          6.172269476410513
+          3.1687026787724397,
+          4.448226565250775,
+          6.188315348093329
         ],
         "lpcodecd_undith_ratios": [
           2.2908802918830937,
@@ -45425,7 +45425,7 @@
           4.783813314780387,
           7.306946147842569
         ],
-        "vq_xovr_bits_per_el": 1.2961196899414062,
+        "vq_xovr_bits_per_el": 1.2927589416503906,
         "vq_xovr_undith_bits_per_el": 1.0948486328125
       },
       "lossless": {
@@ -46038,10 +46038,10 @@
       "tolerance_tiers": {
         "lpcodecd_ratios": [
           1.285563530403029,
-          6.490706072331927,
-          8.016919558508855,
-          10.218532599360962,
-          22.623120944557414
+          6.490264148841269,
+          8.016099840415874,
+          10.221284269526015,
+          22.629773206110784
         ],
         "lpcodecd_undith_ratios": [
           1.285563530403029,
@@ -46050,7 +46050,7 @@
           10.242638179511568,
           25.847048818664728
         ],
-        "vq_xovr_bits_per_el": 1.4144821166992188,
+        "vq_xovr_bits_per_el": 1.4140663146972656,
         "vq_xovr_undith_bits_per_el": 1.2380523681640625
       },
       "lossless": {

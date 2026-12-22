@@ -702,3 +702,110 @@ fn redteam_valid_range_categorical_floatrel_nodata_mux_and_thread_cap() {
     assert_eq!(&mdec.data[64..], &f1_raw[..]);
 }
 
+#[test]
+fn decode_as_bidirectional_nodata_preservation_across_rounding_underflow_and_dither_rails() {
+    // 1. `I32 -> F16` under `Stochastic` rounding with inexact `nodata = 2049`:
+    //    `2049` is halfway between `2048.0` and `2050.0` in `F16`; every `nodata` must map
+    //    deterministically to `dst_nd = 2048.0`, and valid `2048` / `2050` must NEVER map to `2048.0`!
+    let n = 64usize;
+    let mut i32_bytes = Vec::with_capacity(n * 4);
+    for i in 0..n {
+        let v: i32 = match i % 4 {
+            0 => 2049, // nodata
+            1 => 2048, // collides with dst_nd=2048.0 before 1-ULP nudge
+            2 => 2050, // could stochastically round down to 2048.0 if unprotected
+            _ => 100,
+        };
+        i32_bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    let nd_i32 = NodataValue::from_int(Dtype::I32, 2049);
+    let (enc_i32, _) = encode_array(
+        &i32_bytes,
+        Dtype::I32,
+        &[8, 8],
+        &EncodeConfig {
+            nodata: nd_i32,
+            ..EncodeConfig::default()
+        },
+    )
+    .unwrap();
+    let spec_stoch_f16 = DecodeOutputSpec {
+        out_dtype: Dtype::F16,
+        rounding: RoundingMode::Stochastic {
+            seed: [0xDEAD_BEEF, 1, 2, 3],
+        },
+        saturate_overflow: true,
+        nodata_to_nan: false,
+    };
+    let dst_nd_f16 = cast_raw_element(Dtype::I32, spec_stoch_f16, nd_i32, 2049, 0xFFFF_FFFF).unwrap() as u16;
+    let dec_f16 = decode_array_as(&enc_i32, n, spec_stoch_f16).unwrap();
+    for i in 0..n {
+        let out_u16 = u16::from_le_bytes(dec_f16.data[i * 2..i * 2 + 2].try_into().unwrap());
+        if i % 4 == 0 {
+            assert_eq!(out_u16, dst_nd_f16, "Stochastic rounding jittered nodata at i={i}");
+        } else {
+            assert_ne!(out_u16, dst_nd_f16, "non-nodata collided with dst_nd at i={i}");
+        }
+    }
+
+    // 2. `F32 -> F16` underflow with `nodata = +0.0f32`: tiny valid `1e-12f32` must nudge to `+min_subnormal`, not `+0.0f16`!
+    let f32_vals = [0.0f32, 1e-12f32, -1e-12f32, 1.5f32];
+    let mut f32_bytes = Vec::new();
+    for &v in &f32_vals {
+        f32_bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    let nd_f32_zero = NodataValue::Bits(0.0f32.to_bits() as u64);
+    let (enc_f32, _) = encode_array(
+        &f32_bytes,
+        Dtype::F32,
+        &[4],
+        &EncodeConfig {
+            nodata: nd_f32_zero,
+            ..EncodeConfig::default()
+        },
+    )
+    .unwrap();
+    let dec_uf = decode_array_as(&enc_f32, 4, DecodeOutputSpec::new(Dtype::F16)).unwrap();
+    let u0 = u16::from_le_bytes([dec_uf.data[0], dec_uf.data[1]]);
+    let u1 = u16::from_le_bytes([dec_uf.data[2], dec_uf.data[3]]);
+    let u2 = u16::from_le_bytes([dec_uf.data[4], dec_uf.data[5]]);
+    assert_eq!(u0, 0x0000);
+    assert_eq!(u1, 0x0001); // +min_subnormal (non-zero, > 0)
+    assert_eq!(u2, 0x8001); // -min_subnormal (non-zero, < 0; never `-0.0 == +0.0`!)
+
+    // 3. Active integer dither wide-rail `I16 -> U8` with `nodata = -32768` (`dst_nd = 0u8`):
+    //    valid near-zero / negative inputs must NEVER decode to `0u8`!
+    let mut d_i16 = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let v: i16 = match i % 4 {
+            0 => i16::MIN, // nodata = -32768 -> dst_nd = 0u8
+            1 => -5,
+            2 => 0,
+            _ => 12,
+        };
+        d_i16.extend_from_slice(&v.to_le_bytes());
+    }
+    let nd_imin = NodataValue::from_int(Dtype::I16, i16::MIN as i64);
+    let (enc_di16, _) = encode_array(
+        &d_i16,
+        Dtype::I16,
+        &[8, 8],
+        &EncodeConfig {
+            nodata: nd_imin,
+            tolerance: lpcodec::Tolerance::Absolute { max_error: 4.0 },
+            dither: lpcodec::DitherMode::Seeded([1, 2, 3, 4]),
+            ..EncodeConfig::default()
+        },
+    )
+    .unwrap();
+    let dec_u8 = decode_array_as(&enc_di16, n, DecodeOutputSpec::new(Dtype::U8)).unwrap();
+    for i in 0..n {
+        if i % 4 == 0 {
+            assert_eq!(dec_u8.data[i], 0u8);
+        } else {
+            assert_ne!(dec_u8.data[i], 0u8, "active-dither wide rail collided with dst_nd=0 at i={i}");
+        }
+    }
+}
+
+
