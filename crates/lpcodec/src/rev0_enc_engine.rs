@@ -21721,6 +21721,14 @@ pub(crate) mod nd {
             let raw_ovr = reader.read_aligned_bytes(4)?;
             let parsed = LabResearchOverrides::from_bytes(raw_ovr)?;
             (parsed, Some(parsed))
+        } else if &magic[..7] == b"LPCodec" && magic[7] == b'1' {
+            return Err(LpcodecError::InvalidHeader(
+                "LPCodec1 bitstream is retired in lpcodec >= 0.6; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py",
+            ));
+        } else if &magic[..7] == b"LPCodec" {
+            return Err(LpcodecError::InvalidHeader(
+                "unsupported LPCodec format generation in magic header; upgrade lpcodec or transcode via scripts/transcode_archive.py",
+            ));
         } else {
             return Err(LpcodecError::InvalidHeader("bad magic"));
         };

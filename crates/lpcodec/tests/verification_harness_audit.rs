@@ -258,14 +258,22 @@ fn lpcodecd_rev0_golden_wire_compatibility() {
     assert_eq!(dec_u8.shape, &[8]);
     assert_eq!(dec_u8.data, &[0u8, 3, 6, 9, 12, 15, 18, 21]);
 
-    // Verify retired `LPCodec1` and reserved post-freeze magic bytes are rejected cleanly:
-    for bad_suffix in [b'1', b'0' + 2] {
+    // Verify retired `LPCodec1` and reserved post-freeze magic bytes are rejected cleanly with actionable messages:
+    for (bad_suffix, expected_substr) in [
+        (b'1', "LPCodec1 bitstream is retired"),
+        (b'0' + 2, "unsupported LPCodec format generation"),
+    ] {
         let mut wrong_magic = GOLDEN_U8_LOSSLESS.to_vec();
         wrong_magic[7] = bad_suffix;
-        assert!(matches!(
-            decode_array(&wrong_magic, 8),
-            Err(lpcodec::LpcodecError::InvalidHeader(_))
-        ));
+        match decode_array(&wrong_magic, 8) {
+            Err(lpcodec::LpcodecError::InvalidHeader(msg)) => {
+                assert!(
+                    msg.contains(expected_substr),
+                    "expected {expected_substr:?} in {msg:?}"
+                );
+            }
+            other => panic!("expected InvalidHeader for suffix {bad_suffix}, got {other:?}"),
+        }
     }
 
     // 2. Multi-subchunk 2D I16 chunk (`[3, 8]`, `sc = [1, 8]`) exercising U8 directory + `ALL_NODATA` + `CONSTANT` + `LP` (32 B):

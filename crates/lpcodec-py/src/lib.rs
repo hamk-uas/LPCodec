@@ -616,6 +616,12 @@ impl PyChunkDirectory {
         }
     }
 
+    /// Chunk-level 128-bit `Threefry-4x32-12` dither key stored in the chunk header (`int` or `None`).
+    #[getter]
+    fn dither_chunk_key(&self) -> Option<u128> {
+        self.inner.chunk_dither_key().map(pack_key_u128)
+    }
+
     /// Extract per-subchunk 128-bit `SC_TAG_DITHERED` (`0xA6`) keys (`int` or `None` per sub-chunk) without decoding payloads.
     fn subchunk_dither_keys<'py>(
         &self,

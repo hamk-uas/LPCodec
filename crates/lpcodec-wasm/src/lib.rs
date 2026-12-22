@@ -42,6 +42,8 @@ struct MetaState {
     data_offset: usize,
     nodata_kind: u32,
     nodata_bits: u64,
+    has_dither_key: u32,
+    dither_key: [u32; 4],
 }
 
 struct BoxPlanEntry {
@@ -207,6 +209,7 @@ fn meta_from_dir(dir: &ChunkDirectory) -> MetaState {
         NodataValue::Bits(b) => (1u32, b),
         NodataValue::FloatNaN => (2u32, 0u64),
     };
+    let dkey = dir.chunk_dither_key();
     MetaState {
         dtype_id: dtype_to_id(dir.dtype()),
         shape: dir.shape().to_vec(),
@@ -217,6 +220,8 @@ fn meta_from_dir(dir: &ChunkDirectory) -> MetaState {
         data_offset: dir.data_offset(),
         nodata_kind,
         nodata_bits,
+        has_dither_key: u32::from(dkey.is_some()),
+        dither_key: dkey.unwrap_or([0; 4]),
     }
 }
 
@@ -436,6 +441,16 @@ pub extern "C" fn lpw_meta_nodata_bits_lo() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn lpw_meta_nodata_bits_hi() -> u32 {
     STATE.with(|c| (c.borrow().last_meta.nodata_bits >> 32) as u32)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn lpw_meta_has_dither_key() -> u32 {
+    STATE.with(|c| c.borrow().last_meta.has_dither_key)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn lpw_meta_dither_key_word(idx: usize) -> u32 {
+    STATE.with(|c| c.borrow().last_meta.dither_key.get(idx).copied().unwrap_or(0))
 }
 
 /// Decode a full `LPCodec1` chunk buffer into `LAST_OUT` and `LAST_META`.

@@ -1349,6 +1349,13 @@ cz[:] = np.linspace(60.0, 83.0, 24)
     assert.equal(pDec.isFloat, false);
     assert.deepEqual(pDec.shape, [2, 4]);
     assert.deepEqual(pDec.packedBytes, packedI4);
+
+    // Header-level `ditherChunkKey` inspection + retired `LPCodec1` diagnostics in WASM & zarrita:
+    const arMeta = await inspectChunk(arEnc);
+    assert.equal(arMeta.ditherChunkKey, 77n);
+    const v1Fake = arEnc.slice();
+    v1Fake[7] = "1".charCodeAt(0); // b"LPCodec1"
+    await assert.rejects(() => decode(v1Fake), /LPCodec1 bitstream is retired.*0\.5\.0/);
   }
 }
 console.log("lpcodec-wasm outDtype & sub-chunk streaming tests passed!");

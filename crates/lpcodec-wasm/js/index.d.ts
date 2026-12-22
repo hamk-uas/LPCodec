@@ -38,6 +38,7 @@ export interface ChunkMetadata {
   dataOffset: number;
   nodataKind: "none" | "bits" | "float_nan";
   nodataBits: bigint | null;
+  ditherChunkKey: bigint | null;
 }
 
 /** Rounding modes supported by reader-side `outDtype` conversion. */

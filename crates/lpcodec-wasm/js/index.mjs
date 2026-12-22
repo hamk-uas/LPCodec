@@ -252,6 +252,15 @@ function readLastMeta(w) {
   const ndKind = w.lpw_meta_nodata_kind() >>> 0;
   const lo = BigInt(w.lpw_meta_nodata_bits_lo() >>> 0);
   const hi = BigInt(w.lpw_meta_nodata_bits_hi() >>> 0);
+  const hasDither = (w.lpw_meta_has_dither_key() >>> 0) !== 0;
+  let ditherChunkKey = null;
+  if (hasDither) {
+    const k0 = BigInt(w.lpw_meta_dither_key_word(0) >>> 0);
+    const k1 = BigInt(w.lpw_meta_dither_key_word(1) >>> 0);
+    const k2 = BigInt(w.lpw_meta_dither_key_word(2) >>> 0);
+    const k3 = BigInt(w.lpw_meta_dither_key_word(3) >>> 0);
+    ditherChunkKey = k0 | (k1 << 32n) | (k2 << 64n) | (k3 << 96n);
+  }
   return {
     dtype,
     byteWidth: DTYPE_BYTE_WIDTH[dtypeId],
@@ -263,6 +272,7 @@ function readLastMeta(w) {
     dataOffset: w.lpw_meta_data_offset() >>> 0,
     nodataKind: ndKind === 0 ? "none" : ndKind === 1 ? "bits" : "float_nan",
     nodataBits: ndKind === 1 ? (lo | (hi << 32n)) : null,
+    ditherChunkKey,
   };
 }
 
