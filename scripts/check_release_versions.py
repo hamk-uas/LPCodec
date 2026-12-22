@@ -147,9 +147,44 @@ def main() -> int:
         print("\n".join(count_errors), file=sys.stderr)
         return 1
 
+    # Also enforce that 8-byte wire magic identifiers match across core, micro, C header, and WASM
+    rev0_text = (ROOT / "crates/lpcodec/src/rev0_decoder.rs").read_text(encoding="utf-8")
+    m_rev0_magic = re.search(r'^pub const REV0_MAGIC:\s*\[u8;\s*8\]\s*=\s*\*b"([^"]{8})";', rev0_text, flags=re.MULTILINE)
+    if not m_rev0_magic:
+        print("ERROR: missing REV0_MAGIC in crates/lpcodec/src/rev0_decoder.rs", file=sys.stderr)
+        return 1
+    canonical_magic = m_rev0_magic.group(1)
+    magic_checks = [
+        (
+            "crates/lpcodec-lab/src/nd.rs MAGIC",
+            re.search(r'^pub const MAGIC:\s*\[u8;\s*8\]\s*=\s*\*b"([^"]+)";', (ROOT / "crates/lpcodec-lab/src/nd.rs").read_text(encoding="utf-8"), flags=re.MULTILINE),
+        ),
+        (
+            "crates/lpcodec-micro/src/lib.rs MAGIC",
+            re.search(r'^pub const MAGIC:\s*&\[u8;\s*8\]\s*=\s*b"([^"]+)";', (ROOT / "crates/lpcodec-micro/src/lib.rs").read_text(encoding="utf-8"), flags=re.MULTILINE),
+        ),
+        (
+            "crates/lpcodec-capi/include/lpcodec.h LPCODEC_MAGIC",
+            re.search(r'^#define\s+LPCODEC_MAGIC\s+"([^"]+)"\s*$', (ROOT / "crates/lpcodec-capi/include/lpcodec.h").read_text(encoding="utf-8"), flags=re.MULTILINE),
+        ),
+        (
+            "crates/lpcodec-wasm/js/index.mjs MAGIC",
+            re.search(r'^export const MAGIC\s*=\s*"([^"]+)";', (ROOT / "crates/lpcodec-wasm/js/index.mjs").read_text(encoding="utf-8"), flags=re.MULTILINE),
+        ),
+    ]
+    magic_errors: list[str] = []
+    for label, match in magic_checks:
+        val = match.group(1) if match else None
+        if val != canonical_magic:
+            magic_errors.append(f"  - {label}: got {val!r}, expected {canonical_magic!r}")
+    if magic_errors:
+        print("ERROR: wire MAGIC mismatch across crates/headers:", file=sys.stderr)
+        print("\n".join(magic_errors), file=sys.stderr)
+        return 1
+
     print(
-        f"Release version & Verus doc-count check OK: all {len(observed)} version sources match "
-        f"{canonical!r} and Verus counts match '{expected_phrase}'."
+        f"Release version, MAGIC ({canonical_magic!r}) & Verus doc-count check OK: all {len(observed)} "
+        f"version sources match {canonical!r} and Verus counts match '{expected_phrase}'."
     )
     return 0
 

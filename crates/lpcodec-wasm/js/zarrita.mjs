@@ -19,6 +19,8 @@ import {
 } from "./index.mjs";
 
 const FLOAT_DTYPES = new Set(["float16", "bfloat16", "float32", "float64"]);
+const LEGACY_LPCODEC_V3_URI = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev";
+const VALID_V3_NAMES = new Set([LPCODEC_V3_NAME, LPCODEC_V3_URI, LEGACY_LPCODEC_V3_URI]);
 const JSON_DECODER = new TextDecoder();
 const SHARD_EMPTY_SENTINEL = 0xffff_ffff_ffff_ffffn;
 const ARRAY_META_CACHE = new WeakMap();
@@ -148,7 +150,8 @@ export class LpcodecZarritaCodec {
     }
     this.#cfg = cfg;
     this.#meta = meta;
-    this.#expectedElems = (meta?.shape ?? []).reduce((a, b) => a * b, 1);
+    const isComplex = meta?.dataType === "complex64" || meta?.dataType === "complex128";
+    this.#expectedElems = (meta?.shape ?? []).reduce((a, b) => a * b, 1) * (isComplex ? 2 : 1);
   }
 
   static fromConfig(configuration, meta) {
@@ -157,46 +160,80 @@ export class LpcodecZarritaCodec {
 
   async decode(bytes) {
     await initLpcodec();
+    const dt = this.#meta?.dataType;
+    const isComplex = dt === "complex64" || dt === "complex128";
+    const expectedWireDtype = isComplex ? (dt === "complex64" ? "float32" : "float64") : dt;
+    const expectedWireShape =
+      this.#meta?.shape && isComplex ? [...this.#meta.shape, 2] : this.#meta?.shape;
     const res = decodeSync(bytes, { maxElements: this.#expectedElems });
-    if (this.#meta?.dataType && res.dtype !== this.#meta.dataType) {
+    if (expectedWireDtype && res.dtype !== expectedWireDtype) {
       throw new Error(
-        `LPCodec chunk dtype ${res.dtype} does not match Zarr metadata ${this.#meta.dataType}`
+        `LPCodec chunk dtype ${res.dtype} does not match Zarr metadata ${dt}`
       );
     }
     if (
-      this.#meta?.shape &&
-      (res.shape.length !== this.#meta.shape.length ||
-        res.shape.some((s, i) => s !== this.#meta.shape[i]))
+      expectedWireShape &&
+      (res.shape.length !== expectedWireShape.length ||
+        res.shape.some((s, i) => s !== expectedWireShape[i]))
     ) {
       throw new Error(
-        `LPCodec chunk shape [${res.shape}] does not match Zarr chunk shape [${this.#meta.shape}]`
+        `LPCodec chunk shape [${res.shape}] does not match Zarr chunk shape [${expectedWireShape}]`
       );
     }
+    const outShape = isComplex ? res.shape.slice(0, -1) : res.shape;
     return {
       data: res.data,
-      shape: res.shape,
-      stride: res.stride,
+      shape: outShape,
+      stride: isComplex ? getCStrides(res.shape).slice(0, -1) : res.stride,
     };
   }
 
   async encode(chunk) {
     await initLpcodec();
-    const rawBytes = packContiguousChunkData(chunk);
     const cfg = this.#cfg;
     const dtype = this.#meta.dataType;
+    const isComplex = dtype === "complex64" || dtype === "complex128";
+    if (isComplex && cfg.categorical_values?.length) {
+      throw new Error("categorical_values is not supported on complex64/complex128 arrays");
+    }
+    const wireDtype = isComplex ? (dtype === "complex64" ? "float32" : "float64") : dtype;
+    const wireShape = isComplex ? [...chunk.shape, 2] : chunk.shape;
+    const rawBytes = isComplex
+      ? new Uint8Array(
+          chunk.data.buffer,
+          chunk.data.byteOffset,
+          wireShape.reduce((a, b) => a * b, 1) * chunk.data.BYTES_PER_ELEMENT
+        )
+      : packContiguousChunkData(chunk);
     const nodata = mapZarritaFillValueToNodata(
       dtype,
       this.#meta.fillValue,
       cfg.nodata_mode ?? "fill_value"
     );
-    return encodeSync(rawBytes, dtype, chunk.shape, {
+    const sc =
+      isComplex && Array.isArray(cfg.subchunk_shape) && cfg.subchunk_shape.length === chunk.shape.length
+        ? [...cfg.subchunk_shape, 2]
+        : (cfg.subchunk_shape ?? null);
+    const msc =
+      isComplex && Array.isArray(cfg.max_subchunk_shape) && cfg.max_subchunk_shape.length === chunk.shape.length
+        ? [...cfg.max_subchunk_shape, 2]
+        : (cfg.max_subchunk_shape ?? null);
+    const order =
+      isComplex && Array.isArray(cfg.dim_order) && cfg.dim_order.length === chunk.shape.length
+        ? [...cfg.dim_order, chunk.shape.length]
+        : (cfg.dim_order ?? null);
+    const tol =
+      isComplex && cfg.tolerance?.mode === "per_axis_absolute"
+        ? cfg.tolerance
+        : cfg.tolerance;
+    return encodeSync(rawBytes, wireDtype, wireShape, {
       effort: cfg.effort ?? "default",
-      tolerance: cfg.tolerance,
+      tolerance: tol,
       nodata,
-      subchunkTargetElems: cfg.subchunk_target_elems ?? 16_384,
-      subchunkShape: cfg.subchunk_shape ?? null,
-      maxSubchunkShape: cfg.max_subchunk_shape ?? null,
-      dimOrder: cfg.dim_order ?? null,
+      subchunkTargetElems: (cfg.subchunk_target_elems ?? 16_384) * (isComplex ? 2 : 1),
+      subchunkShape: sc,
+      maxSubchunkShape: msc,
+      dimOrder: order,
       dither: cfg.dither ?? "auto",
       preserveSignedZero: cfg.preserve_signed_zero ?? true,
       preserveZeroInLossy: cfg.preserve_zero_in_lossy ?? false,
@@ -306,6 +343,7 @@ export function registerLpcodec(registry, options = {}) {
   };
   registry.set(LPCODEC_V3_NAME, loader);
   registry.set(LPCODEC_V3_URI, loader);
+  registry.set(LEGACY_LPCODEC_V3_URI, loader);
   registry.set("numcodecs.lpcodec-dev", loader);
   return registry;
 }
@@ -392,7 +430,7 @@ async function inspectZarrV3ArrayMeta(arr, storeOptions) {
         const innerCodecs = Array.isArray(scfg.codecs) ? scfg.codecs : [];
         if (
           innerCodecs.length !== 1 ||
-          (innerCodecs[0]?.name !== LPCODEC_V3_NAME && innerCodecs[0]?.name !== LPCODEC_V3_URI)
+          !VALID_V3_NAMES.has(innerCodecs[0]?.name)
         ) {
           return {
             separator,
@@ -447,11 +485,8 @@ async function inspectZarrV3ArrayMeta(arr, storeOptions) {
         };
       }
       const isDirectLpcodec =
-        codecs.length === 1 &&
-        (codecs[0]?.name === LPCODEC_V3_NAME || codecs[0]?.name === LPCODEC_V3_URI);
-      const lpEntry = codecs.find(
-        (c) => c?.name === LPCODEC_V3_NAME || c?.name === LPCODEC_V3_URI
-      );
+        codecs.length === 1 && VALID_V3_NAMES.has(codecs[0]?.name);
+      const lpEntry = codecs.find((c) => VALID_V3_NAMES.has(c?.name));
       return {
         separator,
         v3Default,

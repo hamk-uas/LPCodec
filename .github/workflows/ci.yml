@@ -56,6 +56,7 @@ jobs:
           cargo package --list --locked -p lpcodec-zarrs
           cargo package --list --locked -p lpcodec-cli
           cargo package --list --locked -p lpcodec-capi
+          cargo package --list --locked -p lpcodec-micro
 
   python-zarr-interop:
     name: Python, numcodecs, Zarr v3 & Rust zarrs Interop

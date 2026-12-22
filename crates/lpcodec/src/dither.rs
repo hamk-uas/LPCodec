@@ -23,7 +23,7 @@ pub enum DitherMode {
     None,
     /// Default: 128-bit `Threefry-4x32-12` subtractive RPDF dithering on `Tolerance::Absolute`
     /// (leaving `Relative` trailing-zero clean unless `AutoWithRelative` is chosen), generating
-    /// a fresh 128-bit chunk key via OS CSPRNG + atomic chunk nonce + fast input digest.
+    /// a fresh data-independent 128-bit chunk key via OS CSPRNG + atomic chunk nonce.
     Auto,
     /// Deterministic 128-bit base key `[u32; 4]` on `Tolerance::Absolute` (reproducible pipelines/tests).
     Seeded([u32; 4]),
@@ -232,7 +232,7 @@ pub const DITHER_HEADER_BYTES: usize = 36;
 pub const DOMAIN_SUBCHUNK_SPLIT: u32 = 0x4C50_4431; // "LPD1"
 pub const DOMAIN_CHUNK_COORD: u32 = 0x4C50_434B; // "LPCK"
 
-/// Untrusted OS CSPRNG + atomic chunk-nonce + fast sample digest hint for `DitherMode::Auto`.
+/// Untrusted data-independent OS CSPRNG + atomic chunk-nonce hint for `DitherMode::Auto`.
 /// Carries ZERO postconditions (`!ensures && !returns`): Verus soundness holds for ANY `[u32; 4]`.
 #[cfg_attr(verus_only, verifier::external_body)]
 pub(crate) fn auto_dither_key_hint(data: &[u8]) -> [u32; 4] {

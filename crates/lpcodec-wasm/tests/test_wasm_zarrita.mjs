@@ -21,8 +21,10 @@ import {
   reencode,
 } from "../js/index.mjs";
 import {
+  LpcodecZarritaCodec,
   get,
   getSubchunkBox,
+  inspectZarrCodec,
   iterSubchunkBox,
   lpcodecCodecConfig,
   readSubchunkBoxFromStore,
@@ -1419,6 +1421,46 @@ cz[:] = np.linspace(60.0, 83.0, 24)
     await assert.rejects(() => encodePacked(packedI4, 4, false, [2, 4], { nodata: 256 }));
     await assert.rejects(() => encodePacked(packedI4, 4, false, [2, 4], { categoricalBits: [256n] }));
     await assert.rejects(() => encodePacked(packedI4, 4, false, [2, 4], { subchunkTargetElems: 0 }));
+
+    // 5d. `LpcodecZarritaCodec` direct `complex64` round-trip + legacy URI recognition in `inspectZarrCodec`:
+    const cplxCodec = LpcodecZarritaCodec.fromConfig(
+      { effort: "fast", subchunk_shape: [2, 3], max_subchunk_shape: [2, null] },
+      { dataType: "complex64", shape: [4, 3], fillValue: ["NaN", "NaN"] }
+    );
+    const cplxData = new Float32Array(4 * 3 * 2);
+    cplxData[0] = Number.NaN;
+    cplxData[1] = Number.NaN;
+    for (let i = 2; i < cplxData.length; i++) cplxData[i] = (i - 5) * 0.5;
+    const cplxEnc = await cplxCodec.encode({ data: cplxData, shape: [4, 3], stride: [6, 2] });
+    const cplxDec = await cplxCodec.decode(cplxEnc);
+    assert.deepEqual(cplxDec.shape, [4, 3]);
+    assert.deepEqual(cplxDec.stride, [6, 2]);
+    assert.ok(Number.isNaN(cplxDec.data[0]) && Number.isNaN(cplxDec.data[1]));
+    for (let i = 2; i < cplxData.length; i++) {
+      assert.equal(cplxDec.data[i], cplxData[i]);
+    }
+
+    const legacyUriJson = new TextEncoder().encode(
+      JSON.stringify({
+        zarr_format: 3,
+        node_type: "array",
+        shape: [4],
+        data_type: "float32",
+        chunk_grid: { name: "regular", configuration: { chunk_shape: [4] } },
+        chunk_key_encoding: { name: "default", configuration: { separator: "/" } },
+        fill_value: 0,
+        codecs: [{ name: "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev", configuration: {} }],
+      })
+    );
+    const legacyInfo = await inspectZarrCodec({
+      store: { async get(k) { return k === "/zarr.json" ? legacyUriJson : undefined; } },
+      path: "/",
+      shape: [4],
+      chunks: [4],
+      dtype: "float32",
+      fillValue: 0,
+    });
+    assert.equal(legacyInfo?.configuration?.effort, "default");
   }
 }
 console.log("lpcodec-wasm outDtype & sub-chunk streaming tests passed!");

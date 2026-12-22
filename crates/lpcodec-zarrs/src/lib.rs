@@ -2,7 +2,7 @@
 //!
 //! Features:
 //! - Automatic `zarrs` plugin registration under V3 name `"lpcodec-dev"` (and URI alias
-//!   `"https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev"`), so `Array::open` automatically
+//!   `"https://github.com/hamk-uas/LPCodec#lpcodec-dev"`), so `Array::open` automatically
 //!   instantiates `LpcodecCodec` from Zarr v3 metadata.
 //! - Supports all 12 scalar LPCodec dtypes (`int8..uint64`, `float16`, `bfloat16`, `float32`,
 //!   `float64`) plus `complex64` and `complex128` via a zero-copy trailing `(..., 2)` component axis.
@@ -57,8 +57,10 @@ use zarrs_codec::{
 
 /// Zarr v3 codec identifier for the in-development `"LPCodecD"` bitstream.
 pub const LPCODEC_V3_NAME: &str = "lpcodec-dev";
-/// URI alias for `"LPCodecD"` in Zarr v3 metadata.
-pub const LPCODEC_V3_URI: &str = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev";
+/// Canonical URI alias for `"LPCodecD"` in Zarr v3 metadata.
+pub const LPCODEC_V3_URI: &str = "https://github.com/hamk-uas/LPCodec#lpcodec-dev";
+/// Legacy repository URI alias retained for read backward compatibility.
+pub const LPCODEC_V3_LEGACY_URI: &str = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev";
 
 /// Encoder effort level in Zarr v3 JSON metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1424,7 +1426,7 @@ fn le_to_ne_vec(mut v: Vec<u8>, bw: usize) -> Vec<u8> {
 }
 
 zarrs::plugin::impl_extension_aliases!(LpcodecCodec,
-    v3: LPCODEC_V3_NAME, [LPCODEC_V3_URI]
+    v3: LPCODEC_V3_NAME, [LPCODEC_V3_URI, LPCODEC_V3_LEGACY_URI]
 );
 
 inventory::submit! {

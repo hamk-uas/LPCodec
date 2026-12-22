@@ -202,6 +202,8 @@ def encode_with_stats(
     vr_mode, vr_min, vr_max = vr.to_rust_args()
     cat_bits = resolve_categorical_values(lp_dtype, categorical_values, categorical_bits)
     target = validate_subchunk_target_elems(subchunk_target_elems)
+    if is_complex:
+        target *= 2
     sc = validate_subchunk_shape(subchunk_shape)
     msc = validate_max_subchunk_shape(max_subchunk_shape)
     msc_rust = max_subchunk_shape_to_rust(

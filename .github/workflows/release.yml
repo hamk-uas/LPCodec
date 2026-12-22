@@ -328,41 +328,34 @@ jobs:
           print("Verified SHA256SUMS.txt across all release assets.")
           '
 
-          VER="${VER}" python3 - <<'PY' > HELD_OUT.md
-          import json, os, pathlib
+          VER="${VER}" python3 - <<'PY' > BENCH_SUMMARY.md
+          import json, os, pathlib, re
           ver = os.environ["VER"]
-          doc = json.loads(pathlib.Path("docs/experiments/heldout_results.json").read_text(encoding="utf-8"))
-          prim = [d for d in doc["datasets"] if d.get("is_primary")]
-          raw = sum(d["nbytes"] for d in prim)
-          def ratio_str(key: str) -> str:
-              comp = sum(d["codecs"][key]["bytes"] for d in prim)
-              return f"{raw / comp:.2f}x"
-          enc1 = raw / sum(d["codecs"]["lpcodec1_default_1t"]["enc_s"] for d in prim) / 1e6
-          dec1 = raw / sum(d["codecs"]["lpcodec1_default_1t"]["dec_s"] for d in prim) / 1e6
-          encm = raw / sum(d["codecs"]["lpcodec1_default_mt"]["enc_s"] for d in prim) / 1e6
-          decm = raw / sum(d["codecs"]["lpcodec1_default_mt"]["dec_s"] for d in prim) / 1e6
-          h = doc["host"]
-          cpu, ncpu, os_name = h["cpu_model"], h["logical_cpus"], h["os"]
-          mb = f"{raw / 1e6:.1f} MB"
-          url = f"https://github.com/OlliNiemitalo/LPCodec/blob/v{ver}/docs/experiments/heldout_evaluation.md"
-          print(f"### Held-Out Benchmark Summary (16 Unseen Datasets, {mb})\n")
-          print(f"- **Host:** {cpu} ({ncpu} logical CPUs), {os_name} — full breakdown in [`docs/experiments/heldout_evaluation.md`]({url}).\n")
-          print("| Suite | Zstd-3 | Blosc2 ByteShf | PCodec-8 | **LPCodec1 (Default)** | **LPCodec1 (Best)** | **1T Enc/Dec** | **Auto-MT Enc/Dec** |")
-          print("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
+          magic_m = re.search(r'REV0_MAGIC:\s*\[u8;\s*8\]\s*=\s*\*b"([^"]+)"', pathlib.Path("crates/lpcodec/src/rev0_decoder.rs").read_text(encoding="utf-8"))
+          fmt_id = magic_m.group(1) if magic_m else "LPCodecD"
+          doc = json.loads(pathlib.Path("docs/experiments/corpus_tolerance_results.json").read_text(encoding="utf-8"))
+          ratios = doc["global_vol_storage_lpcodecd_ratios"]
+          n_ds = doc["num_datasets"]
+          mb = f"{doc['total_raw_bytes'] / 1e6:.1f} MB"
+          url = f"https://github.com/hamk-uas/LPCodec/blob/v{ver}/docs/experiments/error_bounded_codecs.md"
+          print(f"### Benchmark Summary ({n_ds}-Array 10-Domain Corpus, `{mb}`, 13-Stratum `GLOBAL-VOL`, `{fmt_id}`)\n")
+          print(f"- **Host:** `{doc['host']}` — full breakdown in [`docs/experiments/error_bounded_codecs.md`]({url}).\n")
+          print("| Metric | Lossless | `±0.25σ` (`+1.04%` RMS noise) | `±0.50σ` | `±1.00σ` | `VQ-Xovr` (`~1 bit/val`) |")
+          print("| :--- | :---: | :---: | :---: | :---: | :---: |")
           print(
-              f"| All 16 Held-Out Arrays (`{mb}`) | `{ratio_str('zstd_3_1t')}` | `{ratio_str('blosc2_zstd3_shf_1t')}` "
-              f"| `{ratio_str('pcodec_8_1t')}` | **`{ratio_str('lpcodec1_default_1t')}`** | `{ratio_str('lpcodec1_best_1t')}` "
-              f"| {enc1:.1f} / {dec1:.1f} MB/s | {encm:.1f} / {decm:.1f} MB/s |"
+              f"| **13-Stratum `GLOBAL-VOL` CR** | **`{ratios[0]:.2f}x`** | **`{ratios[1]:.2f}x`** "
+              f"| **`{ratios[2]:.2f}x`** | **`{ratios[3]:.2f}x`** | **`{ratios[4]:.2f}x`** |"
           )
           PY
 
+          MAGIC_ID="$(python3 -c 'import pathlib, re; m = re.search(r"REV0_MAGIC:\s*\[u8;\s*8\]\s*=\s*\*b\"([^\"]+)\"", pathlib.Path("crates/lpcodec/src/rev0_decoder.rs").read_text()); print(m.group(1) if m else "LPCodec")')"
           {
-            echo "## LPCodec v${VER} (\`LPCodec1\`)"
+            echo "## LPCodec v${VER} (\`${MAGIC_ID}\`)"
             echo ""
-            echo "- **Formal Verification Gate:** \`cargo verus verify\` passed (\`${VERIFIED_CNT} verified, 0 errors\`), TCB loophole audit passed, and pinned \`LPCodec1\` golden wire fixtures verified."
+            echo "- **Formal Verification Gate:** \`cargo verus verify\` passed (\`${VERIFIED_CNT} verified, 0 errors\`), TCB loophole audit passed, and pinned \`${MAGIC_ID}\` Revision-0 golden wire fixtures verified."
             echo "- **Artifacts Attached:** Cross-platform \`lpcodec\` CLI + \`liblpcodec\` (\`lpcodec.h\`) archives for Linux/macOS/Windows, \`cp311-abi3\` Python wheels + \`sdist\`, \`lpcodec-wasm-${VER}.tgz\` (\`zarrita\` Zarr v3 browser/WASM package), and \`SHA256SUMS.txt\`."
             echo ""
-            cat HELD_OUT.md
+            cat BENCH_SUMMARY.md
             echo ""
             echo "### SHA-256 Checksums (\`SHA256SUMS.txt\`)"
             echo ""

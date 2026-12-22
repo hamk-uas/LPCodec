@@ -97,23 +97,66 @@ class LPCodec(Codec):
         self.num_threads = validate_num_threads(num_threads)
 
     def encode(self, buf: Any) -> bytes:
+        is_complex = False
+        sc_shape_eff: list[int] | None = list(self.subchunk_shape) if self.subchunk_shape is not None else None
+        order_eff: list[int] | None = list(self.dim_order) if self.dim_order is not None else None
+        target_eff = self.subchunk_target_elems
+        nodata_eff = self.nodata
         if isinstance(buf, np.ndarray):
-            le_raw, lp_dtype, shape = array_to_le_bytes(buf)
+            if buf.dtype in (np.complex64, np.dtype("<c8"), np.dtype(">c8"), np.complex128, np.dtype("<c16"), np.dtype(">c16")):
+                is_complex = True
+                is_c64 = buf.dtype.itemsize == 8
+                arr_c = np.ascontiguousarray(buf, dtype="<c8" if is_c64 else "<c16")
+                logical_shape = tuple(int(s) for s in arr_c.shape)
+                if len(logical_shape) > 14:
+                    raise ValueError("complex64/complex128 arrays support at most 14 logical dimensions")
+                if self.categorical_values is not None or self.categorical_bits is not None:
+                    raise ValueError("categorical_values / categorical_bits are not supported on complex64/complex128 arrays")
+                if nodata_eff is not None:
+                    if isinstance(nodata_eff, str) and nodata_eff.lower() == "nan":
+                        nodata_eff = "nan"
+                    elif isinstance(nodata_eff, (float, np.floating)) and bool(np.isnan(nodata_eff)):
+                        nodata_eff = "nan"
+                    elif (
+                        isinstance(nodata_eff, (complex, np.complexfloating))
+                        and bool(np.isnan(nodata_eff.real))
+                        and bool(np.isnan(nodata_eff.imag))
+                    ):
+                        nodata_eff = "nan"
+                    else:
+                        raise ValueError(
+                            f"complex64/complex128 arrays only support nodata=None or 'nan' (NaN+NaNj), got {nodata_eff!r}"
+                        )
+                f_dt = np.dtype("<f4") if is_c64 else np.dtype("<f8")
+                le_raw = arr_c.view(f_dt).reshape(-1).view(np.uint8).data
+                lp_dtype = "float32" if is_c64 else "float64"
+                shape = (*logical_shape, 2)
+                target_eff *= 2
+                if sc_shape_eff is not None and len(sc_shape_eff) == len(logical_shape):
+                    sc_shape_eff = [*sc_shape_eff, 2]
+                if order_eff is not None and len(order_eff) == len(logical_shape):
+                    order_eff = [*order_eff, len(logical_shape)]
+            else:
+                le_raw, lp_dtype, shape = array_to_le_bytes(buf)
+                logical_shape = shape
         else:
             raw = ensure_bytes(buf)
             le_raw = raw
             lp_dtype = "uint8"
             shape = (len(raw),)
+            logical_shape = shape
 
-        per_axis_pair = self._tolerance.per_axis_map_for_shape(shape)
+        per_axis_pair = self._tolerance.per_axis_map_for_shape(logical_shape, is_complex=is_complex)
         err_map_bytes, err_map_shape = per_axis_pair if per_axis_pair is not None else (None, None)
-        nodata_kind, nodata_bits = scalar_to_nodata_args(lp_dtype, self.nodata)
+        nodata_kind, nodata_bits = scalar_to_nodata_args(lp_dtype, nodata_eff)
         tol_mode, tol_a, tol_b, tol_kb = self._tolerance.to_rust_args()
         dith_mode, dith_key = self._dither.to_rust_args()
         vr_mode, vr_min, vr_max = self._valid_range.to_rust_args()
         cat_bits = resolve_categorical_values(lp_dtype, self.categorical_values, self.categorical_bits)
         msc_rust = max_subchunk_shape_to_rust(
-            tuple(self.max_subchunk_shape) if self.max_subchunk_shape is not None else None
+            tuple(self.max_subchunk_shape) if self.max_subchunk_shape is not None else None,
+            is_complex=is_complex,
+            logical_ndim=len(logical_shape),
         )
         encoded, _stats = encode_bytes(
             le_raw,
@@ -126,10 +169,10 @@ class LPCodec(Codec):
             tolerance_keepbits=tol_kb,
             nodata_kind=nodata_kind,
             nodata_bits=nodata_bits,
-            subchunk_target_elems=self.subchunk_target_elems,
-            subchunk_shape=self.subchunk_shape,
+            subchunk_target_elems=target_eff,
+            subchunk_shape=sc_shape_eff,
             max_subchunk_shape=msc_rust,
-            dim_order=self.dim_order,
+            dim_order=order_eff,
             dither_mode=dith_mode,
             dither_key=dith_key,
             preserve_signed_zero=self.preserve_signed_zero,
@@ -153,15 +196,19 @@ class LPCodec(Codec):
         rounding: Any = "nearest_even",
         saturate_overflow: bool = False,
         nodata_to_nan: bool = False,
+        as_complex: bool = False,
     ) -> Any:
         raw_encoded = ensure_bytes(buf)
-        eff_out_dtype, rnd, rnd_seed, sat, nd_nan, _, _ = normalize_decode_options(
+        eff_out_dtype, rnd, rnd_seed, sat, nd_nan, _, implied_cplx = normalize_decode_options(
             out_dtype=out_dtype,
             rounding=rounding,
             saturate_overflow=saturate_overflow,
             nodata_to_nan=nodata_to_nan,
+            out=out if isinstance(out, np.ndarray) and np.iscomplexobj(out) else None,
+            allow_complex=True,
         )
-        if eff_out_dtype is None and isinstance(out, np.ndarray) and out.dtype != object and out.dtype.kind != "V":
+        use_complex = validate_bool_flag(as_complex, "as_complex") or implied_cplx
+        if not use_complex and eff_out_dtype is None and isinstance(out, np.ndarray) and out.dtype != object and out.dtype.kind != "V":
             try:
                 cand_dt = numpy_dtype_to_lpcodec(out.dtype)
             except ValueError:
@@ -181,7 +228,16 @@ class LPCodec(Codec):
             saturate_overflow=sat,
             nodata_to_nan=nd_nan,
         )
-        arr = le_bytes_to_array(raw_le, lp_dtype, tuple(shape))
+        if use_complex:
+            if len(shape) == 0 or shape[-1] != 2 or lp_dtype not in ("float32", "float64"):
+                raise ValueError(
+                    f"Complex decode requires a trailing (..., 2) float32/float64 chunk, got {lp_dtype} {tuple(shape)}"
+                )
+            le_c = np.dtype("<c8") if lp_dtype == "float32" else np.dtype("<c16")
+            arr_c = np.frombuffer(raw_le, dtype=le_c).reshape(tuple(shape[:-1]))
+            arr = arr_c.astype(np.complex64 if lp_dtype == "float32" else np.complex128, copy=True)
+        else:
+            arr = le_bytes_to_array(raw_le, lp_dtype, tuple(shape))
         if out is not None:
             return ndarray_copy(arr, out)
         return arr

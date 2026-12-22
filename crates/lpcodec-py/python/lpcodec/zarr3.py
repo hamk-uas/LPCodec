@@ -1,7 +1,7 @@
 """Zarr v3 `ArrayBytesCodec` + partial-decode adapter for `LPCodecD` (`lpcodec-dev`).
 
 Matches `crates/lpcodec-zarrs` metadata and semantics 1-to-1:
-- Codec name: `"lpcodec-dev"` (URI alias `"https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev"`).
+- Codec name: `"lpcodec-dev"` (URI alias `"https://github.com/hamk-uas/LPCodec#lpcodec-dev"`).
 - Configuration keys: `effort`, `tolerance`, `nodata_mode`, `subchunk_target_elems`,
   optional `subchunk_shape`, `max_subchunk_shape`, `dim_order`, `dither`, `valid_range`,
   `categorical_values`, `preserve_signed_zero`, `preserve_zero_in_lossy`.
@@ -93,6 +93,7 @@ from ._types import (
 )
 
 _CURRENT_FORMAT: str = MAGIC.decode("ascii")
+_LEGACY_LPCODEC_V3_URI: str = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev"
 
 _ALLOWED_CONFIG_KEYS: frozenset[str] = frozenset(
     {
@@ -342,9 +343,9 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
 
     Cross-chunk dithering in Zarr v3:
         - With `dither="auto"` (the default), the Rust encoder generates each Zarr chunk's 128-bit
-          base key via `Threefry-4x32-12` over a per-process OS CSPRNG key, a strictly monotonic
-          atomic `CHUNK_NONCE`, and a fast input digest, then derives per-subchunk keys via
-          `derive_subchunk_key(chunk_key, tile_id)` stored in the `SC_TAG_DITHERED` (`0xA6`) header.
+          `chunk_key` independently of the input data via `Threefry-4x32-12` over a per-process OS
+          CSPRNG key and a strictly monotonic atomic `CHUNK_NONCE`, storing `chunk_key` once in the
+          chunk header and indexing `Threefry-4x32-12` by each element's chunk-global flat index.
           Every encoded chunk — even two byte-identical constant chunks — receives a statistically
           independent keystream, preventing cross-chunk error correlation in regional/temporal means.
         - Because Zarr-Python v3's `ArrayBytesCodec._encode_sync(chunk_array, chunk_spec)` signature
@@ -432,7 +433,7 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
         if not isinstance(data, dict):
             raise TypeError(f"Expected dict for LpcodecCodec metadata, got {type(data).__name__}")
         name = data.get("name")
-        if name not in (LPCODEC_V3_NAME, LPCODEC_V3_URI):
+        if name not in (LPCODEC_V3_NAME, LPCODEC_V3_URI, _LEGACY_LPCODEC_V3_URI):
             raise ValueError(
                 f"Expected codec name {LPCODEC_V3_NAME!r} or {LPCODEC_V3_URI!r}, got {name!r}"
             )
@@ -2470,6 +2471,7 @@ def write_zarr(
 # imports work even without package metadata reload.
 register_codec(LPCODEC_V3_NAME, LpcodecCodec)
 register_codec(LPCODEC_V3_URI, LpcodecCodec)
+register_codec(_LEGACY_LPCODEC_V3_URI, LpcodecCodec)
 
 __all__ = [
     "LPCODEC_V3_NAME",

@@ -62,6 +62,8 @@ KNOWN_LPCODEC_CODEC_NAMES: frozenset[str] = frozenset(
     {
         "lpcodec",
         "lpcodec-dev",
+        "https://github.com/hamk-uas/LPCodec#lpcodec-dev",
+        "https://github.com/hamk-uas/LPCodec#lpcodec-v2",
         "https://github.com/OlliNiemitalo/LPCodec#lpcodec-v1",
         "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev",
         "https://github.com/OlliNiemitalo/LPCodec#lpcodec-v2",
@@ -74,6 +76,7 @@ _OLD_DECODER_WORKER_CODE = r"""
 import json
 import struct
 import sys
+import numpy as _np
 import lpcodec
 
 stdin = sys.stdin.buffer
@@ -111,17 +114,14 @@ while True:
     try:
         d = lpcodec.parse_chunk_directory(encoded)
         chunk_key = getattr(d, "dither_chunk_key", None)
-        sc_keys = d.subchunk_dither_keys(encoded)
-        had_sc_dither = any(k is not None for k in sc_keys)
+        sc_keys = d.subchunk_dither_keys(encoded) if hasattr(d, "subchunk_dither_keys") else []
+        had_sc_dither = chunk_key is None and any(k is not None for k in sc_keys)
         if d.dtype == "bfloat16":
             raw_le = lpcodec.decode(encoded, out_dtype="bfloat16", bfloat16_as_uint16=True).astype("<u2", copy=False).tobytes()
         else:
             arr = lpcodec.decode(encoded)
             le_dt = arr.dtype.newbyteorder("<")
-            raw_le = np.ascontiguousarray(arr, dtype=le_dt).tobytes() if False else None
-            if raw_le is None:
-                import numpy as _np
-                raw_le = _np.ascontiguousarray(arr, dtype=le_dt).tobytes()
+            raw_le = _np.ascontiguousarray(arr, dtype=le_dt).tobytes()
         meta = {
             "ok": True,
             "dtype": d.dtype,
@@ -265,7 +265,11 @@ def _infer_format_from_v3_codec_entry(entry: dict[str, Any]) -> str | None:
         return cfg["format"]
     if name == "https://github.com/OlliNiemitalo/LPCodec#lpcodec-v1" or name == "lpcodec":
         return "LPCodec1"
-    if name in ("lpcodec-dev", "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev"):
+    if name in (
+        "lpcodec-dev",
+        "https://github.com/hamk-uas/LPCodec#lpcodec-dev",
+        "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev",
+    ):
         return "LPCodecD"
     return "unknown"
 

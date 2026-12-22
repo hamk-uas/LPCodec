@@ -1648,7 +1648,7 @@ class DecodedSubchunk:
         chunk_offset: Starting element coordinates within the containing chunk.
         shape: Shape of `data` (clipped to chunk/array/selection bounds).
         data: Decoded NumPy ndarray for this sub-chunk (in `out_dtype` when requested).
-        dither_key: 128-bit `Threefry-4x32-12` key if encoded with `0xA6` subtractive dithering, else `None`.
+        dither_key: Chunk-global 128-bit `Threefry-4x32-12` key if subtractive dithering was active, else `None`.
         chunk_coords: ND Zarr chunk grid coordinates (or `(0, ...)` for standalone chunks).
         array_offset: Starting element coordinates in the full Zarr array (or `chunk_offset` for standalone chunks).
         selection_offset: Starting element coordinates relative to the requested `box` / `selection` window.

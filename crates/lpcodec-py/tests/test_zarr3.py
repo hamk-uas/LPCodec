@@ -108,7 +108,7 @@ def test_zarr_v3_all_native_dtypes_roundtrip_and_reopen(
     tmp_path: Any, dtype_name: str, fill_value: Any
 ) -> None:
     assert LPCODEC_V3_NAME == "lpcodec-dev"
-    assert LPCODEC_V3_URI == "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev"
+    assert LPCODEC_V3_URI == "https://github.com/hamk-uas/LPCodec#lpcodec-dev"
     store = LocalStore(tmp_path / f"store_{dtype_name}")
     codec = LpcodecCodec(effort="fast")
     arr = zarr.create_array(
@@ -1130,4 +1130,37 @@ def test_zarr_v3_complex64_default_zero_fill_and_u64_hex_categorical_values() ->
     assert f_got[0] == -9999.125 and f_got[6] == -9999.125
     assert np.isnan(f_got[1])
     assert np.max(np.abs(f_got[2:6] - f_src[2:6])) <= 0.1 + 1e-9
+
+    # 3. Canonical `hamk-uas` URI, legacy `OlliNiemitalo` URI read alias, `numcodecs.LPCodec`
+    #    `complex64`/`128` round-trip, and `EncodeStats.mode_palette` / `chunk_raw_bypass`:
+    for uri in (
+        "https://github.com/hamk-uas/LPCodec#lpcodec-dev",
+        "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev",
+    ):
+        assert LpcodecCodec.from_dict({"name": uri, "configuration": {}}).effort == "default"
+
+    nc = lpcodec.LPCodec(
+        effort="fast",
+        nodata="nan",
+        subchunk_shape=(2, 3),
+        max_subchunk_shape=(2, None),
+        tolerance=Tolerance.per_axis_absolute(1, [0.02, 0.05, 0.1]),
+        dither=Dither.seeded(7),
+    )
+    c2d = (np.arange(12, dtype=np.float32) * 0.25 + 1j * np.arange(12, dtype=np.float32) * -0.5).reshape(4, 3).astype(np.complex64)
+    c2d[0, 0] = np.complex64(complex(np.nan, np.nan))
+    nc_enc = nc.encode(c2d)
+    nc_dec = nc.decode(nc_enc, as_complex=True)
+    assert nc_dec.shape == (4, 3) and nc_dec.dtype == np.complex64
+    assert np.isnan(nc_dec[0, 0].real) and np.isnan(nc_dec[0, 0].imag)
+    for col, lim in enumerate((0.02, 0.05, 0.1)):
+        valid_col = ~np.isnan(c2d[:, col].real)
+        assert np.max(np.abs(nc_dec[valid_col, col].real - c2d[valid_col, col].real)) <= lim + 1e-6
+        assert np.max(np.abs(nc_dec[valid_col, col].imag - c2d[valid_col, col].imag)) <= lim + 1e-6
+
+    seg = np.tile(np.array([10, 20, 30, 10], dtype=np.uint16), (8, 8))
+    _, seg_stats = lpcodec.encode_with_stats(seg, categorical_values=[10, 20, 30])
+    assert seg_stats.mode_palette >= 1
+    assert isinstance(seg_stats.chunk_raw_bypass, bool)
+
 

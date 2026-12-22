@@ -26,8 +26,8 @@ use pyo3::types::{PyByteArray, PyBytes, PySequence};
 
 /// Zarr v3 codec identifier for the in-development `"LPCodecD"` bitstream (matches `crates/lpcodec-zarrs`).
 pub const LPCODEC_V3_NAME: &str = "lpcodec-dev";
-/// URI alias for `"LPCodecD"` in Zarr v3 metadata (matches `crates/lpcodec-zarrs`).
-pub const LPCODEC_V3_URI: &str = "https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev";
+/// Canonical URI alias for `"LPCodecD"` in Zarr v3 metadata (matches `crates/lpcodec-zarrs`).
+pub const LPCODEC_V3_URI: &str = "https://github.com/hamk-uas/LPCodec#lpcodec-dev";
 
 create_exception!(
     _lpcodec,
@@ -474,15 +474,21 @@ struct PyEncodeStats {
     /// Number of sub-chunks encoded with `SC_MODE_CONSTANT`.
     #[pyo3(get)]
     mode_constant: usize,
-    /// Number of sub-chunks encoded with `SC_MODE_RAW` fallback.
+    /// Number of sub-chunks encoded with `ScMode::Palette` categorical lookup coding.
+    #[pyo3(get)]
+    mode_palette: usize,
+    /// Number of sub-chunks encoded with `ScMode::Raw` fallback.
     #[pyo3(get)]
     mode_raw: usize,
-    /// Number of sub-chunks encoded with `SC_MODE_LP` linear prediction.
+    /// Number of sub-chunks encoded with `ScMode::Lp` linear prediction.
     #[pyo3(get)]
     mode_lp: usize,
-    /// Number of sub-chunks emitted with `SC_TAG_DITHERED` (`0xA6`) active subtractive dithering.
+    /// Number of sub-chunks encoded with active chunk-global subtractive dithering.
     #[pyo3(get)]
     mode_dithered: usize,
+    /// True when the entire chunk used the chunk-level `CHUNK_MODE_RAW` bypass.
+    #[pyo3(get)]
+    chunk_raw_bypass: bool,
     /// 128-bit chunk-level `Threefry-4x32-12` dither key when subtractive dithering was active, else `None`.
     #[pyo3(get)]
     dither_chunk_key: Option<u128>,
@@ -498,9 +504,11 @@ impl From<EncodeStats> for PyEncodeStats {
             num_subchunks: s.num_subchunks,
             mode_all_nodata: s.mode_all_nodata,
             mode_constant: s.mode_constant,
+            mode_palette: s.mode_palette,
             mode_raw: s.mode_raw,
             mode_lp: s.mode_lp,
             mode_dithered: s.mode_dithered,
+            chunk_raw_bypass: s.chunk_raw_bypass,
             dither_chunk_key,
         }
     }
@@ -629,7 +637,7 @@ impl PyChunkDirectory {
         self.inner.chunk_dither_key().map(pack_key_u128)
     }
 
-    /// Extract per-subchunk 128-bit `SC_TAG_DITHERED` (`0xA6`) keys (`int` or `None` per sub-chunk) without decoding payloads.
+    /// Return the chunk-global 128-bit `Threefry-4x32-12` dither key (`int` or `None`) active on each sub-chunk.
     fn subchunk_dither_keys<'py>(
         &self,
         py: Python<'py>,
