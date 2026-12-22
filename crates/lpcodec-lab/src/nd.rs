@@ -23,8 +23,7 @@ use crate::lossy_subchunk::{
     try_encode_lossy_subchunk,
 };
 use crate::step_map::{
-    AxisKnotMode, ChunkLossySpec, adjust_spec_for_undithered_nodata_collision,
-    resolve_chunk_lossy_spec, resolve_chunk_lossy_spec_with_threads,
+    AxisKnotMode, ChunkLossySpec, resolve_chunk_lossy_spec, resolve_chunk_lossy_spec_with_threads,
 };
 use crate::mask::{MaskCoding, decode_mask, encode_mask};
 use crate::ols::{Ar1Gram, Ar2Gram, fit_arma2_fibers, fit_cross_gain_and_r2};
@@ -6614,20 +6613,6 @@ fn encode_array_inner(
             _ => {}
         }
     }
-    if !reencode_exact && matches!(config.dither_mode, DitherMode::None) {
-        lossy_spec = lossy_spec.map(|sp| {
-            adjust_spec_for_undithered_nodata_collision(
-                sp,
-                data,
-                dtype,
-                shape,
-                config.nodata,
-                sem_cat_dict,
-                config.tolerance,
-                err_map.map(|em| (em.le_bytes, em.shape, em.scale)),
-            )
-        });
-    }
     let lossy_enabled = lossy_spec.is_some();
 
     let chosen_plan = if num_elems == 0 {
@@ -8369,7 +8354,7 @@ fn cast_tile_elements(
                 for l in 0..16 {
                     let idx = i + l;
                     if let Some(v_wide) = wide_orig.and_then(|w| w[idx]) {
-                        out.push(cast_wide_int_element(v_wide, dst_spec, r16[l])?);
+                        out.push(cast_wide_int_element(src, nodata, v_wide, dst_spec, r16[l])?);
                     } else {
                         out.push(cast_raw_element(
                             src,
@@ -8387,7 +8372,7 @@ fn cast_tile_elements(
                 for l in 0..(n - i) {
                     let idx = i + l;
                     if let Some(v_wide) = wide_orig.and_then(|w| w[idx]) {
-                        out.push(cast_wide_int_element(v_wide, dst_spec, r16[l])?);
+                        out.push(cast_wide_int_element(src, nodata, v_wide, dst_spec, r16[l])?);
                     } else {
                         out.push(cast_raw_element(
                             src,
@@ -8403,7 +8388,7 @@ fn cast_tile_elements(
         _ => {
             for (idx, &r) in raw_orig.iter().enumerate() {
                 if let Some(v_wide) = wide_orig.and_then(|w| w[idx]) {
-                    out.push(cast_wide_int_element(v_wide, dst_spec, 0)?);
+                    out.push(cast_wide_int_element(src, nodata, v_wide, dst_spec, 0)?);
                 } else {
                     out.push(cast_raw_element(src, dst_spec, nodata, r, 0)?);
                 }

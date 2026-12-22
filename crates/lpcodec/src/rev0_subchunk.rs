@@ -65,13 +65,15 @@ use crate::rev0_lp_cascade::{
 };
 use crate::rev0_prim::{
     clamp_raw_to_valid_range, compand_dither_recon_raw, int_signed_to_raw_rev0,
-    packed_byte_len_checked, read_packed_elem, verify_packed_padding_zero, ResolvedValidRange,
+    packed_byte_len_checked, raw_step_next_down_rev0, raw_step_next_up_rev0,
+    raw_within_valid_range_rev0, read_packed_elem, verify_packed_padding_zero, ResolvedValidRange,
     Rev0Dtype,
 };
 #[cfg(verus_only)]
 use crate::rev0_prim::{
     clamp_raw_to_valid_range_spec, compand_dither_recon_raw_spec, int_signed_to_raw_rev0_spec,
-    packed_byte_len_spec, packed_padding_zero_spec, read_packed_elem_spec,
+    packed_byte_len_spec, packed_padding_zero_spec, raw_step_next_down_rev0_spec,
+    raw_step_next_up_rev0_spec, raw_within_valid_range_rev0_spec, read_packed_elem_spec,
 };
 use crate::rev0_step_map::{
     eval_knot_terms_level, float_q4_sbits, int_q4_step, AxisKnotMode, InterpAxisTerm,
@@ -6057,9 +6059,304 @@ fn read_lossy_masks_and_pt_rev0(
 }
 
 #[verifier::opaque]
+pub open spec fn nudge_undithered_fg_loop_spec(
+    dt: Rev0Dtype,
+    nodata: NodataValue,
+    cat_dict: Option<Rev0CategoricalDictView>,
+    valid_range: ResolvedValidRange,
+    rc0: u64,
+    up_cur: Option<u64>,
+    dn_cur: Option<u64>,
+    rem: nat,
+) -> u64
+    decreases rem,
+{
+    if rem == 0 {
+        rc0
+    } else {
+        let next_up = match up_cur {
+            Some(u) => match raw_step_next_up_rev0_spec(dt, u) {
+                Some(u1) => {
+                    if raw_within_valid_range_rev0_spec(dt, u1, valid_range) {
+                        Some(u1)
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            },
+            None => None,
+        };
+        match next_up {
+            Some(u1)
+                if !is_nodata_raw_rev0_spec(dt, nodata, u1)
+                    && !is_semantic_cat_raw_rev0_spec(cat_dict, dt, u1) =>
+            {
+                u1
+            }
+            _ => {
+                let next_dn = match dn_cur {
+                    Some(d) => match raw_step_next_down_rev0_spec(dt, d) {
+                        Some(d1) => {
+                            if raw_within_valid_range_rev0_spec(dt, d1, valid_range) {
+                                Some(d1)
+                            } else {
+                                None
+                            }
+                        }
+                        None => None,
+                    },
+                    None => None,
+                };
+                match next_dn {
+                    Some(d1)
+                        if !is_nodata_raw_rev0_spec(dt, nodata, d1)
+                            && !is_semantic_cat_raw_rev0_spec(cat_dict, dt, d1) =>
+                    {
+                        d1
+                    }
+                    _ => {
+                        if next_up.is_none() && next_dn.is_none() {
+                            rc0
+                        } else {
+                            nudge_undithered_fg_loop_spec(
+                                dt,
+                                nodata,
+                                cat_dict,
+                                valid_range,
+                                rc0,
+                                next_up,
+                                next_dn,
+                                (rem - 1) as nat,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn finalize_lossy_fg_elem_rev0_spec(
+    dt: Rev0Dtype,
+    nodata: NodataValue,
+    cat_dict: Option<Rev0CategoricalDictView>,
+    valid_range: ResolvedValidRange,
+    has_active_dither: bool,
+    raw: u64,
+) -> u64 {
+    let rc0 = clamp_raw_to_valid_range_spec(dt, raw & dt.width_mask_spec(), valid_range);
+    if has_active_dither {
+        rc0
+    } else if !is_nodata_raw_rev0_spec(dt, nodata, rc0)
+        && !is_semantic_cat_raw_rev0_spec(cat_dict, dt, rc0)
+    {
+        rc0
+    } else {
+        let max_steps: nat = match cat_dict {
+            Some(cd) => {
+                if cd.is_semantic_protected {
+                    cd.symbols.len() + 2
+                } else {
+                    2
+                }
+            }
+            None => 2,
+        };
+        nudge_undithered_fg_loop_spec(
+            dt,
+            nodata,
+            cat_dict,
+            valid_range,
+            rc0,
+            Some(rc0),
+            Some(rc0),
+            max_steps,
+        )
+    }
+}
+
+fn finalize_lossy_fg_elem_rev0(
+    dt: Rev0Dtype,
+    nodata: NodataValue,
+    cat_dict: &Option<Rev0CategoricalDict>,
+    valid_range: ResolvedValidRange,
+    has_active_dither: bool,
+    raw: u64,
+) -> (res: u64)
+    requires
+        dt.is_canonical_spec(),
+        valid_range.wf(dt),
+        match cat_dict {
+            Some(cd) => cd.wf(dt),
+            None => true,
+        },
+    ensures
+        (res & dt.width_mask_spec()) == res,
+        res == finalize_lossy_fg_elem_rev0_spec(
+            dt,
+            nodata,
+            match cat_dict {
+                Some(cd) => Some(cd.spec_view()),
+                None => None,
+            },
+            valid_range,
+            has_active_dither,
+            raw,
+        ),
+{
+    proof { reveal(finalize_lossy_fg_elem_rev0_spec); }
+    let wm = dt.width_mask();
+    let rc0 = clamp_raw_to_valid_range(dt, raw & wm, valid_range);
+    if has_active_dither {
+        return rc0;
+    }
+    if !is_nodata_raw_rev0(dt, nodata, rc0) && !is_semantic_cat_raw_rev0(cat_dict, dt, rc0) {
+        return rc0;
+    }
+    let ghost cd_view = match cat_dict {
+        Some(cd) => Some(cd.spec_view()),
+        None => None,
+    };
+    let max_steps: usize = match cat_dict {
+        Some(cd) => {
+            if cd.is_semantic_protected {
+                cd.symbols.len() + 2
+            } else {
+                2
+            }
+        }
+        None => 2,
+    };
+    let ghost init_res = nudge_undithered_fg_loop_spec(
+        dt, nodata, cd_view, valid_range, rc0, Some(rc0), Some(rc0), max_steps as nat,
+    );
+    let mut up_cur: Option<u64> = Some(rc0);
+    let mut dn_cur: Option<u64> = Some(rc0);
+    let mut rem: usize = max_steps;
+    while rem > 0
+        invariant
+            dt.is_canonical_spec(),
+            valid_range.wf(dt),
+            match cat_dict {
+                Some(cd) => cd.wf(dt),
+                None => true,
+            },
+            (rc0 & wm) == rc0,
+            wm == dt.width_mask_spec(),
+            cd_view == (match cat_dict {
+                Some(cd) => Some(cd.spec_view()),
+                None => None,
+            }),
+            match up_cur {
+                Some(u) => (u & wm) == u,
+                None => true,
+            },
+            match dn_cur {
+                Some(d) => (d & wm) == d,
+                None => true,
+            },
+            init_res == finalize_lossy_fg_elem_rev0_spec(
+                dt, nodata, cd_view, valid_range, has_active_dither, raw,
+            ),
+            init_res == nudge_undithered_fg_loop_spec(
+                dt, nodata, cd_view, valid_range, rc0, up_cur, dn_cur, rem as nat,
+            ),
+        decreases rem,
+    {
+        let ghost pre_up = up_cur;
+        let ghost pre_dn = dn_cur;
+        let ghost pre_rem = rem;
+        let next_up: Option<u64> = match up_cur {
+            Some(u) => match raw_step_next_up_rev0(dt, u) {
+                Some(u1) => {
+                    if raw_within_valid_range_rev0(dt, u1, valid_range) {
+                        Some(u1)
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            },
+            None => None,
+        };
+        if let Some(u1) = next_up {
+            if !is_nodata_raw_rev0(dt, nodata, u1) && !is_semantic_cat_raw_rev0(cat_dict, dt, u1) {
+                proof {
+                    reveal_with_fuel(nudge_undithered_fg_loop_spec, 2);
+                    assert(nudge_undithered_fg_loop_spec(
+                        dt, nodata, cd_view, valid_range, rc0, pre_up, pre_dn, pre_rem as nat,
+                    ) == u1);
+                    assert(u1 == init_res);
+                }
+                return u1;
+            }
+        }
+        let next_dn: Option<u64> = match dn_cur {
+            Some(d) => match raw_step_next_down_rev0(dt, d) {
+                Some(d1) => {
+                    if raw_within_valid_range_rev0(dt, d1, valid_range) {
+                        Some(d1)
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            },
+            None => None,
+        };
+        if let Some(d1) = next_dn {
+            if !is_nodata_raw_rev0(dt, nodata, d1) && !is_semantic_cat_raw_rev0(cat_dict, dt, d1) {
+                proof {
+                    reveal_with_fuel(nudge_undithered_fg_loop_spec, 2);
+                    assert(nudge_undithered_fg_loop_spec(
+                        dt, nodata, cd_view, valid_range, rc0, pre_up, pre_dn, pre_rem as nat,
+                    ) == d1);
+                    assert(d1 == init_res);
+                }
+                return d1;
+            }
+        }
+        if next_up.is_none() && next_dn.is_none() {
+            proof {
+                reveal_with_fuel(nudge_undithered_fg_loop_spec, 2);
+                assert(nudge_undithered_fg_loop_spec(
+                    dt, nodata, cd_view, valid_range, rc0, pre_up, pre_dn, pre_rem as nat,
+                ) == rc0);
+                assert(rc0 == init_res);
+            }
+            return rc0;
+        }
+        up_cur = next_up;
+        dn_cur = next_dn;
+        rem -= 1;
+        proof {
+            reveal_with_fuel(nudge_undithered_fg_loop_spec, 2);
+            assert(nudge_undithered_fg_loop_spec(
+                dt, nodata, cd_view, valid_range, rc0, pre_up, pre_dn, pre_rem as nat,
+            ) == nudge_undithered_fg_loop_spec(
+                dt, nodata, cd_view, valid_range, rc0, up_cur, dn_cur, rem as nat,
+            ));
+        }
+    }
+    proof {
+        reveal_with_fuel(nudge_undithered_fg_loop_spec, 2);
+        assert(nudge_undithered_fg_loop_spec(
+            dt, nodata, cd_view, valid_range, rc0, up_cur, dn_cur, 0,
+        ) == rc0);
+        assert(rc0 == init_res);
+    }
+    rc0
+}
+
+#[verifier::opaque]
 pub open spec fn assemble_lossy_output_loop_spec(
     dt: Rev0Dtype,
+    nodata: NodataValue,
+    cat_dict: Option<Rev0CategoricalDictView>,
     valid_range: ResolvedValidRange,
+    has_active_dither: bool,
     nodata_valid: Seq<bool>,
     is_float_nan_noncanon: bool,
     nan_payloads: Seq<u64>,
@@ -6088,7 +6385,10 @@ pub open spec fn assemble_lossy_output_loop_spec(
             } else {
                 assemble_lossy_output_loop_spec(
                     dt,
+                    nodata,
+                    cat_dict,
                     valid_range,
+                    has_active_dither,
                     nodata_valid,
                     is_float_nan_noncanon,
                     nan_payloads,
@@ -6110,7 +6410,10 @@ pub open spec fn assemble_lossy_output_loop_spec(
         } else {
             assemble_lossy_output_loop_spec(
                 dt,
+                nodata,
+                cat_dict,
                 valid_range,
+                has_active_dither,
                 nodata_valid,
                 is_float_nan_noncanon,
                 nan_payloads,
@@ -6133,7 +6436,10 @@ pub open spec fn assemble_lossy_output_loop_spec(
         match cat_overlay[i as int] {
             Some(cr) => assemble_lossy_output_loop_spec(
                 dt,
+                nodata,
+                cat_dict,
                 valid_range,
+                has_active_dither,
                 nodata_valid,
                 is_float_nan_noncanon,
                 nan_payloads,
@@ -6155,7 +6461,10 @@ pub open spec fn assemble_lossy_output_loop_spec(
                 if !fg_non_bg[i as int] {
                     assemble_lossy_output_loop_spec(
                         dt,
+                        nodata,
+                        cat_dict,
                         valid_range,
+                        has_active_dither,
                         nodata_valid,
                         is_float_nan_noncanon,
                         nan_payloads,
@@ -6180,7 +6489,10 @@ pub open spec fn assemble_lossy_output_loop_spec(
                         let pt = pt_words[pt_i as int] & wm;
                         assemble_lossy_output_loop_spec(
                             dt,
+                            nodata,
+                            cat_dict,
                             valid_range,
+                            has_active_dither,
                             nodata_valid,
                             is_float_nan_noncanon,
                             nan_payloads,
@@ -6203,7 +6515,10 @@ pub open spec fn assemble_lossy_output_loop_spec(
                     let rh = fg_recon_raw[i as int] & wm;
                     assemble_lossy_output_loop_spec(
                         dt,
+                        nodata,
+                        cat_dict,
                         valid_range,
+                        has_active_dither,
                         nodata_valid,
                         is_float_nan_noncanon,
                         nan_payloads,
@@ -6219,7 +6534,14 @@ pub open spec fn assemble_lossy_output_loop_spec(
                         nan_i,
                         pt_i,
                         n,
-                        acc.push(clamp_raw_to_valid_range_spec(dt, rh, valid_range)),
+                        acc.push(finalize_lossy_fg_elem_rev0_spec(
+                            dt,
+                            nodata,
+                            cat_dict,
+                            valid_range,
+                            has_active_dither,
+                            rh,
+                        )),
                     )
                 }
             }
@@ -6232,7 +6554,9 @@ pub open spec fn assemble_lossy_output_rev0_spec(
     n: usize,
     dt: Rev0Dtype,
     nodata: NodataValue,
+    cat_dict: Option<Rev0CategoricalDictView>,
     valid_range: ResolvedValidRange,
+    has_active_dither: bool,
     masks: Rev0LossyMasksSpec,
     fg_recon_raw: Seq<u64>,
 ) -> Option<Seq<u64>> {
@@ -6245,7 +6569,10 @@ pub open spec fn assemble_lossy_output_rev0_spec(
     let is_fn_nc = dt.is_float_spec() && matches!(nodata, NodataValue::FloatNaN) && !masks.all_canon;
     assemble_lossy_output_loop_spec(
         dt,
+        nodata,
+        cat_dict,
         valid_range,
+        has_active_dither,
         masks.nodata_valid,
         is_fn_nc,
         masks.nan_payloads,
@@ -6271,13 +6598,19 @@ fn assemble_lossy_output_rev0(
     n: usize,
     dt: Rev0Dtype,
     nodata: NodataValue,
+    cat_dict: &Option<Rev0CategoricalDict>,
     valid_range: ResolvedValidRange,
+    has_active_dither: bool,
     masks: &Rev0LossyMasks,
     fg_recon_raw: &[u64],
 ) -> (res: Result<Vec<u64>, LpcodecError>)
     requires
         dt.is_canonical_spec(),
         valid_range.wf(dt),
+        match cat_dict {
+            Some(cd) => cd.wf(dt),
+            None => true,
+        },
         masks.nodata_valid@.len() == n,
         masks.cat_overlay@.len() == n,
         masks.fg_non_bg@.len() == n,
@@ -6292,7 +6625,12 @@ fn assemble_lossy_output_rev0(
                     n,
                     dt,
                     nodata,
+                    match cat_dict {
+                        Some(cd) => Some(cd.spec_view()),
+                        None => None,
+                    },
                     valid_range,
+                    has_active_dither,
                     masks.spec_view(),
                     fg_recon_raw@,
                 ) == Some(out@)
@@ -6302,7 +6640,12 @@ fn assemble_lossy_output_rev0(
                     n,
                     dt,
                     nodata,
+                    match cat_dict {
+                        Some(cd) => Some(cd.spec_view()),
+                        None => None,
+                    },
                     valid_range,
+                    has_active_dither,
                     masks.spec_view(),
                     fg_recon_raw@,
                 ).is_none()
@@ -6317,9 +6660,16 @@ fn assemble_lossy_output_rev0(
         None => default_nd,
     };
     let is_fn_nc = dt.is_float() && matches!(nodata, NodataValue::FloatNaN) && !masks.all_canon;
+    let ghost cd_view = match cat_dict {
+        Some(cd) => Some(cd.spec_view()),
+        None => None,
+    };
     let ghost init_a = assemble_lossy_output_loop_spec(
         dt,
+        nodata,
+        cd_view,
         valid_range,
+        has_active_dither,
         masks.nodata_valid@,
         is_fn_nc,
         masks.nan_payloads@,
@@ -6349,6 +6699,14 @@ fn assemble_lossy_output_rev0(
             pt_i <= i,
             dt.is_canonical_spec(),
             valid_range.wf(dt),
+            match cat_dict {
+                Some(cd) => cd.wf(dt),
+                None => true,
+            },
+            cd_view == (match cat_dict {
+                Some(cd) => Some(cd.spec_view()),
+                None => None,
+            }),
             wm == dt.width_mask_spec(),
             masks.nodata_valid@.len() == n,
             masks.cat_overlay@.len() == n,
@@ -6360,7 +6718,10 @@ fn assemble_lossy_output_rev0(
             init_a
                 == assemble_lossy_output_loop_spec(
                     dt,
+                    nodata,
+                    cd_view,
                     valid_range,
+                    has_active_dither,
                     masks.nodata_valid@,
                     is_fn_nc,
                     masks.nan_payloads@,
@@ -6383,7 +6744,9 @@ fn assemble_lossy_output_rev0(
                     n,
                     dt,
                     nodata,
+                    cd_view,
                     valid_range,
+                    has_active_dither,
                     masks.spec_view(),
                     fg_recon_raw@,
                 ),
@@ -6397,7 +6760,8 @@ fn assemble_lossy_output_rev0(
                 if nan_i >= masks.nan_payloads.len() {
                     proof {
                         assert(assemble_lossy_output_loop_spec(
-                            dt, valid_range, masks.nodata_valid@, is_fn_nc, masks.nan_payloads@,
+                            dt, nodata, cd_view, valid_range, has_active_dither,
+                            masks.nodata_valid@, is_fn_nc, masks.nan_payloads@,
                             masks.cat_overlay@, bg_or_nd, masks.fg_non_bg@, masks.outlier_mask@,
                             masks.pt_words@, fg_recon_raw@, default_nd, wm, i as nat, pre_ni,
                             pre_pi, n, pre_o,
@@ -6432,7 +6796,8 @@ fn assemble_lossy_output_rev0(
                         if pt_i >= masks.pt_words.len() {
                             proof {
                                 assert(assemble_lossy_output_loop_spec(
-                                    dt, valid_range, masks.nodata_valid@, is_fn_nc,
+                                    dt, nodata, cd_view, valid_range, has_active_dither,
+                                    masks.nodata_valid@, is_fn_nc,
                                     masks.nan_payloads@, masks.cat_overlay@, bg_or_nd,
                                     masks.fg_non_bg@, masks.outlier_mask@, masks.pt_words@,
                                     fg_recon_raw@, default_nd, wm, i as nat, pre_ni, pre_pi, n,
@@ -6445,8 +6810,17 @@ fn assemble_lossy_output_rev0(
                         pt_i += 1;
                         clamp_raw_to_valid_range(dt, pt, valid_range)
                     } else {
-                        let rh = fg_recon_raw[i] & wm;
-                        clamp_raw_to_valid_range(dt, rh, valid_range)
+                        let fg_i = fg_recon_raw[i];
+                        let rh = fg_i & wm;
+                        proof { assert(((fg_i & wm) & wm) == (fg_i & wm)) by (bit_vector); }
+                        finalize_lossy_fg_elem_rev0(
+                            dt,
+                            nodata,
+                            cat_dict,
+                            valid_range,
+                            has_active_dither,
+                            rh,
+                        )
                     }
                 }
             }
@@ -6455,11 +6829,13 @@ fn assemble_lossy_output_rev0(
         proof {
             assert(out@ =~= pre_o.push(v_raw));
             assert(assemble_lossy_output_loop_spec(
-                dt, valid_range, masks.nodata_valid@, is_fn_nc, masks.nan_payloads@,
+                dt, nodata, cd_view, valid_range, has_active_dither,
+                masks.nodata_valid@, is_fn_nc, masks.nan_payloads@,
                 masks.cat_overlay@, bg_or_nd, masks.fg_non_bg@, masks.outlier_mask@,
                 masks.pt_words@, fg_recon_raw@, default_nd, wm, i as nat, pre_ni, pre_pi, n, pre_o,
             ) == assemble_lossy_output_loop_spec(
-                dt, valid_range, masks.nodata_valid@, is_fn_nc, masks.nan_payloads@,
+                dt, nodata, cd_view, valid_range, has_active_dither,
+                masks.nodata_valid@, is_fn_nc, masks.nan_payloads@,
                 masks.cat_overlay@, bg_or_nd, masks.fg_non_bg@, masks.outlier_mask@,
                 masks.pt_words@, fg_recon_raw@, default_nd, wm, (i + 1) as nat, nan_i, pt_i, n,
                 out@,
@@ -6469,7 +6845,8 @@ fn assemble_lossy_output_rev0(
     }
     proof {
         assert(assemble_lossy_output_loop_spec(
-            dt, valid_range, masks.nodata_valid@, is_fn_nc, masks.nan_payloads@,
+            dt, nodata, cd_view, valid_range, has_active_dither,
+            masks.nodata_valid@, is_fn_nc, masks.nan_payloads@,
             masks.cat_overlay@, bg_or_nd, masks.fg_non_bg@, masks.outlier_mask@,
             masks.pt_words@, fg_recon_raw@, default_nd, wm, n as nat, nan_i, pt_i, n, out@,
         ) == Some(out@)) by { reveal(assemble_lossy_output_loop_spec); };
@@ -10353,7 +10730,9 @@ pub open spec fn decode_lossy_lp_subchunk_rev0_spec(
                             n,
                             dt,
                             nodata,
+                            cat_dict,
                             valid_range,
+                            r64_perm_opt.is_some(),
                             masks,
                             fg_recon_raw,
                         ) {
@@ -10731,7 +11110,9 @@ pub(crate) fn decode_lossy_lp_subchunk_ext_rev0(
         n,
         dt,
         nodata,
+        cat_dict,
         valid_range,
+        r64_perm_opt.is_some(),
         &masks,
         fg_recon_raw.as_slice(),
     )?;
@@ -12244,7 +12625,9 @@ pub open spec fn spec_cast_dir_tile_rev0(
                         );
                         if wt.has_wide[k] != 0u64 {
                             let wu: u128 = ((wt.hi_wide[k] as u128) << 64u32) | (wt.lo_wide[k] as u128);
-                            crate::cast::spec_cast_wide_int_elem(wu as i128, out_spec, rk)
+                            crate::cast::spec_cast_wide_int_elem(
+                                src_dtype, hdr.nodata, wu as i128, out_spec, rk,
+                            )
                         } else {
                             crate::cast::spec_cast_elem(
                                 src_dtype, out_spec, hdr.nodata, tile_raw[k], rk,
@@ -12316,7 +12699,9 @@ pub(crate) proof fn lemma_spec_cast_dir_tile_rev0_props(
                     && wt.has_wide[k] != 0u64
                 {
                     let wu: u128 = ((wt.hi_wide[k] as u128) << 64u32) | (wt.lo_wide[k] as u128);
-                    crate::cast::lemma_spec_cast_wide_int_elem_masked(wu as i128, out_spec, rk);
+                    crate::cast::lemma_spec_cast_wide_int_elem_masked(
+                        src_dtype, hdr.nodata, wu as i128, out_spec, rk,
+                    );
                 }
             }
         }
@@ -12402,6 +12787,7 @@ pub(crate) fn decode_dir_tile_cast_rev0(
                     wt.has_wide@.len() == len,
                     wt.lo_wide@.len() == len,
                     wt.hi_wide@.len() == len,
+                    !src_dtype.is_float_spec(),
                     out_spec.is_supported_from_spec(src_dtype),
                     forall|j: int| k as int <= j < len as int ==> raw@[j] == raw_orig[j],
                     forall|j: int| 0 <= j < k as int ==> (
@@ -12412,7 +12798,9 @@ pub(crate) fn decode_dir_tile_cast_rev0(
                             );
                             if wt.has_wide@[j] != 0u64 {
                                 let wu: u128 = ((wt.hi_wide@[j] as u128) << 64u32) | (wt.lo_wide@[j] as u128);
-                                crate::cast::spec_cast_wide_int_elem(wu as i128, out_spec, rj)
+                                crate::cast::spec_cast_wide_int_elem(
+                                    src_dtype, hdr.nodata, wu as i128, out_spec, rj,
+                                )
                             } else {
                                 crate::cast::spec_cast_elem(
                                     src_dtype, out_spec, hdr.nodata, raw_orig[j], rj,
@@ -12427,7 +12815,7 @@ pub(crate) fn decode_dir_tile_cast_rev0(
                     let wu: u128 = ((wt.hi_wide[k] as u128) << 64) | (wt.lo_wide[k] as u128);
                     #[cfg_attr(verus_only, verifier::truncate)]
                     let wi: i128 = wu as i128;
-                    crate::cast::cast_wide_int_elem(wi, out_spec, rk)
+                    crate::cast::cast_wide_int_elem(src_dtype, hdr.nodata, wi, out_spec, rk)
                 } else {
                     crate::cast::cast_elem(src_dtype, out_spec, hdr.nodata, raw[k], rk)
                 };
@@ -12441,7 +12829,9 @@ pub(crate) fn decode_dir_tile_cast_rev0(
                     );
                     if wt.has_wide@[j] != 0u64 {
                         let wu: u128 = ((wt.hi_wide@[j] as u128) << 64u32) | (wt.lo_wide@[j] as u128);
-                        crate::cast::spec_cast_wide_int_elem(wu as i128, out_spec, rj)
+                        crate::cast::spec_cast_wide_int_elem(
+                            src_dtype, hdr.nodata, wu as i128, out_spec, rj,
+                        )
                     } else {
                         crate::cast::spec_cast_elem(
                             src_dtype, out_spec, hdr.nodata, raw_orig[j], rj,

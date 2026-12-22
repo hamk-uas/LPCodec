@@ -2556,6 +2556,330 @@ pub proof fn lemma_clamp_valid_range_idempotent(
     assert((c1 & wm) == c1);
 }
 
+/// Pure integer-only predicate checking whether width-masked `raw` lies inside `vr`
+/// (rejecting non-finite floats and `-0.0` when `vr.min_raw == Some(+0.0)`).
+pub open spec fn raw_within_valid_range_rev0_spec(
+    dt: Rev0Dtype,
+    raw: u64,
+    vr: ResolvedValidRange,
+) -> bool {
+    let rc = raw & dt.width_mask_spec();
+    if dt.is_float_spec() && !raw_float_is_finite_rev0_spec(dt, rc) {
+        false
+    } else if vr.min_raw.is_none() && vr.max_raw.is_none() {
+        true
+    } else {
+        let ok_lo = match vr.min_raw {
+            Some(lo) => raw_total_order_key_spec(dt, rc) >= raw_total_order_key_spec(dt, lo),
+            None => true,
+        };
+        let ok_hi = match vr.max_raw {
+            Some(hi) => raw_total_order_key_spec(dt, rc) <= raw_total_order_key_spec(dt, hi),
+            None => true,
+        };
+        ok_lo && ok_hi
+    }
+}
+
+#[inline]
+pub(crate) fn raw_within_valid_range_rev0(
+    dt: Rev0Dtype,
+    raw: u64,
+    vr: ResolvedValidRange,
+) -> (ok: bool)
+    requires
+        dt.is_canonical_spec(),
+        vr.wf(dt),
+    ensures
+        ok == raw_within_valid_range_rev0_spec(dt, raw, vr),
+{
+    let wm = dt.width_mask();
+    let rc = raw & wm;
+    if dt.is_float() && !raw_float_is_finite_rev0(dt, rc) {
+        return false;
+    }
+    if vr.is_none() {
+        return true;
+    }
+    if let Some(lo) = vr.min_raw {
+        if raw_total_order_key(dt, rc) < raw_total_order_key(dt, lo) {
+            return false;
+        }
+    }
+    if let Some(hi) = vr.max_raw {
+        if raw_total_order_key(dt, rc) > raw_total_order_key(dt, hi) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Step 1 representable finite unit upward (`+1` on integers, `+1 ULP` in real value on floats,
+/// stepping `±0.0 -> +min_subnormal` and `-min_subnormal -> +0.0` so `-0.0` is never emitted).
+pub open spec fn raw_step_next_up_rev0_spec(dt: Rev0Dtype, raw: u64) -> Option<u64> {
+    let wm = dt.width_mask_spec();
+    let rc = raw & wm;
+    if dt.is_float_spec() {
+        let (sign_bit, mag_mask, inf_bits): (u64, u64, u64) = match dt {
+            Rev0Dtype::F16 => (0x8000u64, 0x7FFFu64, 0x7C00u64),
+            Rev0Dtype::BF16 => (0x8000u64, 0x7FFFu64, 0x7F80u64),
+            Rev0Dtype::F32 => (0x8000_0000u64, 0x7FFF_FFFFu64, 0x7F80_0000u64),
+            _ => (0x8000_0000_0000_0000u64, 0x7FFF_FFFF_FFFF_FFFFu64, 0x7FF0_0000_0000_0000u64),
+        };
+        let mag = rc & mag_mask;
+        let neg = (rc & sign_bit) != 0u64;
+        if mag >= inf_bits {
+            None
+        } else if !neg {
+            if mag < sub(inf_bits, 1u64) {
+                Some(add(mag, 1u64) & wm)
+            } else {
+                None
+            }
+        } else if mag == 0u64 {
+            Some(1u64 & wm)
+        } else if mag == 1u64 {
+            Some(0u64)
+        } else {
+            Some((sign_bit | sub(mag, 1u64)) & wm)
+        }
+    } else if dt.is_unsigned_int_spec() {
+        if rc < wm {
+            Some(add(rc, 1u64) & wm)
+        } else {
+            None
+        }
+    } else {
+        let w = dt.bit_width_spec();
+        let max_pos: u64 = sub(1u64 << sub(w, 1u32), 1u64);
+        if rc != max_pos {
+            Some(rc.wrapping_add(1u64) & wm)
+        } else {
+            None
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn raw_step_next_up_rev0(dt: Rev0Dtype, raw: u64) -> (res: Option<u64>)
+    requires
+        dt.is_canonical_spec(),
+    ensures
+        res == raw_step_next_up_rev0_spec(dt, raw),
+        match res {
+            Some(v) => (v & dt.width_mask_spec()) == v,
+            None => true,
+        },
+{
+    let wm = dt.width_mask();
+    let rc = raw & wm;
+    if dt.is_float() {
+        let (sign_bit, mag_mask, inf_bits): (u64, u64, u64) = match dt {
+            Rev0Dtype::F16 => (0x8000u64, 0x7FFFu64, 0x7C00u64),
+            Rev0Dtype::BF16 => (0x8000u64, 0x7FFFu64, 0x7F80u64),
+            Rev0Dtype::F32 => (0x8000_0000u64, 0x7FFF_FFFFu64, 0x7F80_0000u64),
+            _ => (0x8000_0000_0000_0000u64, 0x7FFF_FFFF_FFFF_FFFFu64, 0x7FF0_0000_0000_0000u64),
+        };
+        let mag = rc & mag_mask;
+        let neg = (rc & sign_bit) != 0;
+        if mag >= inf_bits {
+            return None;
+        }
+        if !neg {
+            if mag < inf_bits - 1 {
+                let v = (mag + 1) & wm;
+                proof {
+                    assert(mag < inf_bits && (inf_bits == 0x7C00u64 || inf_bits == 0x7F80u64
+                        || inf_bits == 0x7F80_0000u64 || inf_bits == 0x7FF0_0000_0000_0000u64)
+                        ==> sub(inf_bits, 1u64) == inf_bits - 1u64
+                            && (mag < inf_bits - 1u64 ==> add(mag, 1u64) == mag + 1u64)
+                            && ((add(mag, 1u64) & wm) & wm) == (add(mag, 1u64) & wm))
+                        by (bit_vector);
+                }
+                return Some(v);
+            }
+            return None;
+        }
+        if mag == 0 {
+            let v = 1 & wm;
+            proof {
+                assert(((1u64 & wm) & wm) == (1u64 & wm)) by (bit_vector);
+            }
+            return Some(v);
+        }
+        if mag == 1 {
+            proof { assert((0u64 & wm) == 0u64) by (bit_vector); }
+            return Some(0);
+        }
+        let v = (sign_bit | (mag - 1)) & wm;
+        proof {
+            assert(mag >= 2u64 ==> sub(mag, 1u64) == mag - 1u64
+                && (((sign_bit | sub(mag, 1u64)) & wm) & wm) == ((sign_bit | sub(mag, 1u64)) & wm))
+                by (bit_vector);
+        }
+        Some(v)
+    } else if dt.is_unsigned_int() {
+        if rc < wm {
+            let v = (rc + 1) & wm;
+            proof {
+                assert(rc < wm ==> add(rc, 1u64) == rc + 1u64
+                    && ((add(rc, 1u64) & wm) & wm) == (add(rc, 1u64) & wm))
+                    by (bit_vector);
+            }
+            Some(v)
+        } else {
+            None
+        }
+    } else {
+        let w = dt.bit_width();
+        proof {
+            assert(1u32 <= w && w <= 64u32
+                ==> sub(w, 1u32) == w - 1u32
+                    && (1u64 << sub(w, 1u32)) >= 1u64
+                    && sub(1u64 << sub(w, 1u32), 1u64) == (1u64 << sub(w, 1u32)) - 1u64)
+                by (bit_vector);
+        }
+        let max_pos: u64 = (1u64 << (w - 1)) - 1;
+        if rc != max_pos {
+            let v = rc.wrapping_add(1) & wm;
+            proof { assert(((rc.wrapping_add(1u64) & wm) & wm) == (rc.wrapping_add(1u64) & wm)) by (bit_vector); }
+            Some(v)
+        } else {
+            None
+        }
+    }
+}
+
+/// Step 1 representable finite unit downward (`-1` on integers, `-1 ULP` in real value on floats,
+/// stepping `±0.0 -> -min_subnormal` and `+min_subnormal -> +0.0`).
+pub open spec fn raw_step_next_down_rev0_spec(dt: Rev0Dtype, raw: u64) -> Option<u64> {
+    let wm = dt.width_mask_spec();
+    let rc = raw & wm;
+    if dt.is_float_spec() {
+        let (sign_bit, mag_mask, inf_bits): (u64, u64, u64) = match dt {
+            Rev0Dtype::F16 => (0x8000u64, 0x7FFFu64, 0x7C00u64),
+            Rev0Dtype::BF16 => (0x8000u64, 0x7FFFu64, 0x7F80u64),
+            Rev0Dtype::F32 => (0x8000_0000u64, 0x7FFF_FFFFu64, 0x7F80_0000u64),
+            _ => (0x8000_0000_0000_0000u64, 0x7FFF_FFFF_FFFF_FFFFu64, 0x7FF0_0000_0000_0000u64),
+        };
+        let mag = rc & mag_mask;
+        let neg = (rc & sign_bit) != 0u64;
+        if mag >= inf_bits {
+            None
+        } else if neg {
+            if mag < sub(inf_bits, 1u64) {
+                Some((sign_bit | add(mag, 1u64)) & wm)
+            } else {
+                None
+            }
+        } else if mag == 0u64 {
+            Some((sign_bit | 1u64) & wm)
+        } else if mag == 1u64 {
+            Some(0u64)
+        } else {
+            Some(sub(mag, 1u64) & wm)
+        }
+    } else if dt.is_unsigned_int_spec() {
+        if rc > 0u64 {
+            Some(sub(rc, 1u64) & wm)
+        } else {
+            None
+        }
+    } else {
+        let w = dt.bit_width_spec();
+        let min_neg: u64 = 1u64 << sub(w, 1u32);
+        if rc != min_neg {
+            Some(rc.wrapping_sub(1u64) & wm)
+        } else {
+            None
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn raw_step_next_down_rev0(dt: Rev0Dtype, raw: u64) -> (res: Option<u64>)
+    requires
+        dt.is_canonical_spec(),
+    ensures
+        res == raw_step_next_down_rev0_spec(dt, raw),
+        match res {
+            Some(v) => (v & dt.width_mask_spec()) == v,
+            None => true,
+        },
+{
+    let wm = dt.width_mask();
+    let rc = raw & wm;
+    if dt.is_float() {
+        let (sign_bit, mag_mask, inf_bits): (u64, u64, u64) = match dt {
+            Rev0Dtype::F16 => (0x8000u64, 0x7FFFu64, 0x7C00u64),
+            Rev0Dtype::BF16 => (0x8000u64, 0x7FFFu64, 0x7F80u64),
+            Rev0Dtype::F32 => (0x8000_0000u64, 0x7FFF_FFFFu64, 0x7F80_0000u64),
+            _ => (0x8000_0000_0000_0000u64, 0x7FFF_FFFF_FFFF_FFFFu64, 0x7FF0_0000_0000_0000u64),
+        };
+        let mag = rc & mag_mask;
+        let neg = (rc & sign_bit) != 0;
+        if mag >= inf_bits {
+            return None;
+        }
+        if neg {
+            if mag < inf_bits - 1 {
+                let v = (sign_bit | (mag + 1)) & wm;
+                proof {
+                    assert(mag < inf_bits && (inf_bits == 0x7C00u64 || inf_bits == 0x7F80u64
+                        || inf_bits == 0x7F80_0000u64 || inf_bits == 0x7FF0_0000_0000_0000u64)
+                        ==> sub(inf_bits, 1u64) == inf_bits - 1u64
+                            && (mag < inf_bits - 1u64 ==> add(mag, 1u64) == mag + 1u64)
+                            && (((sign_bit | add(mag, 1u64)) & wm) & wm) == ((sign_bit | add(mag, 1u64)) & wm))
+                        by (bit_vector);
+                }
+                return Some(v);
+            }
+            return None;
+        }
+        if mag == 0 {
+            let v = (sign_bit | 1) & wm;
+            proof { assert((((sign_bit | 1u64) & wm) & wm) == ((sign_bit | 1u64) & wm)) by (bit_vector); }
+            return Some(v);
+        }
+        if mag == 1 {
+            proof { assert((0u64 & wm) == 0u64) by (bit_vector); }
+            return Some(0);
+        }
+        let v = (mag - 1) & wm;
+        proof {
+            assert(mag >= 2u64 ==> sub(mag, 1u64) == mag - 1u64
+                && ((sub(mag, 1u64) & wm) & wm) == (sub(mag, 1u64) & wm))
+                by (bit_vector);
+        }
+        Some(v)
+    } else if dt.is_unsigned_int() {
+        if rc > 0 {
+            let v = (rc - 1) & wm;
+            proof {
+                assert(rc > 0u64 ==> sub(rc, 1u64) == rc - 1u64
+                    && ((sub(rc, 1u64) & wm) & wm) == (sub(rc, 1u64) & wm))
+                    by (bit_vector);
+            }
+            Some(v)
+        } else {
+            None
+        }
+    } else {
+        let w = dt.bit_width();
+        proof {
+            assert(1u32 <= w && w <= 64u32 ==> sub(w, 1u32) == w - 1u32) by (bit_vector);
+        }
+        let min_neg: u64 = 1u64 << (w - 1);
+        if rc != min_neg {
+            let v = rc.wrapping_sub(1) & wm;
+            proof { assert(((rc.wrapping_sub(1u64) & wm) & wm) == (rc.wrapping_sub(1u64) & wm)) by (bit_vector); }
+            Some(v)
+        } else {
+            None
+        }
+    }
+}
+
 /// FPU-free `$C^0$` piecewise-dyadic read-plus-shot-noise companded reconstruction (`Tolerance::AbsAndRel`).
 pub open spec fn compand_dither_recon_raw_spec(
     dtype: Dtype,
