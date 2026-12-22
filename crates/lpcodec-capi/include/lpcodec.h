@@ -207,7 +207,7 @@ typedef struct lpcodec_encode_config_t {
     lpcodec_dither_mode_t dither_mode;
     uint32_t dither_key[4];
 
-    /** -1 = default policy, 0 = false, 1 = true (float Absolute signed-zero override). */
+    /** -1 = default policy, 0 = canonicalize -0.0 -> +0.0 across float tolerances, 1 = preserve -0.0 bit-exact. */
     int32_t preserve_signed_zero;
     /** Keep exact 0 / +0.0 un-dithered via background masking in lossy modes (default: false). */
     bool preserve_zero_in_lossy;

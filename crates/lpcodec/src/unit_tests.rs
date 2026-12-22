@@ -399,11 +399,15 @@ fn theorem_audit_sentinels_execute_at_runtime() {
         .iter()
         .flat_map(|v| v.to_le_bytes())
         .collect();
+    let cfg_f_het = EncodeConfig {
+        nodata: NodataValue::FloatNaN,
+        ..EncodeConfig::default()
+    };
     let (dec_het_f, dec_sig_f) = audit_e2e_heteroscedastic_and_sigma_map(
         &f32_bytes,
         Dtype::F32,
         &[2, 3],
-        &cfg_fabs,
+        &cfg_f_het,
         &sigma_f32_map,
         &[2, 3],
         &sigma_f32_map,
@@ -421,7 +425,7 @@ fn theorem_audit_sentinels_execute_at_runtime() {
         &f32_bytes,
         Dtype::F32,
         &[2, 3],
-        &cfg_fabs,
+        &cfg_f_het,
         &broadcast_row,
         &[3],
         &broadcast_row,
@@ -431,6 +435,27 @@ fn theorem_audit_sentinels_execute_at_runtime() {
     );
     assert_eq!(dec_het_bcast.data.len(), f32_bytes.len());
     assert_eq!(dec_sig_bcast.data.len(), f32_bytes.len());
+
+    let (r_std, r_het, r_sig, r_pck, r_frm) =
+        crate::theorem_audit::audit_e2e_option_combination_rejections(
+            &f32_bytes,
+            Dtype::F32,
+            crate::rev0_prim::Rev0Dtype::IntBits(1),
+            &[2, 3],
+            &[3],
+            0,
+            &EncodeConfig {
+                nodata: NodataValue::FloatNaN,
+                tolerance: Tolerance::LosslessUnsignedZero,
+                preserve_signed_zero: Some(true),
+                ..EncodeConfig::default()
+            },
+            &sigma_f32_map,
+            &[2, 3],
+            1.0,
+            crate::quant::InvalidMapEntryPolicy::Error,
+        );
+    assert!(r_std.is_err() && r_het.is_err() && r_sig.is_err() && r_pck.is_err() && r_frm.is_err());
 
     let (enc_dith_fast, _) =
         crate::nd::encode_array(&f32_bytes, Dtype::F32, &[2, 3], &cfg_fabs).unwrap();

@@ -131,6 +131,7 @@ impl EncodeConfig {
             res.max_subchunk_shape.is_none(),
             res.subchunk_target_elems == 16384,
             res.tolerance == Tolerance::Lossless,
+            res.preserve_signed_zero.is_none(),
             res.valid_range == ValidRange::None,
             res.categorical_values@.len() == 0,
             res.order_strategy == (match effort {
@@ -180,6 +181,7 @@ impl Default for EncodeConfig {
             res.max_subchunk_shape.is_none(),
             res.subchunk_target_elems == 16384,
             res.tolerance == Tolerance::Lossless,
+            res.preserve_signed_zero.is_none(),
             res.valid_range == ValidRange::None,
             res.categorical_values@.len() == 0,
     {
@@ -264,6 +266,11 @@ pub open spec fn valid_shape_and_order_spec(
     let num_elems = crate::dtype::shape_prod_spec(shape, ndim as int);
     let bw = dtype.byte_width_spec() as nat;
     ndim <= 15
+        && config.subchunk_target_elems >= 1
+        && crate::quant::nodata_wf_rev0_spec(
+            config.nodata,
+            Rev0Dtype::from_base_dtype_spec(dtype),
+        )
         && (forall|d: int| 0 <= d < ndim ==> #[trigger] shape[d] <= u32::MAX as usize)
         && data.len() == num_elems * bw
         && data.len() <= (usize::MAX / 16) as nat
@@ -299,8 +306,8 @@ pub open spec fn valid_encode_input_shape_spec(
 }
 
 /// Open specification predicate characterizing every valid input across ALL tolerance modes
-/// (`Lossless`, `LosslessUnsignedZero`, `Relative`, `RelativeUnsignedZero`, `Absolute`) for which
-/// `encode_array` is **mathematically guaranteed to succeed (`res.is_ok()`)**.
+/// (`Lossless`, `LosslessUnsignedZero`, `Relative`, `RelativeUnsignedZero`, `Absolute`, `AbsAndRel`)
+/// for which `encode_array` is **mathematically guaranteed to succeed (`res.is_ok()`)**.
 pub open spec fn valid_encode_input(
     data: Seq<u8>,
     dtype: Dtype,
@@ -308,6 +315,11 @@ pub open spec fn valid_encode_input(
     config: EncodeConfig,
 ) -> bool {
     valid_encode_input_shape_spec(data, dtype, shape, config)
+        && crate::quant::signed_zero_config_wf_rev0_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.tolerance,
+            config.preserve_signed_zero,
+        )
         && match config.tolerance {
             Tolerance::Lossless => true,
             Tolerance::LosslessUnsignedZero => dtype.is_float_spec(),
@@ -330,6 +342,11 @@ pub open spec fn valid_lossless_encode_input(
     config: EncodeConfig,
 ) -> bool {
     matches!(config.tolerance, Tolerance::Lossless)
+        && crate::quant::signed_zero_config_wf_rev0_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.tolerance,
+            config.preserve_signed_zero,
+        )
         && valid_encode_input_shape_spec(data, dtype, shape, config)
 }
 
@@ -345,6 +362,32 @@ pub fn encode_array(
     ensures
         valid_encode_input(data@, dtype, shape@, *config) ==> res.is_ok(),
         valid_lossless_encode_input(data@, dtype, shape@, *config) ==> res.is_ok(),
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !crate::quant::nodata_wf_rev0_spec(
+            config.nodata,
+            Rev0Dtype::from_base_dtype_spec(dtype),
+        ) ==> res.is_err(),
+        !crate::quant::valid_range_wf_rev0_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.valid_range,
+        ) ==> res.is_err(),
+        !crate::quant::categorical_values_wf_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.categorical_values@,
+        ) ==> res.is_err(),
+        !crate::quant::signed_zero_config_wf_rev0_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.tolerance,
+            config.preserve_signed_zero,
+        ) ==> res.is_err(),
+        (!dtype.is_float_spec()
+            && matches!(
+                config.tolerance,
+                Tolerance::LosslessUnsignedZero
+                    | Tolerance::Relative { .. }
+                    | Tolerance::RelativeUnsignedZero { .. }
+                    | Tolerance::AbsAndRel { .. }
+            )) ==> res.is_err(),
         match res {
             Ok((encoded, stats)) => {
                 let num_elems_nat = crate::dtype::shape_prod_spec(shape@, shape@.len() as int);
@@ -854,6 +897,28 @@ pub fn encode_array_with_subchunk_dither(
     subchunk_dither: &[SubchunkDither],
 ) -> (res: Result<(Vec<u8>, EncodeStats), LpcodecError>)
     ensures
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !crate::quant::nodata_wf_rev0_spec(
+            config.nodata,
+            Rev0Dtype::from_base_dtype_spec(dtype),
+        ) ==> res.is_err(),
+        !crate::quant::valid_range_wf_rev0_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.valid_range,
+        ) ==> res.is_err(),
+        !crate::quant::categorical_values_wf_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.categorical_values@,
+        ) ==> res.is_err(),
+        !crate::quant::signed_zero_config_wf_rev0_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.tolerance,
+            config.preserve_signed_zero,
+        ) ==> res.is_err(),
+        !crate::quant::tolerance_scalar_wf_rev0_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.tolerance,
+        ) ==> res.is_err(),
         match config.tolerance {
             Tolerance::Lossless => match res {
                 Ok((encoded, stats)) => {
@@ -1207,10 +1272,20 @@ pub open spec fn valid_reencode_input(
 ) -> bool {
     matches!(config.tolerance, Tolerance::Lossless)
         && config.subchunk_target_elems >= 1
+        && matches!(config.valid_range, ValidRange::None)
         && match crate::decoder::spec_decode_array(encoded, max_elements) {
-            Some((_dtype, shape_seq, orig_bytes)) => {
+            Some((dtype, shape_seq, orig_bytes)) => {
                 let num_elems = crate::dtype::shape_prod_spec(shape_seq, shape_seq.len() as int);
                 orig_bytes.len() <= (usize::MAX / 16) as nat
+                    && crate::quant::nodata_wf_rev0_spec(
+                        config.nodata,
+                        Rev0Dtype::from_base_dtype_spec(dtype),
+                    )
+                    && crate::quant::signed_zero_config_wf_rev0_spec(
+                        Rev0Dtype::from_base_dtype_spec(dtype),
+                        config.tolerance,
+                        config.preserve_signed_zero,
+                    )
                     && (match config.subchunk_shape {
                         None => true,
                         Some(sc) => sc@.len() == shape_seq.len()
@@ -1294,6 +1369,7 @@ pub open spec fn valid_heteroscedastic_encode_input(
     let bw = dtype.byte_width_spec() as int;
     let nd = config.nodata.normalize_for_dtype_spec(dtype);
     valid_encode_input_shape_spec(data, dtype, shape, config)
+        && crate::quant::hetero_tolerance_wf_spec(dtype, config.tolerance, config.preserve_signed_zero)
         && crate::tile_proof::broadcast_shape_compatible_spec(map_shape, shape)
         && map_elems <= (usize::MAX / 8) as nat
         && map_f64_le.len() == map_elems * 8
@@ -1331,6 +1407,7 @@ pub open spec fn valid_noise_sigma_map_encode_input(
     let bw = dtype.byte_width_spec() as int;
     let nd = config.nodata.normalize_for_dtype_spec(dtype);
     valid_encode_input_shape_spec(data, dtype, shape, config)
+        && crate::quant::hetero_tolerance_wf_spec(dtype, config.tolerance, config.preserve_signed_zero)
         && crate::quant::abs_tol_is_valid_f64_spec(step_over_sigma)
         && crate::tile_proof::broadcast_shape_compatible_spec(sigma_shape, shape)
         && map_elems <= ((isize::MAX as usize) / 8) as nat
@@ -1367,6 +1444,21 @@ pub fn encode_array_heteroscedastic(
             data@, dtype, shape@, *config, map_f64_le@, map_shape@,
         ) ==> res.is_ok(),
         !crate::tile_proof::broadcast_shape_compatible_spec(map_shape@, shape@) ==> res.is_err(),
+        !crate::quant::hetero_tolerance_wf_spec(dtype, config.tolerance, config.preserve_signed_zero)
+            ==> res.is_err(),
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !crate::quant::nodata_wf_rev0_spec(
+            config.nodata,
+            Rev0Dtype::from_base_dtype_spec(dtype),
+        ) ==> res.is_err(),
+        !crate::quant::valid_range_wf_rev0_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.valid_range,
+        ) ==> res.is_err(),
+        !crate::quant::categorical_values_wf_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.categorical_values@,
+        ) ==> res.is_err(),
         match res {
             Ok((encoded, stats)) => {
                 let num_elems_nat = crate::dtype::shape_prod_spec(shape@, shape@.len() as int);
@@ -1417,8 +1509,8 @@ pub fn encode_array_heteroscedastic(
                                         config.valid_range,
                                         config.categorical_values@,
                                         config.preserve_zero_in_lossy,
-                                        config.preserve_signed_zero == Some(false),
-                                        config.preserve_signed_zero == Some(true),
+                                        crate::quant::hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero) == Some(false),
+                                        crate::quant::hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero) == Some(true),
                                         r0,
                                         r1,
                                     )
@@ -1429,7 +1521,9 @@ pub fn encode_array_heteroscedastic(
                                 }))
                             && (matches!(config.valid_range, ValidRange::None) ==> crate::dither::chunk_abs_dither_integrity_spec(
                                 data@, dec_bytes, dtype, shape@, stats.subchunk_shape@,
-                                config.dither, config.preserve_signed_zero, stats.dither_chunk_key,
+                                config.dither,
+                                crate::quant::hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero),
+                                stats.dither_chunk_key,
                             ))
                         }
                         None => false,
@@ -1466,11 +1560,27 @@ pub fn encode_array_heteroscedastic_with_policy(
             data@, dtype, shape@, *config, map_f64_le@, map_shape@,
         ) ==> res.is_ok(),
         (matches!(policy, InvalidMapEntryPolicy::Lossless)
+            && crate::quant::hetero_tolerance_wf_spec(dtype, config.tolerance, config.preserve_signed_zero)
             && valid_encode_input_shape_spec(data@, dtype, shape@, *config)
             && crate::tile_proof::broadcast_shape_compatible_spec(map_shape@, shape@)
             && crate::dtype::shape_prod_spec(map_shape@, map_shape@.len() as int) <= (usize::MAX / 8) as nat
             && map_f64_le@.len() == crate::dtype::shape_prod_spec(map_shape@, map_shape@.len() as int) * 8) ==> res.is_ok(),
         !crate::tile_proof::broadcast_shape_compatible_spec(map_shape@, shape@) ==> res.is_err(),
+        !crate::quant::hetero_tolerance_wf_spec(dtype, config.tolerance, config.preserve_signed_zero)
+            ==> res.is_err(),
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !crate::quant::nodata_wf_rev0_spec(
+            config.nodata,
+            Rev0Dtype::from_base_dtype_spec(dtype),
+        ) ==> res.is_err(),
+        !crate::quant::valid_range_wf_rev0_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.valid_range,
+        ) ==> res.is_err(),
+        !crate::quant::categorical_values_wf_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.categorical_values@,
+        ) ==> res.is_err(),
         match res {
             Ok((encoded, stats)) => {
                 let num_elems_nat = crate::dtype::shape_prod_spec(shape@, shape@.len() as int);
@@ -1520,8 +1630,8 @@ pub fn encode_array_heteroscedastic_with_policy(
                                         config.valid_range,
                                         config.categorical_values@,
                                         config.preserve_zero_in_lossy,
-                                        config.preserve_signed_zero == Some(false),
-                                        config.preserve_signed_zero == Some(true),
+                                        crate::quant::hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero) == Some(false),
+                                        crate::quant::hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero) == Some(true),
                                         r0,
                                         r1,
                                     )
@@ -1532,7 +1642,9 @@ pub fn encode_array_heteroscedastic_with_policy(
                                 }))
                             && (matches!(config.valid_range, ValidRange::None) ==> crate::dither::chunk_abs_dither_integrity_spec(
                                 data@, dec_bytes, dtype, shape@, stats.subchunk_shape@,
-                                config.dither, config.preserve_signed_zero, stats.dither_chunk_key,
+                                config.dither,
+                                crate::quant::hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero),
+                                stats.dither_chunk_key,
                             ))
                         }
                         None => false,
@@ -1563,6 +1675,21 @@ pub fn encode_array_noise_sigma_map(
     ensures
         !crate::quant::abs_tol_is_valid_f64_spec(step_over_sigma) ==> res.is_err(),
         !crate::tile_proof::broadcast_shape_compatible_spec(sigma_shape@, shape@) ==> res.is_err(),
+        !crate::quant::hetero_tolerance_wf_spec(dtype, config.tolerance, config.preserve_signed_zero)
+            ==> res.is_err(),
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !crate::quant::nodata_wf_rev0_spec(
+            config.nodata,
+            Rev0Dtype::from_base_dtype_spec(dtype),
+        ) ==> res.is_err(),
+        !crate::quant::valid_range_wf_rev0_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.valid_range,
+        ) ==> res.is_err(),
+        !crate::quant::categorical_values_wf_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.categorical_values@,
+        ) ==> res.is_err(),
         valid_noise_sigma_map_encode_input(
             data@, dtype, shape@, *config, sigma_f64_le@, sigma_shape@, step_over_sigma,
         ) ==> res.is_ok(),
@@ -1600,7 +1727,9 @@ pub fn encode_array_noise_sigma_map(
                                         == Some((dtype, shape@, dec_bytes)))
                             && (matches!(config.valid_range, ValidRange::None) ==> crate::dither::chunk_abs_dither_integrity_spec(
                                 data@, dec_bytes, dtype, shape@, stats.subchunk_shape@,
-                                config.dither, config.preserve_signed_zero, stats.dither_chunk_key,
+                                config.dither,
+                                crate::quant::hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero),
+                                stats.dither_chunk_key,
                             ))
                             && (forall|i: int| #![trigger crate::dtype::le_bytes_to_u64_spec(dec_bytes, dtype, i * bw)]
                                 0 <= i < num_elems as int ==> ({
@@ -1613,6 +1742,17 @@ pub fn encode_array_noise_sigma_map(
                                     (r1 & dtype.width_mask_spec()) == r1
                                     && crate::quant::cat_and_valid_range_elem_ok(
                                         dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
+                                    )
+                                    && crate::quant::zero_and_sign_elem_ok(
+                                        dtype,
+                                        nd,
+                                        config.valid_range,
+                                        config.categorical_values@,
+                                        config.preserve_zero_in_lossy,
+                                        crate::quant::hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero) == Some(false),
+                                        crate::quant::hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero) == Some(true),
+                                        r0,
+                                        r1,
                                     )
                                     && if dtype.is_float_spec() {
                                         ((nd.is_nodata_raw_spec(dtype, r0) || !crate::quant::float_is_finite_spec(dtype, r0)) ==> r1 == r0)
@@ -1753,6 +1893,17 @@ pub fn encode_array_noise_sigma_map(
             && crate::quant::cat_and_valid_range_elem_ok(
                 dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
             )
+            && crate::quant::zero_and_sign_elem_ok(
+                dtype,
+                nd,
+                config.valid_range,
+                config.categorical_values@,
+                config.preserve_zero_in_lossy,
+                crate::quant::hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero) == Some(false),
+                crate::quant::hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero) == Some(true),
+                r0,
+                r1,
+            )
             && if dtype.is_float_spec() {
                 ((nd.is_nodata_raw_spec(dtype, r0) || !crate::quant::float_is_finite_spec(dtype, r0)) ==> r1 == r0)
                 && ((!nd.is_nodata_raw_spec(dtype, r0) && crate::quant::float_is_finite_spec(dtype, r0)) ==> ({
@@ -1844,10 +1995,26 @@ pub fn encode_array_noise_sigma_map_with_policy(
     ensures
         !crate::quant::abs_tol_is_valid_f64_spec(step_over_sigma) ==> res.is_err(),
         !crate::tile_proof::broadcast_shape_compatible_spec(sigma_shape@, shape@) ==> res.is_err(),
+        !crate::quant::hetero_tolerance_wf_spec(dtype, config.tolerance, config.preserve_signed_zero)
+            ==> res.is_err(),
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !crate::quant::nodata_wf_rev0_spec(
+            config.nodata,
+            Rev0Dtype::from_base_dtype_spec(dtype),
+        ) ==> res.is_err(),
+        !crate::quant::valid_range_wf_rev0_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.valid_range,
+        ) ==> res.is_err(),
+        !crate::quant::categorical_values_wf_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.categorical_values@,
+        ) ==> res.is_err(),
         valid_noise_sigma_map_encode_input(
             data@, dtype, shape@, *config, sigma_f64_le@, sigma_shape@, step_over_sigma,
         ) ==> res.is_ok(),
         (matches!(policy, InvalidMapEntryPolicy::Lossless)
+            && crate::quant::hetero_tolerance_wf_spec(dtype, config.tolerance, config.preserve_signed_zero)
             && crate::quant::abs_tol_is_valid_f64_spec(step_over_sigma)
             && valid_encode_input_shape_spec(data@, dtype, shape@, *config)
             && crate::tile_proof::broadcast_shape_compatible_spec(sigma_shape@, shape@)
@@ -1887,7 +2054,9 @@ pub fn encode_array_noise_sigma_map_with_policy(
                                         == Some((dtype, shape@, dec_bytes)))
                             && (matches!(config.valid_range, ValidRange::None) ==> crate::dither::chunk_abs_dither_integrity_spec(
                                 data@, dec_bytes, dtype, shape@, stats.subchunk_shape@,
-                                config.dither, config.preserve_signed_zero, stats.dither_chunk_key,
+                                config.dither,
+                                crate::quant::hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero),
+                                stats.dither_chunk_key,
                             ))
                             && (forall|i: int| #![trigger crate::dtype::le_bytes_to_u64_spec(dec_bytes, dtype, i * bw)]
                                 0 <= i < num_elems as int ==> ({
@@ -1901,6 +2070,17 @@ pub fn encode_array_noise_sigma_map_with_policy(
                                     (r1 & dtype.width_mask_spec()) == r1
                                     && crate::quant::cat_and_valid_range_elem_ok(
                                         dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
+                                    )
+                                    && crate::quant::zero_and_sign_elem_ok(
+                                        dtype,
+                                        nd,
+                                        config.valid_range,
+                                        config.categorical_values@,
+                                        config.preserve_zero_in_lossy,
+                                        crate::quant::hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero) == Some(false),
+                                        crate::quant::hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero) == Some(true),
+                                        r0,
+                                        r1,
                                     )
                                     && if dtype.is_float_spec() {
                                         ((nd.is_nodata_raw_spec(dtype, r0) || !crate::quant::float_is_finite_spec(dtype, r0)) ==> r1 == r0)
@@ -2027,6 +2207,17 @@ pub fn encode_array_noise_sigma_map_with_policy(
                     && crate::quant::cat_and_valid_range_elem_ok(
                         dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
                     )
+                    && crate::quant::zero_and_sign_elem_ok(
+                        dtype,
+                        nd,
+                        config.valid_range,
+                        config.categorical_values@,
+                        config.preserve_zero_in_lossy,
+                        crate::quant::hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero) == Some(false),
+                        crate::quant::hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero) == Some(true),
+                        r0,
+                        r1,
+                    )
                     && if dtype.is_float_spec() {
                         ((nd.is_nodata_raw_spec(dtype, r0) || !crate::quant::float_is_finite_spec(dtype, r0)) ==> r1 == r0)
                         && ((!nd.is_nodata_raw_spec(dtype, r0) && crate::quant::float_is_finite_spec(dtype, r0)) ==> ({
@@ -2122,6 +2313,9 @@ pub fn encode_packed_array_rev0(
         (matches!(config.tolerance, Tolerance::Lossless)
             && matches!(config.valid_range, ValidRange::None)
             && config.categorical_values@.len() == 0
+            && config.subchunk_target_elems >= 1
+            && crate::quant::nodata_wf_rev0_spec(config.nodata, dt)
+            && crate::quant::signed_zero_config_wf_rev0_spec(dt, config.tolerance, config.preserve_signed_zero)
             && config.subchunk_shape.is_none()
             && config.max_subchunk_shape.is_none()
             && !matches!(config.order_strategy, OrderStrategy::Fixed(_))
@@ -2134,6 +2328,12 @@ pub fn encode_packed_array_rev0(
                     | Tolerance::RelativeUnsignedZero { .. }
                     | Tolerance::AbsAndRel { .. }
             )) ==> res.is_err(),
+        !crate::quant::tolerance_scalar_wf_rev0_spec(dt, config.tolerance) ==> res.is_err(),
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !crate::quant::nodata_wf_rev0_spec(config.nodata, dt) ==> res.is_err(),
+        !crate::quant::valid_range_wf_rev0_spec(dt, config.valid_range) ==> res.is_err(),
+        !crate::quant::signed_zero_config_wf_rev0_spec(dt, config.tolerance, config.preserve_signed_zero)
+            ==> res.is_err(),
         !crate::quant::categorical_values_wf_spec(dt, config.categorical_values@) ==> res.is_err(),
         match res {
             Ok((encoded, _stats)) => {
@@ -2289,6 +2489,12 @@ pub fn encode_subchunk_frame_at_index(
                     | Tolerance::RelativeUnsignedZero { .. }
                     | Tolerance::AbsAndRel { .. }
             )) ==> res.is_err(),
+        !crate::quant::tolerance_scalar_wf_rev0_spec(dt, config.tolerance) ==> res.is_err(),
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !crate::quant::nodata_wf_rev0_spec(config.nodata, dt) ==> res.is_err(),
+        !crate::quant::valid_range_wf_rev0_spec(dt, config.valid_range) ==> res.is_err(),
+        !crate::quant::signed_zero_config_wf_rev0_spec(dt, config.tolerance, config.preserve_signed_zero)
+            ==> res.is_err(),
         !crate::quant::categorical_values_wf_spec(dt, config.categorical_values@) ==> res.is_err(),
         match res {
             Ok(encoded) => {

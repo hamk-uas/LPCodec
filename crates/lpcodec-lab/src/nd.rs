@@ -6112,6 +6112,132 @@ pub fn encode_array(
     encode_array_inner(data, dtype, shape, config, None, None, None)
 }
 
+fn validate_nodata_for_dtype(nodata: NodataValue, dtype: Dtype) -> Result<(), LpcodecError> {
+    match nodata {
+        NodataValue::None => Ok(()),
+        NodataValue::Bits(b) => {
+            if (b & dtype.width_mask()) == b {
+                Ok(())
+            } else {
+                Err(LpcodecError::InvalidConfig(
+                    "nodata sentinel bit pattern exceeds dtype width",
+                ))
+            }
+        }
+        NodataValue::FloatNaN => {
+            if dtype.is_float() {
+                Ok(())
+            } else {
+                Err(LpcodecError::InvalidConfig(
+                    "FloatNaN nodata requires floating-point dtype",
+                ))
+            }
+        }
+    }
+}
+
+fn validate_scalar_tolerance_and_signed_zero(
+    dtype: Dtype,
+    tol: Tolerance,
+    preserve_signed_zero: Option<bool>,
+) -> Result<(), LpcodecError> {
+    match tol {
+        Tolerance::Lossless => {
+            if dtype.is_float() && matches!(preserve_signed_zero, Some(false)) {
+                return Err(LpcodecError::InvalidConfig(
+                    "Tolerance::Lossless on float contradicts preserve_signed_zero=Some(false); use Tolerance::LosslessUnsignedZero",
+                ));
+            }
+        }
+        Tolerance::LosslessUnsignedZero => {
+            if !dtype.is_float() {
+                return Err(LpcodecError::InvalidConfig(
+                    "LosslessUnsignedZero requires floating-point dtype",
+                ));
+            }
+            if matches!(preserve_signed_zero, Some(true)) {
+                return Err(LpcodecError::InvalidConfig(
+                    "Tolerance::LosslessUnsignedZero contradicts preserve_signed_zero=Some(true)",
+                ));
+            }
+        }
+        Tolerance::Relative { .. } => {
+            if !dtype.is_float() {
+                return Err(LpcodecError::InvalidConfig(
+                    "Relative tolerance requires floating-point dtype",
+                ));
+            }
+            if matches!(preserve_signed_zero, Some(false)) {
+                return Err(LpcodecError::InvalidConfig(
+                    "Tolerance::Relative contradicts preserve_signed_zero=Some(false); use Tolerance::RelativeUnsignedZero",
+                ));
+            }
+        }
+        Tolerance::RelativeUnsignedZero { .. } => {
+            if !dtype.is_float() {
+                return Err(LpcodecError::InvalidConfig(
+                    "RelativeUnsignedZero tolerance requires floating-point dtype",
+                ));
+            }
+            if matches!(preserve_signed_zero, Some(true)) {
+                return Err(LpcodecError::InvalidConfig(
+                    "Tolerance::RelativeUnsignedZero contradicts preserve_signed_zero=Some(true)",
+                ));
+            }
+        }
+        Tolerance::Absolute { max_error } => {
+            if !max_error.is_finite() || max_error < 0.0 {
+                return Err(LpcodecError::InvalidConfig(
+                    "Absolute max_error must be finite and >= 0",
+                ));
+            }
+        }
+        Tolerance::AbsAndRel { max_abs_error, .. } => {
+            if !dtype.is_float() {
+                return Err(LpcodecError::InvalidConfig(
+                    "AbsAndRel tolerance requires floating-point dtype",
+                ));
+            }
+            if !max_abs_error.is_finite() || max_abs_error < 0.0 {
+                return Err(LpcodecError::InvalidConfig(
+                    "AbsAndRel max_abs_error must be finite and >= 0",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn prepare_hetero_encode_config<'a>(
+    dtype: Dtype,
+    config: &'a EncodeConfig,
+    for_zero_scale_lossless: bool,
+) -> Result<std::borrow::Cow<'a, EncodeConfig>, LpcodecError> {
+    let dt = dtype.canonicalize()?;
+    match config.tolerance {
+        Tolerance::Lossless => {}
+        Tolerance::LosslessUnsignedZero
+            if dt.is_float() && !matches!(config.preserve_signed_zero, Some(true)) => {}
+        _ => {
+            return Err(LpcodecError::InvalidConfig(
+                "heteroscedastic/sigma-map encoder requires default Tolerance::Lossless (or LosslessUnsignedZero on float); pass per-element bounds via the map",
+            ));
+        }
+    }
+    if dt.is_float()
+        && (matches!(config.tolerance, Tolerance::LosslessUnsignedZero)
+            || matches!(config.preserve_signed_zero, Some(false)))
+    {
+        let mut c = config.clone();
+        c.preserve_signed_zero = Some(false);
+        if for_zero_scale_lossless {
+            c.tolerance = Tolerance::LosslessUnsignedZero;
+        }
+        return Ok(std::borrow::Cow::Owned(c));
+    }
+    Ok(std::borrow::Cow::Borrowed(config))
+}
+
 /// Encode with a broadcastable little-endian `f64` pointwise `max_error` map `(max_err_f64_le, map_shape)`.
 pub fn encode_array_max_error_map_with_policy(
     data: &[u8],
@@ -6122,11 +6248,13 @@ pub fn encode_array_max_error_map_with_policy(
     map_shape: &[usize],
     policy: InvalidMapEntryPolicy,
 ) -> Result<(Vec<u8>, EncodeStats), LpcodecError> {
+    let eff_cfg = prepare_hetero_encode_config(dtype, config, false)?;
+    validate_nodata_for_dtype(eff_cfg.nodata, dtype.canonicalize()?)?;
     validate_broadcast_error_map(
         data,
         dtype,
         shape,
-        config.nodata,
+        eff_cfg.nodata,
         max_err_f64_le,
         map_shape,
         1.0,
@@ -6137,7 +6265,7 @@ pub fn encode_array_max_error_map_with_policy(
         shape: map_shape,
         scale: 1.0,
     };
-    encode_array_inner(data, dtype, shape, config, Some(em), None, None)
+    encode_array_inner(data, dtype, shape, &eff_cfg, Some(em), None, None)
 }
 
 /// Encode with a broadcastable little-endian `f64` standard-error (`sigma`) map `(sigma_f64_le, sigma_shape)`
@@ -6158,25 +6286,27 @@ pub fn encode_array_noise_sigma_map_with_policy(
         ));
     }
     let scale = 0.5 * step_over_sigma;
+    let eff_cfg = prepare_hetero_encode_config(dtype, config, scale == 0.0)?;
+    validate_nodata_for_dtype(eff_cfg.nodata, dtype.canonicalize()?)?;
     validate_broadcast_error_map(
         data,
         dtype,
         shape,
-        config.nodata,
+        eff_cfg.nodata,
         sigma_f64_le,
         sigma_shape,
         scale,
         policy,
     )?;
     if scale == 0.0 {
-        return encode_array_inner(data, dtype, shape, config, None, None, None);
+        return encode_array_inner(data, dtype, shape, &eff_cfg, None, None, None);
     }
     let em = ErrorMapSpec {
         le_bytes: sigma_f64_le,
         shape: sigma_shape,
         scale,
     };
-    encode_array_inner(data, dtype, shape, config, Some(em), None, None)
+    encode_array_inner(data, dtype, shape, &eff_cfg, Some(em), None, None)
 }
 
 fn validate_broadcast_error_map(
@@ -6429,14 +6559,7 @@ fn encode_array_inner(
     mut entropy_acc: Option<&mut EvalAcc>,
 ) -> Result<(Vec<u8>, EncodeStats), LpcodecError> {
     let dtype = dtype.canonicalize()?;
-    let norm_nodata = config.nodata.normalize_for_dtype(dtype);
-    let mut owned_cfg: Option<EncodeConfig> = None;
-    if norm_nodata != config.nodata {
-        let mut c = config.clone();
-        c.nodata = norm_nodata;
-        owned_cfg = Some(c);
-    }
-    let config = owned_cfg.as_ref().unwrap_or(config);
+    validate_nodata_for_dtype(config.nodata, dtype)?;
     if config.subchunk_target_elems == 0 {
         return Err(LpcodecError::InvalidConfig(
             "subchunk_target_elems must be >= 1",
@@ -6448,32 +6571,40 @@ fn encode_array_inner(
     if shape.len() > 15 {
         return Err(LpcodecError::InvalidConfig("ndim must be <= 15"));
     }
-    match config.tolerance {
-        Tolerance::LosslessUnsignedZero
-        | Tolerance::Relative { .. }
-        | Tolerance::RelativeUnsignedZero { .. }
-        | Tolerance::AbsAndRel { .. }
-            if !dtype.is_float() =>
+    if err_map.is_none() && forced_lossy_spec.is_none() {
+        validate_scalar_tolerance_and_signed_zero(
+            dtype,
+            config.tolerance,
+            config.preserve_signed_zero,
+        )?;
+    } else {
+        match config.tolerance {
+            Tolerance::LosslessUnsignedZero
+            | Tolerance::Relative { .. }
+            | Tolerance::RelativeUnsignedZero { .. }
+            | Tolerance::AbsAndRel { .. }
+                if !dtype.is_float() =>
+            {
+                return Err(LpcodecError::InvalidConfig(
+                    "floating-point tolerance requires a floating-point dtype",
+                ));
+            }
+            _ => {}
+        }
+        if let Tolerance::Absolute { max_error } = config.tolerance
+            && (!max_error.is_finite() || max_error < 0.0)
         {
             return Err(LpcodecError::InvalidConfig(
-                "floating-point tolerance requires a floating-point dtype",
+                "Absolute max_error must be finite and >= 0",
             ));
         }
-        _ => {}
-    }
-    if let Tolerance::Absolute { max_error } = config.tolerance
-        && (!max_error.is_finite() || max_error < 0.0)
-    {
-        return Err(LpcodecError::InvalidConfig(
-            "Absolute max_error must be finite and >= 0",
-        ));
-    }
-    if let Tolerance::AbsAndRel { max_abs_error, .. } = config.tolerance
-        && (!max_abs_error.is_finite() || max_abs_error < 0.0)
-    {
-        return Err(LpcodecError::InvalidConfig(
-            "AbsAndRel max_abs_error must be finite and >= 0",
-        ));
+        if let Tolerance::AbsAndRel { max_abs_error, .. } = config.tolerance
+            && (!max_abs_error.is_finite() || max_abs_error < 0.0)
+        {
+            return Err(LpcodecError::InvalidConfig(
+                "AbsAndRel max_abs_error must be finite and >= 0",
+            ));
+        }
     }
 
     let num_elems = checked_num_elements(shape)?;
@@ -9325,19 +9456,24 @@ pub fn encode_subchunk_frame_at_index(
             "subchunk_target_elems must be >= 1",
         ));
     }
+    validate_nodata_for_dtype(config.nodata, dtype)?;
+    validate_scalar_tolerance_and_signed_zero(
+        dtype,
+        config.tolerance,
+        config.preserve_signed_zero,
+    )?;
     if frame_tail_shape.len() >= 15 {
         return Err(LpcodecError::InvalidConfig(
             "frame_tail_shape rank must be <= 14",
         ));
     }
-    let norm_nodata = config.nodata.normalize_for_dtype(dtype);
-    let mut owned_cfg: Option<EncodeConfig> = None;
-    if norm_nodata != config.nodata {
-        let mut c = config.clone();
-        c.nodata = norm_nodata;
-        owned_cfg = Some(c);
+    for &d in frame_tail_shape {
+        if d > u32::MAX as usize {
+            return Err(LpcodecError::InvalidConfig(
+                "frame_tail_shape dimension exceeds u32::MAX",
+            ));
+        }
     }
-    let config = owned_cfg.as_ref().unwrap_or(config);
 
     let mut frame_shape = Vec::with_capacity(1 + frame_tail_shape.len());
     frame_shape.push(1);
@@ -9349,9 +9485,14 @@ pub fn encode_subchunk_frame_at_index(
         return Err(LpcodecError::InvalidConfig("invalid max_subchunk_shape"));
     }
     if let Some(sc) = &config.subchunk_shape
-        && (sc.len() != ndim || sc.iter().any(|&d| d == 0))
+        && sc.as_slice() != frame_shape.as_slice()
     {
-        return Err(LpcodecError::InvalidConfig("invalid explicit subchunk_shape"));
+        return Err(LpcodecError::InvalidConfig(
+            "subchunk_shape on single streaming frame must equal [1, frame_tail_shape...]",
+        ));
+    }
+    if let OrderStrategy::Fixed(ref p) = config.order_strategy {
+        p.validate(ndim)?;
     }
     let frame_elems = checked_num_elements(&frame_shape)?;
     let expected_bytes = dtype
@@ -9719,8 +9860,20 @@ pub fn reencode_preserving_dither(
     new_config: &EncodeConfig,
     max_elements: usize,
 ) -> Result<(Vec<u8>, EncodeStats), LpcodecError> {
+    if new_config.subchunk_target_elems == 0 {
+        return Err(LpcodecError::InvalidConfig(
+            "subchunk_target_elems must be >= 1",
+        ));
+    }
     let orig_hdr = parse_chunk_header(encoded, max_elements)?;
     let dec = decode_array_with_threads(encoded, max_elements, new_config.num_threads)?;
+    validate_nodata_for_dtype(new_config.nodata, dec.dtype)?;
+    let _ = new_config.valid_range.resolve(dec.dtype)?;
+    validate_scalar_tolerance_and_signed_zero(
+        dec.dtype,
+        new_config.tolerance,
+        new_config.preserve_signed_zero,
+    )?;
     let mut cfg = new_config.clone();
     if cfg.nodata == NodataValue::None && orig_hdr.nodata != NodataValue::None {
         cfg.nodata = orig_hdr.nodata;

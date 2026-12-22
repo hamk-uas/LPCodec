@@ -30886,7 +30886,10 @@ pub(crate) mod bridge {
         policy: crate::quant::InvalidMapEntryPolicy,
     ) -> Result<(Vec<u8>, crate::nd::EncodeStats), crate::error::LpcodecError> {
         guard_hint(|| {
-            let cfg = conv_config(config, None);
+            let mut cfg = conv_config(config, None);
+            if matches!(config.tolerance, crate::quant::Tolerance::LosslessUnsignedZero) {
+                cfg.preserve_signed_zero = Some(false);
+            }
             super::nd::encode_array_max_error_map_with_policy(
                 data,
                 conv_base_dtype(dtype),

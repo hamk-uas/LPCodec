@@ -1092,7 +1092,16 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
         return Err("specify at most one of --categorical-values or --categorical-bits".into());
     }
     let mut cfg = EncodeConfig::with_effort(effort);
-    cfg.tolerance = tolerance.unwrap_or(Tolerance::Lossless);
+    let base_tol = tolerance.unwrap_or(Tolerance::Lossless);
+    cfg.tolerance = if preserve_signed_zero == Some(false) && dtype.is_float() {
+        match base_tol {
+            Tolerance::Lossless => Tolerance::LosslessUnsignedZero,
+            Tolerance::Relative { keepbits } => Tolerance::RelativeUnsignedZero { keepbits },
+            other => other,
+        }
+    } else {
+        base_tol
+    };
     cfg.dither = if frame_index.is_some() && !dither_explicit {
         DitherMode::None
     } else {

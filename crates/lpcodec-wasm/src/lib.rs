@@ -1227,7 +1227,12 @@ pub unsafe extern "C" fn lpw_cast_scalar(
         let nodata_bits = (nodata_lo as u64) | ((nodata_hi as u64) << 32);
         let nodata = match nodata_kind {
             0 => NodataValue::None,
-            1 => NodataValue::Bits(nodata_bits & src_dt.width_mask()),
+            1 => {
+                if (nodata_bits & src_dt.width_mask()) != nodata_bits {
+                    return set_err(LPW_ERR_GENERAL, "nodata_bits out of range for src_dtype");
+                }
+                NodataValue::Bits(nodata_bits)
+            }
             2 => {
                 if !src_dt.is_float() {
                     return set_err(LPW_ERR_GENERAL, "float_nan requires float dtype");
@@ -1520,111 +1525,23 @@ pub unsafe extern "C" fn lpw_encode(
         };
         let mut cfg = EncodeConfig::with_effort(effort);
         cfg.num_threads = 1;
-
-        cfg.tolerance = match tol_mode {
-            0 => Tolerance::Lossless,
-            1 => Tolerance::LosslessUnsignedZero,
-            2 => {
-                if !tol_param_a.is_finite() || tol_param_a < 0.0 {
-                    return set_err(LPW_ERR_GENERAL, "absolute max_error must be finite and >= 0");
-                }
-                Tolerance::Absolute {
-                    max_error: tol_param_a,
-                }
-            }
-            3 => Tolerance::Relative {
-                keepbits: tol_keepbits,
-            },
-            4 => Tolerance::RelativeUnsignedZero {
-                keepbits: tol_keepbits,
-            },
-            5 => {
-                if !tol_param_a.is_finite() || tol_param_a <= 0.0 {
-                    return set_err(LPW_ERR_GENERAL, "relative max_rel_error must be finite and > 0");
-                }
-                Tolerance::relative_max_error(tol_param_a)
-            }
-            6 => {
-                if !tol_param_a.is_finite() || tol_param_a <= 0.0 {
-                    return set_err(LPW_ERR_GENERAL, "relative max_error_db must be finite and > 0");
-                }
-                Tolerance::relative_db(tol_param_a)
-            }
-            7 => {
-                if !tol_param_a.is_finite()
-                    || tol_param_a < 0.0
-                    || !tol_param_b.is_finite()
-                    || tol_param_b == 0.0
-                {
-                    return set_err(
-                        LPW_ERR_GENERAL,
-                        "cf_physical_error requires finite phys_max_error >= 0 and non-zero scale_factor",
-                    );
-                }
-                Tolerance::from_cf_physical_error(tol_param_a, tol_param_b)
-            }
-            8 => {
-                if !tol_param_a.is_finite()
-                    || tol_param_a < 0.0
-                    || !tol_param_b.is_finite()
-                    || tol_param_b < 0.0
-                {
-                    return set_err(
-                        LPW_ERR_GENERAL,
-                        "noise_sigma requires finite non-negative sigma and step_over_sigma",
-                    );
-                }
-                Tolerance::from_noise_sigma(tol_param_a, tol_param_b)
-            }
-            9 => {
-                if !tol_param_a.is_finite()
-                    || tol_param_a < 0.0
-                    || !tol_param_b.is_finite()
-                    || tol_param_b == 0.0
-                {
-                    return set_err(
-                        LPW_ERR_GENERAL,
-                        "scale_offset_error requires finite phys_max_error >= 0 and non-zero scale",
-                    );
-                }
-                Tolerance::from_scale_offset_error(tol_param_a, tol_param_b)
-            }
-            10 => {
-                if !tol_param_a.is_finite() || tol_param_a < 0.0 {
-                    return set_err(
-                        LPW_ERR_GENERAL,
-                        "abs_and_rel_keepbits requires finite max_abs_error >= 0",
-                    );
-                }
-                Tolerance::abs_and_rel(tol_param_a, tol_keepbits)
-            }
-            11 => {
-                if !tol_param_a.is_finite()
-                    || tol_param_a < 0.0
-                    || !tol_param_b.is_finite()
-                    || tol_param_b <= 0.0
-                {
-                    return set_err(
-                        LPW_ERR_GENERAL,
-                        "abs_and_rel_max_error requires finite max_abs_error >= 0 and max_rel_error > 0",
-                    );
-                }
-                Tolerance::abs_and_rel_max_error(tol_param_a, tol_param_b)
-            }
-            12 => {
-                if !tol_param_a.is_finite()
-                    || tol_param_a < 0.0
-                    || !tol_param_b.is_finite()
-                    || tol_param_b <= 0.0
-                {
-                    return set_err(
-                        LPW_ERR_GENERAL,
-                        "abs_and_rel_db requires finite max_abs_error >= 0 and max_error_db > 0",
-                    );
-                }
-                Tolerance::abs_and_rel_db(tol_param_a, tol_param_b)
-            }
-            _ => return set_err(LPW_ERR_GENERAL, "invalid tolerance mode"),
+        let psz_opt = match preserve_signed_zero {
+            -1 => None,
+            0 => Some(false),
+            1 => Some(true),
+            _ => return set_err(LPW_ERR_GENERAL, "invalid preserve_signed_zero"),
+        };
+        cfg.preserve_signed_zero = psz_opt;
+        cfg.tolerance = match parse_wasm_tolerance(
+            tol_mode,
+            tol_param_a,
+            tol_param_b,
+            tol_keepbits,
+            dt.is_float(),
+            psz_opt,
+        ) {
+            Ok(t) => t,
+            Err(m) => return set_err(LPW_ERR_GENERAL, m),
         };
 
         let nodata_bits = (nodata_bits_lo as u64) | ((nodata_bits_hi as u64) << 32);
@@ -1701,12 +1618,6 @@ pub unsafe extern "C" fn lpw_encode(
             _ => return set_err(LPW_ERR_GENERAL, "invalid WASM dither_mode"),
         };
 
-        cfg.preserve_signed_zero = match preserve_signed_zero {
-            -1 => None,
-            0 => Some(false),
-            1 => Some(true),
-            _ => return set_err(LPW_ERR_GENERAL, "invalid preserve_signed_zero"),
-        };
         cfg.preserve_zero_in_lossy = preserve_zero_in_lossy != 0;
         cfg.valid_range = pending_vr;
         if pending_cats.len() > 4096
@@ -1956,33 +1867,39 @@ pub unsafe extern "C" fn lpw_encode_frame_at_index(
         };
         let mut cfg = EncodeConfig::with_effort(effort);
         cfg.num_threads = 1;
-        cfg.tolerance = match tol_mode {
-            0 => Tolerance::Lossless,
-            1 => Tolerance::LosslessUnsignedZero,
-            2 => Tolerance::Absolute {
-                max_error: tol_param_a,
-            },
-            3 => Tolerance::Relative {
-                keepbits: tol_keepbits,
-            },
-            4 => Tolerance::RelativeUnsignedZero {
-                keepbits: tol_keepbits,
-            },
-            5 => Tolerance::relative_max_error(tol_param_a),
-            6 => Tolerance::relative_db(tol_param_a),
-            7 => Tolerance::from_cf_physical_error(tol_param_a, tol_param_b),
-            8 => Tolerance::from_noise_sigma(tol_param_a, tol_param_b),
-            9 => Tolerance::from_scale_offset_error(tol_param_a, tol_param_b),
-            10 => Tolerance::abs_and_rel(tol_param_a, tol_keepbits),
-            11 => Tolerance::abs_and_rel_max_error(tol_param_a, tol_param_b),
-            12 => Tolerance::abs_and_rel_db(tol_param_a, tol_param_b),
-            _ => return set_err(LPW_ERR_GENERAL, "invalid tolerance mode"),
+        let psz_opt = match preserve_signed_zero {
+            -1 => None,
+            0 => Some(false),
+            1 => Some(true),
+            _ => return set_err(LPW_ERR_GENERAL, "invalid preserve_signed_zero"),
+        };
+        cfg.preserve_signed_zero = psz_opt;
+        cfg.tolerance = match parse_wasm_tolerance(
+            tol_mode,
+            tol_param_a,
+            tol_param_b,
+            tol_keepbits,
+            dt.is_float(),
+            psz_opt,
+        ) {
+            Ok(t) => t,
+            Err(m) => return set_err(LPW_ERR_GENERAL, m),
         };
         let nodata_bits = (nodata_bits_lo as u64) | ((nodata_bits_hi as u64) << 32);
         cfg.nodata = match nodata_kind {
             0 => NodataValue::None,
-            1 => NodataValue::Bits(nodata_bits & dt.width_mask()),
-            2 => NodataValue::FloatNaN,
+            1 => {
+                if (nodata_bits & dt.width_mask()) != nodata_bits {
+                    return set_err(LPW_ERR_GENERAL, "nodata_bits out of range for dtype");
+                }
+                NodataValue::Bits(nodata_bits)
+            }
+            2 => {
+                if !dt.is_float() {
+                    return set_err(LPW_ERR_GENERAL, "float_nan nodata requires float dtype");
+                }
+                NodataValue::FloatNaN
+            }
             _ => return set_err(LPW_ERR_GENERAL, "invalid nodata_kind"),
         };
         if dim_order_ndim > 0 {
@@ -2015,12 +1932,6 @@ pub unsafe extern "C" fn lpw_encode_frame_at_index(
                 }
             }
             _ => return set_err(LPW_ERR_GENERAL, "invalid WASM dither_mode"),
-        };
-        cfg.preserve_signed_zero = match preserve_signed_zero {
-            -1 => None,
-            0 => Some(false),
-            1 => Some(true),
-            _ => return set_err(LPW_ERR_GENERAL, "invalid preserve_signed_zero"),
         };
         cfg.preserve_zero_in_lossy = preserve_zero_in_lossy != 0;
         cfg.valid_range = pending_vr;
@@ -2110,24 +2021,30 @@ pub unsafe extern "C" fn lpw_encode_packed(
         };
         let mut cfg = EncodeConfig::with_effort(effort);
         cfg.num_threads = 1;
-        cfg.tolerance = match tol_mode {
-            0 => Tolerance::Lossless,
-            2 => Tolerance::Absolute {
-                max_error: tol_param_a,
-            },
-            7 => Tolerance::from_cf_physical_error(tol_param_a, tol_param_b),
-            8 => Tolerance::from_noise_sigma(tol_param_a, tol_param_b),
-            9 => Tolerance::from_scale_offset_error(tol_param_a, tol_param_b),
-            _ => return set_err(LPW_ERR_GENERAL, "invalid tolerance mode for packed integer"),
+        if !matches!(tol_mode, 0 | 2 | 7 | 8 | 9) {
+            return set_err(LPW_ERR_GENERAL, "invalid tolerance mode for packed integer");
+        }
+        cfg.tolerance = match parse_wasm_tolerance(tol_mode, tol_param_a, tol_param_b, 0, false, None)
+        {
+            Ok(t) => t,
+            Err(m) => return set_err(LPW_ERR_GENERAL, m),
         };
         let wmask = if bw >= 64 { u64::MAX } else { (1u64 << bw) - 1 };
         let nodata_bits = (nodata_bits_lo as u64) | ((nodata_bits_hi as u64) << 32);
         cfg.nodata = match nodata_kind {
             0 => NodataValue::None,
-            1 => NodataValue::Bits(nodata_bits & wmask),
+            1 => {
+                if (nodata_bits & wmask) != nodata_bits {
+                    return set_err(LPW_ERR_GENERAL, "nodata_bits out of range for bitWidth");
+                }
+                NodataValue::Bits(nodata_bits)
+            }
             _ => return set_err(LPW_ERR_GENERAL, "packed integer nodata must be none or bits"),
         };
-        cfg.subchunk_target_elems = subchunk_target_elems.max(1);
+        if subchunk_target_elems == 0 {
+            return set_err(LPW_ERR_GENERAL, "subchunk_target_elems must be >= 1");
+        }
+        cfg.subchunk_target_elems = subchunk_target_elems;
         if sc_shape_ndim > 0 {
             if sc_shape_ndim != ndim {
                 return set_err(LPW_ERR_GENERAL, "subchunk_shape length mismatch");
@@ -2177,7 +2094,10 @@ pub unsafe extern "C" fn lpw_encode_packed(
         };
         cfg.preserve_zero_in_lossy = preserve_zero_in_lossy != 0;
         cfg.valid_range = pending_vr;
-        cfg.categorical_values = pending_cats.into_iter().map(|b| b & wmask).collect();
+        if pending_cats.len() > 4096 || pending_cats.iter().any(|&b| (b & wmask) != b) {
+            return set_err(LPW_ERR_GENERAL, "categoricalBits entry out of range for bitWidth");
+        }
+        cfg.categorical_values = pending_cats;
         match encode_packed_array_rev0(raw_bytes, rdt, &shape, &cfg) {
             Ok((out, stats)) => {
                 STATE.with(|c| c.borrow_mut().last_encode_mode_dithered = stats.mode_dithered);
@@ -2256,6 +2176,284 @@ pub extern "C" fn lpw_packed_ndim() -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn lpw_packed_shape_at(axis: usize) -> usize {
     STATE.with(|c| c.borrow().last_packed_shape.get(axis).copied().unwrap_or(0))
+}
+
+fn parse_wasm_tolerance(
+    tol_mode: u32,
+    tol_param_a: f64,
+    tol_param_b: f64,
+    tol_keepbits: u32,
+    is_float: bool,
+    preserve_signed_zero: Option<bool>,
+) -> Result<Tolerance, &'static str> {
+    let base = match tol_mode {
+        0 => Tolerance::Lossless,
+        1 => Tolerance::LosslessUnsignedZero,
+        2 => {
+            if !tol_param_a.is_finite() || tol_param_a < 0.0 {
+                return Err("absolute max_error must be finite and >= 0");
+            }
+            Tolerance::Absolute {
+                max_error: tol_param_a,
+            }
+        }
+        3 => Tolerance::Relative {
+            keepbits: tol_keepbits,
+        },
+        4 => Tolerance::RelativeUnsignedZero {
+            keepbits: tol_keepbits,
+        },
+        5 => {
+            if !tol_param_a.is_finite() || tol_param_a <= 0.0 {
+                return Err("relative max_rel_error must be finite and > 0");
+            }
+            Tolerance::relative_max_error(tol_param_a)
+        }
+        6 => {
+            if !tol_param_a.is_finite() || tol_param_a <= 0.0 {
+                return Err("relative max_error_db must be finite and > 0");
+            }
+            Tolerance::relative_db(tol_param_a)
+        }
+        7 => {
+            if !tol_param_a.is_finite()
+                || tol_param_a < 0.0
+                || !tol_param_b.is_finite()
+                || tol_param_b == 0.0
+            {
+                return Err(
+                    "cf_physical_error requires finite phys_max_error >= 0 and non-zero scale_factor",
+                );
+            }
+            Tolerance::from_cf_physical_error(tol_param_a, tol_param_b)
+        }
+        8 => {
+            if !tol_param_a.is_finite()
+                || tol_param_a < 0.0
+                || !tol_param_b.is_finite()
+                || tol_param_b < 0.0
+            {
+                return Err("noise_sigma requires finite non-negative sigma and step_over_sigma");
+            }
+            Tolerance::from_noise_sigma(tol_param_a, tol_param_b)
+        }
+        9 => {
+            if !tol_param_a.is_finite()
+                || tol_param_a < 0.0
+                || !tol_param_b.is_finite()
+                || tol_param_b == 0.0
+            {
+                return Err("scale_offset_error requires finite phys_max_error >= 0 and non-zero scale");
+            }
+            Tolerance::from_scale_offset_error(tol_param_a, tol_param_b)
+        }
+        10 => {
+            if !tol_param_a.is_finite() || tol_param_a < 0.0 {
+                return Err("abs_and_rel_keepbits requires finite max_abs_error >= 0");
+            }
+            Tolerance::abs_and_rel(tol_param_a, tol_keepbits)
+        }
+        11 => {
+            if !tol_param_a.is_finite()
+                || tol_param_a < 0.0
+                || !tol_param_b.is_finite()
+                || tol_param_b <= 0.0
+            {
+                return Err(
+                    "abs_and_rel_max_error requires finite max_abs_error >= 0 and max_rel_error > 0",
+                );
+            }
+            Tolerance::abs_and_rel_max_error(tol_param_a, tol_param_b)
+        }
+        12 => {
+            if !tol_param_a.is_finite()
+                || tol_param_a < 0.0
+                || !tol_param_b.is_finite()
+                || tol_param_b <= 0.0
+            {
+                return Err(
+                    "abs_and_rel_db requires finite max_abs_error >= 0 and max_error_db > 0",
+                );
+            }
+            Tolerance::abs_and_rel_db(tol_param_a, tol_param_b)
+        }
+        _ => return Err("invalid tolerance mode"),
+    };
+    if is_float && preserve_signed_zero == Some(false) && matches!(tol_mode, 0 | 3 | 5 | 6) {
+        Ok(match base {
+            Tolerance::Lossless => Tolerance::LosslessUnsignedZero,
+            Tolerance::Relative { keepbits } => Tolerance::RelativeUnsignedZero { keepbits },
+            other => other,
+        })
+    } else {
+        Ok(base)
+    }
+}
+
+/// Pack `num_elems` little-endian container integers (`container_bytes` in `{1, 2, 4, 8}`) into
+/// LSB-first `ceil(num_elems * bit_width / 8)` bytes in `LAST_OUT`, range-checking every element.
+///
+/// # Safety
+/// `src_ptr` must point to `src_len` readable bytes when `src_len > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lpw_pack_int_lsb(
+    src_ptr: *const u8,
+    src_len: usize,
+    container_bytes: u32,
+    src_signed: u32,
+    num_elems: usize,
+    bit_width: u32,
+    dst_signed: u32,
+) -> u32 {
+    guard_u32(|| {
+        if !(1..=64).contains(&bit_width) {
+            return set_err(LPW_ERR_GENERAL, "bitWidth must be in 1..=64");
+        }
+        let cbw = container_bytes as usize;
+        if !matches!(cbw, 1 | 2 | 4 | 8) {
+            return set_err(LPW_ERR_GENERAL, "container_bytes must be 1, 2, 4, or 8");
+        }
+        let Some(expected_src) = num_elems.checked_mul(cbw) else {
+            return set_err(LPW_ERR_GENERAL, "source byte length overflow");
+        };
+        if src_len != expected_src {
+            return set_err(LPW_ERR_GENERAL, "source byte length mismatch");
+        }
+        let src = match unsafe { raw_slice(src_ptr, src_len) } {
+            Ok(s) => s,
+            Err(m) => return set_err(LPW_ERR_GENERAL, m),
+        };
+        let bw = bit_width as usize;
+        let Some(total_bits) = num_elems.checked_mul(bw) else {
+            return set_err(LPW_ERR_GENERAL, "packed bit length overflow");
+        };
+        let out_len = total_bits.div_ceil(8);
+        let mut out = vec![0u8; out_len];
+        let is_src_sig = src_signed != 0;
+        let is_dst_sig = dst_signed != 0;
+        let wmask = if bw >= 64 { u64::MAX } else { (1u64 << bw) - 1 };
+        let (s_lo, s_hi): (i128, i128) = if is_dst_sig {
+            let half = 1i128 << (bw - 1);
+            (-half, half - 1)
+        } else {
+            (0, wmask as i128)
+        };
+        let mut bit_buf: u128 = 0;
+        let mut bit_cnt: usize = 0;
+        let mut out_idx: usize = 0;
+        for i in 0..num_elems {
+            let off = i * cbw;
+            let val: i128 = match (cbw, is_src_sig) {
+                (1, true) => (src[off] as i8) as i128,
+                (1, false) => src[off] as i128,
+                (2, true) => i16::from_le_bytes([src[off], src[off + 1]]) as i128,
+                (2, false) => u16::from_le_bytes([src[off], src[off + 1]]) as i128,
+                (4, true) => i32::from_le_bytes(src[off..off + 4].try_into().unwrap()) as i128,
+                (4, false) => u32::from_le_bytes(src[off..off + 4].try_into().unwrap()) as i128,
+                (_, true) => i64::from_le_bytes(src[off..off + 8].try_into().unwrap()) as i128,
+                (_, false) => u64::from_le_bytes(src[off..off + 8].try_into().unwrap()) as i128,
+            };
+            if val < s_lo || val > s_hi {
+                return set_err(LPW_ERR_GENERAL, "integer value out of range for bitWidth");
+            }
+            let word = (val as u64) & wmask;
+            bit_buf |= (word as u128) << bit_cnt;
+            bit_cnt += bw;
+            while bit_cnt >= 8 {
+                out[out_idx] = (bit_buf & 0xFF) as u8;
+                out_idx += 1;
+                bit_buf >>= 8;
+                bit_cnt -= 8;
+            }
+        }
+        if bit_cnt > 0 {
+            out[out_idx] = (bit_buf & 0xFF) as u8;
+        }
+        set_ok_out(out, None)
+    })
+}
+
+/// Unpack `num_elems` LSB-first `bit_width`-bit integers (`1..=64`) into little-endian native
+/// container bytes (`1`, `2`, `4`, or `8` bytes per element) in `LAST_OUT`.
+///
+/// # Safety
+/// `packed_ptr` must point to `packed_len` readable bytes when `packed_len > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lpw_unpack_int_lsb(
+    packed_ptr: *const u8,
+    packed_len: usize,
+    num_elems: usize,
+    bit_width: u32,
+    is_signed: u32,
+) -> u32 {
+    guard_u32(|| {
+        if !(1..=64).contains(&bit_width) {
+            return set_err(LPW_ERR_GENERAL, "bitWidth must be in 1..=64");
+        }
+        let bw = bit_width as usize;
+        let Some(total_bits) = num_elems.checked_mul(bw) else {
+            return set_err(LPW_ERR_GENERAL, "packed bit length overflow");
+        };
+        let req_packed = total_bits.div_ceil(8);
+        if packed_len != req_packed {
+            return set_err(LPW_ERR_GENERAL, "packed byte length mismatch");
+        }
+        let packed = match unsafe { raw_slice(packed_ptr, packed_len) } {
+            Ok(s) => s,
+            Err(m) => return set_err(LPW_ERR_GENERAL, m),
+        };
+        let cbw: usize = if bw <= 8 {
+            1
+        } else if bw <= 16 {
+            2
+        } else if bw <= 32 {
+            4
+        } else {
+            8
+        };
+        let Some(out_len) = num_elems.checked_mul(cbw) else {
+            return set_err(LPW_ERR_GENERAL, "unpacked byte length overflow");
+        };
+        let mut out = vec![0u8; out_len];
+        let signed = is_signed != 0;
+        let wmask = if bw >= 64 { u64::MAX } else { (1u64 << bw) - 1 };
+        let sign_bit = 1u64 << (bw - 1);
+        let mut bit_buf: u128 = 0;
+        let mut bit_cnt: usize = 0;
+        let mut in_idx: usize = 0;
+        for i in 0..num_elems {
+            while bit_cnt < bw {
+                bit_buf |= (packed[in_idx] as u128) << bit_cnt;
+                in_idx += 1;
+                bit_cnt += 8;
+            }
+            let raw_w = (bit_buf as u64) & wmask;
+            bit_buf >>= bw;
+            bit_cnt -= bw;
+            let dst_off = i * cbw;
+            if signed {
+                let s_val: i64 = if bw < 64 && (raw_w & sign_bit) != 0 {
+                    (raw_w | !wmask) as i64
+                } else {
+                    raw_w as i64
+                };
+                match cbw {
+                    1 => out[dst_off] = (s_val as i8) as u8,
+                    2 => out[dst_off..dst_off + 2].copy_from_slice(&(s_val as i16).to_le_bytes()),
+                    4 => out[dst_off..dst_off + 4].copy_from_slice(&(s_val as i32).to_le_bytes()),
+                    _ => out[dst_off..dst_off + 8].copy_from_slice(&s_val.to_le_bytes()),
+                }
+            } else {
+                match cbw {
+                    1 => out[dst_off] = raw_w as u8,
+                    2 => out[dst_off..dst_off + 2].copy_from_slice(&(raw_w as u16).to_le_bytes()),
+                    4 => out[dst_off..dst_off + 4].copy_from_slice(&(raw_w as u32).to_le_bytes()),
+                    _ => out[dst_off..dst_off + 8].copy_from_slice(&raw_w.to_le_bytes()),
+                }
+            }
+        }
+        set_ok_out(out, None)
+    })
 }
 
 #[cfg(test)]

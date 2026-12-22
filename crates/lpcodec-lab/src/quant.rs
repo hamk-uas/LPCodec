@@ -146,28 +146,42 @@ impl ValidRange {
                 })
             }
             Self::Raw { min_raw, max_raw } => {
+                if min_raw.is_none() && max_raw.is_none() {
+                    return Err(LpcodecError::InvalidConfig(
+                        "valid_range Raw requires at least one of min_raw or max_raw",
+                    ));
+                }
+                let wm = dt.width_mask();
                 let lo_norm = match min_raw {
                     None => None,
                     Some(r) => {
-                        let rc = r & dt.width_mask();
-                        if dt.is_float() && !raw_float_is_finite(dt, rc) {
+                        if (r & wm) != r {
+                            return Err(LpcodecError::InvalidConfig(
+                                "raw valid_range min exceeds dtype width",
+                            ));
+                        }
+                        if dt.is_float() && !raw_float_is_finite(dt, r) {
                             return Err(LpcodecError::InvalidConfig(
                                 "non-finite raw valid_range min",
                             ));
                         }
-                        Some(rc)
+                        Some(r)
                     }
                 };
                 let hi_norm = match max_raw {
                     None => None,
                     Some(r) => {
-                        let rc = r & dt.width_mask();
-                        if dt.is_float() && !raw_float_is_finite(dt, rc) {
+                        if (r & wm) != r {
+                            return Err(LpcodecError::InvalidConfig(
+                                "raw valid_range max exceeds dtype width",
+                            ));
+                        }
+                        if dt.is_float() && !raw_float_is_finite(dt, r) {
                             return Err(LpcodecError::InvalidConfig(
                                 "non-finite raw valid_range max",
                             ));
                         }
-                        Some(rc)
+                        Some(r)
                     }
                 };
                 if let (Some(lo), Some(hi)) = (lo_norm, hi_norm)

@@ -990,7 +990,10 @@ fn adversarial_option_data_combinations_roundtrip_and_rejections() {
         Err(LpcodecError::InvalidConfig(_))
     ));
 
-    // 5. Out-of-width & float-NaN `categorical_values`, out-of-width `NodataValue::Bits`, and wrong-rank `max_subchunk_shape`:
+    // 5. Out-of-width & float-NaN `categorical_values`, invalid `NodataValue`, wrong-rank `max_subchunk_shape`,
+    //    `subchunk_target_elems == 0`, malformed `ValidRange` (even on empty arrays), contradictory
+    //    `(Tolerance, preserve_signed_zero)`, lossy `config.tolerance` on heteroscedastic/sigma-map,
+    //    and mismatched `subchunk_shape` on `encode_subchunk_frame_at_index`:
     let i16_sample = 42i16.to_le_bytes();
     let mut bad_cat_w = EncodeConfig::default();
     bad_cat_w.categorical_values = vec![0x1_0000];
@@ -1006,10 +1009,186 @@ fn adversarial_option_data_combinations_roundtrip_and_rejections() {
         Err(LpcodecError::InvalidConfig(_))
     ));
 
+    // Out-of-width `NodataValue::Bits` and `NodataValue::FloatNaN` on integer dtypes MUST fail:
     let mut oow_nd = EncodeConfig::default();
-    oow_nd.nodata = NodataValue::Bits(256); // > u8::MAX -> normalizes to NodataValue::None!
-    let (enc_u8, _) = encode_array(&[0u8, 1, 2, 255], Dtype::U8, &[4], &oow_nd).unwrap();
-    assert_eq!(parse_chunk_directory(&enc_u8, 4).unwrap().nodata(), NodataValue::None);
+    oow_nd.nodata = NodataValue::Bits(256); // > u8::MAX -> InvalidConfig!
+    assert!(matches!(
+        encode_array(&[0u8, 1, 2, 255], Dtype::U8, &[4], &oow_nd),
+        Err(LpcodecError::InvalidConfig(_))
+    ));
+    let mut nan_on_int = EncodeConfig::default();
+    nan_on_int.nodata = NodataValue::FloatNaN;
+    assert!(matches!(
+        encode_array(&i16_sample, Dtype::I16, &[1], &nan_on_int),
+        Err(LpcodecError::InvalidConfig(_))
+    ));
+    assert!(matches!(
+        encode_packed_array_rev0(&packed_i4, Rev0Dtype::IntBits(4), &[2, 4], &nan_on_int),
+        Err(LpcodecError::InvalidConfig(_))
+    ));
+    let mut oow_nd_i4 = EncodeConfig::default();
+    oow_nd_i4.nodata = NodataValue::Bits(0x10); // > 4-bit width mask 0xF
+    assert!(matches!(
+        encode_packed_array_rev0(&packed_i4, Rev0Dtype::IntBits(4), &[2, 4], &oow_nd_i4),
+        Err(LpcodecError::InvalidConfig(_))
+    ));
+
+    // `subchunk_target_elems == 0` MUST fail across all encoders:
+    let mut zero_target = EncodeConfig::default();
+    zero_target.subchunk_target_elems = 0;
+    assert!(matches!(
+        encode_array(&[0u8; 4], Dtype::U8, &[4], &zero_target),
+        Err(LpcodecError::InvalidConfig(_))
+    ));
+    assert!(matches!(
+        encode_packed_array_rev0(&packed_i4, Rev0Dtype::IntBits(4), &[2, 4], &zero_target),
+        Err(LpcodecError::InvalidConfig(_))
+    ));
+
+    // Malformed `ValidRange` MUST fail upfront even on empty (`shape = &[0]`) arrays:
+    for bad_vr in [
+        ValidRange::BoundsBits {
+            min_f64_bits: None,
+            max_f64_bits: None,
+        },
+        ValidRange::BoundsBits {
+            min_f64_bits: Some(f64::NAN.to_bits()),
+            max_f64_bits: None,
+        },
+        ValidRange::BoundsBits {
+            min_f64_bits: Some(f64::NEG_INFINITY.to_bits()),
+            max_f64_bits: Some(1.0f64.to_bits()),
+        },
+        ValidRange::between(10.0, 5.0),
+        ValidRange::raw_bounds(None, None),
+        ValidRange::raw_bounds(Some(0x1_0000_0000), None), // > f32 width
+        ValidRange::raw_bounds(Some(f32::NAN.to_bits() as u64), None),
+        ValidRange::raw_bounds(
+            Some(5.0f32.to_bits() as u64),
+            Some(1.0f32.to_bits() as u64),
+        ),
+    ] {
+        let mut bad_vr_cfg = EncodeConfig::default();
+        bad_vr_cfg.valid_range = bad_vr;
+        assert!(
+            matches!(
+                encode_array(&[], Dtype::F32, &[0], &bad_vr_cfg),
+                Err(LpcodecError::InvalidConfig(_))
+            ),
+            "expected InvalidConfig on empty F32 array for {bad_vr:?}"
+        );
+    }
+    // `StrictlyPositive` on 1-bit signed `IntBits(1)` (`{-1, 0}`) has no representable value >= 1:
+    let mut sp_i1 = EncodeConfig::default();
+    sp_i1.valid_range = ValidRange::StrictlyPositive;
+    assert!(matches!(
+        encode_packed_array_rev0(&[], Rev0Dtype::IntBits(1), &[0], &sp_i1),
+        Err(LpcodecError::InvalidConfig(_))
+    ));
+
+    // Contradictory `(Tolerance, preserve_signed_zero)` pairs MUST fail:
+    for (tol, psz) in [
+        (Tolerance::Lossless, Some(false)),
+        (Tolerance::LosslessUnsignedZero, Some(true)),
+        (Tolerance::Relative { keepbits: 4 }, Some(false)),
+        (Tolerance::RelativeUnsignedZero { keepbits: 4 }, Some(true)),
+    ] {
+        let mut bad_sz = EncodeConfig::default();
+        bad_sz.tolerance = tol;
+        bad_sz.preserve_signed_zero = psz;
+        assert!(
+            matches!(
+                encode_array(&zero_f32, Dtype::F32, &[1], &bad_sz),
+                Err(LpcodecError::InvalidConfig(_))
+            ),
+            "expected InvalidConfig for ({tol:?}, {psz:?})"
+        );
+    }
+
+    // Scalar lossy `config.tolerance` passed to heteroscedastic / sigma-map encoders MUST fail:
+    let err_1 = 0.5f64.to_bits().to_le_bytes();
+    for bad_het_tol in [
+        Tolerance::Absolute { max_error: 0.1 },
+        Tolerance::Relative { keepbits: 8 },
+        Tolerance::RelativeUnsignedZero { keepbits: 8 },
+        Tolerance::AbsAndRel {
+            max_abs_error: 0.1,
+            keepbits: 8,
+        },
+    ] {
+        let mut bad_het_cfg = EncodeConfig::default();
+        bad_het_cfg.tolerance = bad_het_tol;
+        assert!(matches!(
+            lpcodec::encode_array_heteroscedastic(&zero_f32, Dtype::F32, &[1], &bad_het_cfg, &err_1, &[1]),
+            Err(LpcodecError::InvalidConfig(_))
+        ));
+        assert!(matches!(
+            lpcodec::encode_array_noise_sigma_map(&zero_f32, Dtype::F32, &[1], &bad_het_cfg, &err_1, &[1], 1.0),
+            Err(LpcodecError::InvalidConfig(_))
+        ));
+    }
+
+    // `Tolerance::LosslessUnsignedZero` + `preserve_signed_zero == None` on heteroscedastic /
+    // sigma-map encoders (including `0.0` lossless map + `categorical_values`) MUST succeed AND
+    // canonicalize non-categorical `-0.0f32` -> `+0.0f32` without falling back to uncanonicalized raw:
+    let nz_and_cat: Vec<u8> = [-0.0f32, 42.0f32, 1.5f32, -0.0f32]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let zero_err_map = 0.0f64.to_bits().to_le_bytes();
+    let mut het_luz = EncodeConfig::default();
+    het_luz.tolerance = Tolerance::LosslessUnsignedZero;
+    het_luz.preserve_signed_zero = None;
+    het_luz.categorical_values = vec![42.0f32.to_bits() as u64];
+    let (enc_het_luz, _) =
+        lpcodec::encode_array_heteroscedastic(&nz_and_cat, Dtype::F32, &[4], &het_luz, &zero_err_map, &[1])
+            .unwrap();
+    let dec_het_luz = decode_array(&enc_het_luz, 4).unwrap();
+    assert_eq!(
+        u32::from_le_bytes(dec_het_luz.data[0..4].try_into().unwrap()),
+        0u32
+    );
+    assert_eq!(
+        u32::from_le_bytes(dec_het_luz.data[4..8].try_into().unwrap()),
+        42.0f32.to_bits()
+    );
+    assert_eq!(
+        u32::from_le_bytes(dec_het_luz.data[12..16].try_into().unwrap()),
+        0u32
+    );
+
+    // Invalid `Absolute` / `AbsAndRel` `f64` bounds on empty packed arrays and `reencode_preserving_dither`
+    // MUST fail upfront rather than vacuously succeeding on `shape = &[0]`:
+    let (empty_u8_enc, _) = encode_array(&[], Dtype::U8, &[0], &EncodeConfig::default()).unwrap();
+    for bad_abs in [-1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut bad_abs_cfg = EncodeConfig::default();
+        bad_abs_cfg.tolerance = Tolerance::Absolute { max_error: bad_abs };
+        assert!(matches!(
+            encode_packed_array_rev0(&[], Rev0Dtype::IntBits(4), &[0], &bad_abs_cfg),
+            Err(LpcodecError::InvalidConfig(_))
+        ));
+        assert!(matches!(
+            reencode_preserving_dither(&empty_u8_enc, 0, &bad_abs_cfg),
+            Err(LpcodecError::InvalidConfig(_))
+        ));
+        let mut bad_ar_cfg = EncodeConfig::default();
+        bad_ar_cfg.tolerance = Tolerance::AbsAndRel {
+            max_abs_error: bad_abs,
+            keepbits: 4,
+        };
+        assert!(matches!(
+            encode_packed_array_rev0(&[], Rev0Dtype::F32, &[0], &bad_ar_cfg),
+            Err(LpcodecError::InvalidConfig(_))
+        ));
+    }
+
+    // Mismatched `subchunk_shape` on `encode_subchunk_frame_at_index` MUST fail:
+    let mut bad_frame_sc = EncodeConfig::default();
+    bad_frame_sc.subchunk_shape = Some(vec![1, 32]); // != [1, 64]
+    assert!(matches!(
+        encode_subchunk_frame_at_index(&ones_f32, Rev0Dtype::F32, &[64], 0, &bad_frame_sc),
+        Err(LpcodecError::InvalidConfig(_))
+    ));
 
     let mut bad_msc = EncodeConfig::default();
     bad_msc.max_subchunk_shape = Some(vec![4, 4, 4]); // rank 3 != shape rank 2!

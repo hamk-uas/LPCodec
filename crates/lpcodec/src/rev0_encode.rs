@@ -32,17 +32,20 @@ use crate::order::{DimPlan, OrderStrategy};
 use crate::quant::{
     InvalidMapEntryPolicy, Tolerance, canonicalize_float_zero_raw,
     cat_and_valid_range_elem_check_exec, categorical_values_wf_exec, float_abs_elem_check_exec,
-    float_rel_elem_check_exec, hetero_abs_elem_check_exec, int_abs_elem_check_exec,
-    normalize_nodata_rev0_exec, rev0_elem_contract_check_exec, valid_range_forbids_neg_zero_exec,
-    zero_and_sign_elem_check_exec,
+    float_rel_elem_check_exec, hetero_abs_elem_check_exec, hetero_tolerance_wf_exec,
+    int_abs_elem_check_exec, nodata_wf_rev0_exec, normalize_nodata_rev0_exec,
+    rev0_elem_contract_check_exec, signed_zero_config_wf_rev0_exec, tolerance_scalar_wf_rev0_exec,
+    valid_range_forbids_neg_zero_exec, valid_range_wf_rev0_exec, zero_and_sign_elem_check_exec,
 };
 #[cfg(verus_only)]
 use crate::quant::{
     canonicalize_float_zero_raw_spec, cat_and_valid_range_elem_ok, categorical_values_wf_spec,
     f64_bits_nonneg_finite_spec, float_abs_elem_ok, float_is_finite_spec, float_is_zero_spec,
-    float_rel_elem_ok, float_sign_bit_spec, hetero_abs_elem_with_policy_ok, int_abs_elem_ok,
+    float_rel_elem_ok, float_sign_bit_spec, hetero_abs_elem_with_policy_ok,
+    hetero_effective_psz_spec, hetero_tolerance_wf_spec, int_abs_elem_ok, nodata_wf_rev0_spec,
     normalize_nodata_rev0_spec, raw_elem_needs_abs_tol_spec, rev0_elem_contract_ok,
-    valid_range_forbids_neg_zero_spec, zero_and_sign_elem_ok,
+    signed_zero_config_wf_rev0_spec, tolerance_scalar_wf_rev0_spec,
+    valid_range_forbids_neg_zero_spec, valid_range_wf_rev0_spec, zero_and_sign_elem_ok,
 };
 use crate::rev0_framing::{checked_rev0_shape_product, encode_chunk_raw_rev0};
 #[cfg(verus_only)]
@@ -842,8 +845,13 @@ pub(crate) fn validate_shape_and_config_std(
 ) -> (res: Result<(usize, Vec<usize>, usize), LpcodecError>)
     ensures
         (crate::nd::valid_shape_and_order_spec(data@, dtype, shape@, *config)
+            && matches!(config.valid_range, ValidRange::None)
             && config.categorical_values@.len() == 0) ==> res.is_ok(),
         crate::nd::valid_encode_input_shape_spec(data@, dtype, shape@, *config) ==> res.is_ok(),
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !nodata_wf_rev0_spec(config.nodata, Rev0Dtype::from_base_dtype_spec(dtype)) ==> res.is_err(),
+        !valid_range_wf_rev0_spec(Rev0Dtype::from_base_dtype_spec(dtype), config.valid_range)
+            ==> res.is_err(),
         !categorical_values_wf_spec(
             Rev0Dtype::from_base_dtype_spec(dtype),
             config.categorical_values@,
@@ -851,6 +859,7 @@ pub(crate) fn validate_shape_and_config_std(
         match res {
             Ok((num_elems, def_sc, def_num_sc)) => {
                 shape@.len() <= 15
+                && config.subchunk_target_elems >= 1
                 && (forall|d: int| 0 <= d < shape@.len() ==> #[trigger] shape@[d] <= u32::MAX as usize)
                 && num_elems as nat == shape_prod_spec(shape@, shape@.len() as int)
                 && data@.len() == (num_elems as nat) * (dtype.byte_width_spec() as nat)
@@ -858,6 +867,8 @@ pub(crate) fn validate_shape_and_config_std(
                 && def_sc@.len() == shape@.len()
                 && (num_elems == 0 ==> def_num_sc == 0)
                 && (num_elems > 0 ==> (1 <= def_num_sc && def_num_sc <= num_elems))
+                && nodata_wf_rev0_spec(config.nodata, Rev0Dtype::from_base_dtype_spec(dtype))
+                && valid_range_wf_rev0_spec(Rev0Dtype::from_base_dtype_spec(dtype), config.valid_range)
                 && categorical_values_wf_spec(
                     Rev0Dtype::from_base_dtype_spec(dtype),
                     config.categorical_values@,
@@ -957,7 +968,22 @@ pub(crate) fn validate_shape_and_config_std(
     if let OrderStrategy::Fixed(ref p) = config.order_strategy {
         p.validate(ndim)?;
     }
+    if config.subchunk_target_elems == 0 {
+        return Err(LpcodecError::InvalidConfig(
+            "subchunk_target_elems must be >= 1",
+        ));
+    }
     let rdt = Rev0Dtype::from_base_dtype(dtype);
+    if !nodata_wf_rev0_exec(config.nodata, rdt) {
+        return Err(LpcodecError::InvalidConfig(
+            "nodata sentinel is out of width or FloatNaN on non-float dtype",
+        ));
+    }
+    if !valid_range_wf_rev0_exec(rdt, config.valid_range) {
+        return Err(LpcodecError::InvalidConfig(
+            "valid_range bounds are empty, non-finite, out of width, or inverted",
+        ));
+    }
     if !categorical_values_wf_exec(rdt, config.categorical_values.as_slice()) {
         return Err(LpcodecError::InvalidConfig(
             "categorical_values bit pattern exceeds dtype width, contains NaN, or exceeds 4096",
@@ -1185,8 +1211,19 @@ pub(crate) fn encode_array_lossless_rev0(
 ) -> (res: Result<(Vec<u8>, EncodeStats), LpcodecError>)
     ensures
         (subchunk_dither.is_none()
+            && !(dtype.is_float_spec() && matches!(config.preserve_signed_zero, Some(false)))
             && crate::nd::valid_encode_input_shape_spec(data@, dtype, shape@, *config))
             ==> res.is_ok(),
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !nodata_wf_rev0_spec(config.nodata, Rev0Dtype::from_base_dtype_spec(dtype)) ==> res.is_err(),
+        !valid_range_wf_rev0_spec(Rev0Dtype::from_base_dtype_spec(dtype), config.valid_range)
+            ==> res.is_err(),
+        !categorical_values_wf_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.categorical_values@,
+        ) ==> res.is_err(),
+        (dtype.is_float_spec() && matches!(config.preserve_signed_zero, Some(false)))
+            ==> res.is_err(),
         match res {
             Ok((encoded, stats)) => {
                 let num_elems_nat = shape_prod_spec(shape@, shape@.len() as int);
@@ -1222,6 +1259,11 @@ pub(crate) fn encode_array_lossless_rev0(
             Err(_) => true,
         },
 {
+    if dtype.is_float() && matches!(config.preserve_signed_zero, Some(false)) {
+        return Err(LpcodecError::InvalidConfig(
+            "Tolerance::Lossless on float contradicts preserve_signed_zero=Some(false); use Tolerance::LosslessUnsignedZero",
+        ));
+    }
     let (num_elems, def_sc, def_num_sc) = validate_shape_and_config_std(data, dtype, shape, config)?;
     let unclamped = config.valid_range.is_none() && config.categorical_values.is_empty();
     let nd = config.nodata.normalize_for_dtype(dtype);
@@ -1404,9 +1446,19 @@ pub(crate) fn encode_array_lossless_uz_rev0(
     ensures
         (subchunk_dither.is_none()
             && dtype.is_float_spec()
+            && !matches!(config.preserve_signed_zero, Some(true))
             && crate::nd::valid_encode_input_shape_spec(data@, dtype, shape@, *config))
             ==> res.is_ok(),
         !dtype.is_float_spec() ==> res.is_err(),
+        matches!(config.preserve_signed_zero, Some(true)) ==> res.is_err(),
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !nodata_wf_rev0_spec(config.nodata, Rev0Dtype::from_base_dtype_spec(dtype)) ==> res.is_err(),
+        !valid_range_wf_rev0_spec(Rev0Dtype::from_base_dtype_spec(dtype), config.valid_range)
+            ==> res.is_err(),
+        !categorical_values_wf_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.categorical_values@,
+        ) ==> res.is_err(),
         match res {
             Ok((encoded, stats)) => {
                 dtype.is_float_spec()
@@ -1456,6 +1508,11 @@ pub(crate) fn encode_array_lossless_uz_rev0(
     if !dtype.is_float() {
         return Err(LpcodecError::InvalidConfig(
             "LosslessUnsignedZero requires floating-point dtype",
+        ));
+    }
+    if matches!(config.preserve_signed_zero, Some(true)) {
+        return Err(LpcodecError::InvalidConfig(
+            "Tolerance::LosslessUnsignedZero contradicts preserve_signed_zero=Some(true)",
         ));
     }
     let (num_elems, def_sc, def_num_sc) = validate_shape_and_config_std(data, dtype, shape, config)?;
@@ -1588,9 +1645,21 @@ pub(crate) fn encode_array_relative_rev0(
     ensures
         (subchunk_dither.is_none()
             && dtype.is_float_spec()
+            && !(keep_signed_zero && matches!(config.preserve_signed_zero, Some(false)))
+            && !(!keep_signed_zero && matches!(config.preserve_signed_zero, Some(true)))
             && crate::nd::valid_encode_input_shape_spec(data@, dtype, shape@, *config))
             ==> res.is_ok(),
         !dtype.is_float_spec() ==> res.is_err(),
+        (keep_signed_zero && matches!(config.preserve_signed_zero, Some(false))) ==> res.is_err(),
+        (!keep_signed_zero && matches!(config.preserve_signed_zero, Some(true))) ==> res.is_err(),
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !nodata_wf_rev0_spec(config.nodata, Rev0Dtype::from_base_dtype_spec(dtype)) ==> res.is_err(),
+        !valid_range_wf_rev0_spec(Rev0Dtype::from_base_dtype_spec(dtype), config.valid_range)
+            ==> res.is_err(),
+        !categorical_values_wf_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.categorical_values@,
+        ) ==> res.is_err(),
         match res {
             Ok((encoded, stats)) => {
                 dtype.is_float_spec()
@@ -1670,6 +1739,13 @@ pub(crate) fn encode_array_relative_rev0(
     if !dtype.is_float() {
         return Err(LpcodecError::InvalidConfig(
             "Relative tolerance requires floating-point dtype",
+        ));
+    }
+    if (keep_signed_zero && matches!(config.preserve_signed_zero, Some(false)))
+        || (!keep_signed_zero && matches!(config.preserve_signed_zero, Some(true)))
+    {
+        return Err(LpcodecError::InvalidConfig(
+            "preserve_signed_zero contradicts Tolerance::Relative / RelativeUnsignedZero",
         ));
     }
     let (num_elems, def_sc, def_num_sc) = validate_shape_and_config_std(data, dtype, shape, config)?;
@@ -2389,6 +2465,14 @@ pub(crate) fn encode_array_int_abs_rev0(
         (subchunk_dither.is_none()
             && crate::nd::valid_encode_input_shape_spec(data@, dtype, shape@, *config))
             ==> res.is_ok(),
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !nodata_wf_rev0_spec(config.nodata, Rev0Dtype::from_base_dtype_spec(dtype)) ==> res.is_err(),
+        !valid_range_wf_rev0_spec(Rev0Dtype::from_base_dtype_spec(dtype), config.valid_range)
+            ==> res.is_err(),
+        !categorical_values_wf_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.categorical_values@,
+        ) ==> res.is_err(),
         match res {
             Ok((encoded, stats)) => {
                 shape_prod_spec(shape@, shape@.len() as int) <= usize::MAX as nat
@@ -2715,6 +2799,14 @@ pub(crate) fn encode_array_float_abs_rev0(
         (subchunk_dither.is_none()
             && crate::nd::valid_encode_input_shape_spec(data@, dtype, shape@, *config))
             ==> res.is_ok(),
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !nodata_wf_rev0_spec(config.nodata, Rev0Dtype::from_base_dtype_spec(dtype)) ==> res.is_err(),
+        !valid_range_wf_rev0_spec(Rev0Dtype::from_base_dtype_spec(dtype), config.valid_range)
+            ==> res.is_err(),
+        !categorical_values_wf_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.categorical_values@,
+        ) ==> res.is_err(),
         match res {
             Ok((encoded, stats)) => {
                 shape_prod_spec(shape@, shape@.len() as int) <= usize::MAX as nat
@@ -3144,6 +3236,14 @@ pub(crate) fn encode_array_float_abs_and_rel_rev0(
         (subchunk_dither.is_none()
             && crate::nd::valid_encode_input_shape_spec(data@, dtype, shape@, *config))
             ==> res.is_ok(),
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !nodata_wf_rev0_spec(config.nodata, Rev0Dtype::from_base_dtype_spec(dtype)) ==> res.is_err(),
+        !valid_range_wf_rev0_spec(Rev0Dtype::from_base_dtype_spec(dtype), config.valid_range)
+            ==> res.is_err(),
+        !categorical_values_wf_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.categorical_values@,
+        ) ==> res.is_err(),
         match res {
             Ok((encoded, stats)) => {
                 shape_prod_spec(shape@, shape@.len() as int) <= usize::MAX as nat
@@ -3818,12 +3918,22 @@ pub(crate) fn encode_array_hetero_rev0(
             data@, dtype, shape@, *config, map_f64_le@, map_shape@,
         ) ==> res.is_ok(),
         (matches!(policy, InvalidMapEntryPolicy::Lossless)
+            && hetero_tolerance_wf_spec(dtype, config.tolerance, config.preserve_signed_zero)
             && crate::nd::valid_encode_input_shape_spec(data@, dtype, shape@, *config)
             && crate::tile_proof::broadcast_shape_compatible_spec(map_shape@, shape@)
             && shape_prod_spec(map_shape@, map_shape@.len() as int) <= (usize::MAX / 8) as nat
             && map_f64_le@.len() == shape_prod_spec(map_shape@, map_shape@.len() as int) * 8)
             ==> res.is_ok(),
         !crate::tile_proof::broadcast_shape_compatible_spec(map_shape@, shape@) ==> res.is_err(),
+        !hetero_tolerance_wf_spec(dtype, config.tolerance, config.preserve_signed_zero) ==> res.is_err(),
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !nodata_wf_rev0_spec(config.nodata, Rev0Dtype::from_base_dtype_spec(dtype)) ==> res.is_err(),
+        !valid_range_wf_rev0_spec(Rev0Dtype::from_base_dtype_spec(dtype), config.valid_range)
+            ==> res.is_err(),
+        !categorical_values_wf_spec(
+            Rev0Dtype::from_base_dtype_spec(dtype),
+            config.categorical_values@,
+        ) ==> res.is_err(),
         match res {
             Ok((encoded, stats)) => {
                 let num_elems_nat = shape_prod_spec(shape@, shape@.len() as int);
@@ -3873,8 +3983,8 @@ pub(crate) fn encode_array_hetero_rev0(
                                         config.valid_range,
                                         config.categorical_values@,
                                         config.preserve_zero_in_lossy,
-                                        config.preserve_signed_zero == Some(false),
-                                        config.preserve_signed_zero == Some(true),
+                                        hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero) == Some(false),
+                                        hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero) == Some(true),
                                         r0,
                                         r1,
                                     )
@@ -3885,7 +3995,9 @@ pub(crate) fn encode_array_hetero_rev0(
                                 }))
                             && (matches!(config.valid_range, ValidRange::None) ==> chunk_abs_dither_integrity_spec(
                                 data@, dec_bytes, dtype, shape@, stats.subchunk_shape@,
-                                config.dither, config.preserve_signed_zero, stats.dither_chunk_key,
+                                config.dither,
+                                hetero_effective_psz_spec(config.tolerance, config.preserve_signed_zero),
+                                stats.dither_chunk_key,
                             ))
                         }
                         None => false,
@@ -3895,6 +4007,11 @@ pub(crate) fn encode_array_hetero_rev0(
             Err(_) => true,
         },
 {
+    if !hetero_tolerance_wf_exec(dtype, config.tolerance, config.preserve_signed_zero) {
+        return Err(LpcodecError::InvalidConfig(
+            "heteroscedastic/sigma-map encoder requires default Tolerance::Lossless (or LosslessUnsignedZero on float); pass per-element bounds via the map",
+        ));
+    }
     if !check_broadcast_shape_compatible_exec(map_shape, shape) {
         return Err(LpcodecError::InvalidConfig(
             "map_shape is not NumPy-broadcast-compatible with shape",
@@ -3919,7 +4036,12 @@ pub(crate) fn encode_array_hetero_rev0(
     let unclamped = config.valid_range.is_none() && config.categorical_values.is_empty();
     let bw = dtype.byte_width();
     let ndim = shape.len();
-    let keep_sz: bool = match config.preserve_signed_zero {
+    let eff_psz: Option<bool> = if matches!(config.tolerance, Tolerance::LosslessUnsignedZero) {
+        Some(false)
+    } else {
+        config.preserve_signed_zero
+    };
+    let keep_sz: bool = match eff_psz {
         Some(b) => b,
         None => true,
     };
@@ -4101,8 +4223,8 @@ pub(crate) fn encode_array_hetero_rev0(
                     let dir_ref = &dir;
                     let ck_opt = cand_stats.dither_chunk_key;
                     let pres_zero = config.preserve_zero_in_lossy;
-                    let exp_uns_sz = matches!(config.preserve_signed_zero, Some(false));
-                    let exp_keep_sz = matches!(config.preserve_signed_zero, Some(true));
+                    let exp_uns_sz = matches!(eff_psz, Some(false));
+                    let exp_keep_sz = matches!(eff_psz, Some(true));
                     let vr_val = config.valid_range;
                     let cats_slice = config.categorical_values.as_slice();
                     let check_het_range = |start: usize, end: usize| -> (ok: bool)
@@ -4382,11 +4504,11 @@ pub(crate) fn encode_array_hetero_rev0(
         ));
     }
 
-    // Constructive total fallback (`r1 == r0` or `-0.0 -> +0.0` when `preserve_signed_zero == Some(false)`):
+    // Constructive total fallback (`r1 == r0` or `-0.0 -> +0.0` when `eff_psz == Some(false)`):
     let ck_opt = resolve_abs_dither_key_exec(config.dither, num_elems);
     let pres_zero = config.preserve_zero_in_lossy;
-    let exp_uns_sz = matches!(config.preserve_signed_zero, Some(false));
-    let exp_keep_sz = matches!(config.preserve_signed_zero, Some(true));
+    let exp_uns_sz = matches!(eff_psz, Some(false));
+    let exp_keep_sz = matches!(eff_psz, Some(true));
     let fb_owned: Option<Vec<u8>> = if dtype.is_float() && !keep_sz {
         Some(build_canonicalized_float_zero_buf(
             data,
@@ -4702,6 +4824,18 @@ pub(crate) fn reencode_preserving_dither_rev0(
                 orig.shape.as_slice(),
                 config,
             )?;
+            let orig_rdt = Rev0Dtype::from_base_dtype(orig.dtype);
+            if !tolerance_scalar_wf_rev0_exec(orig_rdt, config.tolerance)
+                || !signed_zero_config_wf_rev0_exec(
+                    orig_rdt,
+                    config.tolerance,
+                    config.preserve_signed_zero,
+                )
+            {
+                return Err(LpcodecError::InvalidConfig(
+                    "invalid config.tolerance or preserve_signed_zero in reencode_preserving_dither",
+                ));
+            }
 
             if let Ok((cand_enc, mut cand_stats)) = reencode_rev0_hint(encoded, max_elements, config) {
                 if let Some((_cdir, dec_bytes)) = check_cand_common(
@@ -4742,11 +4876,28 @@ pub(crate) fn reencode_preserving_dither_rev0(
             Ok((fb_enc, fb_stats))
         }
         Err(LpcodecError::UnsupportedDtype) => {
+            proof {
+                reveal(crate::decoder::spec_decode_array);
+            }
             let orig_rev0 = crate::rev0_decoder::decode_array_rev0(encoded, max_elements)?;
             let ndim = orig_rev0.shape.len();
+            let num_elems = checked_rev0_shape_product(orig_rev0.shape.as_slice())?;
             if let Some(ref sc) = config.subchunk_shape {
                 if sc.len() != ndim {
                     return Err(LpcodecError::InvalidConfig("subchunk_shape rank mismatch"));
+                }
+                let mut si: usize = 0;
+                while si < ndim
+                    invariant
+                        0 <= si <= ndim,
+                        ndim == sc@.len(),
+                        spec_decode_array(encoded@, max_elements).is_none(),
+                    decreases ndim - si,
+                {
+                    if sc[si] > (u32::MAX as usize) || (num_elems > 0 && sc[si] == 0) {
+                        return Err(LpcodecError::InvalidConfig("invalid subchunk_shape extent"));
+                    }
+                    si += 1;
                 }
             }
             if let Some(ref msc) = config.max_subchunk_shape {
@@ -4758,16 +4909,23 @@ pub(crate) fn reencode_preserving_dither_rev0(
                 p.validate(ndim)?;
             }
             if !orig_rev0.dtype.is_canonical()
+                || !nodata_wf_rev0_exec(config.nodata, orig_rev0.dtype)
+                || !valid_range_wf_rev0_exec(orig_rev0.dtype, config.valid_range)
+                || !tolerance_scalar_wf_rev0_exec(orig_rev0.dtype, config.tolerance)
+                || !signed_zero_config_wf_rev0_exec(
+                    orig_rev0.dtype,
+                    config.tolerance,
+                    config.preserve_signed_zero,
+                )
                 || !categorical_values_wf_exec(
                     orig_rev0.dtype,
                     config.categorical_values.as_slice(),
                 )
             {
                 return Err(LpcodecError::InvalidConfig(
-                    "invalid categorical_values for packed dtype",
+                    "invalid nodata, valid_range, tolerance, preserve_signed_zero, or categorical_values for packed dtype",
                 ));
             }
-            let num_elems = checked_rev0_shape_product(orig_rev0.shape.as_slice())?;
             let (cand_enc, cand_stats) = reencode_rev0_hint(encoded, max_elements, config)?;
             let cand_dec = crate::rev0_decoder::decode_array_rev0(cand_enc.as_slice(), num_elems)?;
             if !rev0_dtypes_eq_exec(cand_dec.dtype, orig_rev0.dtype)
@@ -4798,6 +4956,9 @@ pub(crate) fn encode_packed_array_rev0_verified(
         (matches!(config.tolerance, Tolerance::Lossless)
             && matches!(config.valid_range, ValidRange::None)
             && config.categorical_values@.len() == 0
+            && config.subchunk_target_elems >= 1
+            && nodata_wf_rev0_spec(config.nodata, dt)
+            && signed_zero_config_wf_rev0_spec(dt, config.tolerance, config.preserve_signed_zero)
             && config.subchunk_shape.is_none()
             && config.max_subchunk_shape.is_none()
             && !matches!(config.order_strategy, OrderStrategy::Fixed(_))
@@ -4810,12 +4971,23 @@ pub(crate) fn encode_packed_array_rev0_verified(
                     | Tolerance::RelativeUnsignedZero { .. }
                     | Tolerance::AbsAndRel { .. }
             )) ==> res.is_err(),
+        !tolerance_scalar_wf_rev0_spec(dt, config.tolerance) ==> res.is_err(),
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !nodata_wf_rev0_spec(config.nodata, dt) ==> res.is_err(),
+        !valid_range_wf_rev0_spec(dt, config.valid_range) ==> res.is_err(),
+        !signed_zero_config_wf_rev0_spec(dt, config.tolerance, config.preserve_signed_zero)
+            ==> res.is_err(),
         !categorical_values_wf_spec(dt, config.categorical_values@) ==> res.is_err(),
         match res {
             Ok((encoded, _stats)) => {
                 let n_nat = rev0_shape_prod_spec(shape@, shape@.len() as int);
                 let nd = normalize_nodata_rev0_spec(config.nodata, dt);
                 n_nat <= usize::MAX as nat
+                && config.subchunk_target_elems >= 1
+                && nodata_wf_rev0_spec(config.nodata, dt)
+                && valid_range_wf_rev0_spec(dt, config.valid_range)
+                && tolerance_scalar_wf_rev0_spec(dt, config.tolerance)
+                && signed_zero_config_wf_rev0_spec(dt, config.tolerance, config.preserve_signed_zero)
                 && categorical_values_wf_spec(dt, config.categorical_values@)
                 && match crate::rev0_decoder::spec_decode_array_rev0(encoded@, n_nat as usize) {
                     Some((d_dt, d_sh, dec_bytes)) => {
@@ -4849,22 +5021,34 @@ pub(crate) fn encode_packed_array_rev0_verified(
     if !dt.is_canonical() {
         return Err(LpcodecError::UnsupportedDtype);
     }
+    if config.subchunk_target_elems == 0 {
+        return Err(LpcodecError::InvalidConfig(
+            "subchunk_target_elems must be >= 1",
+        ));
+    }
+    if !nodata_wf_rev0_exec(config.nodata, dt) {
+        return Err(LpcodecError::InvalidConfig(
+            "nodata sentinel is out of width or FloatNaN on non-float dtype",
+        ));
+    }
+    if !valid_range_wf_rev0_exec(dt, config.valid_range) {
+        return Err(LpcodecError::InvalidConfig(
+            "valid_range bounds are empty, non-finite, out of width, or inverted",
+        ));
+    }
+    if !signed_zero_config_wf_rev0_exec(dt, config.tolerance, config.preserve_signed_zero) {
+        return Err(LpcodecError::InvalidConfig(
+            "preserve_signed_zero contradicts config.tolerance",
+        ));
+    }
     if !categorical_values_wf_exec(dt, config.categorical_values.as_slice()) {
         return Err(LpcodecError::InvalidConfig(
             "categorical_values bit pattern exceeds dtype width, contains NaN, or exceeds 4096",
         ));
     }
-    if !dt.is_float()
-        && matches!(
-            config.tolerance,
-            Tolerance::LosslessUnsignedZero
-                | Tolerance::Relative { .. }
-                | Tolerance::RelativeUnsignedZero { .. }
-                | Tolerance::AbsAndRel { .. }
-        )
-    {
+    if !tolerance_scalar_wf_rev0_exec(dt, config.tolerance) {
         return Err(LpcodecError::InvalidConfig(
-            "floating-point tolerance requires a floating-point dtype",
+            "tolerance requires floating-point dtype or finite max_error >= 0",
         ));
     }
     let ndim = shape.len();
@@ -5686,6 +5870,12 @@ pub(crate) fn encode_subchunk_frame_at_index_verified(
                     | Tolerance::RelativeUnsignedZero { .. }
                     | Tolerance::AbsAndRel { .. }
             )) ==> res.is_err(),
+        !tolerance_scalar_wf_rev0_spec(dt, config.tolerance) ==> res.is_err(),
+        config.subchunk_target_elems == 0 ==> res.is_err(),
+        !nodata_wf_rev0_spec(config.nodata, dt) ==> res.is_err(),
+        !valid_range_wf_rev0_spec(dt, config.valid_range) ==> res.is_err(),
+        !signed_zero_config_wf_rev0_spec(dt, config.tolerance, config.preserve_signed_zero)
+            ==> res.is_err(),
         !categorical_values_wf_spec(dt, config.categorical_values@) ==> res.is_err(),
         match res {
             Ok(encoded) => {
@@ -5697,6 +5887,11 @@ pub(crate) fn encode_subchunk_frame_at_index_verified(
                     let full_shape = seq![1usize] + frame_tail_shape@;
                     let nd = normalize_nodata_rev0_spec(config.nodata, dt);
                     1 <= tail_elems_nat && tail_elems_nat <= usize::MAX as nat
+                    && config.subchunk_target_elems >= 1
+                    && nodata_wf_rev0_spec(config.nodata, dt)
+                    && valid_range_wf_rev0_spec(dt, config.valid_range)
+                    && tolerance_scalar_wf_rev0_spec(dt, config.tolerance)
+                    && signed_zero_config_wf_rev0_spec(dt, config.tolerance, config.preserve_signed_zero)
                     && categorical_values_wf_spec(dt, config.categorical_values@)
                     && match spec_decode_subchunk_frame_at_index_rev0(
                         encoded@,
@@ -5732,26 +5927,50 @@ pub(crate) fn encode_subchunk_frame_at_index_verified(
     if !dt.is_canonical() {
         return Err(LpcodecError::UnsupportedDtype);
     }
+    if config.subchunk_target_elems == 0 {
+        return Err(LpcodecError::InvalidConfig(
+            "subchunk_target_elems must be >= 1",
+        ));
+    }
+    if !nodata_wf_rev0_exec(config.nodata, dt) {
+        return Err(LpcodecError::InvalidConfig(
+            "nodata sentinel is out of width or FloatNaN on non-float dtype",
+        ));
+    }
+    if !valid_range_wf_rev0_exec(dt, config.valid_range) {
+        return Err(LpcodecError::InvalidConfig(
+            "valid_range bounds are empty, non-finite, out of width, or inverted",
+        ));
+    }
+    if !signed_zero_config_wf_rev0_exec(dt, config.tolerance, config.preserve_signed_zero) {
+        return Err(LpcodecError::InvalidConfig(
+            "preserve_signed_zero contradicts config.tolerance",
+        ));
+    }
     if !categorical_values_wf_exec(dt, config.categorical_values.as_slice()) {
         return Err(LpcodecError::InvalidConfig(
             "categorical_values bit pattern exceeds dtype width, contains NaN, or exceeds 4096",
         ));
     }
-    if !dt.is_float()
-        && matches!(
-            config.tolerance,
-            Tolerance::LosslessUnsignedZero
-                | Tolerance::Relative { .. }
-                | Tolerance::RelativeUnsignedZero { .. }
-                | Tolerance::AbsAndRel { .. }
-        )
-    {
+    if !tolerance_scalar_wf_rev0_exec(dt, config.tolerance) {
         return Err(LpcodecError::InvalidConfig(
-            "floating-point tolerance requires a floating-point dtype",
+            "tolerance requires floating-point dtype or finite max_error >= 0",
         ));
     }
     if frame_tail_shape.len() > 14 {
         return Err(LpcodecError::InvalidConfig("frame_tail_shape ndim exceeds 14"));
+    }
+    let full_ndim: usize = 1 + frame_tail_shape.len();
+    let mut td: usize = 0;
+    while td < frame_tail_shape.len()
+        invariant
+            0 <= td <= frame_tail_shape@.len(),
+        decreases frame_tail_shape@.len() - td,
+    {
+        if frame_tail_shape[td] > (u32::MAX as usize) {
+            return Err(LpcodecError::InvalidConfig("frame_tail_shape dimension exceeds u32::MAX"));
+        }
+        td += 1;
     }
     let tail_elems = checked_rev0_shape_product(frame_tail_shape)?;
     let req_bytes = match packed_byte_len_checked(dt, tail_elems) {
@@ -5771,7 +5990,7 @@ pub(crate) fn encode_subchunk_frame_at_index_verified(
     }
     verify_packed_padding_zero(frame_data, dt, tail_elems)?;
 
-    let mut expected_shape: Vec<usize> = Vec::with_capacity(1 + frame_tail_shape.len());
+    let mut expected_shape: Vec<usize> = Vec::with_capacity(full_ndim);
     expected_shape.push(1);
     let mut di: usize = 0;
     while di < frame_tail_shape.len()
@@ -5787,6 +6006,21 @@ pub(crate) fn encode_subchunk_frame_at_index_verified(
     }
     proof {
         assert(expected_shape@ =~= seq![1usize] + frame_tail_shape@);
+    }
+    if let Some(ref sc) = config.subchunk_shape {
+        if !usize_slices_eq_enc(sc.as_slice(), expected_shape.as_slice()) {
+            return Err(LpcodecError::InvalidConfig(
+                "subchunk_shape on single streaming frame must equal [1, frame_tail_shape...]",
+            ));
+        }
+    }
+    if let Some(ref msc) = config.max_subchunk_shape {
+        if msc.len() != full_ndim {
+            return Err(LpcodecError::InvalidConfig("max_subchunk_shape rank mismatch"));
+        }
+    }
+    if let OrderStrategy::Fixed(ref p) = config.order_strategy {
+        p.validate(full_ndim)?;
     }
 
     let pkt = encode_subchunk_frame_rev0_hint(frame_data, dt, frame_tail_shape, frame_idx, config)?;

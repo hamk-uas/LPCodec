@@ -57,11 +57,13 @@ use crate::dtype::{DecodeOutputSpec, Dtype, NodataValue, RoundingMode, cast_raw_
 use crate::error::LpcodecError;
 use crate::nd::{
     Effort, EncodeConfig, EncodeStats, encode_array, encode_array_heteroscedastic,
-    encode_array_noise_sigma_map, encode_array_noise_sigma_map_with_policy,
-    reencode_preserving_dither,
+    encode_array_heteroscedastic_with_policy, encode_array_noise_sigma_map,
+    encode_array_noise_sigma_map_with_policy, encode_packed_array_rev0,
+    encode_subchunk_frame_at_index, reencode_preserving_dither,
 };
 use crate::order::{DimPlan, OrderStrategy};
 use crate::quant::{InvalidMapEntryPolicy, Tolerance};
+use crate::rev0_prim::{Rev0Dtype, ValidRange};
 use vstd::prelude::*;
 
 verus! {
@@ -134,6 +136,14 @@ pub open spec fn audit_dim_plan_valid(plan: DimPlan, ndim: nat) -> bool {
         && audit_usize_sum(g) == ndim
 }
 
+pub open spec fn audit_nodata_wf(dtype: Dtype, nodata: NodataValue) -> bool {
+    match nodata {
+        NodataValue::None => true,
+        NodataValue::Bits(b) => (b & audit_width_mask(dtype)) == b,
+        NodataValue::FloatNaN => audit_is_float(dtype),
+    }
+}
+
 /// Independent characterization of the promised `encode_array` shape, byte-length, subchunk-shape,
 /// and axis-plan domain (never referencing `nd::valid_encode_input` or `nd::valid_lossless_encode_input`).
 pub open spec fn audit_encode_shape_domain(
@@ -146,6 +156,8 @@ pub open spec fn audit_encode_shape_domain(
     let num_elems = audit_shape_prod(shape);
     let bw = audit_byte_width(dtype);
     ndim <= 15
+        && config.subchunk_target_elems >= 1
+        && audit_nodata_wf(dtype, config.nodata)
         && (forall|d: int| #![trigger shape[d]] 0 <= d < ndim ==> shape[d] <= u32::MAX as usize)
         && data.len() == num_elems * bw
         && data.len() <= (usize::MAX / 16) as nat
@@ -439,6 +451,10 @@ proof fn lemma_audit_domain_implies_valid_encode_input(
 {
     assert(shape.subrange(0, shape.len() as int) =~= shape);
     lemma_audit_shape_prod_eq(shape, shape.len() as int);
+    assert((sub(1u64 << 8u32, 1u64) == 0xFFu64)
+        && (sub(1u64 << 16u32, 1u64) == 0xFFFFu64)
+        && (sub(1u64 << 32u32, 1u64) == 0xFFFF_FFFFu64))
+        by (bit_vector);
     if let OrderStrategy::Fixed(p) = config.order_strategy {
         let g = p.groups_spec();
         assert(g.subrange(0, g.len() as int) =~= g);
@@ -713,6 +729,7 @@ pub(crate) fn audit_e2e_lossless(
     requires
         audit_encode_shape_domain(data@, dtype, shape@, *config),
         config.tolerance == Tolerance::Lossless,
+        !(audit_is_float(dtype) && matches!(config.preserve_signed_zero, Some(false))),
         audit_shape_prod(shape@) <= max_elements as nat,
     ensures
         res.0@.len() <= 11 + 7 * shape@.len() + data@.len(),
@@ -752,6 +769,7 @@ pub(crate) fn audit_e2e_relative(
         audit_is_float(dtype),
         audit_encode_shape_domain(data@, dtype, shape@, *config),
         config.tolerance == (Tolerance::Relative { keepbits }),
+        !matches!(config.preserve_signed_zero, Some(false)),
         audit_shape_prod(shape@) <= max_elements as nat,
     ensures
         res.1.dtype == dtype,
@@ -1560,6 +1578,75 @@ proof fn lemma_audit_partial_gather_bridge(
     };
 }
 
+proof fn lemma_audit_partial_tile_range_ok(
+    prefix: Seq<u8>,
+    encoded: Seq<u8>,
+    max_elements: usize,
+    dir: ChunkDirectory,
+    plan: PartialDecodePlan,
+    num_reqs: usize,
+    coords_flat: Seq<usize>,
+    i: int,
+    br: (u64, Option<u64>),
+)
+    requires
+        encoded.len() <= usize::MAX as nat,
+        prefix.len() <= encoded.len(),
+        encoded.subrange(0, prefix.len() as int) =~= prefix,
+        crate::decoder::parse_chunk_header_prefix_spec(prefix, max_elements).is_some(),
+        crate::decoder::parse_chunk_header_spec(encoded, max_elements).is_some(),
+        dir.to_spec() == crate::decoder::parse_chunk_header_prefix_spec(prefix, max_elements).unwrap(),
+        dir.wf_spec(),
+        crate::decoder::partial_plan_matches_spec(plan, dir, num_reqs, coords_flat),
+        0 <= i < plan.tile_byte_ranges_spec().len(),
+        br == plan.tile_byte_ranges_spec()[i],
+    ensures
+        ({
+            let tid = plan.tile_ids_spec()[i] as nat;
+            let pdir = dir.to_spec();
+            let fdir = crate::decoder::parse_chunk_header_spec(encoded, max_elements).unwrap();
+            tid < fdir.sc_lens.len()
+            && (br.0 as nat) <= encoded.len()
+            && match br.1 {
+                Some(len_u64) => {
+                    (br.0 as nat) + (len_u64 as nat) <= encoded.len()
+                    && encoded.subrange(br.0 as int, (br.0 as int) + (len_u64 as int))
+                        =~= crate::decoder::dir_tile_slice_spec(encoded, pdir, tid)
+                }
+                None => {
+                    encoded.subrange(br.0 as int, encoded.len() as int)
+                        =~= crate::decoder::dir_tile_slice_spec(encoded, pdir, tid)
+                }
+            }
+        }),
+{
+    let tid = plan.tile_ids_spec()[i] as nat;
+    crate::decoder::lemma_prefix_dir_agrees_with_full_chunk(prefix, encoded, max_elements);
+    let fdir = crate::decoder::parse_chunk_header_spec(encoded, max_elements).unwrap();
+    let pdir = dir.to_spec();
+    assert(tid < fdir.sc_lens.len());
+    assert(br == crate::decoder::dir_tile_byte_range_spec(pdir, tid));
+    assert(crate::decoder::dir_tile_slice_spec(encoded, pdir, tid)
+        =~= crate::decoder::dir_tile_slice_spec(encoded, fdir, tid));
+    if br.1.is_none() {
+        assert(br.0 as nat == fdir.data_offset as nat);
+        assert(fdir.data_offset <= encoded.len());
+    } else {
+        let off_n = (fdir.data_offset as nat) + crate::decoder::seq_usize_prefix_sum(fdir.sc_lens, tid as int);
+        let len_n = fdir.sc_lens[tid as int] as nat;
+        assert(off_n + len_n <= encoded.len() as nat) by {
+            crate::decoder::lemma_prefix_sum_elem_le_total(fdir.sc_lens, tid as int);
+            crate::decoder::lemma_full_dir_total_le_encoded(encoded, max_elements);
+        };
+        assert(pdir.sc_lens.len() > 1);
+        assert(pdir.sc_lens =~= fdir.sc_lens);
+        assert(off_n <= usize::MAX as nat && len_n <= usize::MAX as nat);
+        assert(off_n <= u64::MAX as nat && len_n <= u64::MAX as nat);
+        assert(br.0 as nat == off_n && br.1.unwrap() as nat == len_n);
+        assert((br.0 as usize as nat) == off_n && (br.1.unwrap() as usize as nat) == len_n);
+    }
+}
+
 /// 6. End-to-end verified partial-decode sentinel:
 /// Given any prefix of a valid encoded chunk (where `parse_chunk_directory_prefix` and `decode_array`
 /// both succeed) and ANY in-bounds, layout-valid coordinate subset, `plan_partial_decode`, slicing
@@ -1658,32 +1745,18 @@ pub(crate) fn audit_e2e_partial_decode(
         decreases n_tiles - i,
     {
         let br = ranges[i];
-        let ghost tid = plan.tile_ids_spec()[i as int] as nat;
         proof {
-            crate::decoder::lemma_prefix_dir_agrees_with_full_chunk(prefix@, encoded@, max_elements);
-            let fdir = crate::decoder::parse_chunk_header_spec(encoded@, max_elements).unwrap();
-            let pdir = dir.to_spec();
-            assert(tid < fdir.sc_lens.len());
-            assert(br == crate::decoder::dir_tile_byte_range_spec(pdir, tid));
-            assert(crate::decoder::dir_tile_slice_spec(encoded@, pdir, tid)
-                =~= crate::decoder::dir_tile_slice_spec(encoded@, fdir, tid));
-            if br.1.is_none() {
-                assert(br.0 as nat == fdir.data_offset as nat);
-                assert(fdir.data_offset <= encoded@.len());
-            } else {
-                let off_n = (fdir.data_offset as nat) + crate::decoder::seq_usize_prefix_sum(fdir.sc_lens, tid as int);
-                let len_n = fdir.sc_lens[tid as int] as nat;
-                assert(off_n + len_n <= enc_len as nat) by {
-                    crate::decoder::lemma_prefix_sum_elem_le_total(fdir.sc_lens, tid as int);
-                    crate::decoder::lemma_full_dir_total_le_encoded(encoded@, max_elements);
-                };
-                assert(pdir.sc_lens.len() > 1);
-                assert(pdir.sc_lens =~= fdir.sc_lens);
-                assert(off_n <= usize::MAX as nat && len_n <= usize::MAX as nat);
-                assert(off_n <= u64::MAX as nat && len_n <= u64::MAX as nat);
-                assert(br.0 as nat == off_n && br.1.unwrap() as nat == len_n);
-                assert((br.0 as usize as nat) == off_n && (br.1.unwrap() as usize as nat) == len_n);
-            }
+            lemma_audit_partial_tile_range_ok(
+                prefix@,
+                encoded@,
+                max_elements,
+                dir,
+                plan,
+                num_reqs,
+                coords_flat@,
+                i as int,
+                br,
+            );
         }
         let off = br.0 as usize;
         let sl: &[u8] = match br.1 {
@@ -1807,6 +1880,7 @@ fn clone_config_with_tolerance(c: &EncodeConfig, tol: Tolerance) -> (res: Encode
     ensures
         res.nodata == c.nodata,
         res.tolerance == tol,
+        res.preserve_signed_zero == c.preserve_signed_zero,
         res.preserve_zero_in_lossy == c.preserve_zero_in_lossy,
         res.valid_range == c.valid_range,
         res.categorical_values@ == c.categorical_values@,
@@ -1922,6 +1996,7 @@ pub(crate) fn audit_e2e_lossless_unsigned_zero(
         audit_is_float(dtype),
         audit_encode_shape_domain(data@, dtype, shape@, *config),
         config.tolerance == Tolerance::LosslessUnsignedZero,
+        !matches!(config.preserve_signed_zero, Some(true)),
         audit_shape_prod(shape@) <= max_elements as nat,
     ensures
         res.0@.len() <= 11 + 7 * shape@.len() + data@.len(),
@@ -2067,6 +2142,7 @@ pub(crate) fn audit_e2e_relative_unsigned_zero(
         audit_is_float(dtype),
         audit_encode_shape_domain(data@, dtype, shape@, *config),
         config.tolerance == (Tolerance::RelativeUnsignedZero { keepbits }),
+        !matches!(config.preserve_signed_zero, Some(true)),
         audit_shape_prod(shape@) <= max_elements as nat,
     ensures
         res.1.dtype == dtype,
@@ -2213,6 +2289,7 @@ pub(crate) fn audit_e2e_relative_max_error_and_db(
     requires
         audit_is_float(dtype),
         audit_encode_shape_domain(data@, dtype, shape@, *base_config),
+        !matches!(base_config.preserve_signed_zero, Some(false)),
         audit_f64_pos_finite(max_rel_error),
         audit_f64_pos_finite(max_db_error),
         audit_shape_prod(shape@) <= max_elements as nat,
@@ -3571,6 +3648,7 @@ proof fn lemma_audit_hetero_map_valid_bridge(
 )
     requires
         audit_encode_shape_domain(data, dtype, shape, config),
+        config.tolerance == Tolerance::Lossless,
         audit_broadcast_compatible(map_shape, shape),
         audit_shape_prod(map_shape) <= ((isize::MAX as usize) / 8) as nat,
         map_f64_le.len() == audit_shape_prod(map_shape) * 8,
@@ -3896,6 +3974,7 @@ pub(crate) fn audit_e2e_heteroscedastic_and_sigma_map(
 ) -> (res: (DecodedArray, DecodedArray))
     requires
         audit_encode_shape_domain(data@, dtype, shape@, *config),
+        config.tolerance == Tolerance::Lossless,
         audit_f64_nonneg_finite(step_over_sigma),
         audit_shape_prod(shape@) <= max_elements as nat,
         audit_broadcast_compatible(error_shape@, shape@),
@@ -4205,6 +4284,166 @@ pub(crate) fn audit_e2e_reencode_zero_additional_error(
     (orig_dec, reencoded, re_stats, re_dec, opt_any_dec)
 }
 
+proof fn lemma_audit_decode_as_float_props(
+    enc: Seq<u8>,
+    data: Seq<u8>,
+    dec_as_data: Seq<u8>,
+    dtype: Dtype,
+    shape: Seq<usize>,
+    out_spec: DecodeOutputSpec,
+    max_elements: usize,
+    dir: ChunkDirectory,
+)
+    requires
+        enc.len() <= usize::MAX as nat,
+        data.len() == audit_shape_prod(shape) * audit_byte_width(dtype),
+        crate::decoder::spec_decode_array(enc, max_elements) == Some((dtype, shape, data)),
+        crate::decode_as::spec_decode_array_as(enc, max_elements, out_spec)
+            == Some((out_spec.out_dtype, shape, dec_as_data)),
+        dir.wf_spec(),
+        dir.to_spec() == crate::decoder::parse_chunk_header_spec(enc, max_elements).unwrap(),
+        !(audit_is_float(dtype) && !audit_is_float(out_spec.out_dtype)),
+        audit_shape_prod(shape) * audit_byte_width(out_spec.out_dtype) <= isize::MAX as nat,
+    ensures
+        dec_as_data.len() == audit_shape_prod(shape) * audit_byte_width(out_spec.out_dtype),
+        (audit_is_float(dtype) && audit_is_float(out_spec.out_dtype) && !out_spec.nodata_to_nan) ==> ({
+            let num_elems = audit_shape_prod(shape) as int;
+            forall|i: int| #![trigger audit_le_elem_u64(dec_as_data, out_spec.out_dtype, i)]
+                0 <= i < num_elems ==> ({
+                    let r0 = audit_le_elem_u64(data, dtype, i);
+                    let r1 = audit_le_elem_u64(dec_as_data, out_spec.out_dtype, i);
+                    (audit_float_is_nan(dtype, r0) ==> audit_float_is_nan(out_spec.out_dtype, r1))
+                    && ((audit_float_is_finite(dtype, r0)
+                        && (out_spec.saturate_overflow || matches!(out_spec.rounding, RoundingMode::Truncate)))
+                        ==> audit_float_is_finite(out_spec.out_dtype, r1))
+                })
+        }),
+{
+    reveal(crate::decoder::spec_decode_array);
+    reveal(crate::decode_as::spec_decode_array_as);
+    reveal(crate::cast::spec_cast_tile_elems);
+    let hdr = crate::decoder::parse_chunk_header_spec(enc, max_elements).unwrap();
+    assert(shape == hdr.shape && dtype == hdr.dtype);
+    assert(shape.subrange(0, shape.len() as int) =~= shape);
+    lemma_audit_shape_prod_eq(shape, shape.len() as int);
+    let num_elems_nat = audit_shape_prod(shape);
+    let out_dt = out_spec.out_dtype;
+    let out_bw = audit_byte_width(out_dt) as int;
+    let src_bw = audit_byte_width(dtype) as int;
+    if num_elems_nat == 0 {
+        assert(0nat * audit_byte_width(out_dt) == 0nat) by (nonlinear_arith);
+    } else {
+        let clamped_sc = crate::tile_proof::clamped_sc_spec(hdr.shape, hdr.sc_shape);
+        let grid = crate::tile_proof::grid_dims_spec(hdr.shape, hdr.sc_shape);
+        let tile_raws = crate::decoder::decode_all_subchunks_spec(
+            enc, hdr, grid, clamped_sc, Seq::empty(), 0,
+        ).unwrap();
+        let cast_tiles = crate::decode_as::spec_cast_all_tiles(
+            enc, hdr, grid, clamped_sc, out_spec, tile_raws,
+        );
+        let elems_cast = crate::decoder::global_elems_seq_spec(
+            cast_tiles, hdr.shape, grid, clamped_sc, hdr.num_elems,
+        );
+        let elems_orig = crate::decoder::global_elems_seq_spec(
+            tile_raws, hdr.shape, grid, clamped_sc, hdr.num_elems,
+        );
+        crate::tile_proof::lemma_u64_elems_to_le_bytes_len(elems_cast, out_dt);
+        crate::decoder::lemma_parsed_header_nonempty_props(enc, max_elements, hdr);
+        crate::order::lemma_shape_prod_eq_suffix_prod(hdr.shape);
+        crate::decoder::lemma_decode_all_subchunks_at(
+            enc, hdr, grid, clamped_sc, Seq::empty(), 0, tile_raws, 0,
+        );
+        assert forall|d: int| #![trigger hdr.shape[d]] 0 <= d < hdr.shape.len() implies (
+            hdr.shape[d] >= 1
+            && 1 <= clamped_sc[d] <= hdr.shape[d]
+            && grid[d] >= 1
+            && grid[d] as nat == ((hdr.shape[d] - 1) as nat) / (clamped_sc[d] as nat) + 1
+            && grid[d] as nat == crate::tile_proof::nat_div((hdr.shape[d] - 1) as nat, clamped_sc[d] as nat) + 1
+            && ((grid[d] - 1) as nat) * (clamped_sc[d] as nat) < (hdr.shape[d] as nat)
+        ) by {
+            reveal(crate::tile_proof::nat_div);
+            let _ = dir.shape_spec()[d];
+            let fm1: nat = (hdr.shape[d] - 1) as nat;
+            let sdn: nat = clamped_sc[d] as nat;
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(fm1 as int, sdn as int);
+            let q: nat = fm1 / sdn;
+            assert(q * sdn <= fm1 && fm1 < hdr.shape[d] as nat) by (nonlinear_arith)
+                requires
+                    fm1 as int == (sdn as int) * (q as int) + ((fm1 % sdn) as int),
+                    0 <= (fm1 % sdn) < sdn,
+                    fm1 == (hdr.shape[d] - 1) as nat,
+                    hdr.shape[d] >= 1,
+                    sdn >= 1;
+        };
+
+        if audit_is_float(dtype) && audit_is_float(out_dt) && !out_spec.nodata_to_nan {
+            let num_elems = num_elems_nat as int;
+            assert forall|i: int| #![trigger audit_le_elem_u64(dec_as_data, out_dt, i)]
+                0 <= i < num_elems
+            implies ({
+                let r0 = audit_le_elem_u64(data, dtype, i);
+                let r1 = audit_le_elem_u64(dec_as_data, out_dt, i);
+                (audit_float_is_nan(dtype, r0) ==> audit_float_is_nan(out_dt, r1))
+                && ((audit_float_is_finite(dtype, r0)
+                    && (out_spec.saturate_overflow || matches!(out_spec.rounding, RoundingMode::Truncate)))
+                    ==> audit_float_is_finite(out_dt, r1))
+            }) by {
+                assert((i + 1) * src_bw <= num_elems * src_bw) by (nonlinear_arith)
+                    requires 0 <= i < num_elems, src_bw >= 1;
+                assert((i + 1) * out_bw <= num_elems * out_bw) by (nonlinear_arith)
+                    requires 0 <= i < num_elems, out_bw >= 1;
+                lemma_audit_le_elem_props(data, dtype, i);
+                lemma_audit_le_elem_props(dec_as_data, out_dt, i);
+                let g = i as nat;
+                crate::tile_proof::lemma_u64_elems_to_le_bytes_at(elems_orig, dtype, g);
+                crate::tile_proof::lemma_u64_elems_to_le_bytes_at(elems_cast, out_dt, g);
+                crate::tile_proof::lemma_elem_tile_id_bound(hdr.shape, grid, clamped_sc, g);
+                let tid = crate::tile_proof::elem_tile_id_spec(hdr.shape, grid, clamped_sc, g);
+                let orig_c = crate::tile_proof::grid_tile_origin_spec(grid, clamped_sc, tid);
+                let clip_c = crate::tile_proof::grid_tile_clipped_spec(hdr.shape, grid, clamped_sc, tid);
+                let k = crate::tile_proof::tile_local_idx_spec(hdr.shape, orig_c, clip_c, g);
+                crate::tile_proof::lemma_elem_in_tile_iff_id_eq(hdr.shape, grid, clamped_sc, g, tid);
+                crate::tile_proof::lemma_tile_local_global_bijection(hdr.shape, orig_c, clip_c, g);
+                crate::decoder::lemma_decode_all_subchunks_at(
+                    enc, hdr, grid, clamped_sc, Seq::empty(), 0, tile_raws, tid as int,
+                );
+                let tr = tile_raws[tid as int];
+                let t_off = (hdr.data_offset as nat)
+                    + crate::decoder::seq_usize_prefix_sum(hdr.sc_lens, tid as int);
+                let t_len = hdr.sc_lens[tid as int] as nat;
+                crate::decoder::lemma_spec_decode_plan_tile_len(
+                    hdr,
+                    tid as usize,
+                    clip_c,
+                    enc.subrange(t_off as int, (t_off + t_len) as int),
+                    tr,
+                );
+                crate::order::lemma_shape_prod_eq_suffix_prod(clip_c);
+                assert((k as int) < tr.len());
+                reveal(crate::decoder::global_elem_from_tiles_spec);
+                let sl_c = crate::decode_as::full_chunk_tile_slice_spec(enc, hdr, tid);
+                crate::decoder::lemma_spec_cast_plan_tile_elems_props(
+                    hdr, out_spec, tid as usize, clip_c, sl_c, tr,
+                );
+                let raw_t = tr[k as int];
+                let ru = crate::cast::rounding_rand_u64_spec(out_spec.rounding, tid as u64, k);
+                crate::cast::lemma_cast_elem_width_and_identity(
+                    dtype, out_spec, hdr.nodata, raw_t, ru,
+                );
+                crate::cast::lemma_cast_float_special_and_saturate(
+                    dtype, out_spec, hdr.nodata, raw_t, ru,
+                );
+                let r0 = audit_le_elem_u64(data, dtype, i);
+                let r1 = audit_le_elem_u64(dec_as_data, out_dt, i);
+                assert(r0 == (raw_t & dtype.width_mask_spec()));
+                assert(r1 == crate::cast::spec_cast_elem(dtype, out_spec, hdr.nodata, raw_t, ru));
+                lemma_audit_float_cast_specs_eq(dtype, r0);
+                lemma_audit_float_cast_specs_eq(out_dt, r1);
+            };
+        }
+    }
+}
+
 /// 15. End-to-end reader-side `out_dtype` narrowing/widening & single-tile streaming sentinel:
 /// proves using ONLY public APIs (`encode_array`, `decode_array_as`, `decode_array_as_with_threads`,
 /// `parse_chunk_directory`, `ChunkDirectory::tile_meta`, `ChunkDirectory::decode_tile_le`,
@@ -4231,6 +4470,7 @@ pub(crate) fn audit_e2e_decode_as_and_tile_decode(
     requires
         audit_encode_shape_domain(data@, dtype, shape@, *config),
         config.tolerance == Tolerance::Lossless,
+        !(audit_is_float(dtype) && matches!(config.preserve_signed_zero, Some(false))),
         !(audit_is_float(dtype) && !audit_is_float(out_spec.out_dtype)),
         audit_shape_prod(shape@) <= max_elements as nat,
         audit_shape_prod(shape@) * audit_byte_width(out_spec.out_dtype) <= isize::MAX as nat,
@@ -4336,133 +4576,16 @@ pub(crate) fn audit_e2e_decode_as_and_tile_decode(
     };
 
     proof {
-        reveal(crate::decoder::spec_decode_array);
-        reveal(crate::decode_as::spec_decode_array_as);
-        reveal(crate::cast::spec_cast_tile_elems);
-        let hdr = crate::decoder::parse_chunk_header_spec(enc@, max_elements).unwrap();
-        assert(shape@ == hdr.shape && dtype == hdr.dtype);
-        assert(shape@.subrange(0, shape@.len() as int) =~= shape@);
-        lemma_audit_shape_prod_eq(shape@, shape@.len() as int);
-        let num_elems_nat = audit_shape_prod(shape@);
-        let out_dt = out_spec.out_dtype;
-        let out_bw = audit_byte_width(out_dt) as int;
-        let src_bw = audit_byte_width(dtype) as int;
-        if num_elems_nat == 0 {
-            assert(0nat * audit_byte_width(out_dt) == 0nat) by (nonlinear_arith);
-        } else {
-            let clamped_sc = crate::tile_proof::clamped_sc_spec(hdr.shape, hdr.sc_shape);
-            let grid = crate::tile_proof::grid_dims_spec(hdr.shape, hdr.sc_shape);
-            let tile_raws = crate::decoder::decode_all_subchunks_spec(
-                enc@, hdr, grid, clamped_sc, Seq::empty(), 0,
-            ).unwrap();
-            let cast_tiles = crate::decode_as::spec_cast_all_tiles(
-                enc@, hdr, grid, clamped_sc, out_spec, tile_raws,
-            );
-            let elems_cast = crate::decoder::global_elems_seq_spec(
-                cast_tiles, hdr.shape, grid, clamped_sc, hdr.num_elems,
-            );
-            let elems_orig = crate::decoder::global_elems_seq_spec(
-                tile_raws, hdr.shape, grid, clamped_sc, hdr.num_elems,
-            );
-            crate::tile_proof::lemma_u64_elems_to_le_bytes_len(elems_cast, out_dt);
-            crate::decoder::lemma_parsed_header_nonempty_props(enc@, max_elements, hdr);
-            crate::order::lemma_shape_prod_eq_suffix_prod(hdr.shape);
-            crate::decoder::lemma_decode_all_subchunks_at(
-                enc@, hdr, grid, clamped_sc, Seq::empty(), 0, tile_raws, 0,
-            );
-            assert forall|d: int| #![trigger hdr.shape[d]] 0 <= d < hdr.shape.len() implies (
-                hdr.shape[d] >= 1
-                && 1 <= clamped_sc[d] <= hdr.shape[d]
-                && grid[d] >= 1
-                && grid[d] as nat == ((hdr.shape[d] - 1) as nat) / (clamped_sc[d] as nat) + 1
-                && grid[d] as nat == crate::tile_proof::nat_div((hdr.shape[d] - 1) as nat, clamped_sc[d] as nat) + 1
-                && ((grid[d] - 1) as nat) * (clamped_sc[d] as nat) < (hdr.shape[d] as nat)
-            ) by {
-                reveal(crate::tile_proof::nat_div);
-                let _ = dir.shape_spec()[d];
-                let fm1: nat = (hdr.shape[d] - 1) as nat;
-                let sdn: nat = clamped_sc[d] as nat;
-                vstd::arithmetic::div_mod::lemma_fundamental_div_mod(fm1 as int, sdn as int);
-                let q: nat = fm1 / sdn;
-                assert(q * sdn <= fm1 && fm1 < hdr.shape[d] as nat) by (nonlinear_arith)
-                    requires
-                        fm1 as int == (sdn as int) * (q as int) + ((fm1 % sdn) as int),
-                        0 <= (fm1 % sdn) < sdn,
-                        fm1 == (hdr.shape[d] - 1) as nat,
-                        hdr.shape[d] >= 1,
-                        sdn >= 1;
-            };
-
-            if audit_is_float(dtype) && audit_is_float(out_dt) && !out_spec.nodata_to_nan {
-                let num_elems = num_elems_nat as int;
-                assert forall|i: int| #![trigger audit_le_elem_u64(dec_as.data@, out_dt, i)]
-                    0 <= i < num_elems
-                implies ({
-                    let r0 = audit_le_elem_u64(data@, dtype, i);
-                    let r1 = audit_le_elem_u64(dec_as.data@, out_dt, i);
-                    (audit_float_is_nan(dtype, r0) ==> audit_float_is_nan(out_dt, r1))
-                    && ((audit_float_is_finite(dtype, r0)
-                        && (out_spec.saturate_overflow || matches!(out_spec.rounding, RoundingMode::Truncate)))
-                        ==> audit_float_is_finite(out_dt, r1))
-                }) by {
-                    assert((i + 1) * src_bw <= num_elems * src_bw) by (nonlinear_arith)
-                        requires 0 <= i < num_elems, src_bw >= 1;
-                    assert((i + 1) * out_bw <= num_elems * out_bw) by (nonlinear_arith)
-                        requires 0 <= i < num_elems, out_bw >= 1;
-                    lemma_audit_le_elem_props(data@, dtype, i);
-                    lemma_audit_le_elem_props(dec_as.data@, out_dt, i);
-                    let g = i as nat;
-                    crate::tile_proof::lemma_u64_elems_to_le_bytes_at(elems_orig, dtype, g);
-                    crate::tile_proof::lemma_u64_elems_to_le_bytes_at(elems_cast, out_dt, g);
-                    crate::tile_proof::lemma_elem_tile_id_bound(hdr.shape, grid, clamped_sc, g);
-                    let tid = crate::tile_proof::elem_tile_id_spec(hdr.shape, grid, clamped_sc, g);
-                    let orig_c = crate::tile_proof::grid_tile_origin_spec(grid, clamped_sc, tid);
-                    let clip_c = crate::tile_proof::grid_tile_clipped_spec(hdr.shape, grid, clamped_sc, tid);
-                    let k = crate::tile_proof::tile_local_idx_spec(hdr.shape, orig_c, clip_c, g);
-                    crate::tile_proof::lemma_elem_in_tile_iff_id_eq(hdr.shape, grid, clamped_sc, g, tid);
-                    crate::tile_proof::lemma_tile_local_global_bijection(hdr.shape, orig_c, clip_c, g);
-                    crate::decoder::lemma_decode_all_subchunks_at(
-                        enc@, hdr, grid, clamped_sc, Seq::empty(), 0, tile_raws, tid as int,
-                    );
-                    let tr = tile_raws[tid as int];
-                    crate::decoder::lemma_spec_decode_plan_tile_len(
-                        hdr,
-                        tid as usize,
-                        clip_c,
-                        if hdr.sc_lens.len() == 1 && hdr.sc_lens[0] == 0 {
-                            enc@.subrange(hdr.data_offset as int, enc@.len() as int)
-                        } else {
-                            enc@.subrange(
-                                ((hdr.data_offset as nat) + crate::decoder::seq_usize_prefix_sum(hdr.sc_lens, tid as int)) as int,
-                                ((hdr.data_offset as nat) + crate::decoder::seq_usize_prefix_sum(hdr.sc_lens, tid as int) + (hdr.sc_lens[tid as int] as nat)) as int,
-                            )
-                        },
-                        tr,
-                    );
-                    crate::order::lemma_shape_prod_eq_suffix_prod(clip_c);
-                    assert((k as int) < tr.len());
-                    reveal(crate::decoder::global_elem_from_tiles_spec);
-                    let sl_c = crate::decode_as::full_chunk_tile_slice_spec(enc@, hdr, tid);
-                    crate::decoder::lemma_spec_cast_plan_tile_elems_props(
-                        hdr, out_spec, tid as usize, clip_c, sl_c, tr,
-                    );
-                    let raw_t = tr[k as int];
-                    let ru = crate::cast::rounding_rand_u64_spec(out_spec.rounding, tid as u64, k);
-                    crate::cast::lemma_cast_elem_width_and_identity(
-                        dtype, out_spec, hdr.nodata, raw_t, ru,
-                    );
-                    crate::cast::lemma_cast_float_special_and_saturate(
-                        dtype, out_spec, hdr.nodata, raw_t, ru,
-                    );
-                    let r0 = audit_le_elem_u64(data@, dtype, i);
-                    let r1 = audit_le_elem_u64(dec_as.data@, out_dt, i);
-                    assert(r0 == (raw_t & dtype.width_mask_spec()));
-                    assert(r1 == crate::cast::spec_cast_elem(dtype, out_spec, hdr.nodata, raw_t, ru));
-                    lemma_audit_float_cast_specs_eq(dtype, r0);
-                    lemma_audit_float_cast_specs_eq(out_dt, r1);
-                };
-            }
-        }
+        lemma_audit_decode_as_float_props(
+            enc@,
+            data@,
+            dec_as.data@,
+            dtype,
+            shape@,
+            out_spec,
+            max_elements,
+            dir,
+        );
     }
 
     (dec_as, dec_as_par, tile0_le, tile0_as_le)
@@ -4558,6 +4681,7 @@ pub(crate) fn audit_e2e_dither_no_undithered_fallback(
     requires
         audit_is_float(f_dtype),
         audit_encode_shape_domain(f_data@, f_dtype, f_shape@, *f_cfg),
+        !matches!(f_cfg.preserve_signed_zero, Some(false)),
         audit_shape_prod(f_shape@) <= max_elements as nat,
         audit_encode_shape_domain(any_data@, any_dtype, any_shape@, *any_cfg),
         audit_shape_prod(any_shape@) <= max_elements as nat,
@@ -4733,7 +4857,14 @@ pub(crate) fn audit_e2e_dither_no_undithered_fallback(
     }
     let dec_abs = decode_array(enc_abs.as_slice(), max_elements).unwrap();
 
+    let cfg_sig = clone_config_dither(
+        any_cfg,
+        Tolerance::Lossless,
+        DitherMode::Seeded(seed_key),
+    );
     proof {
+        let _ = audit_encode_shape_domain(any_data@, any_dtype, any_shape@, cfg_sig);
+        lemma_audit_domain_implies_valid_encode_input(any_data@, any_dtype, any_shape@, cfg_sig);
         assert(audit_padded_shape(sigma_shape@, any_shape@.len())
             =~= crate::tile_proof::padded_map_shape_spec(sigma_shape@, any_shape@.len()));
         assert(crate::tile_proof::broadcast_shape_compatible_spec(sigma_shape@, any_shape@));
@@ -4744,7 +4875,7 @@ pub(crate) fn audit_e2e_dither_no_undithered_fallback(
         any_data,
         any_dtype,
         any_shape,
-        &cfg_abs,
+        &cfg_sig,
         sigma_f64_le,
         sigma_shape,
         step_over_sigma,
@@ -5230,6 +5361,336 @@ pub(crate) fn audit_e2e_abs_and_rel_shot_compand(
         };
     }
     (enc, dec)
+}
+
+pub open spec fn audit_rev0_is_float(rdt: Rev0Dtype) -> bool {
+    matches!(rdt, Rev0Dtype::F16 | Rev0Dtype::BF16 | Rev0Dtype::F32 | Rev0Dtype::F64)
+}
+
+pub open spec fn audit_rev0_width_mask(rdt: Rev0Dtype) -> u64 {
+    match rdt {
+        Rev0Dtype::I8 | Rev0Dtype::U8 => 0xFFu64,
+        Rev0Dtype::I16 | Rev0Dtype::U16 | Rev0Dtype::F16 | Rev0Dtype::BF16 => 0xFFFFu64,
+        Rev0Dtype::I32 | Rev0Dtype::U32 | Rev0Dtype::F32 => 0xFFFF_FFFFu64,
+        Rev0Dtype::I64 | Rev0Dtype::U64 | Rev0Dtype::F64 => 0xFFFF_FFFF_FFFF_FFFFu64,
+        Rev0Dtype::IntBits(w) | Rev0Dtype::UintBits(w) => {
+            if w >= 64 {
+                0xFFFF_FFFF_FFFF_FFFFu64
+            } else {
+                sub(1u64 << (w as u32), 1u64)
+            }
+        }
+    }
+}
+
+pub open spec fn audit_rev0_float_is_nan(rdt: Rev0Dtype, raw: u64) -> bool {
+    match rdt {
+        Rev0Dtype::F16 => (raw & 0x7C00u64) == 0x7C00u64 && (raw & 0x03FFu64) != 0u64,
+        Rev0Dtype::BF16 => (raw & 0x7F80u64) == 0x7F80u64 && (raw & 0x007Fu64) != 0u64,
+        Rev0Dtype::F32 => (raw & 0x7F80_0000u64) == 0x7F80_0000u64 && (raw & 0x007F_FFFFu64) != 0u64,
+        Rev0Dtype::F64 => {
+            (raw & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64
+                && (raw & 0x000F_FFFF_FFFF_FFFFu64) != 0u64
+        }
+        _ => false,
+    }
+}
+
+pub open spec fn audit_rev0_float_is_finite(rdt: Rev0Dtype, raw: u64) -> bool {
+    match rdt {
+        Rev0Dtype::F16 => (raw & 0x7C00u64) != 0x7C00u64,
+        Rev0Dtype::BF16 => (raw & 0x7F80u64) != 0x7F80u64,
+        Rev0Dtype::F32 => (raw & 0x7F80_0000u64) != 0x7F80_0000u64,
+        Rev0Dtype::F64 => (raw & 0x7FF0_0000_0000_0000u64) != 0x7FF0_0000_0000_0000u64,
+        _ => true,
+    }
+}
+
+pub open spec fn audit_nodata_wf_rev0(nodata: NodataValue, rdt: Rev0Dtype) -> bool {
+    match nodata {
+        NodataValue::None => true,
+        NodataValue::Bits(b) => (b & audit_rev0_width_mask(rdt)) == b,
+        NodataValue::FloatNaN => audit_rev0_is_float(rdt),
+    }
+}
+
+pub open spec fn audit_cat_wf_rev0(rdt: Rev0Dtype, cats: Seq<u64>) -> bool {
+    cats.len() <= 4096
+    && forall|k: int| #![trigger cats[k]] 0 <= k < cats.len() ==> (
+        (cats[k] & audit_rev0_width_mask(rdt)) == cats[k]
+        && (!audit_rev0_is_float(rdt) || !audit_rev0_float_is_nan(rdt, cats[k]))
+    )
+}
+
+pub open spec fn audit_valid_range_wf_rev0(rdt: Rev0Dtype, vr: ValidRange) -> bool {
+    let wm = audit_rev0_width_mask(rdt);
+    match vr {
+        ValidRange::None | ValidRange::NonNegative => true,
+        ValidRange::StrictlyPositive => !matches!(rdt, Rev0Dtype::IntBits(1)),
+        ValidRange::BoundsBits { min_f64_bits, max_f64_bits } => {
+            (min_f64_bits.is_some() || max_f64_bits.is_some())
+            && (match min_f64_bits {
+                None => true,
+                Some(lo) => audit_float_is_finite(Dtype::F64, lo),
+            })
+            && (match max_f64_bits {
+                None => true,
+                Some(hi) => audit_float_is_finite(Dtype::F64, hi),
+            })
+            && (match (min_f64_bits, max_f64_bits) {
+                (Some(lo), Some(hi)) => {
+                    audit_float_val_1074(Dtype::F64, lo) <= audit_float_val_1074(Dtype::F64, hi)
+                }
+                _ => true,
+            })
+        }
+        ValidRange::Raw { min_raw, max_raw } => {
+            (min_raw.is_some() || max_raw.is_some())
+            && (match min_raw {
+                None => true,
+                Some(lo) => (lo & wm) == lo && audit_rev0_float_is_finite(rdt, lo),
+            })
+            && (match max_raw {
+                None => true,
+                Some(hi) => (hi & wm) == hi && audit_rev0_float_is_finite(rdt, hi),
+            })
+            && (match (min_raw, max_raw) {
+                (Some(lo), Some(hi)) => {
+                    crate::rev0_prim::raw_total_order_key_spec(rdt, lo)
+                        <= crate::rev0_prim::raw_total_order_key_spec(rdt, hi)
+                }
+                _ => true,
+            })
+        }
+    }
+}
+
+pub open spec fn audit_signed_zero_wf_rev0(
+    rdt: Rev0Dtype,
+    tol: Tolerance,
+    preserve_signed_zero: Option<bool>,
+) -> bool {
+    match tol {
+        Tolerance::Lossless => !(audit_rev0_is_float(rdt) && matches!(preserve_signed_zero, Some(false))),
+        Tolerance::LosslessUnsignedZero => !matches!(preserve_signed_zero, Some(true)),
+        Tolerance::Relative { .. } => !matches!(preserve_signed_zero, Some(false)),
+        Tolerance::RelativeUnsignedZero { .. } => !matches!(preserve_signed_zero, Some(true)),
+        Tolerance::Absolute { .. } | Tolerance::AbsAndRel { .. } => true,
+    }
+}
+
+pub open spec fn audit_hetero_tol_wf(
+    dtype: Dtype,
+    tol: Tolerance,
+    preserve_signed_zero: Option<bool>,
+) -> bool {
+    match tol {
+        Tolerance::Lossless => true,
+        Tolerance::LosslessUnsignedZero => {
+            audit_is_float(dtype) && !matches!(preserve_signed_zero, Some(true))
+        }
+        _ => false,
+    }
+}
+
+proof fn lemma_audit_option_wf_bridge(
+    rdt: Rev0Dtype,
+    config: EncodeConfig,
+)
+    ensures
+        audit_nodata_wf_rev0(config.nodata, rdt) == crate::quant::nodata_wf_rev0_spec(config.nodata, rdt),
+        audit_cat_wf_rev0(rdt, config.categorical_values@)
+            == crate::quant::categorical_values_wf_spec(rdt, config.categorical_values@),
+        audit_valid_range_wf_rev0(rdt, config.valid_range)
+            == crate::quant::valid_range_wf_rev0_spec(rdt, config.valid_range),
+        audit_signed_zero_wf_rev0(rdt, config.tolerance, config.preserve_signed_zero)
+            == crate::quant::signed_zero_config_wf_rev0_spec(rdt, config.tolerance, config.preserve_signed_zero),
+{
+    assert((sub(1u64 << 8u32, 1u64) == 0xFFu64)
+        && (sub(1u64 << 16u32, 1u64) == 0xFFFFu64)
+        && (sub(1u64 << 32u32, 1u64) == 0xFFFF_FFFFu64))
+        by (bit_vector);
+    assert(audit_rev0_width_mask(rdt) == rdt.width_mask_spec());
+    assert(audit_rev0_is_float(rdt) == rdt.is_float_spec());
+    reveal(crate::rev0_subchunk::is_nodata_raw_rev0_spec);
+    assert forall|v: u64|
+        audit_rev0_float_is_nan(rdt, v)
+            == crate::rev0_subchunk::is_nodata_raw_rev0_spec(rdt, NodataValue::FloatNaN, v)
+        && audit_rev0_float_is_finite(rdt, v)
+            == (!rdt.is_float_spec() || crate::rev0_prim::raw_float_is_finite_rev0_spec(rdt, v))
+    by {
+        match rdt {
+            Rev0Dtype::F16 => {
+                assert(rdt.to_base_dtype_spec() == Some(Dtype::F16));
+                assert(rdt.width_mask_spec() == 0xFFFFu64);
+                assert(crate::float_map::mantissa_bits_spec(Dtype::F16) == 10u32);
+                assert(crate::float_map::exp_bits_spec(Dtype::F16) == 5u32);
+                let rc = v & 0xFFFFu64;
+                assert(((v & 0x7C00u64) == 0x7C00u64 && (v & 0x03FFu64) != 0u64)
+                    == (((rc >> 10u32) & 0x1Fu64) == 0x1Fu64 && (rc & 0x3FFu64) != 0u64))
+                    by (bit_vector)
+                    requires rc == (v & 0xFFFFu64);
+                assert(audit_rev0_float_is_nan(rdt, v)
+                    == crate::rev0_subchunk::is_nodata_raw_rev0_spec(rdt, NodataValue::FloatNaN, v));
+            }
+            Rev0Dtype::BF16 => {
+                assert(rdt.to_base_dtype_spec() == Some(Dtype::BF16));
+                assert(rdt.width_mask_spec() == 0xFFFFu64);
+                assert(crate::float_map::mantissa_bits_spec(Dtype::BF16) == 7u32);
+                assert(crate::float_map::exp_bits_spec(Dtype::BF16) == 8u32);
+                let rc = v & 0xFFFFu64;
+                assert(((v & 0x7F80u64) == 0x7F80u64 && (v & 0x007Fu64) != 0u64)
+                    == (((rc >> 7u32) & 0xFFu64) == 0xFFu64 && (rc & 0x7Fu64) != 0u64))
+                    by (bit_vector)
+                    requires rc == (v & 0xFFFFu64);
+                assert(audit_rev0_float_is_nan(rdt, v)
+                    == crate::rev0_subchunk::is_nodata_raw_rev0_spec(rdt, NodataValue::FloatNaN, v));
+            }
+            Rev0Dtype::F32 => {
+                assert(rdt.to_base_dtype_spec() == Some(Dtype::F32));
+                assert(rdt.width_mask_spec() == 0xFFFF_FFFFu64);
+                assert(crate::float_map::mantissa_bits_spec(Dtype::F32) == 23u32);
+                assert(crate::float_map::exp_bits_spec(Dtype::F32) == 8u32);
+                let rc = v & 0xFFFF_FFFFu64;
+                assert(((v & 0x7F80_0000u64) == 0x7F80_0000u64 && (v & 0x007F_FFFFu64) != 0u64)
+                    == (((rc >> 23u32) & 0xFFu64) == 0xFFu64 && (rc & 0x7F_FFFFu64) != 0u64))
+                    by (bit_vector)
+                    requires rc == (v & 0xFFFF_FFFFu64);
+                assert(audit_rev0_float_is_nan(rdt, v)
+                    == crate::rev0_subchunk::is_nodata_raw_rev0_spec(rdt, NodataValue::FloatNaN, v));
+            }
+            Rev0Dtype::F64 => {
+                assert(rdt.to_base_dtype_spec() == Some(Dtype::F64));
+                assert(rdt.width_mask_spec() == 0xFFFF_FFFF_FFFF_FFFFu64);
+                assert(crate::float_map::mantissa_bits_spec(Dtype::F64) == 52u32);
+                assert(crate::float_map::exp_bits_spec(Dtype::F64) == 11u32);
+                let rc = v & 0xFFFF_FFFF_FFFF_FFFFu64;
+                assert(((v & 0x7FF0_0000_0000_0000u64) == 0x7FF0_0000_0000_0000u64
+                    && (v & 0x000F_FFFF_FFFF_FFFFu64) != 0u64)
+                    == (((rc >> 52u32) & 0x7FFu64) == 0x7FFu64 && (rc & 0x000F_FFFF_FFFF_FFFFu64) != 0u64))
+                    by (bit_vector)
+                    requires rc == (v & 0xFFFF_FFFF_FFFF_FFFFu64);
+                assert(audit_rev0_float_is_nan(rdt, v)
+                    == crate::rev0_subchunk::is_nodata_raw_rev0_spec(rdt, NodataValue::FloatNaN, v));
+            }
+            _ => {
+                assert(!rdt.is_float_spec());
+            }
+        }
+    };
+    if let ValidRange::BoundsBits { min_f64_bits, max_f64_bits } = config.valid_range {
+        if let Some(lo) = min_f64_bits {
+            lemma_audit_float_specs_eq(Dtype::F64, lo);
+        }
+        if let Some(hi) = max_f64_bits {
+            lemma_audit_float_specs_eq(Dtype::F64, hi);
+        }
+    }
+}
+
+/// 19. End-to-end exhaustive option-combination rejection sentinel:
+/// Proves with **zero preconditions (`requires: true`)** across ALL 5 public encoder entry points
+/// (`encode_array`, `encode_array_heteroscedastic_with_policy`, `encode_array_noise_sigma_map_with_policy`,
+/// `encode_packed_array_rev0`, and `encode_subchunk_frame_at_index`) using ONLY standalone `audit_*`
+/// predicates that every invalid or contradictory option combination unconditionally returns `Err(...)`.
+pub(crate) fn audit_e2e_option_combination_rejections(
+    data: &[u8],
+    dtype: Dtype,
+    rdt: Rev0Dtype,
+    shape: &[usize],
+    frame_tail_shape: &[usize],
+    frame_idx: usize,
+    config: &EncodeConfig,
+    map_f64_le: &[u8],
+    map_shape: &[usize],
+    step_over_sigma: f64,
+    policy: InvalidMapEntryPolicy,
+) -> (res: (
+    Result<(Vec<u8>, EncodeStats), LpcodecError>,
+    Result<(Vec<u8>, EncodeStats), LpcodecError>,
+    Result<(Vec<u8>, EncodeStats), LpcodecError>,
+    Result<(Vec<u8>, EncodeStats), LpcodecError>,
+    Result<Vec<u8>, LpcodecError>,
+))
+    ensures
+        ({
+            let (r_std, r_het, r_sig, r_pck, r_frm) = res;
+            let std_rdt = Rev0Dtype::from_base_dtype_spec(dtype);
+            let bad_std_common = config.subchunk_target_elems == 0
+                || !audit_nodata_wf_rev0(config.nodata, std_rdt)
+                || !audit_valid_range_wf_rev0(std_rdt, config.valid_range)
+                || !audit_cat_wf_rev0(std_rdt, config.categorical_values@);
+            let bad_std_tol = (!audit_is_float(dtype)
+                    && matches!(
+                        config.tolerance,
+                        Tolerance::LosslessUnsignedZero
+                            | Tolerance::Relative { .. }
+                            | Tolerance::RelativeUnsignedZero { .. }
+                            | Tolerance::AbsAndRel { .. }
+                    ))
+                || !audit_signed_zero_wf_rev0(
+                    std_rdt,
+                    config.tolerance,
+                    config.preserve_signed_zero,
+                )
+                || match config.tolerance {
+                    Tolerance::Absolute { max_error } => !audit_f64_nonneg_finite(max_error),
+                    Tolerance::AbsAndRel { max_abs_error, .. } => {
+                        !audit_f64_nonneg_finite(max_abs_error)
+                    }
+                    _ => false,
+                };
+            let bad_het_tol = !audit_hetero_tol_wf(
+                dtype,
+                config.tolerance,
+                config.preserve_signed_zero,
+            );
+            let bad_rdt_common = config.subchunk_target_elems == 0
+                || !audit_nodata_wf_rev0(config.nodata, rdt)
+                || !audit_valid_range_wf_rev0(rdt, config.valid_range)
+                || !audit_cat_wf_rev0(rdt, config.categorical_values@)
+                || !audit_signed_zero_wf_rev0(
+                    rdt,
+                    config.tolerance,
+                    config.preserve_signed_zero,
+                )
+                || (!audit_rev0_is_float(rdt)
+                    && matches!(
+                        config.tolerance,
+                        Tolerance::LosslessUnsignedZero
+                            | Tolerance::Relative { .. }
+                            | Tolerance::RelativeUnsignedZero { .. }
+                            | Tolerance::AbsAndRel { .. }
+                    ))
+                || match config.tolerance {
+                    Tolerance::Absolute { max_error } => !audit_f64_nonneg_finite(max_error),
+                    Tolerance::AbsAndRel { max_abs_error, .. } => {
+                        !audit_f64_nonneg_finite(max_abs_error)
+                    }
+                    _ => false,
+                };
+            ((bad_std_common || bad_std_tol) ==> r_std.is_err())
+            && ((bad_std_common || bad_het_tol) ==> r_het.is_err())
+            && ((bad_std_common || bad_het_tol || !audit_f64_nonneg_finite(step_over_sigma))
+                ==> r_sig.is_err())
+            && (bad_rdt_common ==> r_pck.is_err())
+            && (bad_rdt_common ==> r_frm.is_err())
+        }),
+{
+    proof {
+        lemma_audit_option_wf_bridge(Rev0Dtype::from_base_dtype_spec(dtype), *config);
+        lemma_audit_option_wf_bridge(rdt, *config);
+    }
+    let r_std = encode_array(data, dtype, shape, config);
+    let r_het = encode_array_heteroscedastic_with_policy(
+        data, dtype, shape, config, map_f64_le, map_shape, policy,
+    );
+    let r_sig = encode_array_noise_sigma_map_with_policy(
+        data, dtype, shape, config, map_f64_le, map_shape, step_over_sigma, policy,
+    );
+    let r_pck = encode_packed_array_rev0(data, rdt, shape, config);
+    let r_frm = encode_subchunk_frame_at_index(data, rdt, frame_tail_shape, frame_idx, config);
+    (r_std, r_het, r_sig, r_pck, r_frm)
 }
 
 } // verus!

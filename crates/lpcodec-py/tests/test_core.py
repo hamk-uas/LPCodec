@@ -800,3 +800,38 @@ def test_adversarial_option_data_combinations_core() -> None:
     with pytest.raises(ValueError):
         lpcodec.encode(np.array([-0.0], dtype=np.float32), valid_range=ValidRange.non_negative())
 
+    # 5. Fast Rust packed integer packing/unpacking (`encode_packed_with_stats`, `nodata`, `categorical_values`),
+    #    NumPy `ndarray` + `bit_width` and `complex64` streaming frames, and low-level `lossless_unsigned_zero` tri-state:
+    arr_u12 = np.array([[0, 42, 4095], [17, 1024, 4095]], dtype=np.uint16)
+    enc_u12, st_u12 = lpcodec.encode_packed_with_stats(
+        arr_u12,
+        bit_width=12,
+        signed=False,
+        nodata=4095,
+        categorical_values=[42],
+    )
+    assert st_u12.num_subchunks == 1
+    assert np.array_equal(lpcodec.decode_packed(enc_u12).to_numpy(), arr_u12)
+
+    sf_u12_0 = lpcodec.encode_subchunk_frame_at_index(arr_u12[0], frame_index=0, bit_width=12, signed=False, nodata=4095)
+    sf_u12_1 = lpcodec.encode_subchunk_frame_at_index(arr_u12[1], frame_index=1, bit_width=12, signed=False, nodata=4095)
+    mux_u12 = lpcodec.mux_subchunk_frames((sf_u12_0, sf_u12_1))
+    assert np.array_equal(lpcodec.decode_packed(mux_u12).to_numpy(), arr_u12)
+
+    cf0 = lpcodec.encode_subchunk_frame_at_index(np.array([1.0 + 2.0j, 3.0 - 4.0j], dtype=np.complex64), frame_index=0)
+    cf1 = lpcodec.encode_subchunk_frame_at_index(np.array([5.0 + 6.0j, 7.0 - 8.0j], dtype=np.complex64), frame_index=1)
+    cf_mux = lpcodec.decode(lpcodec.mux_subchunk_frames([cf0, cf1]), as_complex=True)
+    assert cf_mux.shape == (2, 2) and np.array_equal(
+        cf_mux, np.array([[1.0 + 2.0j, 3.0 - 4.0j], [5.0 + 6.0j, 7.0 - 8.0j]], dtype=np.complex64)
+    )
+
+    nz_raw = np.array([-0.0, 3.5], dtype="<f4").tobytes()
+    luz_enc, _ = lpcodec._lpcodec.encode_bytes(nz_raw, "float32", [2], tolerance_mode="lossless_unsigned_zero")
+    _, _, luz_dec = lpcodec._lpcodec.decode_bytes(luz_enc)
+    assert np.frombuffer(luz_dec, dtype="<u4")[0] == 0
+    with pytest.raises(ValueError):
+        lpcodec._lpcodec.encode_bytes(
+            nz_raw, "float32", [2], tolerance_mode="lossless_unsigned_zero", preserve_signed_zero=True
+        )
+
+

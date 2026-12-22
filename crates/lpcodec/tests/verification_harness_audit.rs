@@ -1075,6 +1075,12 @@ fn tcb_and_verification_loophole_audit() {
         "elem_in_valid_range_output_spec",
         "elem_in_valid_range_output_rev0_spec",
         "categorical_values_wf_spec",
+        "nodata_wf_rev0_spec",
+        "valid_range_wf_rev0_spec",
+        "signed_zero_config_wf_rev0_spec",
+        "hetero_tolerance_wf_spec",
+        "hetero_effective_psz_spec",
+        "tolerance_scalar_wf_rev0_spec",
         "zero_and_sign_elem_ok",
         "rev0_elem_contract_ok",
         "rev0_int_abs_elem_ok",
@@ -1108,6 +1114,7 @@ fn tcb_and_verification_loophole_audit() {
         "audit_e2e_dither_no_undithered_fallback",
         "audit_e2e_valid_range_and_categorical",
         "audit_e2e_abs_and_rel_shot_compand",
+        "audit_e2e_option_combination_rejections",
     ] {
         let marker = format!("fn {sentinel}(");
         let idx = audit_src
@@ -1165,6 +1172,23 @@ fn tcb_and_verification_loophole_audit() {
                 assert!(
                     contains_ident(body, dec_fn),
                     "`audit_corrupt_input_decoder_no_panic` must exercise `{dec_fn}`!"
+                );
+            }
+        } else if sentinel == "audit_e2e_option_combination_rejections" {
+            assert!(
+                !contains_ident(sig, "requires"),
+                "`audit_e2e_option_combination_rejections` must have ZERO `requires` preconditions:\n{sig}"
+            );
+            for enc_fn in [
+                "encode_array",
+                "encode_array_heteroscedastic_with_policy",
+                "encode_array_noise_sigma_map_with_policy",
+                "encode_packed_array_rev0",
+                "encode_subchunk_frame_at_index",
+            ] {
+                assert!(
+                    contains_ident(body, enc_fn),
+                    "`audit_e2e_option_combination_rejections` must exercise `{enc_fn}`!"
                 );
             }
         } else if sentinel == "audit_e2e_reencode_zero_additional_error" {

@@ -412,6 +412,35 @@ int main(void) {
     assert(pdec.len == sizeof(packed_i4) && memcmp(pdec.data, packed_i4, sizeof(packed_i4)) == 0);
     lpcodec_buffer_free(&penc);
     lpcodec_buffer_free(&pdec);
+
+    /* Float signed-zero promotion (`preserve_signed_zero = 0` with RELATIVE_MAX_ERROR) & contradiction rejection */
+    float fsz_in[2] = {-0.0f, 1.5f};
+    size_t fsz_sh[1] = {2};
+    lpcodec_encode_config_t fsz_cfg;
+    lpcodec_encode_config_init(&fsz_cfg);
+    fsz_cfg.tolerance_mode = LPCODEC_TOL_RELATIVE_MAX_ERROR;
+    fsz_cfg.tolerance_param_a = 1e-3;
+    fsz_cfg.dither_mode = LPCODEC_DITHER_NONE;
+    fsz_cfg.preserve_signed_zero = 0;
+    lpcodec_buffer_t fsz_enc = {NULL, 0, 0};
+    float fsz_out[2] = {0};
+    assert(lpcodec_encode(fsz_in, sizeof(fsz_in), LPCODEC_DTYPE_F32, fsz_sh, 1, &fsz_cfg, &fsz_enc, NULL) == LPCODEC_OK);
+    assert(lpcodec_decode_into(fsz_enc.data, fsz_enc.len, 2, 1, fsz_out, sizeof(fsz_out), NULL) == LPCODEC_OK);
+    uint32_t fsz0_bits = 0;
+    memcpy(&fsz0_bits, &fsz_out[0], sizeof(uint32_t));
+    assert(fsz0_bits == 0u);
+    lpcodec_buffer_free(&fsz_enc);
+
+    /* Explicit contradiction (`LOSSLESS_UNSIGNED_ZERO` + `preserve_signed_zero = 1`) and float tol on 1-bit int rejected */
+    fsz_cfg.tolerance_mode = LPCODEC_TOL_LOSSLESS_UNSIGNED_ZERO;
+    fsz_cfg.preserve_signed_zero = 1;
+    assert(lpcodec_encode(fsz_in, sizeof(fsz_in), LPCODEC_DTYPE_F32, fsz_sh, 1, &fsz_cfg, &fsz_enc, NULL) == LPCODEC_ERR_INVALID_CONFIG);
+    uint8_t packed_i1[1] = {0x01u};
+    size_t p1_sh[1] = {2};
+    lpcodec_encode_config_init(&fsz_cfg);
+    fsz_cfg.tolerance_mode = LPCODEC_TOL_RELATIVE_KEEPBITS;
+    fsz_cfg.tolerance_keepbits = 4;
+    assert(lpcodec_encode_packed(packed_i1, sizeof(packed_i1), 1, true, p1_sh, 1, &fsz_cfg, &fsz_enc, NULL) == LPCODEC_ERR_INVALID_CONFIG);
     return 0;
 }
 "#;

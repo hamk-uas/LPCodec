@@ -290,6 +290,43 @@ function withWasmBytes(w, u8, fn) {
   }
 }
 
+function withWasmConcatBytes(w, slices, fn) {
+  let total = 0;
+  for (let i = 0; i < slices.length; i++) {
+    total += slices[i].byteLength;
+  }
+  const ptr = total > 0 ? (w.lpw_alloc(total) >>> 0) : 0;
+  if (total > 0 && ptr === 0) throw new Error("WASM memory allocation failed");
+  try {
+    if (total > 0) {
+      const dst = new Uint8Array(w.memory.buffer, ptr, total);
+      let pos = 0;
+      for (let i = 0; i < slices.length; i++) {
+        dst.set(slices[i], pos);
+        pos += slices[i].byteLength;
+      }
+    }
+    return fn(ptr, total);
+  } finally {
+    if (total > 0) w.lpw_free(ptr, total);
+  }
+}
+
+function inferTypedArrayDtype(view) {
+  if (view instanceof Float32Array) return "float32";
+  if (view instanceof Float64Array) return "float64";
+  if (view instanceof Int8Array) return "int8";
+  if (view instanceof Uint8Array) return "uint8";
+  if (view instanceof Int16Array) return "int16";
+  if (view instanceof Uint16Array) return "uint16";
+  if (view instanceof Int32Array) return "int32";
+  if (view instanceof Uint32Array) return "uint32";
+  if (view instanceof BigInt64Array) return "int64";
+  if (view instanceof BigUint64Array) return "uint64";
+  if (globalThis.Float16Array && view instanceof globalThis.Float16Array) return "float16";
+  return null;
+}
+
 function withWasmU32(w, values, fn) {
   const arr = values instanceof Uint32Array ? values : Uint32Array.from(values);
   const u8 = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
@@ -668,19 +705,11 @@ export async function readSubchunkBox(getRange, boxStart, boxShape, options = {}
     }
 
     const tileLens = new Uint32Array(numTiles);
-    let totalTileBytes = 0;
     for (let i = 0; i < numTiles; i++) {
       tileLens[i] = tileSlices[i].byteLength;
-      totalTileBytes += tileSlices[i].byteLength;
-    }
-    const concat = new Uint8Array(totalTileBytes);
-    let pos = 0;
-    for (let i = 0; i < numTiles; i++) {
-      concat.set(tileSlices[i], pos);
-      pos += tileSlices[i].byteLength;
     }
 
-    const gatherRc = withWasmBytes(w, concat, (cPtr, cLen) =>
+    const gatherRc = withWasmConcatBytes(w, tileSlices, (cPtr, cLen) =>
       withWasmU32(w, tileLens, (lPtr, lNum) => {
         if (decOpts.isDefault) {
           return w.lpw_box_plan_gather(handle, cPtr, cLen, lPtr, lNum) >>> 0;
@@ -1010,6 +1039,16 @@ function u128BigIntToKey4(seed) {
   ]);
 }
 
+function normalizePreserveSignedZero(val) {
+  if (val === undefined || val === null) {
+    return { flag: -1, effective: true };
+  }
+  if (typeof val !== "boolean") {
+    throw new TypeError(`preserveSignedZero must be a boolean or undefined, got ${typeof val}`);
+  }
+  return { flag: val ? 1 : 0, effective: val };
+}
+
 function normalizeTolerance(tol, preserveSignedZero, isFloat, hasHeteroMap = false) {
   if (!tol || tol.mode === "lossless") {
     return { mode: !preserveSignedZero && isFloat ? 1 : 0, a: 0, b: 0, kb: 0, perAxis: null };
@@ -1051,6 +1090,15 @@ function normalizeTolerance(tol, preserveSignedZero, isFloat, hasHeteroMap = fal
     case "relative_keepbits":
       return {
         mode: !preserveSignedZero && isFloat ? 4 : 3,
+        a: 0,
+        b: 0,
+        kb: Number(tol.keepbits) >>> 0,
+        perAxis: null,
+      };
+    case "relative_unsigned_zero":
+    case "relative_keepbits_unsigned_zero":
+      return {
+        mode: 4,
         a: 0,
         b: 0,
         kb: Number(tol.keepbits) >>> 0,
@@ -1229,10 +1277,51 @@ function normalizeBroadcastMap(mapInput, explicitShape, targetShape, numElems, l
   };
 }
 
+function resolveEncodeArgs(data, dtypeOrShapeOrOpts, shapeOrOpts, maybeOpts) {
+  let dtype = dtypeOrShapeOrOpts;
+  let shape = shapeOrOpts;
+  let options = maybeOpts;
+  if (typeof dtypeOrShapeOrOpts !== "string") {
+    const inferred = inferTypedArrayDtype(data);
+    if (!inferred) {
+      throw new Error(
+        "dtype must be specified when encoding raw ArrayBuffer/DataView buffers"
+      );
+    }
+    dtype = inferred;
+    if (Array.isArray(dtypeOrShapeOrOpts) || ArrayBuffer.isView(dtypeOrShapeOrOpts)) {
+      shape = dtypeOrShapeOrOpts;
+      options = shapeOrOpts ?? {};
+    } else {
+      shape = [data.length];
+      options = dtypeOrShapeOrOpts ?? {};
+    }
+  } else if (shape === undefined || shape === null) {
+    if (typeof data?.length === "number" && !(data instanceof DataView)) {
+      const bw = DTYPE_BYTE_WIDTH[DTYPE_TO_ID.get(dtype) ?? -1] ?? 1;
+      shape = data instanceof Uint8Array && bw > 1 ? [data.byteLength / bw] : [data.length];
+    } else {
+      throw new Error("shape is required when encoding an ArrayBuffer or DataView");
+    }
+    options = options ?? {};
+  } else if (!Array.isArray(shape) && !ArrayBuffer.isView(shape)) {
+    throw new TypeError("shape must be an array of dimension extents");
+  } else {
+    options = options ?? {};
+  }
+  return { dtype, shape, options };
+}
+
 /**
  * Synchronously encode a TypedArray or little-endian byte buffer into an `LPCodecD` `Uint8Array`.
+ * Supports both explicit `encodeSync(data, dtype, shape, options)` and shorthand
+ * `encodeSync(typedArray, options)` / `encodeSync(typedArray, shape, options)`.
  */
 export function encodeSync(data, dtype, shape, options = {}) {
+  const resolved = resolveEncodeArgs(data, dtype, shape, options);
+  dtype = resolved.dtype;
+  shape = resolved.shape;
+  options = resolved.options;
   const w = requireWasm();
   const dtypeId = DTYPE_TO_ID.get(dtype);
   if (dtypeId === undefined) throw new Error(`Unsupported LPCodec dtype: ${dtype}`);
@@ -1249,10 +1338,10 @@ export function encodeSync(data, dtype, shape, options = {}) {
   const effortId = effortMap[options.effort ?? "default"];
   if (effortId === undefined) throw new Error(`Invalid effort: ${options.effort}`);
 
-  const preserveSignedZero = options.preserveSignedZero ?? true;
+  const psz = normalizePreserveSignedZero(options.preserveSignedZero);
   const preserveZeroInLossy = options.preserveZeroInLossy ?? false;
   const hasHeteroMap = options.maxErrorMap !== undefined || options.noiseSigmaMap !== undefined;
-  const tol = normalizeTolerance(options.tolerance, preserveSignedZero, isFloat, hasHeteroMap);
+  const tol = normalizeTolerance(options.tolerance, psz.effective, isFloat, hasHeteroMap);
   const nd = scalarToNodata(dtype, options.nodata);
   const dither = normalizeDither(options.dither);
   const subchunkTargetElems = options.subchunkTargetElems ?? 16_384;
@@ -1388,7 +1477,7 @@ export function encodeSync(data, dtype, shape, options = {}) {
                   ordNdim,
                   dither.mode,
                   dkPtr,
-                  preserveSignedZero ? 1 : 0,
+                  psz.flag,
                   preserveZeroInLossy ? 1 : 0,
                   mapKind,
                   mPtr,
@@ -1468,7 +1557,50 @@ function parseRawBitWordU64(b) {
   throw new Error(`Invalid categoricalBits entry: ${String(b)}`);
 }
 
-function applyPendingValidRangeAndCategorical(w, dtypeOrNull, options) {
+function normalizePackedWord(val, bitWidth, signed, label) {
+  const bw = BigInt(bitWidth);
+  const wmask = bw >= 64n ? 0xffff_ffff_ffff_ffffn : (1n << bw) - 1n;
+  if (typeof val === "object" && val !== null && "bits" in val) {
+    const raw = parseRawBitWordU64(val.bits);
+    if ((raw & wmask) !== raw) {
+      throw new RangeError(`${label} bits 0x${raw.toString(16)} exceed ${bitWidth}-bit width`);
+    }
+    return raw;
+  }
+  let v;
+  if (typeof val === "bigint") {
+    v = val;
+  } else if (typeof val === "number") {
+    if (!Number.isInteger(val) || !Number.isSafeInteger(val)) {
+      throw new RangeError(
+        `${label} number ${val} is not a safe integer; pass a BigInt or "0x..." hex string`
+      );
+    }
+    v = BigInt(val);
+  } else if (typeof val === "string") {
+    v = BigInt(val.trim());
+  } else {
+    throw new TypeError(`Invalid ${label} value: ${String(val)}`);
+  }
+  if (signed) {
+    const half = 1n << (bw - 1n);
+    if (v < -half || v >= half) {
+      if (v >= 0n && v <= wmask) {
+        return v;
+      }
+      throw new RangeError(
+        `${label} value ${v} out of signed ${bitWidth}-bit range [${-half}, ${half - 1n}]`
+      );
+    }
+    return v & wmask;
+  }
+  if (v < 0n || v > wmask) {
+    throw new RangeError(`${label} value ${v} out of unsigned ${bitWidth}-bit range [0, ${wmask}]`);
+  }
+  return v;
+}
+
+function applyPendingValidRangeAndCategorical(w, dtypeOrNull, options, packedSpec = null) {
   const vr = normalizeValidRange(options.validRange ?? options.valid_range);
   const vrc = w.lpw_set_encode_valid_range(vr.mode, vr.hasMin, vr.min, vr.hasMax, vr.max) >>> 0;
   if (vrc !== LPW_OK) throw readLastError(w, vrc);
@@ -1482,8 +1614,15 @@ function applyPendingValidRangeAndCategorical(w, dtypeOrNull, options) {
   if (rawCatBits !== null && rawCatBits !== undefined) {
     bitsList = Array.from(rawCatBits, parseRawBitWordU64);
   } else if (rawCatVals !== null && rawCatVals !== undefined) {
-    if (!dtypeOrNull) throw new Error("categoricalValues requires a standard scalar dtype; use categoricalBits for packed integers");
-    bitsList = Array.from(rawCatVals, (v) => scalarToNodata(dtypeOrNull, v).bits);
+    if (packedSpec) {
+      bitsList = Array.from(rawCatVals, (v) =>
+        normalizePackedWord(v, packedSpec.bitWidth, packedSpec.signed, "categoricalValues")
+      );
+    } else if (dtypeOrNull) {
+      bitsList = Array.from(rawCatVals, (v) => scalarToNodata(dtypeOrNull, v).bits);
+    } else {
+      throw new Error("categoricalValues requires a scalar dtype or bitWidth");
+    }
   }
   if (bitsList && bitsList.length > 0) {
     const pairs = new Uint32Array(bitsList.length * 2);
@@ -1503,10 +1642,13 @@ function applyPendingValidRangeAndCategorical(w, dtypeOrNull, options) {
 
 /**
  * Encode a TypedArray or little-endian byte buffer into an `LPCodecD` `Uint8Array`.
+ * Supports both explicit `encode(data, dtype, shape, options)` and shorthand
+ * `encode(typedArray, options)` / `encode(typedArray, shape, options)`.
  */
 export async function encode(data, dtype, shape, options = {}) {
-  await initLpcodec(options?.wasmInput);
-  return encodeSync(data, dtype, shape, options);
+  const resolved = resolveEncodeArgs(data, dtype, shape, options);
+  await initLpcodec(resolved.options?.wasmInput);
+  return encodeSync(data, resolved.dtype, resolved.shape, resolved.options);
 }
 
 /**
@@ -1569,18 +1711,10 @@ export function muxSubchunkFramesSync(frames) {
   }
   const arrs = Array.from(frames, ensureUint8Array);
   const lens = new Uint32Array(arrs.length);
-  let total = 0;
   for (let i = 0; i < arrs.length; i++) {
     lens[i] = arrs[i].byteLength;
-    total += arrs[i].byteLength;
   }
-  const concat = new Uint8Array(total);
-  let off = 0;
-  for (let i = 0; i < arrs.length; i++) {
-    concat.set(arrs[i], off);
-    off += arrs[i].byteLength;
-  }
-  const rc = withWasmBytes(w, concat, (cPtr, cLen) =>
+  const rc = withWasmConcatBytes(w, arrs, (cPtr, cLen) =>
     withWasmU32(w, lens, (lPtr, lNum) => w.lpw_mux_subchunk_frames(cPtr, cLen, lPtr, lNum) >>> 0)
   );
   if (rc !== LPW_OK) throw readLastError(w, rc);
@@ -1611,9 +1745,9 @@ export function encodeSubchunkFrameAtIndexSync(data, dtype, frameTailShape, fram
   const effortMap = { fast: 0, default: 1, best: 2 };
   const effortId = effortMap[options.effort ?? "default"];
   if (effortId === undefined) throw new Error(`Invalid effort: ${options.effort}`);
-  const preserveSignedZero = options.preserveSignedZero ?? true;
+  const psz = normalizePreserveSignedZero(options.preserveSignedZero);
   const preserveZeroInLossy = options.preserveZeroInLossy ?? false;
-  const tol = normalizeTolerance(options.tolerance, preserveSignedZero, isFloat, false);
+  const tol = normalizeTolerance(options.tolerance, psz.effective, isFloat, false);
   const nd = scalarToNodata(dtype, options.nodata);
   const dither = normalizeDither(options.dither ?? "none");
   const dimOrder = options.dimOrder ?? null;
@@ -1641,7 +1775,7 @@ export function encodeSubchunkFrameAtIndexSync(data, dtype, frameTailShape, fram
             ordNdim,
             dither.mode,
             dkPtr,
-            preserveSignedZero ? 1 : 0,
+            psz.flag,
             preserveZeroInLossy ? 1 : 0
           ) >>> 0
         )
@@ -1660,18 +1794,167 @@ export async function encodeSubchunkFrameAtIndex(data, dtype, frameTailShape, fr
   return encodeSubchunkFrameAtIndexSync(data, dtype, frameTailShape, frameIndex, options);
 }
 
+function getIntTypedArraySpec(values, bitWidth, signed) {
+  if (values instanceof Int8Array) return { view: values, cbw: 1, srcSigned: 1 };
+  if (values instanceof Uint8Array) return { view: values, cbw: 1, srcSigned: 0 };
+  if (values instanceof Int16Array) return { view: values, cbw: 2, srcSigned: 1 };
+  if (values instanceof Uint16Array) return { view: values, cbw: 2, srcSigned: 0 };
+  if (values instanceof Int32Array) return { view: values, cbw: 4, srcSigned: 1 };
+  if (values instanceof Uint32Array) return { view: values, cbw: 4, srcSigned: 0 };
+  if (values instanceof BigInt64Array) return { view: values, cbw: 8, srcSigned: 1 };
+  if (values instanceof BigUint64Array) return { view: values, cbw: 8, srcSigned: 0 };
+  if (Array.isArray(values)) {
+    if (bitWidth > 32 || values.some((v) => typeof v === "bigint")) {
+      const arr = signed
+        ? BigInt64Array.from(values, (v) => BigInt(v))
+        : BigUint64Array.from(values, (v) => BigInt(v));
+      return { view: arr, cbw: 8, srcSigned: signed ? 1 : 0 };
+    }
+    const arr = signed ? Int32Array.from(values) : Uint32Array.from(values);
+    return { view: arr, cbw: 4, srcSigned: signed ? 1 : 0 };
+  }
+  throw new TypeError(
+    "Expected an integer TypedArray (Int8Array..BigUint64Array) or Array of integers"
+  );
+}
+
 /**
- * Synchronously encode an LSB-packed `1..=64`-bit integer buffer into an `LPCodecD` `Uint8Array`.
+ * Synchronously pack an integer TypedArray or Array into LSB-first `ceil(N * bitWidth / 8)` bytes.
  */
-export function encodePackedSync(packedBytes, bitWidth, signed, shape, options = {}) {
+export function packIntBitsSync(values, bitWidth, signed = true) {
   const w = requireWasm();
-  const rawBytes = ensureUint8Array(packedBytes);
+  const bw = Number(bitWidth);
+  if (!Number.isInteger(bw) || bw < 1 || bw > 64) {
+    throw new RangeError(`bitWidth must be an integer in 1..=64, got ${bitWidth}`);
+  }
+  const { view, cbw, srcSigned } = getIntTypedArraySpec(values, bw, Boolean(signed));
+  let srcBytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+  if (!HOST_IS_LE && cbw > 1) {
+    srcBytes = byteswapCopy(srcBytes, cbw);
+  }
+  const rc = withWasmBytes(w, srcBytes, (sPtr, sLen) =>
+    w.lpw_pack_int_lsb(
+      sPtr,
+      sLen,
+      cbw,
+      srcSigned,
+      view.length,
+      bw,
+      signed ? 1 : 0
+    ) >>> 0
+  );
+  if (rc !== LPW_OK) throw readLastError(w, rc);
+  return readLastOut(w);
+}
+
+/**
+ * Asynchronously pack an integer TypedArray or Array into LSB-first `ceil(N * bitWidth / 8)` bytes.
+ */
+export async function packIntBits(values, bitWidth, signed = true, options = {}) {
+  await initLpcodec(options?.wasmInput);
+  return packIntBitsSync(values, bitWidth, signed);
+}
+
+/**
+ * Synchronously unpack `numElems` LSB-first `bitWidth`-bit integers into the smallest native JS TypedArray.
+ */
+export function unpackIntBitsSync(packedBytes, numElems, bitWidth, signed = true) {
+  const w = requireWasm();
+  const bw = Number(bitWidth);
+  if (!Number.isInteger(bw) || bw < 1 || bw > 64) {
+    throw new RangeError(`bitWidth must be an integer in 1..=64, got ${bitWidth}`);
+  }
+  const u8 = ensureUint8Array(packedBytes);
+  const n = Number(numElems);
+  if (!Number.isSafeInteger(n) || n < 0) {
+    throw new RangeError(`numElems must be a non-negative safe integer, got ${numElems}`);
+  }
+  const isSig = Boolean(signed);
+  const rc = withWasmBytes(w, u8, (pPtr, pLen) =>
+    w.lpw_unpack_int_lsb(pPtr, pLen, n, bw, isSig ? 1 : 0) >>> 0
+  );
+  if (rc !== LPW_OK) throw readLastError(w, rc);
+  const outLe = readLastOut(w);
+  const outDtype =
+    bw <= 8
+      ? isSig ? "int8" : "uint8"
+      : bw <= 16
+        ? isSig ? "int16" : "uint16"
+        : bw <= 32
+          ? isSig ? "int32" : "uint32"
+          : isSig ? "int64" : "uint64";
+  return leBytesToTypedArray(outLe, outDtype);
+}
+
+/**
+ * Asynchronously unpack `numElems` LSB-first `bitWidth`-bit integers into the smallest native JS TypedArray.
+ */
+export async function unpackIntBits(packedBytes, numElems, bitWidth, signed = true, options = {}) {
+  await initLpcodec(options?.wasmInput);
+  return unpackIntBitsSync(packedBytes, numElems, bitWidth, signed);
+}
+
+function isUnpackedIntInput(data, options) {
+  if (options?.unpacked === true) return true;
+  if (options?.unpacked === false) return false;
+  if (Array.isArray(data)) return true;
+  return (
+    data instanceof Int8Array ||
+    data instanceof Int16Array ||
+    data instanceof Uint16Array ||
+    data instanceof Int32Array ||
+    data instanceof Uint32Array ||
+    data instanceof BigInt64Array ||
+    data instanceof BigUint64Array
+  );
+}
+
+/**
+ * Synchronously encode an arbitrary `1..=64`-bit integer array into an `LPCodecD` `Uint8Array`.
+ * `data` may be pre-packed LSB-first `Uint8Array`/`ArrayBuffer` bytes OR an unpacked integer
+ * TypedArray (`Int8Array`..`BigUint64Array`) / JS `Array` (or `Uint8Array` with `{ unpacked: true }`),
+ * inferring 1D `[data.length]` when `shape` is omitted/null.
+ */
+export function encodePackedSync(data, bitWidth, signed, shape, options = {}) {
+  if (
+    shape !== undefined &&
+    shape !== null &&
+    !Array.isArray(shape) &&
+    !ArrayBuffer.isView(shape) &&
+    typeof shape === "object"
+  ) {
+    options = shape;
+    shape = null;
+  }
+  const w = requireWasm();
+  const bw = Number(bitWidth);
+  if (!Number.isInteger(bw) || bw < 1 || bw > 64) {
+    throw new RangeError(`bitWidth must be an integer in 1..=64, got ${bitWidth}`);
+  }
+  const isSig = Boolean(signed);
+  let rawBytes;
+  if (isUnpackedIntInput(data, options)) {
+    if (shape === undefined || shape === null) {
+      shape = [data.length];
+    }
+    rawBytes = packIntBitsSync(data, bw, isSig);
+  } else {
+    if (shape === undefined || shape === null) {
+      throw new Error("shape is required when encoding pre-packed byte buffers");
+    }
+    rawBytes = ensureUint8Array(data);
+  }
   const effortMap = { fast: 0, default: 1, best: 2 };
   const effortId = effortMap[options.effort ?? "default"];
   if (effortId === undefined) throw new Error(`Invalid effort: ${options.effort}`);
   const tol = normalizeTolerance(options.tolerance, true, false, false);
-  const hasNodata = options.nodata !== undefined && options.nodata !== null;
-  const ndBits = hasNodata ? BigInt(typeof options.nodata === "object" ? options.nodata.bits : options.nodata) : 0n;
+  const hasNodata =
+    options.nodata !== undefined &&
+    options.nodata !== null &&
+    !(typeof options.nodata === "object" && options.nodata.kind === "none");
+  const ndBits = hasNodata
+    ? normalizePackedWord(options.nodata, bw, isSig, "nodata")
+    : 0n;
   const dither = normalizeDither(options.dither);
   const subchunkTargetElems = options.subchunkTargetElems ?? 16_384;
   const scShape = options.subchunkShape ?? null;
@@ -1685,7 +1968,7 @@ export function encodePackedSync(packedBytes, bitWidth, signed, shape, options =
   } else {
     w.lpw_set_encode_max_sc_shape(0, 0);
   }
-  applyPendingValidRangeAndCategorical(w, null, options);
+  applyPendingValidRangeAndCategorical(w, null, options, { bitWidth: bw, signed: isSig });
   const rc = withWasmBytes(w, rawBytes, (dPtr, dLen) =>
     withWasmU32(w, shape, (shPtr, ndim) =>
       withWasmU32(w, scShape ?? [], (scPtr, scNdim) =>
@@ -1694,8 +1977,8 @@ export function encodePackedSync(packedBytes, bitWidth, signed, shape, options =
             w.lpw_encode_packed(
               dPtr,
               dLen,
-              Number(bitWidth) >>> 0,
-              signed ? 1 : 0,
+              bw >>> 0,
+              isSig ? 1 : 0,
               shPtr,
               ndim,
               effortId,
@@ -1724,15 +2007,25 @@ export function encodePackedSync(packedBytes, bitWidth, signed, shape, options =
 }
 
 /**
- * Asynchronously encode an LSB-packed `1..=64`-bit integer buffer into an `LPCodecD` `Uint8Array`.
+ * Asynchronously encode an arbitrary `1..=64`-bit integer array (pre-packed bytes or unpacked integer
+ * TypedArray / Array) into an `LPCodecD` `Uint8Array`.
  */
-export async function encodePacked(packedBytes, bitWidth, signed, shape, options = {}) {
-  await initLpcodec(options?.wasmInput);
-  return encodePackedSync(packedBytes, bitWidth, signed, shape, options);
+export async function encodePacked(data, bitWidth, signed, shape, options = {}) {
+  const opts =
+    shape !== undefined &&
+    shape !== null &&
+    !Array.isArray(shape) &&
+    !ArrayBuffer.isView(shape) &&
+    typeof shape === "object"
+      ? shape
+      : options;
+  await initLpcodec(opts?.wasmInput);
+  return encodePackedSync(data, bitWidth, signed, shape, options);
 }
 
 /**
- * Synchronously decode any `1..=64`-bit integer or float `LPCodecD` chunk into `{ packedBytes, bitWidth, signed, isFloat, shape }`.
+ * Synchronously decode any `1..=64`-bit integer or float `LPCodecD` chunk into
+ * `{ packedBytes, bitWidth, signed, isFloat, shape, toTypedArray() }`.
  */
 export function decodePackedSync(encoded, options = {}) {
   const w = requireWasm();
@@ -1747,19 +2040,33 @@ export function decodePackedSync(encoded, options = {}) {
   const ndim = w.lpw_packed_ndim() >>> 0;
   const shape = new Array(ndim);
   for (let d = 0; d < ndim; d++) shape[d] = w.lpw_packed_shape_at(d) >>> 0;
-  return { packedBytes, bitWidth, signed, isFloat, shape };
+  return {
+    packedBytes,
+    bitWidth,
+    signed,
+    isFloat,
+    shape,
+    toTypedArray() {
+      if (isFloat) {
+        const dt = bitWidth === 64 ? "float64" : bitWidth === 32 ? "float32" : "float16";
+        return leBytesToTypedArray(packedBytes, dt);
+      }
+      const numElems = shape.reduce((a, b) => a * b, 1);
+      return unpackIntBitsSync(packedBytes, numElems, bitWidth, signed);
+    },
+  };
 }
 
 /**
- * Asynchronously decode any `1..=64`-bit integer or float `LPCodecD` chunk into `{ packedBytes, bitWidth, signed, isFloat, shape }`.
+ * Asynchronously decode any `1..=64`-bit integer or float `LPCodecD` chunk into
+ * `{ packedBytes, bitWidth, signed, isFloat, shape, toTypedArray() }`.
  */
 export async function decodePacked(encoded, options = {}) {
   await initLpcodec(options?.wasmInput);
   return decodePackedSync(encoded, options);
 }
 
-export async function deriveChunkKey(datasetSeed, chunkCoords, options = {}) {
-  await initLpcodec(options?.wasmInput);
+export function deriveChunkKeySync(datasetSeed, chunkCoords) {
   const w = requireWasm();
   const seedKey = Array.isArray(datasetSeed) || datasetSeed instanceof Uint32Array
     ? Uint32Array.from(datasetSeed)
@@ -1767,6 +2074,9 @@ export async function deriveChunkKey(datasetSeed, chunkCoords, options = {}) {
   const pairs = new Uint32Array(chunkCoords.length * 2);
   for (let i = 0; i < chunkCoords.length; i++) {
     const c = BigInt(chunkCoords[i]);
+    if (c < 0n || c > 0xffff_ffff_ffff_ffffn) {
+      throw new RangeError(`chunkCoords[${i}] out of u64 range: ${chunkCoords[i]}`);
+    }
     pairs[i * 2] = Number(c & 0xffff_ffffn);
     pairs[i * 2 + 1] = Number((c >> 32n) & 0xffff_ffffn);
   }
@@ -1781,4 +2091,9 @@ export async function deriveChunkKey(datasetSeed, chunkCoords, options = {}) {
   } finally {
     w.lpw_free(outPtr, 16);
   }
+}
+
+export async function deriveChunkKey(datasetSeed, chunkCoords, options = {}) {
+  await initLpcodec(options?.wasmInput);
+  return deriveChunkKeySync(datasetSeed, chunkCoords);
 }

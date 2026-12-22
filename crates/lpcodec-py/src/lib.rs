@@ -99,6 +99,7 @@ fn parse_tolerance(
 ) -> PyResult<Tolerance> {
     match mode {
         "lossless" => Ok(Tolerance::Lossless),
+        "lossless_unsigned_zero" => Ok(Tolerance::LosslessUnsignedZero),
         "absolute" => {
             let max_error = param_a
                 .ok_or_else(|| PyValueError::new_err("absolute tolerance requires max_error"))?;
@@ -114,6 +115,12 @@ fn parse_tolerance(
                 PyValueError::new_err("relative_keepbits tolerance requires keepbits")
             })?;
             Ok(Tolerance::Relative { keepbits: kb })
+        }
+        "relative_unsigned_zero" | "relative_keepbits_unsigned_zero" => {
+            let kb = keepbits.ok_or_else(|| {
+                PyValueError::new_err("relative_unsigned_zero tolerance requires keepbits")
+            })?;
+            Ok(Tolerance::RelativeUnsignedZero { keepbits: kb })
         }
         "relative_max_error" => {
             let max_rel = param_a.ok_or_else(|| {
@@ -517,7 +524,7 @@ impl PyEncodeStats {
     }
 }
 
-/// Parsed `LPCodec1` chunk header and byte-aligned sub-chunk directory metadata.
+/// Parsed `LPCodecD` chunk header and byte-aligned sub-chunk directory metadata.
 #[pyclass(name = "ChunkDirectory", frozen)]
 struct PyChunkDirectory {
     inner: ChunkDirectory,
@@ -807,7 +814,7 @@ impl PyBoxPartialDecodePlan {
     dim_order = None,
     dither_mode = "auto",
     dither_key = None,
-    preserve_signed_zero = true,
+    preserve_signed_zero = None,
     preserve_zero_in_lossy = false,
     valid_range_mode = "none",
     valid_range_min = None,
@@ -840,7 +847,7 @@ fn encode_bytes<'py>(
     dim_order: Option<Vec<usize>>,
     dither_mode: &str,
     dither_key: Option<[u32; 4]>,
-    preserve_signed_zero: bool,
+    preserve_signed_zero: Option<bool>,
     preserve_zero_in_lossy: bool,
     valid_range_mode: &str,
     valid_range_min: Option<f64>,
@@ -864,7 +871,7 @@ fn encode_bytes<'py>(
         tolerance_param_b,
         tolerance_keepbits,
     )?;
-    let tol = if !preserve_signed_zero && dt.is_float() {
+    let tol = if preserve_signed_zero == Some(false) && dt.is_float() {
         match base_tol {
             Tolerance::Lossless => Tolerance::LosslessUnsignedZero,
             Tolerance::Relative { keepbits } => Tolerance::RelativeUnsignedZero { keepbits },
@@ -906,7 +913,7 @@ fn encode_bytes<'py>(
     cfg.tolerance = tol;
     cfg.nodata = nodata;
     cfg.dither = dither;
-    cfg.preserve_signed_zero = Some(preserve_signed_zero);
+    cfg.preserve_signed_zero = preserve_signed_zero;
     cfg.preserve_zero_in_lossy = preserve_zero_in_lossy;
     cfg.valid_range = valid_range;
     cfg.categorical_values = categorical_values.unwrap_or_default();
@@ -1670,7 +1677,7 @@ fn py_effective_max_rel_error(
     subchunk_shape = None,
     max_subchunk_shape = None,
     dim_order = None,
-    preserve_signed_zero = true,
+    preserve_signed_zero = None,
     preserve_zero_in_lossy = false,
     num_threads = 0,
 ))]
@@ -1688,7 +1695,7 @@ fn py_reencode_bytes<'py>(
     subchunk_shape: Option<Vec<usize>>,
     max_subchunk_shape: Option<Vec<usize>>,
     dim_order: Option<Vec<usize>>,
-    preserve_signed_zero: bool,
+    preserve_signed_zero: Option<bool>,
     preserve_zero_in_lossy: bool,
     num_threads: usize,
 ) -> PyResult<(Bound<'py, PyBytes>, PyEncodeStats)> {
@@ -1711,7 +1718,7 @@ fn py_reencode_bytes<'py>(
         tolerance_param_b,
         tolerance_keepbits,
     )?;
-    let tol = if !preserve_signed_zero && is_float {
+    let tol = if preserve_signed_zero == Some(false) && is_float {
         match base_tol {
             Tolerance::Lossless => Tolerance::LosslessUnsignedZero,
             Tolerance::Relative { keepbits } => Tolerance::RelativeUnsignedZero { keepbits },
@@ -1747,7 +1754,7 @@ fn py_reencode_bytes<'py>(
 
     let mut cfg = EncodeConfig::with_effort(eff);
     cfg.tolerance = tol;
-    cfg.preserve_signed_zero = Some(preserve_signed_zero);
+    cfg.preserve_signed_zero = preserve_signed_zero;
     cfg.preserve_zero_in_lossy = preserve_zero_in_lossy;
     cfg.subchunk_target_elems = subchunk_target_elems;
     cfg.subchunk_shape = subchunk_shape;
@@ -1974,7 +1981,7 @@ fn py_decode_packed_bytes<'py>(
     dim_order = None,
     dither_mode = "none",
     dither_key = None,
-    preserve_signed_zero = true,
+    preserve_signed_zero = None,
     preserve_zero_in_lossy = false,
     valid_range_mode = "none",
     valid_range_min = None,
@@ -2000,7 +2007,7 @@ fn py_encode_subchunk_frame_at_index<'py>(
     dim_order: Option<Vec<usize>>,
     dither_mode: &str,
     dither_key: Option<[u32; 4]>,
-    preserve_signed_zero: bool,
+    preserve_signed_zero: Option<bool>,
     preserve_zero_in_lossy: bool,
     valid_range_mode: &str,
     valid_range_min: Option<f64>,
@@ -2039,7 +2046,7 @@ fn py_encode_subchunk_frame_at_index<'py>(
         tolerance_param_b,
         tolerance_keepbits,
     )?;
-    let tol = if !preserve_signed_zero && is_flt {
+    let tol = if preserve_signed_zero == Some(false) && is_flt {
         match base_tol {
             Tolerance::Lossless => Tolerance::LosslessUnsignedZero,
             Tolerance::Relative { keepbits } => Tolerance::RelativeUnsignedZero { keepbits },
@@ -2071,7 +2078,7 @@ fn py_encode_subchunk_frame_at_index<'py>(
     cfg.tolerance = tol;
     cfg.nodata = nodata;
     cfg.dither = dither;
-    cfg.preserve_signed_zero = Some(preserve_signed_zero);
+    cfg.preserve_signed_zero = preserve_signed_zero;
     cfg.preserve_zero_in_lossy = preserve_zero_in_lossy;
     cfg.valid_range = valid_range;
     if let Some(cats) = categorical_values {
@@ -2085,6 +2092,193 @@ fn py_encode_subchunk_frame_at_index<'py>(
         .detach(|| encode_subchunk_frame_at_index(raw.as_ref(), rdt, &frame_tail_shape, frame_idx, &cfg))
         .map_err(map_lpcodec_err)?;
     Ok(PyBytes::new(py, &out))
+}
+
+/// Pack `num_elems` little-endian container integers (`container_bytes` in `{1, 2, 4, 8}`,
+/// signed or unsigned) into LSB-first `ceil(num_elems * bit_width / 8)` bytes without holding the GIL.
+#[pyfunction]
+fn py_pack_int_lsb<'py>(
+    py: Python<'py>,
+    src_le: &Bound<'py, PyAny>,
+    container_bytes: usize,
+    src_signed: bool,
+    num_elems: usize,
+    bit_width: u8,
+    dst_signed: bool,
+) -> PyResult<Bound<'py, PyBytes>> {
+    if !(1..=64).contains(&bit_width) {
+        return Err(PyValueError::new_err(format!(
+            "bit_width must be in 1..=64, got {bit_width}"
+        )));
+    }
+    if !matches!(container_bytes, 1 | 2 | 4 | 8) {
+        return Err(PyValueError::new_err(format!(
+            "container_bytes must be 1, 2, 4, or 8, got {container_bytes}"
+        )));
+    }
+    let raw = extract_bytes(py, src_le)?;
+    let expected = num_elems
+        .checked_mul(container_bytes)
+        .ok_or_else(|| PyValueError::new_err("source byte length overflow"))?;
+    if raw.len() != expected {
+        return Err(PyValueError::new_err(format!(
+            "source byte length {} != expected {} ({num_elems} * {container_bytes})",
+            raw.len(),
+            expected
+        )));
+    }
+    let src_slice = raw.as_ref();
+    let packed = py
+        .detach(|| -> Result<Vec<u8>, String> {
+            let bw = bit_width as usize;
+            let total_bits = num_elems
+                .checked_mul(bw)
+                .ok_or_else(|| "packed bit length overflow".to_string())?;
+            let out_len = total_bits.div_ceil(8);
+            let mut out = vec![0u8; out_len];
+            let wmask = if bw >= 64 { u64::MAX } else { (1u64 << bw) - 1 };
+            let (s_lo, s_hi): (i128, i128) = if dst_signed {
+                let half = 1i128 << (bw - 1);
+                (-half, half - 1)
+            } else {
+                (0, wmask as i128)
+            };
+            let mut bit_buf: u128 = 0;
+            let mut bit_cnt: usize = 0;
+            let mut out_idx: usize = 0;
+            for i in 0..num_elems {
+                let off = i * container_bytes;
+                let val: i128 = match (container_bytes, src_signed) {
+                    (1, true) => (src_slice[off] as i8) as i128,
+                    (1, false) => src_slice[off] as i128,
+                    (2, true) => i16::from_le_bytes([src_slice[off], src_slice[off + 1]]) as i128,
+                    (2, false) => u16::from_le_bytes([src_slice[off], src_slice[off + 1]]) as i128,
+                    (4, true) => {
+                        i32::from_le_bytes(src_slice[off..off + 4].try_into().unwrap()) as i128
+                    }
+                    (4, false) => {
+                        u32::from_le_bytes(src_slice[off..off + 4].try_into().unwrap()) as i128
+                    }
+                    (_, true) => {
+                        i64::from_le_bytes(src_slice[off..off + 8].try_into().unwrap()) as i128
+                    }
+                    (_, false) => {
+                        u64::from_le_bytes(src_slice[off..off + 8].try_into().unwrap()) as i128
+                    }
+                };
+                if val < s_lo || val > s_hi {
+                    return Err(if dst_signed {
+                        format!("values out of range [{s_lo}, {s_hi}] for signed {bw}-bit integer")
+                    } else {
+                        format!("values out of range [0, {s_hi}] for unsigned {bw}-bit integer")
+                    });
+                }
+                let word = (val as u64) & wmask;
+                bit_buf |= (word as u128) << bit_cnt;
+                bit_cnt += bw;
+                while bit_cnt >= 8 {
+                    out[out_idx] = (bit_buf & 0xFF) as u8;
+                    out_idx += 1;
+                    bit_buf >>= 8;
+                    bit_cnt -= 8;
+                }
+            }
+            if bit_cnt > 0 {
+                out[out_idx] = (bit_buf & 0xFF) as u8;
+            }
+            Ok(out)
+        })
+        .map_err(PyValueError::new_err)?;
+    Ok(PyBytes::new(py, &packed))
+}
+
+/// Unpack `num_elems` LSB-first `bit_width`-bit integers (`1..=64`) into writable little-endian
+/// native container bytes (`1`, `2`, `4`, or `8` bytes per element) without holding the GIL.
+#[pyfunction]
+fn py_unpack_int_lsb<'py>(
+    py: Python<'py>,
+    packed_bytes: &Bound<'py, PyAny>,
+    num_elems: usize,
+    bit_width: u8,
+    signed: bool,
+) -> PyResult<Bound<'py, PyByteArray>> {
+    if !(1..=64).contains(&bit_width) {
+        return Err(PyValueError::new_err(format!(
+            "bit_width must be in 1..=64, got {bit_width}"
+        )));
+    }
+    let raw = extract_bytes(py, packed_bytes)?;
+    let packed = raw.as_ref();
+    let out = py
+        .detach(|| -> Result<Vec<u8>, String> {
+            let bw = bit_width as usize;
+            let total_bits = num_elems
+                .checked_mul(bw)
+                .ok_or_else(|| "packed bit length overflow".to_string())?;
+            let req_packed = total_bits.div_ceil(8);
+            if packed.len() != req_packed {
+                return Err(format!(
+                    "packed byte length {} != expected {req_packed} for {num_elems} x {bw}-bit elements",
+                    packed.len()
+                ));
+            }
+            let cbw: usize = if bw <= 8 {
+                1
+            } else if bw <= 16 {
+                2
+            } else if bw <= 32 {
+                4
+            } else {
+                8
+            };
+            let out_len = num_elems
+                .checked_mul(cbw)
+                .ok_or_else(|| "unpacked byte length overflow".to_string())?;
+            let mut out = vec![0u8; out_len];
+            let wmask = if bw >= 64 { u64::MAX } else { (1u64 << bw) - 1 };
+            let sign_bit = 1u64 << (bw - 1);
+            let mut bit_buf: u128 = 0;
+            let mut bit_cnt: usize = 0;
+            let mut in_idx: usize = 0;
+            for i in 0..num_elems {
+                while bit_cnt < bw {
+                    bit_buf |= (packed[in_idx] as u128) << bit_cnt;
+                    in_idx += 1;
+                    bit_cnt += 8;
+                }
+                let raw_w = (bit_buf as u64) & wmask;
+                bit_buf >>= bw;
+                bit_cnt -= bw;
+                let dst_off = i * cbw;
+                if signed {
+                    let s_val: i64 = if bw < 64 && (raw_w & sign_bit) != 0 {
+                        (raw_w | !wmask) as i64
+                    } else {
+                        raw_w as i64
+                    };
+                    match cbw {
+                        1 => out[dst_off] = (s_val as i8) as u8,
+                        2 => out[dst_off..dst_off + 2]
+                            .copy_from_slice(&(s_val as i16).to_le_bytes()),
+                        4 => out[dst_off..dst_off + 4]
+                            .copy_from_slice(&(s_val as i32).to_le_bytes()),
+                        _ => out[dst_off..dst_off + 8].copy_from_slice(&s_val.to_le_bytes()),
+                    }
+                } else {
+                    match cbw {
+                        1 => out[dst_off] = raw_w as u8,
+                        2 => out[dst_off..dst_off + 2]
+                            .copy_from_slice(&(raw_w as u16).to_le_bytes()),
+                        4 => out[dst_off..dst_off + 4]
+                            .copy_from_slice(&(raw_w as u32).to_le_bytes()),
+                        _ => out[dst_off..dst_off + 8].copy_from_slice(&raw_w.to_le_bytes()),
+                    }
+                }
+            }
+            Ok(out)
+        })
+        .map_err(PyValueError::new_err)?;
+    Ok(PyByteArray::new(py, &out))
 }
 
 #[pymodule]
@@ -2119,5 +2313,7 @@ fn _lpcodec(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_encode_packed_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(py_decode_packed_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(py_encode_subchunk_frame_at_index, m)?)?;
+    m.add_function(wrap_pyfunction!(py_pack_int_lsb, m)?)?;
+    m.add_function(wrap_pyfunction!(py_unpack_int_lsb, m)?)?;
     Ok(())
 }

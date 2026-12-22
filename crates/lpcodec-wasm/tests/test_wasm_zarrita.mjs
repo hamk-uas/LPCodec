@@ -1385,6 +1385,40 @@ cz[:] = np.linspace(60.0, 83.0, 24)
       categorical_values: [42, highBig],
     });
     assert.deepEqual(zCfgHex.configuration.categorical_values, [42, "0x3ff0000000000001"]);
+
+    // 5c. Signed-zero tri-state (`lossless_unsigned_zero` without `preserveSignedZero`,
+    //     `relative_max_error` + `preserveSignedZero: false`, and explicit contradiction rejection),
+    //     TypedArray shorthand `encode(typedArray)` / `encode(typedArray, shape)`, and unpacked `encodePacked` + `.toTypedArray()`:
+    const nzSrc = new Float32Array([-0.0, 2.5, -0.0, 4.0]);
+    const luzEnc = await encode(nzSrc, { tolerance: { mode: "lossless_unsigned_zero" } });
+    const luzDec = await decode(luzEnc);
+    assert.ok(Object.is(luzDec.data[0], 0.0) && Object.is(luzDec.data[2], 0.0));
+    await assert.rejects(
+      () => encode(nzSrc, { tolerance: { mode: "lossless_unsigned_zero" }, preserveSignedZero: true }),
+      /preserve_signed_zero|contradicts/i
+    );
+
+    const relUzEnc = await encode(nzSrc, [2, 2], {
+      tolerance: { mode: "relative_max_error", maxRelError: 1e-3 },
+      dither: "none",
+      preserveSignedZero: false,
+    });
+    const relUzDec = await decode(relUzEnc);
+    assert.deepEqual(relUzDec.shape, [2, 2]);
+    assert.ok(Object.is(relUzDec.data[0], 0.0) && Object.is(relUzDec.data[2], 0.0));
+
+    // Unpacked `Int16Array` -> 12-bit signed `encodePacked` + `.toTypedArray()` + negative `nodata` & out-of-range rejections:
+    const i12Vals = new Int16Array([-2048, -100, 0, 42, 1023, 2047]);
+    const i12Enc = await encodePacked(i12Vals, 12, true, [2, 3], {
+      nodata: -2048,
+      categoricalValues: [42],
+    });
+    const i12Dec = await decodePacked(i12Enc);
+    assert.deepEqual(i12Dec.shape, [2, 3]);
+    assert.deepEqual(Array.from(i12Dec.toTypedArray()), Array.from(i12Vals));
+    await assert.rejects(() => encodePacked(packedI4, 4, false, [2, 4], { nodata: 256 }));
+    await assert.rejects(() => encodePacked(packedI4, 4, false, [2, 4], { categoricalBits: [256n] }));
+    await assert.rejects(() => encodePacked(packedI4, 4, false, [2, 4], { subchunkTargetElems: 0 }));
   }
 }
 console.log("lpcodec-wasm outDtype & sub-chunk streaming tests passed!");

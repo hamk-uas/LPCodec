@@ -595,6 +595,13 @@ unsafe fn convert_encode_config(
         1 => Some(true),
         _ => return Err(lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG),
     };
+    if out.preserve_signed_zero == Some(false) && dtype.is_float() {
+        out.tolerance = match out.tolerance {
+            Tolerance::Lossless => Tolerance::LosslessUnsignedZero,
+            Tolerance::Relative { keepbits } => Tolerance::RelativeUnsignedZero { keepbits },
+            other => other,
+        };
+    }
     out.preserve_zero_in_lossy = c.preserve_zero_in_lossy;
     if !c.max_subchunk_shape.is_null() || c.max_subchunk_shape_ndim > 0 {
         if c.max_subchunk_shape_ndim != ndim {
@@ -2386,7 +2393,7 @@ pub unsafe extern "C" fn lpcodec_encode_packed(
             Ok(s) => s,
             Err(s) => return s,
         };
-        let mut rust_cfg = if cfg.is_null() {
+        let rust_cfg = if cfg.is_null() {
             EncodeConfig::default()
         } else {
             if !cfg.is_aligned() {
@@ -2410,9 +2417,6 @@ pub unsafe extern "C" fn lpcodec_encode_packed(
         }
         if rust_cfg.categorical_values.iter().any(|&b| (b & wmask) != b) {
             return lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG;
-        }
-        if bit_width == 1 {
-            rust_cfg.tolerance = Tolerance::Lossless;
         }
         let (encoded, stats) = match encode_packed_array_rev0(raw_bytes, rdt, shape_slice, &rust_cfg)
         {

@@ -5554,22 +5554,23 @@ pub open spec fn elem_in_valid_range_output_spec(
         crate::rev0_prim::ValidRange::Raw { min_raw, max_raw } => {
             (r & wm) == r
             && (!dtype.is_float_spec() || float_is_finite_spec(dtype, r))
+            && (min_raw.is_some() || max_raw.is_some())
             && (match min_raw {
                 None => true,
                 Some(lo) => {
-                    let lc = lo & wm;
-                    (!dtype.is_float_spec() || float_is_finite_spec(dtype, lc))
-                    && crate::rev0_prim::raw_total_order_key_spec(rdt, lc)
+                    (lo & wm) == lo
+                    && (!dtype.is_float_spec() || float_is_finite_spec(dtype, lo))
+                    && crate::rev0_prim::raw_total_order_key_spec(rdt, lo)
                         <= crate::rev0_prim::raw_total_order_key_spec(rdt, r)
                 }
             })
             && (match max_raw {
                 None => true,
                 Some(hi) => {
-                    let hc = hi & wm;
-                    (!dtype.is_float_spec() || float_is_finite_spec(dtype, hc))
+                    (hi & wm) == hi
+                    && (!dtype.is_float_spec() || float_is_finite_spec(dtype, hi))
                     && crate::rev0_prim::raw_total_order_key_spec(rdt, r)
-                        <= crate::rev0_prim::raw_total_order_key_spec(rdt, hc)
+                        <= crate::rev0_prim::raw_total_order_key_spec(rdt, hi)
                 }
             })
         }
@@ -5771,26 +5772,33 @@ pub(crate) fn elem_in_valid_range_output_exec(
             true
         }
         crate::rev0_prim::ValidRange::Raw { min_raw, max_raw } => {
+            if min_raw.is_none() && max_raw.is_none() {
+                return false;
+            }
             let rdt = crate::rev0_prim::Rev0Dtype::from_base_dtype(dtype);
             let wm = dtype.width_mask();
             if let Some(lo) = min_raw {
-                let lc = lo & wm;
-                if dtype.is_float() && !float_is_finite_raw_exec(dtype, lc) {
+                if (lo & wm) != lo {
                     return false;
                 }
-                if crate::rev0_prim::raw_total_order_key(rdt, lc)
+                if dtype.is_float() && !float_is_finite_raw_exec(dtype, lo) {
+                    return false;
+                }
+                if crate::rev0_prim::raw_total_order_key(rdt, lo)
                     > crate::rev0_prim::raw_total_order_key(rdt, r)
                 {
                     return false;
                 }
             }
             if let Some(hi) = max_raw {
-                let hc = hi & wm;
-                if dtype.is_float() && !float_is_finite_raw_exec(dtype, hc) {
+                if (hi & wm) != hi {
+                    return false;
+                }
+                if dtype.is_float() && !float_is_finite_raw_exec(dtype, hi) {
                     return false;
                 }
                 if crate::rev0_prim::raw_total_order_key(rdt, r)
-                    > crate::rev0_prim::raw_total_order_key(rdt, hc)
+                    > crate::rev0_prim::raw_total_order_key(rdt, hi)
                 {
                     return false;
                 }
@@ -6111,6 +6119,298 @@ pub(crate) fn categorical_values_wf_exec(
     true
 }
 
+/// Well-formedness of `nodata` for `rdt`:
+/// - `NodataValue::None` is always valid;
+/// - `NodataValue::FloatNaN` requires a floating-point `rdt`;
+/// - `NodataValue::Bits(b)` requires `(b & rdt.width_mask_spec()) == b`.
+pub open spec fn nodata_wf_rev0_spec(
+    nodata: NodataValue,
+    rdt: crate::rev0_prim::Rev0Dtype,
+) -> bool {
+    match nodata {
+        NodataValue::None => true,
+        NodataValue::Bits(b) => (b & rdt.width_mask_spec()) == b,
+        NodataValue::FloatNaN => rdt.is_float_spec(),
+    }
+}
+
+pub(crate) fn nodata_wf_rev0_exec(
+    nodata: NodataValue,
+    rdt: crate::rev0_prim::Rev0Dtype,
+) -> (ok: bool)
+    requires
+        rdt.is_canonical_spec(),
+    ensures
+        ok == nodata_wf_rev0_spec(nodata, rdt),
+        ok ==> normalize_nodata_rev0_spec(nodata, rdt) == nodata,
+{
+    match nodata {
+        NodataValue::None => true,
+        NodataValue::Bits(b) => (b & rdt.width_mask()) == b,
+        NodataValue::FloatNaN => rdt.is_float(),
+    }
+}
+
+/// Upfront well-formedness of `vr` for `rdt` (enforced even on empty or all-nodata arrays):
+/// - `None` and `NonNegative` are always valid;
+/// - `StrictlyPositive` requires at least one representable value `> 0` (rejects 1-bit signed `IntBits(1)` `{-1, 0}`);
+/// - `BoundsBits` requires at least one bound, all present bounds finite (no `NaN`/`±Inf`), and `min <= max`;
+/// - `Raw` requires at least one bound, all present bounds within `rdt.width_mask_spec()` (and finite on floats),
+///   and `raw_total_order_key(min) <= raw_total_order_key(max)`.
+pub open spec fn valid_range_wf_rev0_spec(
+    rdt: crate::rev0_prim::Rev0Dtype,
+    vr: crate::rev0_prim::ValidRange,
+) -> bool {
+    let wm = rdt.width_mask_spec();
+    match vr {
+        crate::rev0_prim::ValidRange::None => true,
+        crate::rev0_prim::ValidRange::NonNegative => true,
+        crate::rev0_prim::ValidRange::StrictlyPositive => {
+            !matches!(rdt, crate::rev0_prim::Rev0Dtype::IntBits(1))
+        }
+        crate::rev0_prim::ValidRange::BoundsBits { min_f64_bits, max_f64_bits } => {
+            (min_f64_bits.is_some() || max_f64_bits.is_some())
+            && (match min_f64_bits {
+                None => true,
+                Some(lo) => float_is_finite_spec(Dtype::F64, lo),
+            })
+            && (match max_f64_bits {
+                None => true,
+                Some(hi) => float_is_finite_spec(Dtype::F64, hi),
+            })
+            && (match (min_f64_bits, max_f64_bits) {
+                (Some(lo), Some(hi)) => {
+                    float_scaled_int_spec(Dtype::F64, lo) <= float_scaled_int_spec(Dtype::F64, hi)
+                }
+                _ => true,
+            })
+        }
+        crate::rev0_prim::ValidRange::Raw { min_raw, max_raw } => {
+            (min_raw.is_some() || max_raw.is_some())
+            && (match min_raw {
+                None => true,
+                Some(lo) => {
+                    (lo & wm) == lo
+                    && (!rdt.is_float_spec() || crate::rev0_prim::raw_float_is_finite_rev0_spec(rdt, lo))
+                }
+            })
+            && (match max_raw {
+                None => true,
+                Some(hi) => {
+                    (hi & wm) == hi
+                    && (!rdt.is_float_spec() || crate::rev0_prim::raw_float_is_finite_rev0_spec(rdt, hi))
+                }
+            })
+            && (match (min_raw, max_raw) {
+                (Some(lo), Some(hi)) => {
+                    crate::rev0_prim::raw_total_order_key_spec(rdt, lo)
+                        <= crate::rev0_prim::raw_total_order_key_spec(rdt, hi)
+                }
+                _ => true,
+            })
+        }
+    }
+}
+
+pub(crate) fn valid_range_wf_rev0_exec(
+    rdt: crate::rev0_prim::Rev0Dtype,
+    vr: crate::rev0_prim::ValidRange,
+) -> (ok: bool)
+    requires
+        rdt.is_canonical_spec(),
+    ensures
+        ok == valid_range_wf_rev0_spec(rdt, vr),
+{
+    match vr {
+        crate::rev0_prim::ValidRange::None => true,
+        crate::rev0_prim::ValidRange::NonNegative => true,
+        crate::rev0_prim::ValidRange::StrictlyPositive => {
+            !matches!(rdt, crate::rev0_prim::Rev0Dtype::IntBits(1))
+        }
+        crate::rev0_prim::ValidRange::BoundsBits { min_f64_bits, max_f64_bits } => {
+            if min_f64_bits.is_none() && max_f64_bits.is_none() {
+                return false;
+            }
+            if let Some(lo) = min_f64_bits {
+                if !float_is_finite_raw_exec(Dtype::F64, lo) {
+                    return false;
+                }
+            }
+            if let Some(hi) = max_f64_bits {
+                if !float_is_finite_raw_exec(Dtype::F64, hi) {
+                    return false;
+                }
+            }
+            if let (Some(lo), Some(hi)) = (min_f64_bits, max_f64_bits) {
+                let (neg_lo, sig_lo, sh_lo) = decode_float_dyadic_exec(Dtype::F64, lo);
+                let (neg_hi, sig_hi, sh_hi) = decode_float_dyadic_exec(Dtype::F64, hi);
+                if !dyadic_signed_le_exec(neg_lo, sig_lo, sh_lo, neg_hi, sig_hi, sh_hi) {
+                    return false;
+                }
+            }
+            true
+        }
+        crate::rev0_prim::ValidRange::Raw { min_raw, max_raw } => {
+            if min_raw.is_none() && max_raw.is_none() {
+                return false;
+            }
+            let wm = rdt.width_mask();
+            let is_flt = rdt.is_float();
+            if let Some(lo) = min_raw {
+                if (lo & wm) != lo {
+                    return false;
+                }
+                if is_flt && !crate::rev0_prim::raw_float_is_finite_rev0(rdt, lo) {
+                    return false;
+                }
+            }
+            if let Some(hi) = max_raw {
+                if (hi & wm) != hi {
+                    return false;
+                }
+                if is_flt && !crate::rev0_prim::raw_float_is_finite_rev0(rdt, hi) {
+                    return false;
+                }
+            }
+            if let (Some(lo), Some(hi)) = (min_raw, max_raw) {
+                if crate::rev0_prim::raw_total_order_key(rdt, lo)
+                    > crate::rev0_prim::raw_total_order_key(rdt, hi)
+                {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+}
+
+/// Consistency between `Tolerance` and `preserve_signed_zero`:
+/// - `LosslessUnsignedZero` / `RelativeUnsignedZero` contradict `preserve_signed_zero == Some(true)`;
+/// - `Relative` (and floating-point `Lossless`) contradict `preserve_signed_zero == Some(false)`;
+/// - `Absolute` and `AbsAndRel` accept any `preserve_signed_zero` (`None`, `Some(false)`, `Some(true)`).
+pub open spec fn signed_zero_config_wf_rev0_spec(
+    rdt: crate::rev0_prim::Rev0Dtype,
+    tol: Tolerance,
+    preserve_signed_zero: Option<bool>,
+) -> bool {
+    match tol {
+        Tolerance::Lossless => !(rdt.is_float_spec() && matches!(preserve_signed_zero, Some(false))),
+        Tolerance::LosslessUnsignedZero => !matches!(preserve_signed_zero, Some(true)),
+        Tolerance::Relative { .. } => !matches!(preserve_signed_zero, Some(false)),
+        Tolerance::RelativeUnsignedZero { .. } => !matches!(preserve_signed_zero, Some(true)),
+        Tolerance::Absolute { .. } | Tolerance::AbsAndRel { .. } => true,
+    }
+}
+
+#[inline]
+pub(crate) fn signed_zero_config_wf_rev0_exec(
+    rdt: crate::rev0_prim::Rev0Dtype,
+    tol: Tolerance,
+    preserve_signed_zero: Option<bool>,
+) -> (ok: bool)
+    ensures
+        ok == signed_zero_config_wf_rev0_spec(rdt, tol, preserve_signed_zero),
+{
+    match tol {
+        Tolerance::Lossless => !(rdt.is_float() && matches!(preserve_signed_zero, Some(false))),
+        Tolerance::LosslessUnsignedZero => !matches!(preserve_signed_zero, Some(true)),
+        Tolerance::Relative { .. } => !matches!(preserve_signed_zero, Some(false)),
+        Tolerance::RelativeUnsignedZero { .. } => !matches!(preserve_signed_zero, Some(true)),
+        Tolerance::Absolute { .. } | Tolerance::AbsAndRel { .. } => true,
+    }
+}
+
+/// Well-formedness of `config.tolerance` when calling heteroscedastic / sigma-map encoders:
+/// only default `Tolerance::Lossless` (any `preserve_signed_zero`) or floating-point
+/// `Tolerance::LosslessUnsignedZero` (with `preserve_signed_zero != Some(true)`) is permitted;
+/// passing a scalar lossy `Tolerance` alongside a per-element error/sigma map is rejected.
+pub open spec fn hetero_tolerance_wf_spec(
+    dtype: Dtype,
+    tol: Tolerance,
+    preserve_signed_zero: Option<bool>,
+) -> bool {
+    match tol {
+        Tolerance::Lossless => true,
+        Tolerance::LosslessUnsignedZero => {
+            dtype.is_float_spec() && !matches!(preserve_signed_zero, Some(true))
+        }
+        _ => false,
+    }
+}
+
+#[inline]
+pub(crate) fn hetero_tolerance_wf_exec(
+    dtype: Dtype,
+    tol: Tolerance,
+    preserve_signed_zero: Option<bool>,
+) -> (ok: bool)
+    ensures
+        ok == hetero_tolerance_wf_spec(dtype, tol, preserve_signed_zero),
+{
+    match tol {
+        Tolerance::Lossless => true,
+        Tolerance::LosslessUnsignedZero => {
+            dtype.is_float() && !matches!(preserve_signed_zero, Some(true))
+        }
+        _ => false,
+    }
+}
+
+/// Effective `preserve_signed_zero` policy inside heteroscedastic / sigma-map encoders:
+/// `Tolerance::LosslessUnsignedZero` implies `Some(false)` (canonicalizing `-0.0 -> +0.0`
+/// across both `0.0`-tolerance lossless tiles and lossy tiles even when `preserve_signed_zero`
+/// was left as `None`).
+pub open spec fn hetero_effective_psz_spec(
+    tol: Tolerance,
+    preserve_signed_zero: Option<bool>,
+) -> Option<bool> {
+    if matches!(tol, Tolerance::LosslessUnsignedZero) {
+        Some(false)
+    } else {
+        preserve_signed_zero
+    }
+}
+
+/// Upfront scalar `Tolerance` well-formedness across all `1..=64`-bit `Rev0Dtype`s
+/// (enforced even on `0`-element arrays before candidate generation):
+/// - floating-point-only tolerances require `rdt.is_float_spec()`;
+/// - `Absolute { max_error }` and `AbsAndRel { max_abs_error, .. }` require finite `>= 0.0` bounds.
+pub open spec fn tolerance_scalar_wf_rev0_spec(
+    rdt: crate::rev0_prim::Rev0Dtype,
+    tol: Tolerance,
+) -> bool {
+    match tol {
+        Tolerance::Lossless => true,
+        Tolerance::LosslessUnsignedZero
+        | Tolerance::Relative { .. }
+        | Tolerance::RelativeUnsignedZero { .. } => rdt.is_float_spec(),
+        Tolerance::Absolute { max_error } => abs_tol_is_valid_f64_spec(max_error),
+        Tolerance::AbsAndRel { max_abs_error, .. } => {
+            rdt.is_float_spec() && abs_tol_is_valid_f64_spec(max_abs_error)
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn tolerance_scalar_wf_rev0_exec(
+    rdt: crate::rev0_prim::Rev0Dtype,
+    tol: Tolerance,
+) -> (ok: bool)
+    ensures
+        ok == tolerance_scalar_wf_rev0_spec(rdt, tol),
+{
+    match tol {
+        Tolerance::Lossless => true,
+        Tolerance::LosslessUnsignedZero
+        | Tolerance::Relative { .. }
+        | Tolerance::RelativeUnsignedZero { .. } => rdt.is_float(),
+        Tolerance::Absolute { max_error } => check_abs_tol_valid_f64_exec(max_error),
+        Tolerance::AbsAndRel { max_abs_error, .. } => {
+            rdt.is_float() && check_abs_tol_valid_f64_exec(max_abs_error)
+        }
+    }
+}
+
 /// Per-element `preserve_zero_in_lossy` (across BOTH integer and floating-point dtypes) and
 /// `preserve_signed_zero == Some(true)` invariant (exempting `nodata` and `categorical_values`,
 /// which are already bit-exact `r1 == r0`).
@@ -6292,20 +6592,21 @@ pub open spec fn elem_in_valid_range_output_rev0_spec(
                 }
                 crate::rev0_prim::ValidRange::Raw { min_raw, max_raw } => {
                     (r & wm) == r
+                    && (min_raw.is_some() || max_raw.is_some())
                     && (match min_raw {
                         None => true,
                         Some(lo) => {
-                            let lc = lo & wm;
-                            crate::rev0_prim::raw_total_order_key_spec(rdt, lc)
+                            (lo & wm) == lo
+                            && crate::rev0_prim::raw_total_order_key_spec(rdt, lo)
                                 <= crate::rev0_prim::raw_total_order_key_spec(rdt, r)
                         }
                     })
                     && (match max_raw {
                         None => true,
                         Some(hi) => {
-                            let hc = hi & wm;
-                            crate::rev0_prim::raw_total_order_key_spec(rdt, r)
-                                <= crate::rev0_prim::raw_total_order_key_spec(rdt, hc)
+                            (hi & wm) == hi
+                            && crate::rev0_prim::raw_total_order_key_spec(rdt, r)
+                                <= crate::rev0_prim::raw_total_order_key_spec(rdt, hi)
                         }
                     })
                 }
@@ -6414,19 +6715,26 @@ pub(crate) fn elem_in_valid_range_output_rev0_exec(
             true
         }
         crate::rev0_prim::ValidRange::Raw { min_raw, max_raw } => {
+            if min_raw.is_none() && max_raw.is_none() {
+                return false;
+            }
             let wm = rdt.width_mask();
             if let Some(lo) = min_raw {
-                let lc = lo & wm;
-                if crate::rev0_prim::raw_total_order_key(rdt, lc)
+                if (lo & wm) != lo {
+                    return false;
+                }
+                if crate::rev0_prim::raw_total_order_key(rdt, lo)
                     > crate::rev0_prim::raw_total_order_key(rdt, r)
                 {
                     return false;
                 }
             }
             if let Some(hi) = max_raw {
-                let hc = hi & wm;
+                if (hi & wm) != hi {
+                    return false;
+                }
                 if crate::rev0_prim::raw_total_order_key(rdt, r)
-                    > crate::rev0_prim::raw_total_order_key(rdt, hc)
+                    > crate::rev0_prim::raw_total_order_key(rdt, hi)
                 {
                     return false;
                 }

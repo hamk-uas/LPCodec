@@ -32,11 +32,13 @@ from ._lpcodec import (
     py_gather_box_partial_decode,
     py_gather_partial_decode,
     py_mux_subchunk_frames,
+    py_pack_int_lsb,
     py_parse_chunk_directory,
     py_parse_chunk_directory_prefix,
     py_plan_box_partial_decode,
     py_plan_partial_decode,
     py_reencode_bytes,
+    py_unpack_int_lsb,
 )
 from ._types import (
     SUPPORTED_DTYPES,
@@ -305,7 +307,7 @@ def decode(
     num_threads: int = 0,
     as_complex: bool = False,
 ) -> np.ndarray[Any, Any]:
-    """Decode an `LPCodec1` chunk buffer into a NumPy ndarray (with optional reader-side `out_dtype`).
+    """Decode an `LPCodecD` chunk buffer into a NumPy ndarray (with optional reader-side `out_dtype`).
 
     When `out_dtype` (or `out`) differs from the stored dtype, conversion + rounding
     (`Rounding.nearest_even()`, `Rounding.truncate()`, or `Rounding.stochastic(seed=...)`) run per
@@ -370,7 +372,7 @@ def parse_chunk_directory(
     *,
     max_elements: int | None = None,
 ) -> ChunkDirectory:
-    """Parse and validate a full `LPCodec1` chunk header and sub-chunk directory."""
+    """Parse and validate a full `LPCodecD` chunk header and sub-chunk directory."""
     if max_elements is None:
         return py_parse_chunk_directory(encoded)
     return py_parse_chunk_directory(encoded, max_elements)
@@ -381,7 +383,7 @@ def parse_chunk_directory_prefix(
     *,
     max_elements: int | None = None,
 ) -> ChunkDirectory:
-    """Parse an `LPCodec1` chunk header and sub-chunk directory from a byte prefix."""
+    """Parse an `LPCodecD` chunk header and sub-chunk directory from a byte prefix."""
     if max_elements is None:
         return py_parse_chunk_directory_prefix(prefix)
     return py_parse_chunk_directory_prefix(prefix, max_elements)
@@ -426,7 +428,7 @@ def gather_partial_decode(
     res_dt, raw_le = py_gather_partial_decode(
         directory,
         plan,
-        list(fetched_tiles),
+        fetched_tiles if isinstance(fetched_tiles, (list, tuple)) else list(fetched_tiles),
         num_threads=threads,
         out_dtype=lp_out_dt,
         rounding=rnd,
@@ -481,7 +483,7 @@ def gather_box_partial_decode(
     res_dt, raw_le = py_gather_box_partial_decode(
         directory,
         plan,
-        list(fetched_tiles),
+        fetched_tiles if isinstance(fetched_tiles, (list, tuple)) else list(fetched_tiles),
         num_threads=threads,
         out_dtype=lp_out_dt,
         rounding=rnd,
@@ -508,7 +510,7 @@ def iter_subchunks(
     max_elements: int | None = None,
     num_threads: int = 0,
 ) -> Iterator[DecodedSubchunk]:
-    """Stream decoded `DecodedSubchunk` tiles from an `LPCodec1` chunk in GIL-released batches.
+    """Stream decoded `DecodedSubchunk` tiles from an `LPCodecD` chunk in GIL-released batches.
 
     When `box=(box_start, box_shape)` is provided, only intersecting sub-chunks are decoded and each
     yielded `DecodedSubchunk` is clipped to its exact overlap `[chunk_offset .. chunk_offset + shape)`
@@ -703,7 +705,7 @@ def reencode(
 
 def mux_subchunk_frames(frames: Sequence[bytes | bytearray | memoryview]) -> bytes:
     """Concatenate `K >= 1` pre-encoded `[1, D_1, ...]` `LPCodecD` frames into `[K, D_1, ...]` without re-encoding."""
-    return py_mux_subchunk_frames(list(frames))
+    return py_mux_subchunk_frames(frames if isinstance(frames, (list, tuple)) else list(frames))
 
 
 def encode_subchunk_frame_at_index(
@@ -748,22 +750,34 @@ def encode_subchunk_frame_at_index(
     if bit_width is not None:
         if isinstance(bit_width, bool) or not isinstance(bit_width, int) or not (1 <= bit_width <= 64):
             raise ValueError(f"bit_width must be an integer in 1..=64, got {bit_width!r}")
-        if frame_tail_shape is None:
-            raise ValueError("frame_tail_shape is required when encoding LSB-packed bit_width frames")
-        if categorical_values is not None:
-            raise ValueError("use categorical_bits when bit_width is specified")
-        tail = [int(s) for s in frame_tail_shape]
+        if categorical_values is not None and categorical_bits is not None:
+            raise ValueError("Specify at most one of categorical_values or categorical_bits")
         bw = int(bit_width)
         is_sig = bool(signed)
+        if isinstance(frame, np.ndarray):
+            shp_p = tuple(int(s) for s in frame.shape)
+            if frame_tail_shape is not None:
+                tail = [int(s) for s in frame_tail_shape]
+            elif len(shp_p) >= 1 and shp_p[0] == 1:
+                tail = list(shp_p[1:])
+            else:
+                tail = list(shp_p)
+            packed_frame: Any = _pack_numpy_bits_lsb(frame, bw, is_sig)
+        else:
+            if frame_tail_shape is None:
+                raise ValueError("frame_tail_shape is required when encoding pre-packed byte frames")
+            tail = [int(s) for s in frame_tail_shape]
+            packed_frame = frame
         nd_kind = "bits" if nodata is not None else "none"
         nd_bits = validate_packed_bit_word(nodata, bw, is_sig, "nodata") if nodata is not None else 0
+        raw_cats = categorical_bits if categorical_bits is not None else categorical_values
         cat_b = (
-            [validate_packed_bit_word(x, bw, is_sig, "categorical_bits") for x in categorical_bits]
-            if categorical_bits is not None
+            [validate_packed_bit_word(x, bw, is_sig, "categorical_values") for x in raw_cats]
+            if raw_cats is not None
             else None
         )
         return py_encode_subchunk_frame_at_index(
-            frame,
+            packed_frame,
             None,
             tail,
             frame_index,
@@ -788,6 +802,37 @@ def encode_subchunk_frame_at_index(
         )
 
     arr = np.asarray(frame)
+    is_complex_frame = False
+    if arr.dtype == np.complex64 or arr.dtype == np.dtype("<c8") or arr.dtype == np.dtype(">c8"):
+        is_complex_frame = True
+        arr_c = np.ascontiguousarray(arr, dtype="<c8")
+        arr = arr_c.view("<f4").reshape((*arr_c.shape, 2))
+    elif arr.dtype == np.complex128 or arr.dtype == np.dtype("<c16") or arr.dtype == np.dtype(">c16"):
+        is_complex_frame = True
+        arr_c = np.ascontiguousarray(arr, dtype="<c16")
+        arr = arr_c.view("<f8").reshape((*arr_c.shape, 2))
+    if is_complex_frame:
+        if categorical_values is not None or categorical_bits is not None:
+            raise ValueError("categorical_values / categorical_bits are not supported on complex frames")
+        if frame_tail_shape is not None:
+            fts = [int(s) for s in frame_tail_shape]
+            if not fts or fts[-1] != 2:
+                frame_tail_shape = [*fts, 2]
+        if nodata is not None:
+            if isinstance(nodata, str) and nodata.lower() == "nan":
+                nodata = "nan"
+            elif isinstance(nodata, (float, np.floating)) and bool(np.isnan(nodata)):
+                nodata = "nan"
+            elif (
+                isinstance(nodata, (complex, np.complexfloating))
+                and bool(np.isnan(nodata.real))
+                and bool(np.isnan(nodata.imag))
+            ):
+                nodata = "nan"
+            else:
+                raise ValueError(
+                    f"complex64/complex128 frames only support nodata=None or 'nan' (NaN+NaNj), got {nodata!r}"
+                )
     le_raw, lp_dtype, shp = array_to_le_bytes(arr)
     if frame_tail_shape is not None:
         tail = [int(s) for s in frame_tail_shape]
@@ -822,45 +867,23 @@ def encode_subchunk_frame_at_index(
 
 
 def _pack_numpy_bits_lsb(arr: np.ndarray[Any, Any], bit_width: int, signed: bool) -> bytes:
-    """Pack an integer NumPy array into LSB-first `ceil(N * bit_width / 8)` bytes."""
-    flat = np.ascontiguousarray(arr).reshape(-1)
-    n = int(flat.size)
+    """Pack an integer NumPy array into LSB-first `ceil(N * bit_width / 8)` bytes in GIL-released Rust."""
+    if arr.dtype.kind not in ("i", "u"):
+        raise TypeError(
+            f"packed integer encoding requires a signed or unsigned integer ndarray, got dtype {arr.dtype!r}"
+        )
+    n = int(arr.size)
     if n == 0:
         return b""
-    if bit_width in (8, 16, 32, 64):
-        dt_str = f"<{'i' if signed else 'u'}{bit_width // 8}"
-        return np.ascontiguousarray(arr, dtype=dt_str).tobytes()
-    if signed:
-        lo = -(1 << (bit_width - 1))
-        hi = (1 << (bit_width - 1)) - 1
-        vals_i = flat.astype(np.int64, copy=False)
-        if np.any(vals_i < lo) or np.any(vals_i > hi):
-            raise ValueError(f"values out of range [{lo}, {hi}] for signed {bit_width}-bit integer")
-        words = vals_i.astype(np.uint64) & np.uint64((1 << bit_width) - 1)
-    else:
-        hi = (1 << bit_width) - 1
-        if flat.dtype.kind == "i" and np.any(flat < 0):
-            raise ValueError(f"negative values out of range [0, {hi}] for unsigned {bit_width}-bit integer")
-        words = flat.astype(np.uint64, copy=False)
-        if np.any(words > np.uint64(hi)):
-            raise ValueError(f"values out of range [0, {hi}] for unsigned {bit_width}-bit integer")
-    n_bytes = (n * bit_width + 7) // 8
-    out = bytearray(n_bytes)
-    bit_pos = 0
-    for w in words.tolist():
-        rem = bit_width
-        v = int(w)
-        bp = bit_pos
-        while rem > 0:
-            b_idx = bp >> 3
-            b_off = bp & 7
-            take = min(rem, 8 - b_off)
-            out[b_idx] |= (v & ((1 << take) - 1)) << b_off
-            v >>= take
-            bp += take
-            rem -= take
-        bit_pos += bit_width
-    return bytes(out)
+    c_arr = np.ascontiguousarray(arr, dtype=arr.dtype.newbyteorder("<"))
+    return py_pack_int_lsb(
+        c_arr.reshape(-1).view(np.uint8).data,
+        int(c_arr.dtype.itemsize),
+        c_arr.dtype.kind == "i",
+        n,
+        int(bit_width),
+        bool(signed),
+    )
 
 
 def _unpack_bits_lsb_to_numpy(
@@ -872,42 +895,17 @@ def _unpack_bits_lsb_to_numpy(
     """Unpack LSB-first `1..=64`-bit integer bytes into the smallest standard NumPy integer ndarray."""
     n = int(np.prod(shape, dtype=np.int64)) if len(shape) > 0 else 1
     if bit_width <= 8:
-         container = np.int8 if signed else np.uint8
+        lp_dt = "int8" if signed else "uint8"
     elif bit_width <= 16:
-        container = np.int16 if signed else np.uint16
+        lp_dt = "int16" if signed else "uint16"
     elif bit_width <= 32:
-        container = np.int32 if signed else np.uint32
+        lp_dt = "int32" if signed else "uint32"
     else:
-        container = np.int64 if signed else np.uint64
+        lp_dt = "int64" if signed else "uint64"
     if bit_width in (8, 16, 32, 64):
-        le_dt = np.dtype(container).newbyteorder("<")
-        return np.frombuffer(raw, dtype=le_dt, count=n).astype(container, copy=True).reshape(shape)
-    out = np.empty(n, dtype=np.uint64)
-    mv = memoryview(raw)
-    sign_bit = 1 << (bit_width - 1)
-    sign_ext = ~((1 << bit_width) - 1)
-    bit_pos = 0
-    for i in range(n):
-        rem = bit_width
-        bp = bit_pos
-        acc = 0
-        sh = 0
-        while rem > 0:
-            b_idx = bp >> 3
-            b_off = bp & 7
-            take = min(rem, 8 - b_off)
-            acc |= ((mv[b_idx] >> b_off) & ((1 << take) - 1)) << sh
-            sh += take
-            bp += take
-            rem -= take
-        bit_pos += bit_width
-        out[i] = acc
-    if signed:
-        arr_i = out.astype(np.int64)
-        neg = (out & np.uint64(sign_bit)) != 0
-        arr_i[neg] = (out[neg].astype(np.int64)) | sign_ext
-        return arr_i.astype(container).reshape(shape)
-    return out.astype(container).reshape(shape)
+        return le_bytes_to_array(raw, lp_dt, shape)
+    raw_ba = py_unpack_int_lsb(raw, n, int(bit_width), bool(signed))
+    return le_bytes_to_array(raw_ba, lp_dt, shape)
 
 
 @dataclass(frozen=True)
@@ -928,7 +926,7 @@ class DecodedPackedArray:
         return _unpack_bits_lsb_to_numpy(self.packed_bytes, self.bit_width, self.signed, self.shape)
 
 
-def encode_packed(
+def encode_packed_with_stats(
     data: np.ndarray[Any, Any] | bytes | bytearray | memoryview,
     *,
     bit_width: int,
@@ -936,6 +934,7 @@ def encode_packed(
     shape: Sequence[int] | None = None,
     effort: str = "default",
     tolerance: Tolerance | dict[str, Any] | None = None,
+    nodata: int | None = None,
     nodata_bits: int | None = None,
     subchunk_target_elems: int = 16_384,
     subchunk_shape: Sequence[int] | None = None,
@@ -944,17 +943,17 @@ def encode_packed(
     dither: Dither | dict[str, Any] | int | str | bool | None = "auto",
     preserve_zero_in_lossy: bool = False,
     valid_range: ValidRange | dict[str, Any] | str | tuple[float | None, float | None] | None = None,
+    categorical_values: Sequence[int] | None = None,
     categorical_bits: Sequence[int] | None = None,
     num_threads: int = 0,
-) -> bytes:
-    """Encode an arbitrary `1..=64`-bit integer array (such as ML `int4`/`uint4`/`int2` or sensor
-    `uint10`/`uint12`/`int24`) into an `LPCodecD` chunk.
-
-    `data` may be either an integer NumPy ndarray (packed automatically, inferring `shape` if omitted)
-    or pre-packed LSB-first bytes (requiring `shape`).
-    """
+) -> tuple[bytes, EncodeStats]:
+    """Encode an arbitrary `1..=64`-bit integer array into an `LPCodecD` chunk plus `EncodeStats`."""
     if isinstance(bit_width, bool) or not isinstance(bit_width, int) or not (1 <= bit_width <= 64):
         raise ValueError(f"bit_width must be an integer in 1..=64, got {bit_width!r}")
+    if nodata is not None and nodata_bits is not None:
+        raise ValueError("Specify at most one of nodata or nodata_bits")
+    if categorical_values is not None and categorical_bits is not None:
+        raise ValueError("Specify at most one of categorical_values or categorical_bits")
     is_sig = bool(signed)
     if isinstance(data, np.ndarray):
         shp = [int(s) for s in (shape if shape is not None else data.shape)]
@@ -977,18 +976,20 @@ def encode_packed(
     msc = max_subchunk_shape_to_rust(validate_max_subchunk_shape(max_subchunk_shape))
     order = validate_dim_order(dim_order)
     threads = validate_num_threads(num_threads)
-    nd_kind = "bits" if nodata_bits is not None else "none"
+    chosen_nd = nodata_bits if nodata_bits is not None else nodata
+    nd_kind = "bits" if chosen_nd is not None else "none"
     nd_val = (
-        validate_packed_bit_word(nodata_bits, bit_width, is_sig, "nodata_bits")
-        if nodata_bits is not None
+        validate_packed_bit_word(chosen_nd, bit_width, is_sig, "nodata")
+        if chosen_nd is not None
         else 0
     )
+    chosen_cats = categorical_bits if categorical_bits is not None else categorical_values
     cats = (
-        [validate_packed_bit_word(x, bit_width, is_sig, "categorical_bits") for x in categorical_bits]
-        if categorical_bits is not None
+        [validate_packed_bit_word(x, bit_width, is_sig, "categorical_values") for x in chosen_cats]
+        if chosen_cats is not None
         else None
     )
-    encoded, _ = py_encode_packed_bytes(
+    return py_encode_packed_bytes(
         raw_packed,
         bit_width,
         is_sig,
@@ -1012,6 +1013,55 @@ def encode_packed(
         valid_range_max=vr_max,
         categorical_values=cats,
         num_threads=threads,
+    )
+
+
+def encode_packed(
+    data: np.ndarray[Any, Any] | bytes | bytearray | memoryview,
+    *,
+    bit_width: int,
+    signed: bool = True,
+    shape: Sequence[int] | None = None,
+    effort: str = "default",
+    tolerance: Tolerance | dict[str, Any] | None = None,
+    nodata: int | None = None,
+    nodata_bits: int | None = None,
+    subchunk_target_elems: int = 16_384,
+    subchunk_shape: Sequence[int] | None = None,
+    max_subchunk_shape: Sequence[int | None] | None = None,
+    dim_order: Sequence[int] | None = None,
+    dither: Dither | dict[str, Any] | int | str | bool | None = "auto",
+    preserve_zero_in_lossy: bool = False,
+    valid_range: ValidRange | dict[str, Any] | str | tuple[float | None, float | None] | None = None,
+    categorical_values: Sequence[int] | None = None,
+    categorical_bits: Sequence[int] | None = None,
+    num_threads: int = 0,
+) -> bytes:
+    """Encode an arbitrary `1..=64`-bit integer array (such as ML `int4`/`uint4`/`int2` or sensor
+    `uint10`/`uint12`/`int24`) into an `LPCodecD` chunk.
+
+    `data` may be either an integer NumPy ndarray (packed automatically in Rust, inferring `shape` if omitted)
+    or pre-packed LSB-first bytes (requiring `shape`).
+    """
+    encoded, _ = encode_packed_with_stats(
+        data,
+        bit_width=bit_width,
+        signed=signed,
+        shape=shape,
+        effort=effort,
+        tolerance=tolerance,
+        nodata=nodata,
+        nodata_bits=nodata_bits,
+        subchunk_target_elems=subchunk_target_elems,
+        subchunk_shape=subchunk_shape,
+        max_subchunk_shape=max_subchunk_shape,
+        dim_order=dim_order,
+        dither=dither,
+        preserve_zero_in_lossy=preserve_zero_in_lossy,
+        valid_range=valid_range,
+        categorical_values=categorical_values,
+        categorical_bits=categorical_bits,
+        num_threads=num_threads,
     )
     return encoded
 
@@ -1075,6 +1125,7 @@ __all__ = [
     "derive_chunk_key",
     "encode",
     "encode_packed",
+    "encode_packed_with_stats",
     "encode_subchunk_frame_at_index",
     "encode_with_stats",
     "gather_box_partial_decode",

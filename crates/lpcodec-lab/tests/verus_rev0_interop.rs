@@ -506,3 +506,62 @@ fn verus_rev0_matches_lab_across_77_scientific_corpus_arrays() {
     }
 }
 
+#[test]
+fn rev0_and_lab_option_rejection_parity() {
+    let f32_one = 1.0f32.to_le_bytes();
+    let err_map = 0.5f64.to_le_bytes();
+
+    // Out-of-width `NodataValue::Bits` and integer `FloatNaN` rejected in both `lpcodec-lab` and `lpcodec`:
+    let mut cfg_oow = EncodeConfig::lpcodecd_default();
+    cfg_oow.nodata = NodataValue::Bits(256);
+    assert!(encode_array(&[0u8, 1, 2, 255], Dtype::U8, &[4], &cfg_oow).is_err());
+
+    let mut cfg_nan_int = EncodeConfig::lpcodecd_default();
+    cfg_nan_int.nodata = NodataValue::FloatNaN;
+    assert!(encode_array(&42i16.to_le_bytes(), Dtype::I16, &[1], &cfg_nan_int).is_err());
+
+    // Empty or out-of-width `ValidRange::Raw` rejected even on empty arrays:
+    let mut cfg_vr_empty = EncodeConfig::lpcodecd_default();
+    cfg_vr_empty.valid_range = lpcodec_lab::ValidRange::Raw {
+        min_raw: None,
+        max_raw: None,
+    };
+    assert!(encode_array(&[], Dtype::F32, &[0], &cfg_vr_empty).is_err());
+
+    let mut cfg_vr_oow = EncodeConfig::lpcodecd_default();
+    cfg_vr_oow.valid_range = lpcodec_lab::ValidRange::Raw {
+        min_raw: Some(0x1_0000_0000),
+        max_raw: None,
+    };
+    assert!(encode_array(&[], Dtype::F32, &[0], &cfg_vr_oow).is_err());
+
+    // Contradictory `(Tolerance, preserve_signed_zero)` pairs and scalar lossy `Tolerance` on sigma maps rejected:
+    let mut cfg_sz_bad = EncodeConfig::lpcodecd_default();
+    cfg_sz_bad.tolerance = Tolerance::Lossless;
+    cfg_sz_bad.preserve_signed_zero = Some(false);
+    assert!(encode_array(&f32_one, Dtype::F32, &[1], &cfg_sz_bad).is_err());
+
+    let mut cfg_het_bad = EncodeConfig::lpcodecd_default();
+    cfg_het_bad.tolerance = Tolerance::Absolute { max_error: 0.1 };
+    assert!(encode_array_noise_sigma_map_with_policy(
+        &f32_one,
+        Dtype::F32,
+        &[1],
+        &cfg_het_bad,
+        &err_map,
+        &[1],
+        1.0,
+        InvalidMapEntryPolicy::Error,
+    )
+    .is_err());
+
+    // Streaming single-frame `subchunk_shape` mismatch rejected:
+    let mut cfg_sc_bad = EncodeConfig::lpcodecd_default();
+    cfg_sc_bad.subchunk_shape = Some(vec![1, 2]);
+    assert!(
+        lpcodec_lab::encode_subchunk_frame_at_index(&[0u8; 4], Dtype::U8, &[4], 0, &cfg_sc_bad)
+            .is_err()
+    );
+}
+
+

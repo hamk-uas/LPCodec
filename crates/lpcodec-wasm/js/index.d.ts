@@ -102,6 +102,8 @@ export type ToleranceSpec =
   | { mode: "heteroscedastic_noise_sigma"; step_over_sigma?: number; stepOverSigma?: number; factor?: number; ancillary_variable?: string; nan_sigma_policy?: "error" | "lossless" }
   | { mode: "heteroscedastic_max_error"; ancillary_variable?: string; nan_sigma_policy?: "error" | "lossless" }
   | { mode: "relative_keepbits"; keepbits: number }
+  | { mode: "relative_unsigned_zero"; keepbits: number }
+  | { mode: "relative_keepbits_unsigned_zero"; keepbits: number }
   | { mode: "relative_max_error"; max_rel_error?: number; maxRelError?: number }
   | { mode: "relative_db"; max_error_db?: number; maxErrorDb?: number }
   | { mode: "abs_and_rel_keepbits"; max_abs_error?: number; maxAbsError?: number; keepbits: number }
@@ -160,6 +162,8 @@ export interface EncodeOptions {
   validRange?: ValidRangeSpec | null;
   categoricalValues?: readonly (number | bigint)[] | null;
   categoricalBits?: readonly (number | bigint | string)[] | null;
+  /** When `true` on `encodePacked`, packs a `Uint8Array` of 8-bit element values into `bitWidth` bits rather than treating it as pre-packed bytes. */
+  unpacked?: boolean;
   wasmInput?: WasmInitInput;
 }
 
@@ -181,6 +185,8 @@ export interface DecodedPackedChunk {
   signed: boolean;
   isFloat: boolean;
   shape: number[];
+  /** Unpack into the smallest native JS TypedArray holding `bitWidth` (`Int8Array`..`BigUint64Array` or float TypedArray). */
+  toTypedArray(): LpcodecTypedArray;
 }
 
 /** Canonical Zarr v3 codec identifier (`"lpcodec-dev"`). */
@@ -288,7 +294,16 @@ export declare function iterSubchunkBoxByRange(
 export declare function encode(
   data: ArrayBufferView | ArrayBuffer,
   dtype: LpcodecDtype,
-  shape: readonly number[],
+  shape?: readonly number[] | null,
+  options?: EncodeOptions
+): Promise<Uint8Array>;
+export declare function encode(
+  data: LpcodecTypedArray,
+  shape?: readonly number[],
+  options?: EncodeOptions
+): Promise<Uint8Array>;
+export declare function encode(
+  data: LpcodecTypedArray,
   options?: EncodeOptions
 ): Promise<Uint8Array>;
 
@@ -296,7 +311,16 @@ export declare function encode(
 export declare function encodeSync(
   data: ArrayBufferView | ArrayBuffer,
   dtype: LpcodecDtype,
-  shape: readonly number[],
+  shape?: readonly number[] | null,
+  options?: EncodeOptions
+): Uint8Array;
+export declare function encodeSync(
+  data: LpcodecTypedArray,
+  shape?: readonly number[],
+  options?: EncodeOptions
+): Uint8Array;
+export declare function encodeSync(
+  data: LpcodecTypedArray,
   options?: EncodeOptions
 ): Uint8Array;
 
@@ -341,31 +365,59 @@ export declare function encodeSubchunkFrameAtIndexSync(
   options?: EncodeOptions
 ): Uint8Array;
 
-/** Asynchronously encode an LSB-packed `1..=64`-bit integer buffer into an `LPCodecD` chunk. */
+/** Asynchronously encode an arbitrary `1..=64`-bit integer buffer or TypedArray/Array into an `LPCodecD` chunk. */
 export declare function encodePacked(
-  packedBytes: ArrayBufferView | ArrayBuffer,
+  data: ArrayBufferView | ArrayBuffer | readonly (number | bigint)[],
   bitWidth: number,
   signed: boolean,
-  shape: readonly number[],
+  shape?: readonly number[] | EncodeOptions | null,
   options?: EncodeOptions
 ): Promise<Uint8Array>;
 
-/** Synchronously encode an LSB-packed `1..=64`-bit integer buffer into an `LPCodecD` chunk. */
+/** Synchronously encode an arbitrary `1..=64`-bit integer buffer or TypedArray/Array into an `LPCodecD` chunk. */
 export declare function encodePackedSync(
-  packedBytes: ArrayBufferView | ArrayBuffer,
+  data: ArrayBufferView | ArrayBuffer | readonly (number | bigint)[],
   bitWidth: number,
   signed: boolean,
-  shape: readonly number[],
+  shape?: readonly number[] | EncodeOptions | null,
   options?: EncodeOptions
 ): Uint8Array;
 
-/** Asynchronously decode any `1..=64`-bit integer or float `LPCodecD` chunk into LSB-packed bytes + metadata. */
+/** Pack an integer TypedArray or Array into LSB-first `ceil(N * bitWidth / 8)` bytes. */
+export declare function packIntBits(
+  values: ArrayBufferView | readonly (number | bigint)[],
+  bitWidth: number,
+  signed?: boolean,
+  options?: { wasmInput?: WasmInitInput }
+): Promise<Uint8Array>;
+export declare function packIntBitsSync(
+  values: ArrayBufferView | readonly (number | bigint)[],
+  bitWidth: number,
+  signed?: boolean
+): Uint8Array;
+
+/** Unpack `numElems` LSB-first `bitWidth`-bit integers into the smallest native JS TypedArray. */
+export declare function unpackIntBits(
+  packedBytes: ArrayBufferView | ArrayBuffer,
+  numElems: number,
+  bitWidth: number,
+  signed?: boolean,
+  options?: { wasmInput?: WasmInitInput }
+): Promise<LpcodecTypedArray>;
+export declare function unpackIntBitsSync(
+  packedBytes: ArrayBufferView | ArrayBuffer,
+  numElems: number,
+  bitWidth: number,
+  signed?: boolean
+): LpcodecTypedArray;
+
+/** Asynchronously decode any `1..=64`-bit integer or float `LPCodecD` chunk into LSB-packed bytes + `.toTypedArray()`. */
 export declare function decodePacked(
   encoded: ArrayBufferView | ArrayBuffer,
   options?: { maxElements?: number; wasmInput?: WasmInitInput }
 ): Promise<DecodedPackedChunk>;
 
-/** Synchronously decode any `1..=64`-bit integer or float `LPCodecD` chunk into LSB-packed bytes + metadata. */
+/** Synchronously decode any `1..=64`-bit integer or float `LPCodecD` chunk into LSB-packed bytes + `.toTypedArray()`. */
 export declare function decodePackedSync(
   encoded: ArrayBufferView | ArrayBuffer,
   options?: { maxElements?: number }
@@ -377,3 +429,7 @@ export declare function deriveChunkKey(
   chunkCoords: readonly (number | bigint)[],
   options?: { wasmInput?: WasmInitInput }
 ): Promise<Uint32Array>;
+export declare function deriveChunkKeySync(
+  datasetSeed: bigint | number | Uint32Array | readonly number[],
+  chunkCoords: readonly (number | bigint)[]
+): Uint32Array;

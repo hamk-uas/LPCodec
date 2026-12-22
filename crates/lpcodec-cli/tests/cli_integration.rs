@@ -698,5 +698,76 @@ fn cli_lpcodecd_mux_and_valid_range() {
     );
     assert_eq!(fs::read(&i4_out).unwrap(), i4_bytes);
 
+    // `--preserve-signed-zero false` works seamlessly with default lossless and `--rel-error`,
+    // while `--lossless-unsigned-zero --preserve-signed-zero true` is rejected as contradictory:
+    let fsz_npy = dir.join("fsz.npy");
+    let fsz_ll_lpc = dir.join("fsz_ll.lpc");
+    let fsz_rel_lpc = dir.join("fsz_rel.lpc");
+    let fsz_ll_raw = dir.join("fsz_ll.raw");
+    let fsz_rel_raw = dir.join("fsz_rel.raw");
+    let fsz_in_bytes: Vec<u8> = [-0.0f32, 2.5f32]
+        .iter()
+        .flat_map(|v| v.to_bits().to_le_bytes())
+        .collect();
+    write_test_npy(&fsz_npy, "<f4", "(2,)", &fsz_in_bytes);
+    assert!(
+        Command::new(bin)
+            .args([
+                "encode",
+                fsz_npy.to_str().unwrap(),
+                "-o",
+                fsz_ll_lpc.to_str().unwrap(),
+                "--preserve-signed-zero",
+                "false",
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(bin)
+            .args([
+                "encode",
+                fsz_npy.to_str().unwrap(),
+                "-o",
+                fsz_rel_lpc.to_str().unwrap(),
+                "--rel-error",
+                "1e-3",
+                "--dither",
+                "none",
+                "--preserve-signed-zero",
+                "false",
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    for (src, dst) in [(&fsz_ll_lpc, &fsz_ll_raw), (&fsz_rel_lpc, &fsz_rel_raw)] {
+        assert!(
+            Command::new(bin)
+                .args(["decode", src.to_str().unwrap(), "-o", dst.to_str().unwrap(), "--format", "raw"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let got = fs::read(dst).unwrap();
+        assert_eq!(u32::from_le_bytes(got[0..4].try_into().unwrap()), 0u32);
+    }
+    assert!(
+        !Command::new(bin)
+            .args([
+                "encode",
+                fsz_npy.to_str().unwrap(),
+                "-o",
+                dir.join("bad_sz.lpc").to_str().unwrap(),
+                "--lossless-unsigned-zero",
+                "--preserve-signed-zero",
+                "true",
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }
