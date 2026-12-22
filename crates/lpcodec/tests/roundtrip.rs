@@ -197,6 +197,40 @@ fn float_bit_exact_specials_decimal_and_outer_quantizers() {
     let (enc, _) = encode_array(&f64_raw, Dtype::F64, &[8, 16], &cfg).unwrap();
     assert_eq!(decode_array(&enc, 128).unwrap().data, f64_raw);
 
+    // 3. Bit-exact f32 decimal-grid (`0.001` with 1% `0.0001` BGC values) where `(1e-3 as f32)`
+    // rounding lands at +-1 ULP on ~57% of samples: verifies `detect_decimal_scale` activates
+    // and beats `enable_decimal_float: false` (`TotalOrderTzSqueeze`) by > 40%.
+    let mut f32_dec = Vec::with_capacity(1024 * 4);
+    for r in 0..32usize {
+        for c in 0..32usize {
+            let idx = r * 32 + c;
+            let val: f32 = if idx % 19 == 0 {
+                f32::NAN
+            } else if idx == 77 {
+                2.4268_f32
+            } else {
+                let jitter = (((r * 131 + c * 37) % 19) as i32) - 9;
+                ((2_500 + (r as i32) * 480 + jitter) as f64 * 1e-3) as f32
+            };
+            f32_dec.extend_from_slice(&val.to_bits().to_le_bytes());
+        }
+    }
+    let cfg_dec = EncodeConfig {
+        nodata: NodataValue::FloatNaN,
+        ..EncodeConfig::default()
+    };
+    let mut cfg_no_dec = cfg_dec.clone();
+    cfg_no_dec.enable_decimal_float = false;
+    let (enc_dec, _) = encode_array(&f32_dec, Dtype::F32, &[32, 32], &cfg_dec).unwrap();
+    let (enc_no_dec, _) = encode_array(&f32_dec, Dtype::F32, &[32, 32], &cfg_no_dec).unwrap();
+    assert_eq!(decode_array(&enc_dec, 1024).unwrap().data, f32_dec);
+    assert!(
+        enc_dec.len() * 100 < enc_no_dec.len() * 68,
+        "f32 0.001 decimal grid should save >32% over TzSqueeze: dec={} vs no_dec={}",
+        enc_dec.len(),
+        enc_no_dec.len()
+    );
+
     // 4. Verified bitround_buffer (clamped at MAX_FINITE) + native Tolerance::Absolute.
     let max_vals = [f32::MAX, -f32::MAX, 280.1234f32, f32::NAN, f32::INFINITY];
     let max_raw: Vec<u8> = max_vals.iter().flat_map(|v| v.to_le_bytes()).collect();

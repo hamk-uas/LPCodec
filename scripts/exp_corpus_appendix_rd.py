@@ -241,17 +241,44 @@ def run_faiss_vq_curves(
     mask_bytes = cctx.compress(np.packbits(~valid_px).tobytes()) if not np.all(valid_px) else b""
     moved_shape = (*sp_shape, d)
 
-    def _eval_recon(rec_norm: np.ndarray, cb_f32: np.ndarray, codes: np.ndarray) -> tuple[int, float, float | None]:
-        full_codes = np.zeros((flat.shape[0], codes.shape[1]), dtype=np.uint8)
-        full_codes[valid_px] = codes
-        # Store codebooks + spatial code planes compressed in-chunk with Zstd-3
+    def _pack_subbyte_codes(arr_u8: np.ndarray, nbits: int) -> bytes:
+        flat_c = arr_u8.ravel()
+        if nbits >= 8:
+            return flat_c.tobytes()
+        if nbits == 4:
+            if flat_c.size % 2 == 1:
+                flat_c = np.append(flat_c, np.uint8(0))
+            return ((flat_c[0::2] & 0x0F) | ((flat_c[1::2] & 0x0F) << 4)).astype(np.uint8).tobytes()
+        if nbits == 2:
+            rem_n = (-flat_c.size) % 4
+            if rem_n:
+                flat_c = np.pad(flat_c, (0, rem_n))
+            return (
+                (flat_c[0::4] & 0x03)
+                | ((flat_c[1::4] & 0x03) << 2)
+                | ((flat_c[2::4] & 0x03) << 4)
+                | ((flat_c[3::4] & 0x03) << 6)
+            ).astype(np.uint8).tobytes()
+        # General bit-packed stream for nbits in {1, 3, 5, 6, 7}
+        n_bits_tot = flat_c.size * nbits
+        n_bytes = (n_bits_tot + 7) // 8
+        bits = np.unpackbits(flat_c[:, None], axis=1, bitorder="little")[:, :nbits].ravel()
+        return np.packbits(bits, bitorder="little")[:n_bytes].tobytes()
+
+    def _eval_recon(
+        rec_norm: np.ndarray,
+        cb_f32: np.ndarray,
+        codes_bytes_raw: bytes,
+    ) -> tuple[int, float, float, float | None, float | None]:
+        # Store float16-quantized codebooks + channel scales + code planes compressed in-chunk with Zstd-3
         payload = (
-            cb_f32.astype(np.float32).tobytes()
-            + ch_scale.tobytes()
-            + np.moveaxis(full_codes.reshape((*sp_shape, codes.shape[1])), -1, 0).tobytes()
+            cb_f32.astype(np.float16).tobytes()
+            + ch_scale.astype(np.float16).tobytes()
+            + codes_bytes_raw
         )
         tot_bytes = 16 + len(mask_bytes) + len(cctx.compress(payload))
-        rec_phys = rec_norm * ch_scale[None, :]
+        ch_q = ch_scale.astype(np.float16).astype(np.float32)
+        rec_phys = rec_norm * ch_q[None, :]
         rec_flat = flat.copy()
         if arr.dtype.kind in ("i", "u"):
             info = np.iinfo(arr.dtype)
@@ -259,33 +286,127 @@ def run_faiss_vq_curves(
         else:
             rec_flat[valid_px] = rec_phys.astype(arr.dtype)
         rec_arr = np.moveaxis(rec_flat.reshape(moved_shape), -1, vec_axis)
-        rm, zm = compute_empirical_distortion(arr, rec_arr, nodata, is_mult, sigma_bcast)
-        return tot_bytes, rm, zm
+        rm, mx, zm, zmx = compute_empirical_distortion(arr, rec_arr, nodata, is_mult, sigma_bcast)
+        return tot_bytes, rm, mx, zm, zmx
 
-    # 1. FAISS ResidualQuantizer (train once at max(rq_stages) with greedy/beam encoding, slice prefixes!)
+    def _eval_patch_vq(patch_hw: int, nbits: int) -> tuple[int, float, float, float | None, float | None] | None:
+        if len(sp_shape) < 2:
+            return None
+        lead_sh = sp_shape[:-2]
+        hh, ww = sp_shape[-2], sp_shape[-1]
+        lead_n = int(np.prod(lead_sh)) if lead_sh else 1
+        grid_x = np.zeros((*sp_shape, d), dtype=np.float32)
+        grid_v = valid_px.reshape(sp_shape)
+        grid_x[grid_v] = x_norm
+        grid_x = grid_x.reshape(lead_n, hh, ww, d)
+        grid_v = grid_v.reshape(lead_n, hh, ww)
+        bh = (hh + patch_hw - 1) // patch_hw
+        bw = (ww + patch_hw - 1) // patch_hw
+        blk_vecs = []
+        blk_coords = []
+        for li in range(lead_n):
+            for br in range(bh):
+                r0, r1 = br * patch_hw, min(hh, (br + 1) * patch_hw)
+                for bc in range(bw):
+                    c0, c1 = bc * patch_hw, min(ww, (bc + 1) * patch_hw)
+                    vm = grid_v[li, r0:r1, c0:c1]
+                    if np.any(vm):
+                        blk_vecs.append(grid_x[li, r0:r1, c0:c1][vm].mean(axis=0))
+                        blk_coords.append((li, r0, r1, c0, c1))
+        if len(blk_vecs) < (1 << nbits):
+            return None
+        xb = np.ascontiguousarray(np.stack(blk_vecs, axis=0), dtype=np.float32)
+        xt_b = xb if xb.shape[0] <= 16384 else np.ascontiguousarray(
+            xb[rng_sub.choice(xb.shape[0], size=16384, replace=False)], dtype=np.float32
+        )
+        pq_b = faiss.ProductQuantizer(d, 1, nbits)
+        pq_b.train(xt_b)
+        cb_q = faiss.vector_to_array(pq_b.centroids).reshape(1 << nbits, d).astype(np.float16)
+        cb_f = cb_q.astype(np.float32)
+        # Exact nearest-centroid assignment against quantized float16 centroids
+        dists = np.sum((xb[:, None, :] - cb_f[None, :, :]) ** 2, axis=-1)
+        idx_b = np.argmin(dists, axis=1).astype(np.uint8)
+        idx_grid = np.zeros((lead_n, bh, bw), dtype=np.uint8)
+        rec_grid = np.zeros((lead_n, hh, ww, d), dtype=np.float32)
+        for bi, (li, r0, r1, c0, c1) in enumerate(blk_coords):
+            code = idx_b[bi]
+            idx_grid[li, br if False else (r0 // patch_hw), c0 // patch_hw] = code
+            rec_grid[li, r0:r1, c0:c1] = cb_f[code]
+        rec_norm = rec_grid.reshape(-1, d)[valid_px]
+        codes_raw = _pack_subbyte_codes(idx_grid, nbits)
+        return _eval_recon(rec_norm, cb_q, codes_raw)
+
+    def _pareto_monotone(pts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        pts_s = sorted(pts, key=lambda p: float(p["bpe"]), reverse=True)
+        out_p: list[dict[str, Any]] = []
+        for p in pts_s:
+            if not out_p or float(p["rmse"]) >= float(out_p[-1]["rmse"]) * 0.998:
+                out_p.append(p)
+        return out_p
+
+    # 1. FAISS ResidualQuantizer (train once at max(rq_stages) with beam encoding, slice prefixes + sub-byte VQ down near 0 b/el!)
     rq_pts: list[dict[str, Any]] = []
     max_rq = max(rq_stages)
     rq = faiss.ResidualQuantizer(d, max_rq, 8)
     rq.max_beam_size = 4
     rq.train(x_train)
     rq_codes_all = rq.compute_codes(x_norm)
-    rq_cb_all = faiss.vector_to_array(rq.codebooks).reshape(max_rq, 256, d)
+    rq_cb_f16 = faiss.vector_to_array(rq.codebooks).reshape(max_rq, 256, d).astype(np.float16)
+    rq_cb_f32 = rq_cb_f16.astype(np.float32)
     for m_st in sorted(rq_stages, reverse=True):
-        rq_sub = faiss.ResidualQuantizer(d, m_st, 8)
-        faiss.copy_array_to_vector(rq_cb_all[:m_st].ravel(), rq_sub.codebooks)
-        rq_sub.is_trained = True
         codes_m = np.ascontiguousarray(rq_codes_all[:, :m_st])
-        rec_m = rq_sub.decode(codes_m)
-        tb, rm, zm = _eval_recon(rec_m, rq_cb_all[:m_st], codes_m)
+        rec_m = np.zeros((n_val, d), dtype=np.float32)
+        for s_i in range(m_st):
+            rec_m += rq_cb_f32[s_i][codes_m[:, s_i]]
+        full_codes = np.zeros((flat.shape[0], m_st), dtype=np.uint8)
+        full_codes[valid_px] = codes_m
+        plane_bytes = np.moveaxis(full_codes.reshape((*sp_shape, m_st)), -1, 0).tobytes()
+        tb, rm, mx, zm, zmx = _eval_recon(rec_m, rq_cb_f16[:m_st], plane_bytes)
         rq_pts.append({
             "stages": m_st,
             "bytes": int(tb),
             "bpe": (tb * 8.0) / bpe_denom,
             "rmse": rm,
+            "max_err": mx,
             "z_rmse": zm,
+            "z_max_err": zmx,
         })
+    for nb_low in (6, 4, 2):
+        if n_val < (1 << nb_low):
+            continue
+        rq_low = faiss.ProductQuantizer(d, 1, nb_low)
+        rq_low.train(x_train)
+        cb_low = faiss.vector_to_array(rq_low.centroids).reshape(1 << nb_low, d).astype(np.float16)
+        cb_low_f = cb_low.astype(np.float32)
+        dists_l = np.sum((x_norm[:, None, :] - cb_low_f[None, :, :]) ** 2, axis=-1)
+        idx_l = np.argmin(dists_l, axis=1).astype(np.uint8)
+        full_l = np.zeros(flat.shape[0], dtype=np.uint8)
+        full_l[valid_px] = idx_l
+        tb, rm, mx, zm, zmx = _eval_recon(cb_low_f[idx_l], cb_low, _pack_subbyte_codes(full_l, nb_low))
+        rq_pts.append({
+            "stages": f"1x{nb_low}b",
+            "bytes": int(tb),
+            "bpe": (tb * 8.0) / bpe_denom,
+            "rmse": rm,
+            "max_err": mx,
+            "z_rmse": zm,
+            "z_max_err": zmx,
+        })
+    for phw, nb_p in ((2, 4), (4, 3)):
+        pr = _eval_patch_vq(phw, nb_p)
+        if pr is not None:
+            tb, rm, mx, zm, zmx = pr
+            rq_pts.append({
+                "stages": f"patch{phw}x{phw}_{nb_p}b",
+                "bytes": int(tb),
+                "bpe": (tb * 8.0) / bpe_denom,
+                "rmse": rm,
+                "max_err": mx,
+                "z_rmse": zm,
+                "z_max_err": zmx,
+            })
 
-    # 2. FAISS ProductQuantizer across subspace counts M
+    # 2. FAISS ProductQuantizer across subspace counts M (extending down to M=1 sub-byte & spatial patch VQ near 0 b/el!)
     pq_pts: list[dict[str, Any]] = []
     for m_sub in sorted(pq_subspaces, reverse=True):
         rem = d % m_sub
@@ -298,18 +419,58 @@ def run_faiss_vq_curves(
         pq = faiss.ProductQuantizer(d_pad, m_sub, 8)
         pq.train(xt_p)
         codes_p = pq.compute_codes(xv_p)
+        cb_p_f16 = faiss.vector_to_array(pq.centroids).astype(np.float16)
+        faiss.copy_array_to_vector(cb_p_f16.astype(np.float32).ravel(), pq.centroids)
         rec_p = pq.decode(codes_p)[:, :d]
-        cb_p = faiss.vector_to_array(pq.centroids)
-        tb, rm, zm = _eval_recon(rec_p, cb_p, codes_p)
+        full_p = np.zeros((flat.shape[0], m_sub), dtype=np.uint8)
+        full_p[valid_px] = codes_p
+        plane_p = np.moveaxis(full_p.reshape((*sp_shape, m_sub)), -1, 0).tobytes()
+        tb, rm, mx, zm, zmx = _eval_recon(rec_p, cb_p_f16, plane_p)
         pq_pts.append({
             "subspaces": m_sub,
             "bytes": int(tb),
             "bpe": (tb * 8.0) / bpe_denom,
             "rmse": rm,
+            "max_err": mx,
             "z_rmse": zm,
+            "z_max_err": zmx,
         })
+    for nb_m1 in (8, 6, 4, 2):
+        if n_val < (1 << nb_m1):
+            continue
+        pq1 = faiss.ProductQuantizer(d, 1, nb_m1)
+        pq1.train(x_train)
+        cb1_f16 = faiss.vector_to_array(pq1.centroids).reshape(1 << nb_m1, d).astype(np.float16)
+        cb1_f = cb1_f16.astype(np.float32)
+        dists_1 = np.sum((x_norm[:, None, :] - cb1_f[None, :, :]) ** 2, axis=-1)
+        idx_1 = np.argmin(dists_1, axis=1).astype(np.uint8)
+        full_1 = np.zeros(flat.shape[0], dtype=np.uint8)
+        full_1[valid_px] = idx_1
+        tb, rm, mx, zm, zmx = _eval_recon(cb1_f[idx_1], cb1_f16, _pack_subbyte_codes(full_1, nb_m1))
+        pq_pts.append({
+            "subspaces": f"1x{nb_m1}b",
+            "bytes": int(tb),
+            "bpe": (tb * 8.0) / bpe_denom,
+            "rmse": rm,
+            "max_err": mx,
+            "z_rmse": zm,
+            "z_max_err": zmx,
+        })
+    for phw, nb_p in ((2, 4), (4, 3)):
+        pr = _eval_patch_vq(phw, nb_p)
+        if pr is not None:
+            tb, rm, mx, zm, zmx = pr
+            pq_pts.append({
+                "subspaces": f"patch{phw}x{phw}_{nb_p}b",
+                "bytes": int(tb),
+                "bpe": (tb * 8.0) / bpe_denom,
+                "rmse": rm,
+                "max_err": mx,
+                "z_rmse": zm,
+                "z_max_err": zmx,
+            })
 
-    return rq_pts, pq_pts
+    return _pareto_monotone(rq_pts), _pareto_monotone(pq_pts)
 
 
 def run_tessera_vq_official(
@@ -321,8 +482,9 @@ def run_tessera_vq_official(
     bpe_denom: int,
 ) -> list[dict[str, Any]]:
     """Upstream `sk818/tessera-vq` + `sk818/blockwise-kmeans` (Keshav, 2026) two-stage
-    per-tile RVQ (`k1=20, k2=256`, uint8-quantized codebooks + compressed NPZ tile archive)
-    across tile sizes `p in (128, 64, 32)`."""
+    and stage-1 coarse RVQ (`uint8`-quantized codebooks + compressed archive) extended
+    across tile sizes `p in (32, 64, 128)`, full-chunk codebook sharing, stage-1-only
+    preview (`k1 in (20, 4)`), and spatial `2x2`/`4x4` patch pooling down near `0` b/el."""
     bkm_dir = ROOT / "tmp" / "blockwise_kmeans" / "src"
     tvq_cb = ROOT / "tmp" / "tessera_vq" / "tessera_vq" / "codebook_codec.py"
     if not bkm_dir.is_dir() or not tvq_cb.is_file():
@@ -348,7 +510,7 @@ def run_tessera_vq_official(
             ch_scale = (med_c / np.median(med_c)).astype(np.float32)
 
     pts: list[dict[str, Any]] = []
-    seen_p: set[int] = set()
+    seen_p: set[tuple[int, int]] = set()
     for p_req in (32, 64, 128):
         ph, pw = min(p_req, h_len), min(p_req, w_len)
         if (ph, pw) in seen_p:
@@ -404,15 +566,136 @@ def run_tessera_vq_official(
                     np.savez_compressed(buf, **kw)
                     tot_b += len(buf.getvalue())
         rec_orig_ax = np.moveaxis(rec_4d, -1, vec_axis)
-        rm, zm = compute_empirical_distortion(arr, rec_orig_ax, nodata, is_mult, sigma_bcast)
+        rm, mx, zm, zmx = compute_empirical_distortion(arr, rec_orig_ax, nodata, is_mult, sigma_bcast)
         pts.append({
             "tile_p": p_req,
             "bytes": int(tot_b),
             "bpe": (tot_b * 8.0) / bpe_denom,
             "rmse": rm,
+            "max_err": mx,
             "z_rmse": zm,
+            "z_max_err": zmx,
         })
-    return pts
+
+    # Chunk-pooled 2-stage & coarse Stage-1-only (`k1 in (20, 4)`) + spatial patch-pooled `Tessera-VQ`
+    if nodata == "nan":
+        vm_all = np.all(np.isfinite(moved), axis=-1)
+    elif nodata is not None:
+        vm_all = np.all(moved != nodata, axis=-1)
+    else:
+        vm_all = np.ones((t_len, h_len, w_len), dtype=bool)
+    if np.any(vm_all):
+        cctx = zstd.ZstdCompressor(level=3, write_checksum=False)
+        mask_b = cctx.compress(np.packbits(~vm_all.ravel()).tobytes()) if not np.all(vm_all) else b""
+        xv_all = moved[vm_all].astype(np.float32) / ch_scale[None, :]
+
+        # (a) Shared-codebook 2-stage across all `T` frames in the chunk
+        if t_len > 1 and xv_all.shape[0] >= 256:
+            cb1_c = kmeans_fit(xv_all, min(20, xv_all.shape[0]), seed=42, n_iter=25)
+            i1_c = assign_blocked(xv_all, cb1_c)
+            res_c = (xv_all - cb1_c[i1_c]).astype(np.float32)
+            cb2_c = kmeans_fit(res_c, min(256, xv_all.shape[0]), seed=43, n_iter=25)
+            i2_c = assign_blocked(res_c, cb2_c)
+            q1, lo1, hi1 = cc.quantize_codebook_uint8(cb1_c[None])
+            q2, lo2, hi2 = cc.quantize_codebook_uint8(cb2_c[None])
+            cb1_r = cc.dequantize_codebook_uint8(q1, lo1, hi1)[0]
+            cb2_r = cc.dequantize_codebook_uint8(q2, lo2, hi2)[0]
+            idx1_g = np.zeros((t_len, h_len, w_len), dtype=np.uint8)
+            idx2_g = np.zeros((t_len, h_len, w_len), dtype=np.uint8)
+            idx1_g[vm_all] = i1_c.astype(np.uint8)
+            idx2_g[vm_all] = i2_c.astype(np.uint8)
+            rec_c = moved.copy()
+            rt_c = ((cb1_r[i1_c] + cb2_r[i2_c]) * ch_scale[None, :]).astype(np.float32)
+            if arr.dtype.kind in ("i", "u"):
+                info = np.iinfo(arr.dtype)
+                rec_c[vm_all] = np.clip(np.rint(rt_c), info.min, info.max).astype(arr.dtype)
+            else:
+                rec_c[vm_all] = rt_c.astype(arr.dtype)
+            raw_p = q1.tobytes() + lo1.astype(np.float16).tobytes() + hi1.astype(np.float16).tobytes() + q2.tobytes() + lo2.astype(np.float16).tobytes() + hi2.astype(np.float16).tobytes() + idx1_g.tobytes() + idx2_g.tobytes()
+            tb_c = 16 + len(mask_b) + len(cctx.compress(raw_p))
+            rm, mx, zm, zmx = compute_empirical_distortion(arr, np.moveaxis(rec_c, -1, vec_axis), nodata, is_mult, sigma_bcast)
+            pts.append({"tile_p": "chunk_2stage", "bytes": int(tb_c), "bpe": (tb_c * 8.0) / bpe_denom, "rmse": rm, "max_err": mx, "z_rmse": zm, "z_max_err": zmx})
+
+        # (b) Stage-1-only (`k1 in (20, 4)`)
+        for k1_only in (20, 4):
+            if xv_all.shape[0] < k1_only:
+                continue
+            cb1_s = kmeans_fit(xv_all, k1_only, seed=42, n_iter=25)
+            q1, lo1, hi1 = cc.quantize_codebook_uint8(cb1_s[None])
+            cb1_r = cc.dequantize_codebook_uint8(q1, lo1, hi1)[0]
+            i1_s = assign_blocked(xv_all, cb1_r)
+            idx1_g = np.zeros((t_len, h_len, w_len), dtype=np.uint8)
+            idx1_g[vm_all] = i1_s.astype(np.uint8)
+            rec_s = moved.copy()
+            rt_s = (cb1_r[i1_s] * ch_scale[None, :]).astype(np.float32)
+            if arr.dtype.kind in ("i", "u"):
+                info = np.iinfo(arr.dtype)
+                rec_s[vm_all] = np.clip(np.rint(rt_s), info.min, info.max).astype(arr.dtype)
+            else:
+                rec_s[vm_all] = rt_s.astype(arr.dtype)
+            if k1_only <= 4:
+                fc = idx1_g.ravel()
+                rem_n = (-fc.size) % 4
+                if rem_n:
+                    fc = np.pad(fc, (0, rem_n))
+                idx_bytes = ((fc[0::4] & 3) | ((fc[1::4] & 3) << 2) | ((fc[2::4] & 3) << 4) | ((fc[3::4] & 3) << 6)).astype(np.uint8).tobytes()
+            else:
+                idx_bytes = idx1_g.tobytes()
+            raw_p = q1.tobytes() + lo1.astype(np.float16).tobytes() + hi1.astype(np.float16).tobytes() + idx_bytes
+            tb_s = 16 + len(mask_b) + len(cctx.compress(raw_p))
+            rm, mx, zm, zmx = compute_empirical_distortion(arr, np.moveaxis(rec_s, -1, vec_axis), nodata, is_mult, sigma_bcast)
+            pts.append({"tile_p": f"stage1_k{k1_only}", "bytes": int(tb_s), "bpe": (tb_s * 8.0) / bpe_denom, "rmse": rm, "max_err": mx, "z_rmse": zm, "z_max_err": zmx})
+
+        # (c) Spatial patch-pooled Stage-1 `Tessera-VQ` (`2x2 k=16` and `4x4 k=8`)
+        for phw, kp in ((2, 16), (4, 8)):
+            bh, bw = (h_len + phw - 1) // phw, (w_len + phw - 1) // phw
+            bvecs = []
+            bcoords = []
+            for ti in range(t_len):
+                for br in range(bh):
+                    r0, r1 = br * phw, min(h_len, (br + 1) * phw)
+                    for bc in range(bw):
+                        c0, c1 = bc * phw, min(w_len, (bc + 1) * phw)
+                        vm = vm_all[ti, r0:r1, c0:c1]
+                        if np.any(vm):
+                            bvecs.append((moved[ti, r0:r1, c0:c1][vm].astype(np.float32) / ch_scale[None, :]).mean(axis=0))
+                            bcoords.append((ti, r0, r1, c0, c1))
+            if len(bvecs) >= kp:
+                xb = np.ascontiguousarray(np.stack(bvecs, axis=0), dtype=np.float32)
+                cbp = kmeans_fit(xb, kp, seed=42, n_iter=25)
+                q1, lo1, hi1 = cc.quantize_codebook_uint8(cbp[None])
+                cbp_r = cc.dequantize_codebook_uint8(q1, lo1, hi1)[0]
+                ib = assign_blocked(xb, cbp_r).astype(np.uint8)
+                igrid = np.zeros((t_len, bh, bw), dtype=np.uint8)
+                rec_p = moved.copy()
+                for bi, (ti, r0, r1, c0, c1) in enumerate(bcoords):
+                    igrid[ti, r0 // phw, c0 // phw] = ib[bi]
+                    rt_b = (cbp_r[ib[bi]] * ch_scale).astype(np.float32)
+                    blk_out = rec_p[ti, r0:r1, c0:c1]
+                    vm = vm_all[ti, r0:r1, c0:c1]
+                    if arr.dtype.kind in ("i", "u"):
+                        info = np.iinfo(arr.dtype)
+                        blk_out[vm] = np.clip(np.rint(rt_b), info.min, info.max).astype(arr.dtype)
+                    else:
+                        blk_out[vm] = rt_b.astype(arr.dtype)
+                fc = igrid.ravel()
+                if kp <= 16:
+                    if fc.size % 2 == 1:
+                        fc = np.append(fc, np.uint8(0))
+                    ibytes = ((fc[0::2] & 0x0F) | ((fc[1::2] & 0x0F) << 4)).astype(np.uint8).tobytes()
+                else:
+                    ibytes = fc.tobytes()
+                raw_p = q1.tobytes() + lo1.astype(np.float16).tobytes() + hi1.astype(np.float16).tobytes() + ibytes
+                tb_p = 16 + len(mask_b) + len(cctx.compress(raw_p))
+                rm, mx, zm, zmx = compute_empirical_distortion(arr, np.moveaxis(rec_p, -1, vec_axis), nodata, is_mult, sigma_bcast)
+                pts.append({"tile_p": f"patch{phw}x{phw}_k{kp}", "bytes": int(tb_p), "bpe": (tb_p * 8.0) / bpe_denom, "rmse": rm, "max_err": mx, "z_rmse": zm, "z_max_err": zmx})
+
+    pts.sort(key=lambda p: float(p["bpe"]), reverse=True)
+    out_tvq: list[dict[str, Any]] = []
+    for p in pts:
+        if not out_tvq or float(p["rmse"]) >= float(out_tvq[-1]["rmse"]) * 0.998:
+            out_tvq.append(p)
+    return out_tvq
 
 DEV_DIR = ROOT / "tmp" / "sample_data"
 RUST_RD_JSON = ROOT / "tmp" / "lpcodec_appendix_rd_rust.json"
@@ -426,7 +709,7 @@ def compute_empirical_distortion(
     nodata,
     is_mult: bool,
     sigma_bcast: np.ndarray | None = None,
-) -> tuple[float, float | None]:
+) -> tuple[float, float, float | None, float | None]:
     if orig.dtype.kind == "c":
         orig_r = orig.view(np.float32 if orig.dtype == np.complex64 else np.float64).reshape((*orig.shape, 2))
         rec_r = rec.view(np.float32 if rec.dtype == np.complex64 else np.float64).reshape((*rec.shape, 2))
@@ -443,26 +726,35 @@ def compute_empirical_distortion(
         valid = np.isfinite(orig) & np.isfinite(rec) if orig.dtype.kind == "f" else np.ones(orig.shape, dtype=bool)
 
     if not np.any(valid):
-        return 0.0, (0.0 if sigma_bcast is not None else None)
+        z0 = 0.0 if sigma_bcast is not None else None
+        return 0.0, 0.0, z0, z0
     v0 = orig[valid].astype(np.float64)
     v1 = rec[valid].astype(np.float64)
     if is_mult:
         nz = np.abs(v0) > 1e-30
-        rmse = float(np.sqrt(np.mean(((v1[nz] - v0[nz]) / np.abs(v0[nz])) ** 2))) if np.any(nz) else 0.0
+        if np.any(nz):
+            rel = np.abs(v1[nz] - v0[nz]) / np.abs(v0[nz])
+            rmse = float(np.sqrt(np.mean(rel * rel)))
+            max_err = float(np.max(rel))
+        else:
+            rmse, max_err = 0.0, 0.0
     else:
         diff = v1 - v0
         rmse = float(np.sqrt(np.mean(diff * diff)))
+        max_err = float(np.max(np.abs(diff)))
 
     z_rmse: float | None = None
+    z_max_err: float | None = None
     if sigma_bcast is not None:
         sv = sigma_bcast[valid]
         ok_s = np.isfinite(sv) & (sv > 0.0)
         if np.any(ok_s):
-            zd = (v1[ok_s] - v0[ok_s]) / sv[ok_s]
+            zd = np.abs(v1[ok_s] - v0[ok_s]) / sv[ok_s]
             z_rmse = float(np.sqrt(np.mean(zd * zd)))
+            z_max_err = float(np.max(zd))
         else:
-            z_rmse = 0.0
-    return rmse, z_rmse
+            z_rmse, z_max_err = 0.0, 0.0
+    return rmse, max_err, z_rmse, z_max_err
 
 
 def main() -> None:
@@ -695,7 +987,7 @@ def main() -> None:
 
                     if res is not None:
                         nb, rec_a = res
-                        rmse_val, z_rmse_val = compute_empirical_distortion(
+                        rmse_val, max_val, z_rmse_val, z_max_val = compute_empirical_distortion(
                             work_arr, rec_a, nd_work, is_mult, sigma_bcast
                         )
                         if rmse_val > 0.0:
@@ -704,7 +996,9 @@ def main() -> None:
                                 "bytes": int(nb),
                                 "bpe": (nb * 8.0) / bpe_denom,
                                 "rmse": rmse_val,
+                                "max_err": max_val,
                                 "z_rmse": z_rmse_val,
+                                "z_max_err": z_max_val,
                             })
                 if pts:
                     ext_rd[cid] = pts
@@ -749,7 +1043,7 @@ def main() -> None:
                         num_threads=0,
                     )
                     dec_c = lpcodec.decode(eb_c, num_threads=0)
-                    rm_c, zm_c = compute_empirical_distortion(
+                    rm_c, mx_c, zm_c, zmx_c = compute_empirical_distortion(
                         work_arr, dec_c, nd_work, is_mult, sigma_bcast
                     )
                     if rm_c > 0.0:
@@ -758,7 +1052,9 @@ def main() -> None:
                             "bytes": len(eb_c),
                             "bpe": (len(eb_c) * 8.0) / bpe_denom,
                             "rmse": rm_c,
+                            "max_err": mx_c,
                             "z_rmse": zm_c,
+                            "z_max_err": zmx_c,
                         })
 
                     ebu_c = lpcodec.encode(
@@ -769,7 +1065,7 @@ def main() -> None:
                         num_threads=0,
                     )
                     decu_c = lpcodec.decode(ebu_c, num_threads=0)
-                    rmu_c, zmu_c = compute_empirical_distortion(
+                    rmu_c, mxu_c, zmu_c, zmxu_c = compute_empirical_distortion(
                         work_arr, decu_c, nd_work, is_mult, sigma_bcast
                     )
                     if rmu_c > 0.0:
@@ -778,7 +1074,9 @@ def main() -> None:
                             "bytes": len(ebu_c),
                             "bpe": (len(ebu_c) * 8.0) / bpe_denom,
                             "rmse": rmu_c,
+                            "max_err": mxu_c,
                             "z_rmse": zmu_c,
+                            "z_max_err": zmxu_c,
                         })
                 lp_d_list.sort(key=lambda p: float(p["tau"]))
                 lp_du_list.sort(key=lambda p: float(p["tau"]))
@@ -799,7 +1097,7 @@ def main() -> None:
                             num_threads=0,
                         )
                         dec_m = lpcodec.decode(eb_m, num_threads=0)
-                        rm_m, zm_m = compute_empirical_distortion(
+                        rm_m, mx_m, zm_m, zmx_m = compute_empirical_distortion(
                             work_arr, dec_m, nd_work, is_mult, sigma_bcast
                         )
                         if rm_m > 0.0:
@@ -808,7 +1106,9 @@ def main() -> None:
                                 "bytes": len(eb_m),
                                 "bpe": (len(eb_m) * 8.0) / bpe_denom,
                                 "rmse": rm_m,
+                                "max_err": mx_m,
                                 "z_rmse": zm_m,
+                                "z_max_err": zmx_m,
                             })
 
                         ebu_m = lpcodec.encode(
@@ -821,7 +1121,7 @@ def main() -> None:
                             num_threads=0,
                         )
                         decu_m = lpcodec.decode(ebu_m, num_threads=0)
-                        rmu_m, zmu_m = compute_empirical_distortion(
+                        rmu_m, mxu_m, zmu_m, zmxu_m = compute_empirical_distortion(
                             work_arr, decu_m, nd_work, is_mult, sigma_bcast
                         )
                         if rmu_m > 0.0:
@@ -830,12 +1130,14 @@ def main() -> None:
                                 "bytes": len(ebu_m),
                                 "bpe": (len(ebu_m) * 8.0) / bpe_denom,
                                 "rmse": rmu_m,
+                                "max_err": mxu_m,
                                 "z_rmse": zmu_m,
+                                "z_max_err": zmxu_m,
                             })
                     lp_sm_list.sort(key=lambda p: float(p["sigma_mult"]))
                     lp_smu_list.sort(key=lambda p: float(p["sigma_mult"]))
 
-        # Prepend exact lossless (tau=0, rmse=0, z_rmse=0) point onto every applicable dual lossy+lossless RD curve!
+        # Prepend exact lossless (tau=0, rmse=0, max_err=0, z_rmse=0, z_max_err=0) point onto every applicable dual lossy+lossless RD curve!
         raw_rd: dict[str, list[dict[str, Any]]] = {
             "lpcodecd": lp_d_list,
             "lpcodecd_undith": lp_du_list,
@@ -869,7 +1171,9 @@ def main() -> None:
                         "bytes": int(ll_entry["bytes"]),
                         "bpe": float(ll_entry["bpe"]),
                         "rmse": 0.0,
+                        "max_err": 0.0,
                         "z_rmse": (0.0 if sigma_bcast is not None else None),
+                        "z_max_err": (0.0 if sigma_bcast is not None else None),
                     },
                     *pts,
                 ]

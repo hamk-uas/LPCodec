@@ -5484,12 +5484,59 @@ fn encode_one_subchunk(
         best_ent.as_mut(),
     );
 
+    if dtype.is_float()
+        && float_meta.is_some_and(|m| m.kind == FloatEncodingKind::DecimalScale && !m.all_ulp_zero)
+    {
+        let (mut tz_fm, tz_vals, _, _, _) = float_forward(
+            &raw_perm,
+            &cont_valid,
+            dtype,
+            NodataValue::None,
+            FloatMode::TotalOrderTzSqueeze,
+        );
+        tz_fm.all_nans_canonical = float_meta.map_or(true, |m| m.all_nans_canonical);
+        let mut tz_trial = BitWriter::with_capacity_bytes(best_lp.byte_len() + 32);
+        let mut tz_bd = BitBreakdown::default();
+        let mut tz_ent = entropy_acc.as_deref().map(EvalAcc::empty_like);
+        encode_subchunk_lp_body(
+            &mut tz_trial,
+            tz_vals,
+            &valid,
+            sem_lp_ref,
+            cont_valid.clone(),
+            None,
+            &eff_shape,
+            dtype,
+            tz_fm.eff_width,
+            Some(tz_fm),
+            &nan_payloads,
+            &[],
+            &[],
+            has_nodata,
+            chunk_int_mult,
+            config,
+            &mut tz_bd,
+            tz_ent.as_mut(),
+        );
+        if tz_trial.bit_len() < best_lp.bit_len() {
+            best_lp = tz_trial;
+            best_bd = tz_bd;
+            best_ent = tz_ent;
+        }
+    }
+
     let try_sign_mag = dtype.is_float()
-        && float_meta.is_some_and(|m| m.kind == FloatEncodingKind::TotalOrderTzSqueeze)
+        && float_meta.is_some_and(|m| {
+            m.kind == FloatEncodingKind::TotalOrderTzSqueeze
+                || (m.kind == FloatEncodingKind::DecimalScale && !m.all_ulp_zero)
+        })
         && match config.float_mode {
             FloatMode::AdaptiveSignMag => true,
             FloatMode::AdaptiveSignMagFast => {
-                screen_sign_mag_gate(&raw_perm, &cont_valid, dtype) == SignMagGate::TryBoth
+                let g = screen_sign_mag_gate(&raw_perm, &cont_valid, dtype);
+                g == SignMagGate::TryBoth
+                    || (g == SignMagGate::OnlySignMag
+                        && float_meta.is_some_and(|m| m.kind == FloatEncodingKind::DecimalScale))
             }
             _ => false,
         };
@@ -5598,12 +5645,62 @@ fn encode_one_subchunk(
                 fg_fmeta.is_some_and(|m| m.kind == FloatEncodingKind::SignSplitCenteredMag);
         }
 
+        if dtype.is_float()
+            && fg_fmeta
+                .is_some_and(|m| m.kind == FloatEncodingKind::DecimalScale && !m.all_ulp_zero)
+        {
+            let (mut tz_fm, tz_vals, _, _, _) = float_forward(
+                &raw_perm,
+                &fg_valid,
+                dtype,
+                NodataValue::None,
+                FloatMode::TotalOrderTzSqueeze,
+            );
+            tz_fm.all_nans_canonical = float_meta.map_or(true, |m| m.all_nans_canonical);
+            let mut bg_tz_trial = BitWriter::with_capacity_bytes(best_lp.byte_len() + 32);
+            let mut bg_tz_bd = BitBreakdown::default();
+            let mut bg_tz_ent = entropy_acc.as_deref().map(EvalAcc::empty_like);
+            encode_subchunk_lp_body(
+                &mut bg_tz_trial,
+                tz_vals,
+                &valid,
+                sem_lp_ref,
+                fg_valid.clone(),
+                Some(bg_raw),
+                &eff_shape,
+                dtype,
+                tz_fm.eff_width,
+                Some(tz_fm),
+                &nan_payloads,
+                &[],
+                &[],
+                has_nodata,
+                chunk_int_mult,
+                config,
+                &mut bg_tz_bd,
+                bg_tz_ent.as_mut(),
+            );
+            if bg_tz_trial.bit_len() < best_lp.bit_len() {
+                best_lp = bg_tz_trial;
+                best_bd = bg_tz_bd;
+                best_ent = bg_tz_ent;
+                best_is_sign_mag = false;
+            }
+        }
+
         let try_fg_sm = dtype.is_float()
-            && fg_fmeta.is_some_and(|m| m.kind == FloatEncodingKind::TotalOrderTzSqueeze)
+            && fg_fmeta.is_some_and(|m| {
+                m.kind == FloatEncodingKind::TotalOrderTzSqueeze
+                    || (m.kind == FloatEncodingKind::DecimalScale && !m.all_ulp_zero)
+            })
             && match config.float_mode {
                 FloatMode::AdaptiveSignMag => true,
                 FloatMode::AdaptiveSignMagFast => {
-                    screen_sign_mag_gate(&raw_perm, &fg_valid, dtype) == SignMagGate::TryBoth
+                    let g = screen_sign_mag_gate(&raw_perm, &fg_valid, dtype);
+                    g == SignMagGate::TryBoth
+                        || (g == SignMagGate::OnlySignMag
+                            && fg_fmeta
+                                .is_some_and(|m| m.kind == FloatEncodingKind::DecimalScale))
                 }
                 _ => false,
             };

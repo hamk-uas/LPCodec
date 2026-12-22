@@ -2300,21 +2300,58 @@ fn detect_decimal_scale(
         return None;
     }
 
-    let step = (n_valid / 64).max(1);
+    let step = (n_nonzero / 64).max(1);
     let mut probe_raw = Vec::with_capacity(64);
     let mut seen = 0usize;
+    let mut min_nz_exp = u32::MAX;
+    let mut max_nz_mag = 0u64;
+    let mut has_subnormal = false;
+    let mut or_mag = 0u64;
     let mut i = 0;
     while i < raw_vals.len() {
         if valid[i] {
-            if seen.is_multiple_of(step) && probe_raw.len() < 64 {
-                probe_raw.push(raw_vals[i]);
+            let r = raw_vals[i];
+            let e = ((r >> m) & exp_mask) as u32;
+            let mag = r & mag_mask;
+            if (e as u64) < exp_mask && mag != 0 {
+                or_mag |= mag;
+                if mag > max_nz_mag {
+                    max_nz_mag = mag;
+                }
+                if e == 0 {
+                    has_subnormal = true;
+                } else if e < min_nz_exp {
+                    min_nz_exp = e;
+                }
+                if seen.is_multiple_of(step) && probe_raw.len() < 64 {
+                    probe_raw.push(r);
+                }
+                seen += 1;
             }
-            seen += 1;
         }
         i += 1;
     }
+    let n_finite_probe = probe_raw.len();
+    if n_finite_probe < 8 {
+        return None;
+    }
+    let max_probe_exp = ((max_nz_mag >> m) & exp_mask) as u32;
+    let tz_local = if or_mag == 0 { m } else { or_mag.trailing_zeros().min(m) };
+    let m_eff = m - tz_local;
+    let offset_s = if !has_subnormal && min_nz_exp != u32::MAX && min_nz_exp > 0 {
+        (u64::from(min_nz_exp) << m_eff) - 1
+    } else {
+        0
+    };
+    let max_sq = (max_nz_mag >> tz_local).saturating_sub(offset_s);
+    let squeezed_eff_w = if max_sq == 0 {
+        tz_eff_w
+    } else {
+        (65 - max_sq.leading_zeros()).min(tz_eff_w)
+    };
 
-    let mut best_cand: Option<(u64, u32, u32)> = None;
+    let mant_mask = (1u64 << m) - 1;
+    let mut valid_cands: Vec<(u64, u32, u32)> = Vec::new();
     let mut ci = 0;
     while ci < CANDIDATES_F64.len() {
         let c = CANDIDATES_F64[ci];
@@ -2325,7 +2362,9 @@ fn detect_decimal_scale(
             _ => continue,
         };
         let se = (sbits >> m) & exp_mask;
-        if se == 0 || se >= exp_mask {
+        // Skip subnormal/non-finite and pure dyadic powers of two (`0.25, 0.5, 1.0`),
+        // which `TotalOrderTzSqueeze` already represents bit-exactly with zero ULP stream.
+        if se == 0 || se >= exp_mask || (sbits & mant_mask) == 0 {
             continue;
         }
         let scale = match dtype {
@@ -2369,79 +2408,91 @@ fn detect_decimal_scale(
         } else {
             66 - max_abs_q.leading_zeros()
         };
-        if (exact_hits as usize) * 10 >= probe_raw.len() * 9
-            && (near_hits as usize) * 20 >= probe_raw.len() * 19
-            && q_bits + 6 < tz_eff_w
-            && best_cand
-                .is_none_or(|(_, bh, bq)| exact_hits > bh || (exact_hits == bh && q_bits < bq))
+        let coarse_vs_ulp = max_probe_exp == 0 || (se as u32) + m >= max_probe_exp + 3;
+        if ((exact_hits as usize) * 10 >= n_finite_probe * 9 || coarse_vs_ulp)
+            && (near_hits as usize) * 20 >= n_finite_probe * 19
+            && q_bits + 4 < squeezed_eff_w
+            && !valid_cands.iter().any(|&(sb, _, _)| sb == sbits)
         {
-            best_cand = Some((sbits, exact_hits, q_bits));
+            valid_cands.push((sbits, q_bits, exact_hits));
         }
     }
+    valid_cands.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.2.cmp(&a.2)));
 
-    let (scale_bits, _, _) = best_cand?;
-    let scale = match dtype {
-        Dtype::F32 => f32::from_bits(scale_bits as u32) as f64,
-        Dtype::F64 => f64::from_bits(scale_bits),
-        _ => return None,
-    };
+    let mut vc_idx = 0;
+    while vc_idx < valid_cands.len() {
+        let (scale_bits, _, _) = valid_cands[vc_idx];
+        vc_idx += 1;
+        let scale = match dtype {
+            Dtype::F32 => f32::from_bits(scale_bits as u32) as f64,
+            Dtype::F64 => f64::from_bits(scale_bits),
+            _ => continue,
+        };
 
-    let mut qvals = vec![0i64; raw_vals.len()];
-    let mut ulp_errs = vec![0i64; raw_vals.len()];
-    let mut all_ulp_zero = true;
-    let mut max_abs_q = 0u64;
-    let mut ulp_bad = 0usize;
+        let mut qvals = vec![0i64; raw_vals.len()];
+        let mut ulp_errs = vec![0i64; raw_vals.len()];
+        let mut all_ulp_zero = true;
+        let mut max_abs_q = 0u64;
+        let mut ulp_gt1 = 0usize;
+        let mut ulp_bad = 0usize;
 
-    let mut idx = 0;
-    while idx < raw_vals.len() {
-        if valid[idx] {
-            let r = raw_vals[idx];
-            let x = match dtype {
-                Dtype::F32 => f32::from_bits(r as u32) as f64,
-                Dtype::F64 => f64::from_bits(r),
-                _ => 0.0,
-            };
-            let q = if x.is_finite() {
-                let qf = (x / scale).round();
-                if qf.is_finite() && qf.abs() <= (1u64 << 44) as f64 {
-                    qf as i64
+        let mut idx = 0;
+        while idx < raw_vals.len() {
+            if valid[idx] {
+                let r = raw_vals[idx];
+                let x = match dtype {
+                    Dtype::F32 => f32::from_bits(r as u32) as f64,
+                    Dtype::F64 => f64::from_bits(r),
+                    _ => 0.0,
+                };
+                let q = if x.is_finite() {
+                    let qf = (x / scale).round();
+                    if qf.is_finite() && qf.abs() <= (1u64 << 44) as f64 {
+                        qf as i64
+                    } else {
+                        0
+                    }
                 } else {
                     0
-                }
-            } else {
-                0
-            };
-            qvals[idx] = q;
-            max_abs_q = max_abs_q.max(q.unsigned_abs());
-            let hat = soft_ieee_mul_i64(q, scale_bits, dtype);
-            let err = wrap_sub(total_order_encode(r, w), total_order_encode(hat, w), w);
-            ulp_errs[idx] = err;
-            if err != 0 {
-                all_ulp_zero = false;
-                if err.unsigned_abs() > 2 {
-                    ulp_bad += 1;
+                };
+                qvals[idx] = q;
+                max_abs_q = max_abs_q.max(q.unsigned_abs());
+                let hat = soft_ieee_mul_i64(q, scale_bits, dtype);
+                let err = wrap_sub(total_order_encode(r, w), total_order_encode(hat, w), w);
+                ulp_errs[idx] = err;
+                if err != 0 {
+                    all_ulp_zero = false;
+                    if err.unsigned_abs() > 1 {
+                        ulp_gt1 += 1;
+                    }
+                    if err.unsigned_abs() > 2 {
+                        ulp_bad += 1;
+                    }
                 }
             }
+            idx += 1;
         }
-        idx += 1;
-    }
 
-    if ulp_bad * 20 > n_valid {
-        return None;
+        // If a finer decimal candidate exists in `valid_cands`, require <= 1% `|err| > 1` so e.g.
+        // `0.1` does not preempt a true `0.01` grid when ~4% of values end in `.x0`.
+        if ulp_bad * 20 > n_nonzero || (vc_idx < valid_cands.len() && ulp_gt1 * 100 > n_nonzero) {
+            continue;
+        }
+        let q_width = if max_abs_q == 0 {
+            8
+        } else {
+            (65 - max_abs_q.leading_zeros()).clamp(2, 64)
+        };
+        let extra_ulp_budget = if all_ulp_zero { 0 } else { 4 };
+        if q_width + extra_ulp_budget >= squeezed_eff_w {
+            continue;
+        }
+        if all_ulp_zero {
+            ulp_errs.clear();
+        }
+        return Some((scale_bits, qvals, ulp_errs, q_width, all_ulp_zero));
     }
-    let q_width = if max_abs_q == 0 {
-        8
-    } else {
-        (65 - max_abs_q.leading_zeros()).clamp(2, 64)
-    };
-    let extra_ulp_budget = if all_ulp_zero { 0 } else { 4 };
-    if q_width + extra_ulp_budget >= tz_eff_w {
-        return None;
-    }
-    if all_ulp_zero {
-        ulp_errs.clear();
-    }
-    Some((scale_bits, qvals, ulp_errs, q_width, all_ulp_zero))
+    None
 }
 
 /// Bit-exact or tolerance-bounded forward float -> signed integer mapping for an `LPCodec1` sub-chunk.

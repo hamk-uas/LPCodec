@@ -74,248 +74,258 @@ DATASET_GUIDANCE: dict[str, dict[str, str]] = {
     "jason3_altitude_1d": {
         "summary": "Along-track satellite radar altimeter orbital altitude profile.",
         "guidance": (
-            "Store orbital altitude tracks along continuous orbital segments with the integer fill marker declared as missing data. "
-            "Smooth orbital mechanics make linear along-track prediction highly effective in lossless mode; when lossy storage is used, "
-            "apply a conservative additive fraction of the orbit-determination uncertainty with subtractive dithering so along-track slope "
-            "estimates remain free of staircase bias."
+            "Keep continuous orbital passes in dedicated per-variable along-track arrays rather than interleaving altitude with "
+            "housekeeping columns, and store raw integer millimeter ticks with Climate-and-Forecast or Zarr scale-and-offset metadata "
+            "instead of baking scale factors into floats. Smooth orbital dynamics let second-order integer prediction reach compact "
+            "lossless bitrates directly while isolating coastal/dropout fill markers."
         ),
     },
     "jason3_range_ocean_1d": {
         "summary": "Along-track ocean radar altimeter range measurements with official scatter uncertainty.",
         "guidance": (
-            "Pass the instrument range-scatter array directly as a per-sample uncertainty map rather than a single global error bound, "
-            "so calm open-ocean segments retain fine sea-surface height precision while rough high-wave segments avoid spending bits on "
-            "measurement noise. Declare the land/ice integer fill marker as missing data so coastal transitions reset predictor state cleanly."
+            "Keep raw tracker range integers paired with declarative scale metadata and feed the altimeter's per-record range-scatter "
+            "column as a companion uncertainty map under a lossless policy for missing uncertainty entries: calm open-ocean segments "
+            "receive sea-state-matched precision, rough high-wave segments avoid spending bits on tracker noise, and land or sea-ice "
+            "returns where ocean scatter is undefined automatically stay lossless inside the same Zarr array."
         ),
     },
     "jason3_waveforms_2d": {
-        "summary": "Along-track radar altimeter return power waveforms across range gates.",
+        "summary": "Along-track radar altimeter return power waveforms across delay gates.",
         "guidance": (
-            "Keep the along-track and delay-bin axes together inside two-dimensional tiles and enforce a non-negative physical range clamp "
-            "so return power never reconstructs below zero in the pre-leading-edge thermal noise floor. Subtractive dithering preserves "
-            "unbiased multi-waveform averaging when retracking faint coastal or sea-ice leads."
+            "Store the two-dimensional pass-by-gate matrix as a single chunked array (preserving raw unsigned converter counts with "
+            "radiometric scale metadata when available) rather than packing individual echoes into opaque byte blobs. Combining a "
+            "non-negative physical clamp with subtractive dithering prevents negative thermal baseline excursions ahead of the leading "
+            "edge while keeping multi-waveform coastal retracking averages free of step bias."
         ),
     },
     "argo_socean_psal_2d": {
         "summary": "Gridded Southern Ocean profiling-float practical salinity cross-section.",
         "guidance": (
-            "Declare floating-point not-a-number bathymetry and sea-ice gaps as missing data and tile across horizontal distance and depth "
-            "levels. Calibrate lossy tolerances from deep-water salinity sensor repeatability and keep subtractive dithering active so "
-            "vertical density-gradient and water-mass mixing diagnostics do not suffer artificial step plateaus."
+            "Because objective ocean-float interpolations are genuinely continuous floating-point fields rather than discrete sensor "
+            "counts, store native floating-point salinity directly with bathymetry and sea-ice not-a-number cells declared as missing "
+            "data, calibrating dithered tolerances from deep-water conductivity repeatability so vertical density gradients stay smooth."
         ),
     },
     "argo_socean_temp_2d": {
         "summary": "Gridded Southern Ocean profiling-float potential temperature cross-section.",
         "guidance": (
-            "Configure missing-value handling for continental-shelf bathymetry masks and orient sub-chunk tiles across depth and latitude/longitude "
-            "to capture thermocline continuity. Use a sub-sensor-noise additive error bound with chunk-global dithering so basin-wide ocean "
-            "heat-content integrals average down without systematic bias."
+            "Archive continuous interpolated potential temperature directly in floating point with continental-shelf masks marked as "
+            "missing data so predictor state resets cleanly at ocean boundaries. When uniform quality-controlled error bars apply across "
+            "the section, pass a scalar sensor-sigma tolerance rather than storing a redundant constant uncertainty array."
         ),
     },
     "cloudnet_lidar_beta_2d": {
         "summary": "Ground-based backscatter lidar attenuated scattering profile spanning several orders of magnitude.",
         "guidance": (
-            "Because attenuated aerosol and cloud backscatter spans many decades of positive dynamic range, configure a relative-error tolerance "
-            "paired with a strictly positive physical range clamp rather than a uniform additive step, which would either erase thin aerosol "
-            "layers or overspend bits on bright liquid cloud bases. Declare clear-sky extinction dropouts as missing data."
+            "Instead of pre-taking logarithms (which distorts linear optical-depth integrals and turns zero-sky noise into minus-infinity "
+            "dropouts), keep linear physical backscatter in floating point and pair LPCodec's relative-error tolerance with dither-with-relative "
+            "mode, a strictly positive clamp, and clear-sky missing-data markers so tenuous aerosol layers and bright liquid cloud bases "
+            "share uniform fractional fidelity."
         ),
     },
     "cloudnet_radar_z_2d": {
         "summary": "Millimeter-wavelength cloud radar reflectivity time-height curtain in logarithmic decibel units.",
         "guidance": (
-            "Because reflectivity is already expressed on a logarithmic decibel scale, a uniform additive tolerance corresponds directly to "
-            "constant fractional power uncertainty across drizzle and deep ice clouds. Declare clear-air hydrometeor-free gates as missing "
-            "data so cloud-boundary sharp edges are isolated from empty sky."
+            "When archival products are standardized in logarithmic reflectivity units with range-dependent sensitivity, pass the radar's "
+            "range-and-attenuation uncertainty curtain as a companion sigma map and mark hydrometeor-free sky gates as missing data; "
+            "LPCodec's smooth chunk-header step map adapts precision continuously with altitude without tile-border jumps."
         ),
     },
     "esa_worldcover_2d": {
         "summary": "Global high-resolution discrete land-cover classification map.",
         "guidance": (
-            "Archive discrete thematic land-cover maps strictly losslessly; LPCodec automatically activates its chunk-level categorical "
-            "dictionary and spatial neighbor-match predictor to exploit contiguous forest, cropland, urban, and water parcels while supporting "
-            "fast regional tile reads without full-scene decompression."
+            "Keep original published taxonomy codes intact without pre-remapping sparse class numbers into dense sequential integers: "
+            "in lossless mode LPCodec automatically indexes the active symbol subset per chunk and per tile and predicts contiguous "
+            "forest, cropland, water, and urban parcels via causal spatial neighbor matching with fast regional tile reads."
         ),
     },
     "tropomi_co_2d": {
         "summary": "Spaceborne atmospheric carbon-monoxide total vertical column swath with per-pixel retrieval uncertainty.",
         "guidance": (
-            "Supply the official per-pixel retrieval standard-error array as a companion uncertainty map and enforce a non-negative column "
-            "clamp. Cloud-screened swath pixels should be marked as missing data, and subtractive dithering ensures regional emission-plume "
-            "flux inversions and monthly gridded averages remain statistically unbiased."
+            "Supply the retrieval's companion standard-error swath directly as the uncertainty map during encoding, clamp columns "
+            "non-negative, and mark cloud-screened pixels as missing data. Once encoded, each LPCodec chunk is self-describing and "
+            "decodes without reading the uncertainty swath, while subtractive dithering keeps regional plume inversions unbiased."
         ),
     },
     "tropomi_co_qa_2d": {
         "summary": "Continuous retrieval quality-assurance score swath accompanying atmospheric trace-gas columns.",
         "guidance": (
-            "Quality-assurance weights follow discrete retrieval-flag levels mixed with smooth viewing-geometry ramps; preserve them losslessly "
-            "when downstream pipelines apply exact threshold cuts, or bound lossy error well inside the minimum decision-threshold spacing "
-            "with a unit-interval physical range clamp."
+            "Quality scores often originate as fixed hundredths or byte steps multiplied into floating point: store the underlying "
+            "unmultiplied byte or integer levels with Zarr scale metadata in lossless mode so downstream assimilation threshold cuts "
+            "remain exact without paying floating-point mantissa rounding overhead."
         ),
     },
     "tropomi_co_ak_3d": {
         "summary": "Three-dimensional atmospheric trace-gas column averaging-kernel profiles across vertical layers.",
         "guidance": (
-            "Keep the vertical-layer axis contiguous inside three-dimensional swath tiles so smooth vertical sensitivity profiles are predicted "
-            "jointly with horizontal neighbors. A modest additive tolerance keeps forward-model inner products accurate while dramatically "
-            "shrinking bulky auxiliary retrieval diagnostics."
+            "Auxiliary averaging-kernel cubes often dwarf primary column products in archive size; keep vertical layers and swath axes "
+            "together in three-dimensional chunks and apply a modest uniform additive tolerance with subtractive dithering, shrinking "
+            "auxiliary storage dramatically while keeping vertical profile inner products unbiased."
         ),
     },
     "umbra_sar_slc_2d": {
         "summary": "Spotlight synthetic aperture radar complex single-look slant-range image.",
         "guidance": (
-            "Pass complex radar imagery natively so real and imaginary quadrature components share common spatial tile framing and chunk-global "
-            "dithering. Coherent interferometric phase differences and multi-look speckle averages require unbiased, spatially uncorrelated "
-            "error across both components—avoid spatial wavelet or block transforms that introduce block phase jumps at chunk seams."
+            "Store complex radar echoes natively in a single complex Zarr array rather than splitting into amplitude and wrapped-phase "
+            "files (whose modulo-pi phase jumps defeat spatial prediction). LPCodec shares tile geometry and chunk-global dithering "
+            "across real and imaginary components, preserving interferometric phase coherence and seam-free multi-look speckle averaging."
         ),
     },
     "aviris_cuprite_3d": {
         "summary": "Airborne visible-to-shortwave-infrared hyperspectral surface-reflectance cube.",
         "guidance": (
-            "Order chunks so spectral wavelength bands sit inside sub-chunk tiles alongside local spatial patches, enabling cross-band "
-            "reference scaling in lossless mode and per-band noise adaptation in lossy mode. Declare swath-border zero padding as missing "
-            "data and calibrate per-band tolerances from laboratory radiometric noise curves so narrow mineral absorption features stay intact."
+            "Keep scaled integer reflectance counts with Climate-and-Forecast or Zarr scale metadata (rather than expanding fixed integer "
+            "reflectance units into floats) and order chunks so spectral channels coexist with local spatial patches inside sub-chunks: "
+            "cross-band reference scaling compresses lossless bands tightly, while a one-dimensional spectrometer noise profile broadcast "
+            "across space allocates coarser steps to noisy water-vapor bands than to diagnostic mineral bands."
         ),
     },
     "era5_mslp_3d": {
         "summary": "Global atmospheric reanalysis mean sea-level pressure hourly fields with ensemble-spread uncertainty.",
         "guidance": (
-            "Feed the reanalysis ensemble-spread field as a companion uncertainty map so synoptically calm subtropics and intense extratropical "
-            "cyclones each receive physically matched precision. Subtractive dithering preserves geostrophic pressure-gradient and Laplacian "
-            "vorticity derivatives without introducing contour terracing across latitude-longitude tiles."
+            "When upstream meteorological models quantize outputs onto binary fixed-point grids, either expose those underlying packed "
+            "integers directly with Zarr or Climate-and-Forecast scale-and-offset metadata or archive unrounded model floats—converting "
+            "coarse binary steps into floats creates artificial step-alignment knees. Drive lossy archival from the ensemble spread map "
+            "so calm subtropics and deep cyclones receive regime-matched precision without contour terracing."
         ),
     },
     "era5_precip_6hr_3d": {
         "summary": "Global reanalysis accumulated precipitation fields with skewed dry-to-intense-rain distribution.",
         "guidance": (
-            "Enable exact zero preservation alongside a non-negative physical range clamp so dry grid cells remain strictly zero rather than "
-            "acquiring tiny dithered drizzle, while wet convective and frontal cells receive unbiased error bounded by ensemble uncertainty."
+            "Pair exact zero preservation with a non-negative physical clamp on accumulated precipitation: vast dry regions remain "
+            "strictly zero via compact tile masks instead of acquiring faint dithered drizzle, while active frontal and convective "
+            "rainbands retain unbiased catchment totals."
         ),
     },
     "era5_sst_3d": {
         "summary": "Global reanalysis sea-surface temperature fields masked over continents with ensemble uncertainty.",
         "guidance": (
-            "Declare continental land cells as missing data so coastal ocean pixels are never predicted across land discontinuities, and "
-            "pair ensemble-spread uncertainty maps with subtractive dithering so marine heatwave trends and spatial front gradients remain "
-            "unbiased across independent Zarr chunks."
+            "Upstream archives that convert centi-degree integers plus a Kelvin offset into single-precision floats scatter binary "
+            "rounding dust across mantissa bits: when the underlying grid has fixed centi-degree resolution, prefer storing integer "
+            "values with Climate-and-Forecast or Zarr scale-and-offset metadata (and integer missing-value codes over land), calibrating "
+            "physical tolerances from the ensemble-spread map."
         ),
     },
     "era5_u10_wind_3d": {
         "summary": "Global reanalysis near-surface zonal wind component with ensemble-spread uncertainty.",
         "guidance": (
-            "Do not clamp signed wind components to positive ranges, and keep exact zero preservation disabled so winds crossing zero velocity "
-            "stay statistically uniform without dead-zone bias. Chunk-global subtractive dithering keeps surface wind-curl and divergence "
-            "fields free of artificial tile-border seams."
+            "Keep zonal and meridional wind components as separate signed arrays rather than converting to wind speed and wrapped "
+            "direction (which introduces directional cliffs at north crossings), and leave exact-zero pinning disabled so winds passing "
+            "smoothly through zero velocity suffer no dead-zone kink."
         ),
     },
     "goes18_abi_limb_3d": {
         "summary": "Geostationary thermal-infrared full-disk limb brightness radiance loop crossing deep space.",
         "guidance": (
-            "Declare the off-Earth space fill value as missing data so the sharp planetary limb does not contaminate predictor weights on "
-            "high-altitude cloud tops. Tile across consecutive scan times as well as image rows and columns to exploit rapid geostationary "
-            "cadence, using sensor noise-equivalent radiance to set lossy tolerances."
+            "Satellite imagers acquire discrete twelve- to fourteen-bit detector counts before linear radiometric calibration: storing "
+            "the raw binary sensor stream (using LPCodec's native arbitrary-bit-width or sixteen-bit integers) paired with Zarr or "
+            "Climate-and-Forecast radiance scale-and-offset metadata compresses far better than pre-multiplied floats while preserving "
+            "exact space-limb fill masks."
         ),
     },
     "goes18_abi_rrqpe_3d": {
         "summary": "Geostationary satellite quantitative rainfall-rate estimation loop dominated by rain-free regions.",
         "guidance": (
-            "Combine missing-data markers for off-disk pixels with exact zero preservation and a non-negative physical clamp so vast rain-free "
-            "regions compress into compact zero masks while active storm cores maintain bounded, unbiased rain-rate accuracy for watershed "
-            "accumulation totals."
+            "When upstream rainfall retrievals map discrete table indices through a non-linear lookup curve into wide unsigned integers, "
+            "archive the unexpanded retrieval index alongside a Climate-and-Forecast or Zarr lookup table to avoid empty lossless code gaps; "
+            "for physical rain-rate grids, combine off-disk missing-data markers with exact zero preservation and a non-negative clamp while "
+            "capping temporal sub-chunk extent via max-subchunk-shape for single-scan map tiles."
         ),
     },
     "goes18_abi_radm_4d": {
         "summary": "Four-dimensional geostationary mesoscale multi-band radiance cube at rapid scan cadence.",
         "guidance": (
-            "Group time, spectral channel, and local spatial patches within four-dimensional sub-chunks so cross-channel and frame-to-frame "
-            "motion redundancy are captured simultaneously while allowing single-frame or regional byte-range reads. Declare saturated or "
-            "off-disk fill integers as missing data."
+            "When detector channels share a common spatial scan grid, store raw integer imager counts with per-channel radiometric "
+            "scale metadata (or pass a per-channel noise vector via per-axis tolerance on calibrated cubes) so four-dimensional "
+            "spatiotemporal prediction captures rapid cloud motion while single-band slices stay fast to read."
         ),
     },
     "hsi_indian_pines_3d": {
         "summary": "Airborne agricultural and forest hyperspectral radiance cube across contiguous wavelength channels.",
         "guidance": (
-            "Keep contiguous spectral bands inside the sub-chunk tile shape so inter-band correlation sharply reduces residual entropy in "
-            "both lossless and bounded-error modes, and enforce a non-negative radiance clamp when archiving calibrated positive radiance units."
+            "Retain the spectrometer's native unsigned integer digital numbers with spectral calibration metadata in one three-dimensional "
+            "cube rather than per-band float files; LPCodec balances spatial parcel smoothness against dense inter-band spectral "
+            "redundancy while keeping single-wavelength map slices fast to fetch."
         ),
     },
     "hsi_paviau_3d": {
         "summary": "High-spatial-resolution urban airborne hyperspectral reflectance cube.",
         "guidance": (
-            "Balance spatial and spectral sub-chunk extents so sharp urban roof/road edges adapt locally while strong visible-near-infrared "
-            "band correlation is exploited across channels. Subtractive dithering avoids spectral angle distortion and spatial chunk seams "
-            "when generating true-color or false-color composites."
+            "Keep unmultiplied integer reflectance units with declarative scale metadata: sharp urban roof, shadow, and asphalt edges "
+            "cause ringing in global block-transform codecs, whereas LPCodec's subexponential residual coding absorbs sharp edges locally "
+            "and lets GPU classifiers request half-precision floats on the fly at decode time."
         ),
     },
     "hsi_salinas_3d": {
         "summary": "Irrigated-valley agricultural hyperspectral reflectance cube with homogeneous field parcels.",
         "guidance": (
-            "Homogeneous crop parcels paired with dense spectral sampling yield strong multi-dimensional predictability; use laboratory "
-            "spectrometer signal-to-noise curves to set per-channel uncertainty maps so noisy water-vapor absorption bands do not dominate "
-            "archive storage volume."
+            "Preserve integer reflectance counts with scale metadata and supply the spectrometer's per-channel signal-to-noise curve as "
+            "a one-dimensional uncertainty profile: noisy water-vapor absorption bands are quantized coarsely while clean visible bands "
+            "stay sharp, avoiding the flat within-field terracing of vector codebooks above the ultra-low-rate preview regime."
         ),
     },
     "itslive_glacier_vel_3d": {
         "summary": "Multi-decade satellite-derived glacier ice-surface velocity time series with per-pair error maps.",
         "guidance": (
-            "Pass the official per-observation velocity error cube directly as the companion uncertainty map and declare missing-correlation "
-            "snow/cloud dropouts as missing data. Subtractive dithering preserves multi-year ice-acceleration regressions without biasing "
-            "slow interior ice-sheet flow."
+            "Because image-correlation velocity uncertainty varies strongly between featureless snowfields and crevassed termini—and "
+            "between short summer pairs and annual pairs—drive encoding directly from the product's per-pair error cube while leaving "
+            "uncorrelated snow-cover dropouts as missing data rather than pre-interpolating them."
         ),
     },
     "noaa_oisst_3d": {
         "summary": "Daily global interpolated sea-surface temperature archive in scaled integer hundredths of a degree.",
         "guidance": (
-            "Pass the companion interpolation error grid scaled to the same integer units as the temperature array, and declare the land "
-            "fill integer as missing data. Subtractive dithering prevents coarse integer rounding steps from creating artificial isotherm "
-            "contours in climatological anomalies."
+            "This archive exemplifies clean fixed-point metadata design: keep the sixteen-bit centi-degree integers and Climate-and-Forecast "
+            "scale-factor attributes intact (declaring the land fill integer as missing data) rather than expanding to floats, and pass "
+            "physical degree error budgets directly through LPCodec's scale-factor tolerance helper."
         ),
     },
     "noaa_ssh_sla_3d": {
         "summary": "Multi-mission gridded sea-level anomaly double-precision ocean topography cube.",
         "guidance": (
-            "Double-precision sea-level grids often carry far more mantissa bits than altimeter mapping accuracy warrants; declare land "
-            "not-a-number cells as missing data and either compress losslessly via floating-point exponent/mantissa squeezing or apply a "
-            "physical millimeter-scale additive bound with subtractive dithering so geostrophic eddy currents remain seam-free."
+            "When gridded anomalies are quantized in integer tenth-millimeters before conversion to double-precision meters, storing "
+            "the underlying integer grid with Zarr or Climate-and-Forecast scale metadata is cleaner and smaller than relying on float "
+            "decimal-scale recovery—and readers needing floats can convert tiles on the fly during decoding."
         ),
     },
     "cmip6_ocean_thetao_4d": {
         "summary": "Four-dimensional coupled climate-model ocean potential temperature across time, depth, latitude, and longitude.",
         "guidance": (
-            "Include vertical depth, horizontal space, and time inside four-dimensional Zarr chunks while sizing sub-chunks to support fast "
-            "single-depth-slice or single-basin reads. Prefer subtractive-dithered bounded-error compression over raw mantissa bit-rounding "
-            "so deep-ocean abyssal warming trends stay completely free of truncation bias."
+            "Coupled ocean simulations solve continuous partial differential equations in native floating point: keep time, depth, and "
+            "horizontal axes in one four-dimensional floating-point Zarr array while capping time and depth sub-chunks via max-subchunk-shape, "
+            "preferring subtractively dithered physical tolerances over raw mantissa bit-rounding so abyssal heat budgets stay unbiased."
         ),
     },
     "cmip6_ocean_thetao_bitround_4d": {
         "summary": "Pre-bit-rounded four-dimensional climate-model ocean temperature grid.",
         "guidance": (
-            "When ingesting archives whose trailing floating-point mantissa bits were already zeroed upstream, archive them in lossless mode: "
-            "LPCodec automatically strips zeroed low-order mantissa bits before multi-dimensional integer prediction, outperforming generic "
-            "byte-shuffle compressors without compounding rounding error a second time."
+            "Do not apply standalone mantissa bit-rounding filters ahead of LPCodec on new climate archives, as undithered bit truncation "
+            "introduces power-of-two exponent step jumps and regional mean bias. When ingesting legacy archives that were already "
+            "bit-rounded upstream, compress them strictly losslessly—LPCodec strips zeroed low-order mantissa bits automatically."
         ),
     },
     "cris_fs_lwir_4d": {
         "summary": "Spaceborne Fourier-transform infrared sounder longwave spectral radiance interferometric channels.",
         "guidance": (
-            "Tile across interferometer spectral channels and scan fields-of-view, and supply the official instrument noise-equivalent "
-            "spectral radiance profile across channels so noisy band edges and clean window channels are quantized to uniform signal-to-noise "
-            "fidelity for numerical weather assimilation."
+            "Because calibrated interferometric spectra come from continuous Fourier-transformed complex interferograms, archive native "
+            "floating-point radiances with the instrument's per-channel noise-equivalent radiance curve along the wavenumber axis so "
+            "weather assimilation systems receive uniform signal-to-noise fidelity across window and absorption channels."
         ),
     },
     "cris_fs_swir_4d": {
         "summary": "Spaceborne Fourier-transform sounder shortwave-infrared spectral radiance cube with photon-plus-readout noise.",
         "guidance": (
-            "Pair the instrument noise-equivalent radiance curve with a non-negative physical clamp on calibrated radiances, keeping "
-            "subtractive dithering enabled so assimilated brightness-temperature Jacobians and trace-gas retrievals see white, zero-mean "
-            "radiometric error."
+            "Daytime reflected solar channels transition from dark nightside detector noise to bright sunlit cloud tops: combine the "
+            "channel thermal noise floor with LPCodec's continuous absolute-and-relative shot-noise tolerance and a non-negative radiance "
+            "clamp so nightside observations and bright solar glint compress coherently in one pass."
         ),
     },
     "wb2_ifs_ens_5d": {
         "summary": "Five-dimensional numerical weather forecast ensemble array spanning member, lead time, level, latitude, and longitude.",
         "guidance": (
-            "LPCodec natively compresses five-dimensional arrays without flattening axes: keep ensemble member, forecast step, pressure level, "
-            "and horizontal grid dimensions explicit so sub-chunk correlation probing exploits cross-member and vertical coherence while "
-            "retaining independent partial reads of individual forecast members."
+            "Keep all five physical dimensions explicit in a single floating-point Zarr array rather than splitting pressure levels or "
+            "ensemble members into hundreds of variables, and cap member and lead-time sub-chunks via max-subchunk-shape so cross-member "
+            "coherence boosts compression at short lead times while single-member forecast fetches stay selective."
         ),
     },
 
@@ -323,57 +333,58 @@ DATASET_GUIDANCE: dict[str, dict[str, str]] = {
     "hls_s30_fmask_3d": {
         "summary": "Harmonized optical satellite cloud, shadow, snow, water, and aerosol bit-packed quality mask stack.",
         "guidance": (
-            "Always archive quality-assurance bitmasks strictly losslessly so bit-flag tests remain exact. LPCodec detects the compact set "
-            "of active flag combinations per tile and applies three-dimensional spatiotemporal categorical neighbor prediction across "
-            "persistent water bodies and moving cloud decks."
+            "Store bit-packed quality masks in a dedicated lossless companion array rather than burning cloud flags into reflectance "
+            "bands; LPCodec indexes the active subset of bit-flag combinations per tile and predicts persistent water masks and cloud "
+            "decks across space and time."
         ),
     },
     "usda_cdl_crops_3d": {
         "summary": "Multi-year national agricultural cropland data layer discrete crop-type classification stack.",
         "guidance": (
-            "Archive annual crop-type classification stacks strictly losslessly with the background border code declared as missing or "
-            "categorical. Three-dimensional categorical coding exploits both spatial field homogeneity and multi-year crop-rotation persistence "
-            "while allowing fast county-level byte-range extraction."
+            "Stack annual classification rasters into a single three-dimensional multi-year Zarr cube in original national class codes "
+            "and archive losslessly: three-dimensional categorical neighbor prediction captures both contiguous field parcels and "
+            "multi-year crop-rotation persistence while serving county-level bounding-box reads in kilobytes."
         ),
     },
     "hls_s30_ard_4d": {
         "summary": "Analysis-ready multi-band optical surface-reflectance time series with frequent cloud and swath gaps.",
         "guidance": (
-            "Declare the integer fill value for cloud-masked and out-of-swath pixels as missing data and enforce non-negative reflectance "
-            "bounds. Sub-chunking across time, spectral band, and local spatial blocks lets clear-sky phenology trajectories compress "
-            "tightly while supporting both regional map reads and point pixel-history queries."
+            "Consolidate separate per-band GeoTIFF granules into a single four-dimensional time-band-height-width Zarr array, keeping "
+            "unmultiplied signed sixteen-bit reflectance integers paired with Climate-and-Forecast or Zarr ten-thousandths scale "
+            "metadata (declaring cloud/swath fill codes as missing data) rather than expanding to floats: balanced four-dimensional "
+            "sub-chunks serve both regional map composites and single-farm phenology histories from one store."
         ),
     },
     "hls_s30_sits_4d": {
         "summary": "Dense multi-season optical surface-reflectance time series containing natural cloud dropouts.",
         "guidance": (
-            "Retain native cloud-gap fill markers as missing data rather than pre-interpolating gaps before archival, and apply radiometric "
-            "uncertainty bounds with subtractive dithering so downstream vegetation-index harmonic fits weight only genuine observations "
-            "without quantization stair-stepping."
+            "Preserve integer reflectance counts with declarative scale metadata and never gap-fill cloud dropouts prior to archival; "
+            "leave missing-data markers intact so LPCodec bridges isolated dropouts internally while preserving true observation masks "
+            "for downstream harmonic phenology fits."
         ),
     },
     "hls_s30_sits_clear_4d": {
         "summary": "Cloud-free multi-temporal optical surface-reflectance stack over agricultural and natural landscapes.",
         "guidance": (
-            "On cloud-screened analysis cubes, size sub-chunk tiles across temporal revisits, spectral bands, and spatial patches so seasonal "
-            "reflectance evolution and visible-to-infrared band ratios are predicted jointly, with chunk-global dithering preventing "
-            "tile-boundary seams in mosaic composites."
+            "Store scaled integer reflectance counts in one four-dimensional array and use reader-side output-type conversion (with "
+            "unclipped dither widening into half-precision or brain-floating-point) during machine-learning training rather than storing "
+            "duplicate floating-point copies."
         ),
     },
     "sentinel1_rtc_4d": {
         "summary": "Radiometrically terrain-corrected dual-polarization radar backscatter time series.",
         "guidance": (
-            "Linear-power radar terrain-corrected backscatter exhibits multiplicative speckle across several decades of dynamic range; configure "
-            "a relative-error tolerance with a strictly positive clamp and radar shadow/layover not-a-number masking so dark calm water and "
-            "bright urban/mountain returns retain uniform decibel accuracy."
+            "Keep linear-power terrain-corrected backscatter in native floating point (rather than converting to truncated decibel bytes "
+            "that bias spatial multi-looking) and pair LPCodec's relative-error tolerance with dither-with-relative mode, a strictly "
+            "positive range clamp, and radar-shadow missing-data masks."
         ),
     },
     "sentinel2_l2a_4d": {
         "summary": "Multi-temporal ten-meter optical surface-reflectance cube with zero no-data swath margins.",
         "guidance": (
-            "Declare zero swath-margin fill values as missing data (or list special scene-classification integers as lossless categorical "
-            "values if mixed in-band) and enforce non-negative surface reflectance bounds. Subtractive dithering eliminates false contour "
-            "banding over coastal water and smooth desert or snow scenes while keeping four-dimensional chunks seam-free."
+            "Keep unsigned integer reflectance digital numbers with Zarr or Climate-and-Forecast scale-and-offset metadata rather than "
+            "multiplying by decimal ten-thousandths into floats, declare zero swath margins as missing data, and list any in-band "
+            "saturation codes in categorical-values so lossy dithering never collides with special flags."
         ),
     },
 
@@ -381,73 +392,73 @@ DATASET_GUIDANCE: dict[str, dict[str, str]] = {
     "ligo_gw150914_strain_1d": {
         "summary": "Laser interferometer gravitational-wave strain time series dominated by steep seismic and quantum noise walls.",
         "guidance": (
-            "Archive calibrated strain losslessly for primary event catalogs, or set additive error bounds well below the interferometer "
-            "in-band strain noise floor with subtractive dithering for bulk auxiliary channels—guaranteeing that matched-filter template "
-            "cross-correlations suffer zero waveform phase or amplitude bias."
+            "Keep each interferometer channel in its own contiguous time-indexed floating-point array segmented into multi-second "
+            "sub-chunks for rapid event-window byte-range retrieval. Primary calibrated strain stays bit-exact lossless, while bulk "
+            "auxiliary monitor channels can apply raw converter integers with scale metadata or sub-noise dithered bounds."
         ),
     },
     "tess_wasp18b_lc_1d": {
         "summary": "Space-telescope exoplanet transit photometric flux light curve with per-cadence photon-shot uncertainty.",
         "guidance": (
-            "Pass the pipeline's per-cadence photometric uncertainty column as a companion error map and declare momentum-dump or safe-mode "
-            "gaps as missing data. Subtractive dithering is essential here so phase-folded secondary-eclipse and transit-depth averages "
-            "converge as the inverse square root of stacked transits without quantization plateaus."
+            "Store cadence timestamps and calibrated flux as separate parallel one-dimensional arrays per target star (lossless on the "
+            "barycentric time array, companion photometric-error map plus subtractive dithering on flux) so phase-folded transit stacks "
+            "converge cleanly across hundreds of orbits."
         ),
     },
     "wmap_cmb_healpix_1d": {
         "summary": "Full-sky cosmic microwave background temperature anisotropy map in nested spherical pixelation with hit-count noise.",
         "guidance": (
-            "Keep spherical sky maps in nested hierarchical pixel order so consecutive one-dimensional indices trace spatially local sky "
-            "patches, and supply the per-pixel radiometer noise derived from observation hit counts as the companion uncertainty map so "
-            "ecliptic-pole deep fields keep higher precision than lightly scanned ecliptic-plane pixels."
+            "Order one-dimensional spherical sky arrays in nested hierarchical pixelation rather than latitude-ring order so adjacent "
+            "indices trace compact sky patches, and pass the radiometer noise map derived from scan hit counts so deeply observed "
+            "ecliptic poles retain finer precision than lightly scanned ecliptic regions."
         ),
     },
     "chime_frb_waterfall_2d": {
         "summary": "Radio-telescope fast radio burst dynamic spectrum across frequency channels and millisecond time samples.",
         "guidance": (
-            "Declare radio-frequency-interference excised channels as missing data and tile across both frequency and arrival time so "
-            "dispersed broadband sweeps remain locally coherent. Subtractive dithering preserves coherent dedispersion signal-to-noise "
-            "when summing across hundreds of frequency channels to detect faint sub-threshold bursts."
+            "When beamformers output low-bit-depth unsigned filterbank integers before flux calibration, store the raw integer stream "
+            "with per-channel gain/offset metadata (marking excised interference channels as missing data) so joint time-frequency "
+            "prediction tracks dispersed sweeps without float expansion."
         ),
     },
     "desi_galaxy_spectra_2d": {
         "summary": "Multiplexed fiber-fed optical galaxy spectra paired with inverse-variance sky-and-readout noise arrays.",
         "guidance": (
-            "Convert each spectrum's official inverse-variance array into a per-wavelength standard-error map (masking zero-weight skylines "
-            "and cosmic-ray hits as missing data) so noisy night-sky emission lines are quantized coarsely while continuum and faint emission "
-            "lines retain full redshift-fitting precision."
+            "Convert the pipeline's inverse-variance array into a companion sigma map (mapping zero-weight cosmic-ray and skyline pixels "
+            "to missing data): bright night-sky emission residuals are quantized coarsely in proportion to their large sky noise, while "
+            "clean continuum windows keep full redshift-fitting precision."
         ),
     },
     "jwst_smacs0723_nircam_3d": {
         "summary": "Deep space-telescope near-infrared multi-filter galaxy-cluster image mosaic with Poisson-plus-readout error maps.",
         "guidance": (
-            "Pass the pipeline's combined readout-plus-photon uncertainty map directly so ultra-faint sky background and bright galaxy cores "
-            "each match detector statistics. Chunk-global subtractive dithering guarantees that aperture photometry and weak-lensing galaxy "
-            "shape moments remain completely unbiased and free of tile-border artifacts."
+            "Deep drizzled mosaics combine variable exposure weights and span faint sky background to bright galaxy cores: drive encoding "
+            "from the pipeline's readout-plus-Poisson uncertainty map (or LPCodec's combined absolute-and-relative shot-noise tolerance "
+            "on single-exposure frames) so faint halos stay unbiased without overspending bits on bright cores."
         ),
     },
     "jwst_stephans_quintet_ifu_3d": {
         "summary": "Mid-infrared integral-field spectroscopic cube with spatial sky axes, wavelength axis, and detector error cube.",
         "guidance": (
-            "Include wavelength and both sky axes in three-dimensional tiles, mask off-slice detector borders as missing data, and drive "
-            "lossy tolerances from the pipeline's three-dimensional uncertainty cube so shock-excited molecular emission lines and faint "
-            "intergalactic continuum retain unbiased line-flux integrals."
+            "Archive calibrated surface-brightness cubes in one three-dimensional array with off-slice field borders declared as missing "
+            "data and tolerances driven by the pipeline's error cube, enabling narrow wavelength slabs around specific molecular lines "
+            "to be fetched via Zarr box partial reads."
         ),
     },
     "alma_antennae_vis_4d": {
         "summary": "Millimeter radio-interferometer complex visibility measurements with per-baseline thermal weights.",
         "guidance": (
-            "Pass complex visibilities natively alongside a per-visibility thermal standard-error map derived from the interferometer weight "
-            "spectrum. Because aperture-synthesis imaging performs massive weighted Fourier sums over millions of visibilities, unbiased "
-            "subtractive dithering is critical to prevent ghost sources or dynamic-range floors in synthesized sky maps."
+            "Group visibilities by baseline/time, spectral window, and polarization in complex Zarr arrays (or raw correlator integers "
+            "with scale metadata prior to visibility calibration) alongside thermal-weight uncertainty maps; unbiased white dithering "
+            "prevents ghost sources across million-visibility Fourier imaging sums."
         ),
     },
     "sdo_hmi_bvec_4d": {
         "summary": "Spaceborne solar photospheric vector magnetic-field time series with inversion uncertainty maps.",
         "guidance": (
-            "Supply the Milne-Eddington spectropolarimetric inversion uncertainty cube as a companion error map and mark off-limb zero pixels "
-            "as missing data. Subtractive dithering preserves magnetic flux conservation and spatial curl calculations used to monitor "
-            "coronal flare energy buildup."
+            "Keep the three magnetic-field components in one four-dimensional solar-disk time series with off-limb space marked as "
+            "missing data and precision governed by the spectropolarimetric inversion uncertainty cube, preserving flux-balance and "
+            "current-helicity curl diagnostics across active-region emergence."
         ),
     },
 
@@ -455,66 +466,66 @@ DATASET_GUIDANCE: dict[str, dict[str, str]] = {
     "silesia_xray_2d": {
         "summary": "High-bit-depth projection medical radiograph with smooth anatomical attenuation gradients.",
         "guidance": (
-            "For primary clinical diagnostic archives, operate in strictly verified lossless mode so every detector count is bit-exact. "
-            "For research cohort training or rapid teleradiology previews, enforce a non-negative intensity clamp and calibrate tolerances "
-            "to detector quantum noise with subtractive dithering to prevent false Mach-band contours in soft tissue."
+            "Flat-panel X-ray detectors typically capture twelve- or fourteen-bit integers that pipelines left-shift or pad into "
+            "sixteen-bit words: pass the unmultiplied raw detector bit depth directly (or attach Zarr/DICOM window-scale metadata) in "
+            "verified lossless mode, using reader-side output conversion for eight-bit or floating-point viewer previews."
         ),
     },
     "medical_ct_abdo_3d": {
         "summary": "Three-dimensional abdominal computed tomography volume in calibrated Hounsfield attenuation units.",
         "guidance": (
-            "Declare the outside-field-of-view scanner padding marker as missing data; LPCodec automatically protects valid low-density lung "
-            "and air voxels whose quantized values might otherwise collide with the adjacent padding marker. Use lossless storage for primary "
-            "clinical records, or sub-Hounsfield quantum-noise bounds with three-dimensional tiling for large research biobanks."
+            "Store twelve-bit detector attenuation integers with DICOM rescale-slope and intercept metadata (or integer Hounsfield units "
+            "in one three-dimensional Zarr volume rather than hundreds of single-slice files), declaring outside-scanner padding as "
+            "missing data; LPCodec prevents quantized air/lung voxels from colliding with adjacent padding markers."
         ),
     },
     "mri_kspace_complex_3d": {
         "summary": "Raw multi-coil magnetic resonance complex Fourier-space acquisition volume.",
         "guidance": (
-            "Archive complex coil measurements natively across coil, readout, and phase-encode dimensions, calibrating additive tolerances "
-            "from receiver thermal noise measured in outer Fourier corners. Because image reconstruction applies an inverse Fourier transform "
-            "across the entire acquisition grid, white zero-mean dithered error translates cleanly into uniform thermal background noise "
-            "without spatial aliasing rings."
+            "Retain raw complex coil acquisitions in a single complex array across coil and Fourier readout axes, calibrating additive "
+            "tolerance from outer-corner receiver thermal noise. Unbiased white complex dithering maps through inverse Fourier coil "
+            "combination into spatially uniform thermal background without structured aliasing rings."
         ),
     },
     "openneuro_mri_t1w_3d": {
         "summary": "Three-dimensional structural brain magnetic resonance volume with skull-stripped or air background zeros.",
         "guidance": (
-            "Declare zero air/background voxels outside the head mask as missing data and enforce non-negative magnitude bounds. Isotropic "
-            "three-dimensional sub-chunk tiles support fast axial, sagittal, and coronal viewer slicing while keeping cortical gray-white "
-            "matter boundary gradients free of block artifacts."
+            "When scanner reconstructions originate as twelve- or sixteen-bit integers scaled by a header slope into floats, retain the "
+            "raw integer volume with NIfTI/Zarr scale-and-offset metadata instead of materializing scaled floats, declaring air/mask "
+            "zeros as missing data and narrowing on the fly for deep-learning readers."
         ),
     },
     "openneuro_mri_t2star_complex_3d": {
         "summary": "Complex susceptibility-weighted brain magnetic resonance volume combining magnitude and phase.",
         "guidance": (
-            "Compress complex volumetric reconstructions natively rather than splitting magnitude and wrapped phase into separate files, "
-            "avoiding artificial phase-wrap cliffs that defeat spatial predictors and ensuring quantitative susceptibility mapping sees "
-            "isotropic, unbiased complex thermal error."
+            "When scanners export discrete integer magnitude and wrapped-phase images, synthesizing Cartesian complex floats upstream creates "
+            "repeated complex pairs with empty binary gaps that penalize lossless float coding relative to raw integer components; for "
+            "susceptibility inversions, archive the joint complex volume under scanner-noise tolerances so phase-wrap cliffs disappear while "
+            "isotropic complex error is bounded."
         ),
     },
     "silesia_mr_3d": {
         "summary": "Multi-slice clinical magnetic resonance image stack.",
         "guidance": (
-            "Include through-plane slices alongside in-plane rows and columns in three-dimensional sub-chunks so anatomical continuity "
-            "between adjacent slices boosts lossless and near-lossless ratios while allowing single-slice retrieval for radiology viewers."
+            "Consolidate raw scanner integer slice series into three-dimensional volumetric chunks (preserving any header scale factor "
+            "in metadata rather than rescaling pixels) so LPCodec predicts anatomy across through-plane slices as well as in-plane rows "
+            "and columns while supporting fast single-slice viewer reads."
         ),
     },
     "totalseg_ct_organs_3d": {
         "summary": "Three-dimensional multi-organ anatomical segmentation mask volume over human computed tomography.",
         "guidance": (
-            "Always store anatomical organ label masks strictly losslessly. LPCodec's chunk-level categorical dictionary and three-dimensional "
-            "causal neighbor-match predictor compress hundreds of sparse organ identifiers per scan into tiny byte-aligned tiles with instant "
-            "bounding-box organ queries."
+            "Store multi-organ segmentation masks in a single lossless integer volume using canonical anatomical taxonomy IDs (rather "
+            "than exploding dozens of binary per-organ mask files): LPCodec's three-dimensional categorical predictor exploits shared "
+            "organ boundaries and supports instant bounding-box organ extraction."
         ),
     },
     "openneuro_fmri_bold_4d": {
         "summary": "Four-dimensional blood-oxygen-level-dependent functional neuroimaging brain time series.",
         "guidance": (
-            "Keep repetition-time frames and three-dimensional brain voxels together in four-dimensional tiles with out-of-brain zeros "
-            "declared as missing data. Temporal physiological fluctuations ride atop a nearly static anatomical baseline, so four-dimensional "
-            "prediction dramatically outperforms frame-by-frame three-dimensional compression while subtractive dithering preserves voxelwise "
-            "general-linear-model activation statistics."
+            "Keep raw scanner integer volumes across repetition times in one four-dimensional array with NIfTI/Zarr scale metadata and "
+            "out-of-brain zeros marked as missing data: small hemodynamic fluctuations ride atop a static anatomical baseline, letting "
+            "four-dimensional prediction dramatically beat per-volume compression while preserving voxelwise regression statistics."
         ),
     },
 
@@ -522,48 +533,50 @@ DATASET_GUIDANCE: dict[str, dict[str, str]] = {
     "allen_brain_ccfv3_3d": {
         "summary": "Whole-brain three-dimensional hierarchical anatomical atlas parcellation with wide integer region identifiers.",
         "guidance": (
-            "Store brain-atlas ontology identifiers strictly losslessly; even when region labels are sparse thirty-two-bit ontology integers, "
-            "LPCodec maps active labels per chunk and per sub-chunk into compact local indices with three-dimensional boundary prediction, "
-            "enabling rapid sub-volume coordinate lookups."
+            "Keep original thirty-two-bit hierarchical brain-ontology identifiers directly in a lossless Zarr volume without maintaining "
+            "fragile sidecar lookup tables to densify IDs: LPCodec's chunk and sub-chunk categorical dictionaries index active region "
+            "codes automatically and compress contiguous anatomical structures to tiny fractions of a bit per voxel."
         ),
     },
     "emdb_cryoem_map_3d": {
         "summary": "Three-dimensional cryogenic electron-microscopy macromolecular electrostatic potential density map.",
         "guidance": (
-            "Tile isotropically across all three spatial axes and calibrate lossy tolerances from the solvent-shell noise floor outside the "
-            "macromolecular envelope. Subtractive dithering preserves Fourier-shell-correlation resolution curves and atomic model refinement "
-            "densities without smoothing side-chain peaks."
+            "Three-dimensional Fourier reconstructions are genuinely continuous floating-point potential maps: archive them in isotropic "
+            "three-dimensional sub-chunks calibrated to vitreous-ice solvent sigma outside the particle envelope so gold-standard "
+            "Fourier-shell-correlation curves stay flat up to Nyquist frequency without smoothing side-chain peaks."
         ),
     },
     "janelia_fibsem_3d": {
         "summary": "Isotropic nanometer-resolution focused-ion-beam scanning electron microscopy connectomics volume.",
         "guidance": (
-            "Use isotropic three-dimensional sub-chunks aligned with octree visualization bricks so interactive connectomics proofreading "
-            "and automated synapse/membrane neural networks can fetch arbitrary sub-volumes directly. Subtractive dithering calibrated to "
-            "electron-detector shot noise avoids membrane blurring and chunk-border discontinuities that break three-dimensional axon tracing."
+            "Keep raw detector byte or twelve-bit counts with contrast-stretch metadata aligned to isotropic octree viewer bricks (such "
+            "as Neuroglancer): subtractive dithering at electron shot-noise tolerance prevents brick-boundary seams that sever automated "
+            "axon tracings, and unclipped reader-side float widening avoids intensity bias near black/white rails."
         ),
     },
     "janelia_organelle_seg_3d": {
         "summary": "Dense multi-class subcellular organelle segmentation volume derived from volume electron microscopy.",
         "guidance": (
-            "Archive subcellular organelle class maps strictly losslessly so thin endoplasmic-reticulum sheets and mitochondrial cristae "
-            "never suffer morphological erosion; three-dimensional categorical neighbor coding exploits local organelle continuity."
+            "Combine non-overlapping organelle classes into one lossless multi-class label volume rather than separate boolean masks; "
+            "three-dimensional causal neighbor matching preserves thin endoplasmic-reticulum sheets and single-voxel membrane contacts "
+            "with fast sub-volume cutout queries."
         ),
     },
     "cells3d_confocal_4d": {
         "summary": "Four-dimensional dual-channel fluorescence confocal microscopy stack across focal planes and dye channels.",
         "guidance": (
-            "Enforce a non-negative detector count clamp and combine focal depth, fluorescence channel, and lateral coordinates inside "
-            "four-dimensional tiles. For photon-limited fluorescence stacks with bright labeled nuclei over dark cytoplasm, read-plus-shot-noise "
-            "tolerances preserve dim membrane structures while compressing noisy bright puncta efficiently."
+            "Store unstretched raw photomultiplier integer counts with intensity-calibration metadata (rather than linearly stretching "
+            "lower-bit-depth detector readings across the full sixteen-bit range, which injects empty quantization gaps into lossless "
+            "residuals) with a non-negative clamp; for lossy reduction, readout-plus-shot-noise tolerances protect dim membranes while "
+            "compressing noisy bright nuclear puncta."
         ),
     },
     "exafel_diffraction_4d": {
         "summary": "X-ray free-electron laser serial crystallography multi-panel detector frames with sparse Bragg peaks.",
         "guidance": (
-            "Tile across detector panel rows and columns with a non-negative ADU clamp. Calibrate tolerances to detector dark-pedestal "
-            "readout noise (or enable read-plus-shot photon scaling) so background scattering rings compress heavily while sharp high-intensity "
-            "Bragg diffraction spots remain quantitatively unbiased for structure-factor integration."
+            "When raw detector gain-stage integers are available prior to pedestal subtraction, archive the raw stream with panel gain "
+            "and dark-pedestal metadata; on pedestal-corrected floating-point frames, pair the dark-run sigma map with a non-negative "
+            "clamp so background scattering rings compress heavily while intense single-pixel Bragg spots stay strictly bounded."
         ),
     },
 
@@ -571,17 +584,17 @@ DATASET_GUIDANCE: dict[str, dict[str, str]] = {
     "mbari_hydrophone_1d": {
         "summary": "Continuous deep-ocean cabled observatory broadband hydrophone acoustic pressure stream.",
         "guidance": (
-            "Partition continuous twenty-four-bit-in-thirty-two-bit hydrophone streams into multi-second sub-chunks for low-latency time-window "
-            "retrieval. When archiving at ambient ocean-noise tolerances, subtractive dithering guarantees flat spectral noise floors without "
-            "harmonic distortion spurs in whale-call spectrograms or ship-noise power spectra."
+            "Instead of left-shifting or padding twenty-four-bit sigma-delta hydrophone samples into thirty-two-bit words (or converting "
+            "to micro-Pascal floats), stream native twenty-four-bit packed integers paired with hydrophone sensitivity scale metadata "
+            "and concatenate acquisition buffers via zero-transcode Zarr frame muxing."
         ),
     },
     "porotomo_das_2d": {
         "summary": "Geothermal field distributed acoustic sensing fiber-optic strain-rate array across channels and time.",
         "guidance": (
-            "Tile jointly across adjacent fiber gauge channels and time samples so propagating seismic wavefronts are predicted across both "
-            "space and time. Maintain unbiased subtractive dithering at optical interrogator floor tolerances so cross-channel seismic "
-            "interferometry and beamforming stacks gain full square-root-of-channels array processing sensitivity."
+            "Archive interrogator phase-rate integers directly with radian-to-strain scale metadata in two-dimensional channel-by-time "
+            "chunks (muxing incoming time windows without re-encoding at the wellhead gateway) so joint channel-time prediction tracks "
+            "propagating seismic moveouts while white dithering preserves full array-beamforming gain."
         ),
     },
 
@@ -589,31 +602,32 @@ DATASET_GUIDANCE: dict[str, dict[str, str]] = {
     "pam_audiomoth_bird_1d": {
         "summary": "Autonomous forest biodiversity recorder audible-band avian soundscape waveform.",
         "guidance": (
-            "On battery-powered field recorders using `LPCodec-Micro` or archive servers ingesting multi-terabyte ecoacoustic deployments, "
-            "lossless mode preserves exact waveforms while ambient-preamp-floor dithered tolerances shrink long quiet intervals without "
-            "introducing spectral bird-call artifacts or frame-boundary clicks."
+            "Keep raw microphone converter integers with acoustic gain metadata: on low-power field recorders running LPCodec-Micro in "
+            "SRAM, encode fixed-length buffers as standalone streaming frames and mux them directly into cloud Zarr chunks upon SD-card "
+            "harvest without decompression, or apply preamp-floor dithering on multi-terabyte ecoacoustic archives."
         ),
     },
     "pam_bat_ultrasound_1d": {
         "summary": "High-sample-rate ultrasonic passive acoustic recording capturing frequency-modulated bat echolocation calls.",
         "guidance": (
-            "Ultrasonic sampling rates produce vast predominantly thermal-noise streams punctuated by brief, high-slew-rate echolocation "
-            "chirps; second-order linear prediction tracks narrowband chirp sweeps cleanly while subtractive dithering at microphone thermal "
-            "noise preserves spectrogram call-onset timing and harmonic ratios."
+            "Store raw twelve- or sixteen-bit ultrasonic converter samples in sub-second sub-chunks so automated call detectors can "
+            "fetch short candidate windows via HTTP byte ranges without downloading multi-minute files; second-order prediction follows "
+            "rapid frequency-modulated chirps while thermal-floor dithering keeps spectrogram backgrounds uniform."
         ),
     },
     "xiph_ed_audio_mono_1d": {
         "summary": "Reference monophonic studio audio waveform mixing dialogue, Foley effects, and music.",
         "guidance": (
-            "Use lossless mode for archival master stems, or apply uniform subtractive dithering when bit-rate reduction without psychoacoustic "
-            "filterbank pre-echo or block framing delay is desired."
+            "Keep native integer pulse-code waveforms (never normalized float waveforms with wasted mantissa bits) in lossless mode for "
+            "master stems, or apply subtractively dithered integer tolerances when sample-accurate random access and zero filterbank "
+            "pre-echo are needed inside multi-modal Zarr datasets."
         ),
     },
     "xiph_ed_audio_stereo_2d": {
         "summary": "Interleaved stereophonic waveform exhibiting strong left-right inter-channel coherence.",
         "guidance": (
-            "Keep the two-element stereo channel axis together with sample time so LPCodec exploits inter-channel mid/side correlation "
-            "alongside temporal waveform prediction within each byte-aligned audio tile."
+            "Keep synchronized multi-microphone or stereo integer channels in a single two-dimensional time-by-channel array so LPCodec's "
+            "inter-channel reference scaling exploits shared acoustic wavefronts alongside temporal waveform prediction inside each tile."
         ),
     },
 
@@ -621,80 +635,85 @@ DATASET_GUIDANCE: dict[str, dict[str, str]] = {
     "miranda_density_3d": {
         "summary": "Double-precision hydrodynamics Rayleigh-Taylor instability fluid-density simulation volume.",
         "guidance": (
-            "Tile isotropically in three dimensions and enforce physical density bounds matching the two-fluid extremes. Subtractive-dithered "
-            "error control guarantees strict pointwise error bounds across sharp mixing-layer interfaces without Gibbs oscillatory ringing "
-            "that violates positivity or conservation diagnostics."
+            "Enforce physical two-fluid density bounds via ValidRange on continuous solver floats so lossy reconstructions never "
+            "overshoot pure-fluid limits across sharp mixing interfaces (where spectral and wavelet codecs ring), and let visualization "
+            "clients narrow double-precision checkpoints to single or half precision on the fly during partial box reads."
         ),
     },
     "nyx_baryon_density_3d": {
         "summary": "Cosmological hydrodynamics baryon overdensity volume spanning underdense cosmic voids and dense filaments.",
         "guidance": (
-            "Because cosmological baryon density spans many orders of magnitude from deep voids to collapsed halos, always pair a relative-error "
-            "tolerance with a strictly positive physical clamp so void Lyman-alpha forest statistics and halo mass profiles both maintain "
-            "bounded fractional accuracy."
+            "Cosmological density fields span many orders of magnitude from deep voids to collapsed halos: pair LPCodec's relative or "
+            "combined absolute-and-relative tolerance with dither-with-relative mode and a strictly positive clamp on native density "
+            "floats rather than archiving log-density (which biases spatial mass-conservation integrals)."
         ),
     },
 
     # --- 9. Environmental Station & Sensor Telemetry Columns (tabular) ---
     "pco_airq_kafkats_1d": {
-        "summary": "Sixty-four-bit message-broker ingestion timestamps from multi-sensor environmental telemetry.",
+        "summary": "Sixty-four-bit message-broker ingestion timestamps from environmental sensor telemetry.",
         "guidance": (
-            "Always compress event and ingestion timestamps strictly losslessly; first-order differencing inside LPCodec reduces monotonic "
-            "millisecond clock increments to tiny jitter residuals while allowing direct indexed time-slice lookups."
+            "Split multiplexed multi-sensor logs into per-sensor channels with separate time and value arrays, store timestamps in "
+            "native millisecond Climate-and-Forecast units rather than padding milliseconds by a million into nanosecond integers, and "
+            "record broker ingestion lag as a small integer offset from the sensor clock instead of a duplicate sixty-four-bit timestamp."
         ),
     },
     "pco_airq_timestamp_1d": {
         "summary": "Sixty-four-bit sensor-originating measurement clock column with periodic sampling cadence.",
         "guidance": (
-            "Keep sensor clock columns strictly lossless; LPCodec automatically exploits near-constant sampling intervals and integer "
-            "greatest-common-divisor tick multiples without custom schema configuration."
+            "Partition telemetry tables by sensor with separate lossless time and physical-value arrays, and express clocks in native "
+            "microsecond or millisecond Climate-and-Forecast time units rather than nanosecond multiples: per-sensor isolation exposes "
+            "regular sampling intervals that vanish when asynchronous sensors are interleaved."
         ),
     },
     "pco_airq_p03_1d": {
         "summary": "Optical particle-counter ultra-fine count column from stationary air-quality monitoring.",
         "guidance": (
-            "Enforce a non-negative integer count clamp; compress losslessly for regulatory reporting, or use Poisson counting-noise bounds "
-            "with subtractive dithering on high-rate edge sensor streams (including multiplexed multi-sensor struct wrappers on microcontrollers)."
+            "Separate per-sensor measurement channels from timestamps, strip fixed air-volume integer multipliers (declaring the factor "
+            "via Climate-and-Forecast scale-factor or Zarr scale-offset metadata on raw chamber counts), and stack co-sampled particle "
+            "size bins into a two-dimensional time-by-channel array so cross-bin correlation compresses all bins jointly."
         ),
     },
     "pco_airq_pm25_1d": {
         "summary": "Particulate-matter mass-concentration sensor telemetry column exhibiting long clean baselines and smoke spikes.",
         "guidance": (
-            "Enable a non-negative physical concentration clamp (and exact zero preservation if zero denotes below-detection-limit clean air) "
-            "so long baseline runs compress tightly while transient wildfire or traffic plumes retain full peak fidelity."
+            "Store each station's particulate channels separately from its timestamp array (or as a time-by-channel matrix across "
+            "correlated size fractions of that sensor), pairing a non-negative clamp with sensor repeatability bounds so calm clean-air "
+            "baselines compress tightly while wildfire or traffic plumes retain full peak accuracy."
         ),
     },
 
     # --- 10. Planetary Geospatial Foundation-Model Embeddings (embeddings) ---
     "tessera_scales_3d": {
-        "summary": "Per-pixel positive normalization scale maps accompanying quantized geospatial foundation-model embeddings.",
+        "summary": "Per-pixel positive normalization scale maps from legacy split-quantized geospatial embedding archives.",
         "guidance": (
-            "Because every embedding channel at a pixel is multiplied by its scale factor during dequantization, archive scale maps either "
-            "losslessly or under a tight relative-error tolerance with zero no-data masking and strictly positive clamping on valid land/ocean "
-            "pixels so vector norms never drift."
+            "For new geospatial embedding releases, do not split outputs into value and scale arrays—simply compress the native "
+            "single-precision floating-point embeddings as one LPCodec Zarr array. When maintaining legacy split archives, keep scale "
+            "maps lossless or tightly relative-bounded with water not-a-number masks and strictly positive clamping."
         ),
     },
     "tessera_embeddings_4d": {
-        "summary": "Quantized signed-byte geospatial foundation-model feature embeddings across latent channels and spatial tiles.",
+        "summary": "Quantized signed-byte geospatial foundation-model feature embeddings from legacy split-array stores.",
         "guidance": (
-            "Keep spatial tile height and width large inside each Zarr chunk while letting LPCodec size sub-chunks automatically: learned "
-            "latent channels are nearly orthogonal across channels yet remain spatially smooth across neighboring land parcels, and "
-            "subtractive dithering preserves unbiased cosine-similarity and linear-probe downstream accuracy."
+            "Unlike discrete hardware sensors, neural embeddings originate in continuous floating point: compress the native "
+            "single-precision floating-point embeddings directly as one LPCodec Zarr array calibrated to satellite revisit noise rather "
+            "than splitting into signed-byte values plus scale arrays, using reader-side narrowing when compact RAM tensors are wanted."
         ),
     },
     "tessera_v2_matryoshka_4d": {
-        "summary": "Floating-point nested-prefix Matryoshka geospatial embeddings where early channels carry nested coarse-to-fine energy.",
+        "summary": "Floating-point nested-prefix Matryoshka geospatial embeddings where early channels carry coarse-to-fine energy.",
         "guidance": (
-            "Construct a per-channel companion uncertainty map weighted inversely by nested prefix importance so leading Matryoshka dimensions "
-            "used by lightweight downstream searches retain tight precision while tail refinement channels compress aggressively—and store "
-            "leading channel slices in separate or prefix-accessible sub-chunks for partial-prefix reads."
+            "Simply store and compress the native single-precision floating-point embeddings in a single Zarr array without splitting "
+            "into value and scale arrays. Pair a prefix-graded per-channel uncertainty map with channel-grouped sub-chunks so leading "
+            "Matryoshka dimensions stay tight, tail channels compress aggressively, and small parcels or channel prefixes read selectively."
         ),
     },
     "tessera_v2_matryoshka_int8_4d": {
         "summary": "Signed-byte pre-quantized nested-prefix Matryoshka geospatial foundation-model embeddings.",
         "guidance": (
-            "Pair prefix-weighted per-channel tolerances with LPCodec's per-slice step-scale adaptation so variable bit allocation across "
-            "early versus late Matryoshka channels is achieved directly on integer feature maps without re-projecting to floating point."
+            "Producers should archive native single-precision floating-point Matryoshka embeddings directly rather than pre-splitting "
+            "into signed-byte codes and scale rasters. When recompressing already-published byte-plus-scale archives without upstream "
+            "floats, unpack to floating point with zero-pinning disabled so shoreline water masks and zero midpoints never collide."
         ),
     },
 }

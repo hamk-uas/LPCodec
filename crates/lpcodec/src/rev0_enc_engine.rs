@@ -10373,45 +10373,76 @@ pub(crate) mod float_map {
         if n_valid < 16 || n_nonzero < 4 {
             return None;
         }
-        let step = (n_valid / 64).max(1);
+        let mag_mask = (1u64 << (w - 1)) - 1;
+        let mant_mask = (1u64 << m) - 1;
+        let step = (n_nonzero / 64).max(1);
         let mut seen = 0usize;
+        let mut or_mag = 0u64;
+        let mut max_nz_mag = 0u64;
+        let mut min_nz_exp = u32::MAX;
+        let mut has_subnormal = false;
         for (&r, &ok) in raw_vals.iter().zip(valid.iter()) {
-            if !ok {
+            if !ok || !raw_float_is_finite(dtype, r) {
                 continue;
+            }
+            let mag = r & mag_mask;
+            if mag == 0 {
+                continue;
+            }
+            or_mag |= mag;
+            if mag > max_nz_mag {
+                max_nz_mag = mag;
+            }
+            let e = ((mag >> m) & exp_mask) as u32;
+            if e == 0 {
+                has_subnormal = true;
+            } else if e < min_nz_exp {
+                min_nz_exp = e;
             }
             if seen % step == 0 && probe_raw.len() < 64 {
                 probe_raw.push(r);
             }
             seen += 1;
         }
+        let n_finite_probe = probe_raw.len();
+        if n_finite_probe < 8 {
+            return None;
+        }
 
-        // Also include smallest positive difference among adjacent probe values as a dynamic candidate.
+        // Skip subnormal/non-finite and pure dyadic powers of two (`0.25, 0.5, 1.0`),
+        // which `TotalOrderTzSqueeze` already represents bit-exactly with zero ULP stream.
         let mut cands: Vec<u64> = Vec::with_capacity(CANDIDATES_F64.len() + 2);
         for &c in CANDIDATES_F64 {
             let bits = f64_to_raw_float_rne(dtype, c);
             let se = (bits >> m) & exp_mask;
-            if se > 0 && se < exp_mask {
+            if se > 0 && se < exp_mask && (bits & mant_mask) != 0 {
                 cands.push(bits);
             }
         }
 
-        // Compute common trailing zeros `tz` so DecimalScale only activates if it beats `TotalOrderTz`.
-        let mag_mask = (1u64 << (w - 1)) - 1;
-        let mut or_mag = 0u64;
-        for (&r, &ok) in raw_vals.iter().zip(valid.iter()) {
-            if ok {
-                or_mag |= r & mag_mask;
-            }
-        }
         let tz = if or_mag == 0 {
             m
         } else {
             or_mag.trailing_zeros().min(m)
         };
         let tz_eff_w = w - tz;
+        let m_eff = m - tz;
+        let offset_s = if !has_subnormal && min_nz_exp != u32::MAX && min_nz_exp > 0 {
+            (u64::from(min_nz_exp) << m_eff) - 1
+        } else {
+            0
+        };
+        let max_sq = (max_nz_mag >> tz).saturating_sub(offset_s);
+        let squeezed_eff_w = if max_sq == 0 {
+            tz_eff_w
+        } else {
+            (65 - max_sq.leading_zeros()).min(tz_eff_w)
+        };
+        let max_probe_exp = ((max_nz_mag >> m) & exp_mask) as u32;
 
-        let mut best_cand: Option<(u64, u32, u32)> = None; // (scale_bits, exact_hits, q_bits)
+        let mut valid_cands: Vec<(u64, u32, u32)> = Vec::new(); // (scale_bits, q_bits, exact_hits)
         for &sbits in &cands {
+            let se = ((sbits >> m) & exp_mask) as u32;
             let scale = raw_float_to_f64(dtype, sbits);
             if !(scale > 0.0) || !scale.is_finite() {
                 continue;
@@ -10420,9 +10451,6 @@ pub(crate) mod float_map {
             let mut near_hits = 0u32;
             let mut max_abs_q = 0u64;
             for &r in &probe_raw {
-                if !raw_float_is_finite(dtype, r) {
-                    continue;
-                }
                 let x = raw_float_to_f64(dtype, r);
                 if !x.is_finite() {
                     continue;
@@ -10448,78 +10476,81 @@ pub(crate) mod float_map {
             } else {
                 66 - max_abs_q.leading_zeros()
             };
-            // Require >= 90% EXACT 0-ULP hits (prevents false triggers when scale <= float ULP)
-            // AND meaningful bit-width reduction over `TotalOrderTz` (`w - tz`).
-            if (exact_hits as usize) * 10 >= probe_raw.len() * 9
-                && (near_hits as usize) * 20 >= probe_raw.len() * 19
-                && q_bits + 6 < tz_eff_w
+            let coarse_vs_ulp = max_probe_exp == 0 || se + m >= max_probe_exp + 3;
+            if ((exact_hits as usize) * 10 >= n_finite_probe * 9 || coarse_vs_ulp)
+                && (near_hits as usize) * 20 >= n_finite_probe * 19
+                && q_bits + 4 < squeezed_eff_w
+                && !valid_cands.iter().any(|&(sb, _, _)| sb == sbits)
             {
-                if best_cand.is_none_or(|(_, bh, bq)| exact_hits > bh || (exact_hits == bh && q_bits < bq))
-                {
-                    best_cand = Some((sbits, exact_hits, q_bits));
-                }
+                valid_cands.push((sbits, q_bits, exact_hits));
             }
         }
+        valid_cands.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.2.cmp(&a.2)));
 
-        let (scale_bits, _, _) = best_cand?;
-        let scale = raw_float_to_f64(dtype, scale_bits);
-        if !(scale > 0.0) || !scale.is_finite() {
-            return None;
-        }
-
-        let mut qvals = vec![0i64; raw_vals.len()];
-        let mut ulp_errs = vec![0i64; raw_vals.len()];
-        let mut all_ulp_zero = true;
-        let mut max_abs_q = 0u64;
-        let mut ulp_bad = 0usize;
-
-        for (i, (&r, &ok)) in raw_vals.iter().zip(valid.iter()).enumerate() {
-            if !ok {
+        for ci_v in 0..valid_cands.len() {
+            let (scale_bits, _, _) = valid_cands[ci_v];
+            let scale = raw_float_to_f64(dtype, scale_bits);
+            if !(scale > 0.0) || !scale.is_finite() {
                 continue;
             }
-            let x = raw_float_to_f64(dtype, r);
-            let q = if raw_float_is_finite(dtype, r) && x.is_finite() {
-                let qf = (x / scale).round();
-                if qf.is_finite() && qf.abs() <= (1u64 << 44) as f64 {
-                    qf as i64
+
+            let mut qvals = vec![0i64; raw_vals.len()];
+            let mut ulp_errs = vec![0i64; raw_vals.len()];
+            let mut all_ulp_zero = true;
+            let mut max_abs_q = 0u64;
+            let mut ulp_gt1 = 0usize;
+            let mut ulp_bad = 0usize;
+
+            for (i, (&r, &ok)) in raw_vals.iter().zip(valid.iter()).enumerate() {
+                if !ok {
+                    continue;
+                }
+                let x = raw_float_to_f64(dtype, r);
+                let q = if raw_float_is_finite(dtype, r) && x.is_finite() {
+                    let qf = (x / scale).round();
+                    if qf.is_finite() && qf.abs() <= (1u64 << 44) as f64 {
+                        qf as i64
+                    } else {
+                        0
+                    }
                 } else {
                     0
-                }
-            } else {
-                0
-            };
-            qvals[i] = q;
-            max_abs_q = max_abs_q.max(q.unsigned_abs());
-            let hat = soft_ieee_mul_i64(q, scale_bits, dtype);
-            let err = wrap_sub(total_order_encode(r, w), total_order_encode(hat, w), w);
-            ulp_errs[i] = err;
-            if err != 0 {
-                all_ulp_zero = false;
-                if err.unsigned_abs() > 2 {
-                    ulp_bad += 1;
+                };
+                qvals[i] = q;
+                max_abs_q = max_abs_q.max(q.unsigned_abs());
+                let hat = soft_ieee_mul_i64(q, scale_bits, dtype);
+                let err = wrap_sub(total_order_encode(r, w), total_order_encode(hat, w), w);
+                ulp_errs[i] = err;
+                if err != 0 {
+                    all_ulp_zero = false;
+                    if err.unsigned_abs() > 1 {
+                        ulp_gt1 += 1;
+                    }
+                    if err.unsigned_abs() > 2 {
+                        ulp_bad += 1;
+                    }
                 }
             }
-        }
 
-        // Abort decimal scale if too many full-block elements deviate significantly,
-        // or if `q_width + ulp overhead` doesn't beat `TotalOrderTz`.
-        if ulp_bad * 20 > n_valid {
-            return None;
-        }
+            if ulp_bad * 20 > n_nonzero || (ci_v + 1 < valid_cands.len() && ulp_gt1 * 100 > n_nonzero) {
+                continue;
+            }
 
-        let q_width = if max_abs_q == 0 {
-            8
-        } else {
-            (66 - max_abs_q.leading_zeros()).clamp(8, 64)
-        };
-        let extra_ulp_budget = if all_ulp_zero { 0 } else { 4 };
-        if q_width + extra_ulp_budget >= tz_eff_w {
-            return None;
+            let q_width = if max_abs_q == 0 {
+                8
+            } else {
+                (66 - max_abs_q.leading_zeros()).clamp(8, 64)
+            };
+            let extra_ulp_budget = if all_ulp_zero { 0 } else { 4 };
+            if q_width + extra_ulp_budget >= squeezed_eff_w {
+                continue;
+            }
+            if all_ulp_zero {
+                ulp_errs.clear();
+            }
+            return Some((scale_bits, qvals, ulp_errs, q_width, all_ulp_zero));
         }
-        if all_ulp_zero {
-            ulp_errs.clear();
-        }
-        Some((scale_bits, qvals, ulp_errs, q_width, all_ulp_zero))
+        None
     }
 
     /// Fast O(N) zero-crossing screen used by `FloatMode::AdaptiveSignMagFast`.
@@ -20029,12 +20060,62 @@ pub(crate) mod nd {
             best_ent.as_mut(),
         );
 
+        if dtype.is_float()
+            && float_meta.is_some_and(|m| {
+                m.kind == FloatEncodingKind::DecimalScale && !m.all_ulp_zero
+            })
+        {
+            let (mut tz_fm, tz_vals, _, _, _) = float_forward(
+                &raw_perm,
+                &cont_valid,
+                dtype,
+                NodataValue::None,
+                FloatMode::TotalOrderTzSqueeze,
+            );
+            tz_fm.all_nans_canonical = float_meta.map_or(true, |m| m.all_nans_canonical);
+            let mut tz_trial = BitWriter::with_capacity_bytes(best_lp.byte_len() + 32);
+            let mut tz_bd = BitBreakdown::default();
+            let mut tz_ent = entropy_acc.as_deref().map(EvalAcc::empty_like);
+            encode_subchunk_lp_body(
+                &mut tz_trial,
+                tz_vals,
+                &valid,
+                sem_lp_ref,
+                cont_valid.clone(),
+                None,
+                &eff_shape,
+                dtype,
+                tz_fm.eff_width,
+                Some(tz_fm),
+                &nan_payloads,
+                &[],
+                &[],
+                has_nodata,
+                chunk_int_mult,
+                config,
+                &mut tz_bd,
+                tz_ent.as_mut(),
+            );
+            if tz_trial.bit_len() < best_lp.bit_len() {
+                best_lp = tz_trial;
+                best_bd = tz_bd;
+                best_ent = tz_ent;
+            }
+        }
+
         let try_sign_mag = dtype.is_float()
-            && float_meta.is_some_and(|m| m.kind == FloatEncodingKind::TotalOrderTzSqueeze)
+            && float_meta.is_some_and(|m| {
+                m.kind == FloatEncodingKind::TotalOrderTzSqueeze
+                    || (m.kind == FloatEncodingKind::DecimalScale && !m.all_ulp_zero)
+            })
             && match config.float_mode {
                 FloatMode::AdaptiveSignMag => true,
                 FloatMode::AdaptiveSignMagFast | FloatMode::AdaptiveSignMagFastNoDecimal => {
-                    screen_sign_mag_gate(&raw_perm, &cont_valid, dtype) == SignMagGate::TryBoth
+                    let g = screen_sign_mag_gate(&raw_perm, &cont_valid, dtype);
+                    g == SignMagGate::TryBoth
+                        || (g == SignMagGate::OnlySignMag
+                            && float_meta
+                                .is_some_and(|m| m.kind == FloatEncodingKind::DecimalScale))
                 }
                 _ => false,
             };
@@ -20143,12 +20224,63 @@ pub(crate) mod nd {
                     fg_fmeta.is_some_and(|m| m.kind == FloatEncodingKind::SignSplitCenteredMag);
             }
 
+            if dtype.is_float()
+                && fg_fmeta.is_some_and(|m| {
+                    m.kind == FloatEncodingKind::DecimalScale && !m.all_ulp_zero
+                })
+            {
+                let (mut tz_fm, tz_vals, _, _, _) = float_forward(
+                    &raw_perm,
+                    &fg_valid,
+                    dtype,
+                    NodataValue::None,
+                    FloatMode::TotalOrderTzSqueeze,
+                );
+                tz_fm.all_nans_canonical = float_meta.map_or(true, |m| m.all_nans_canonical);
+                let mut bg_tz_trial = BitWriter::with_capacity_bytes(best_lp.byte_len() + 32);
+                let mut bg_tz_bd = BitBreakdown::default();
+                let mut bg_tz_ent = entropy_acc.as_deref().map(EvalAcc::empty_like);
+                encode_subchunk_lp_body(
+                    &mut bg_tz_trial,
+                    tz_vals,
+                    &valid,
+                    sem_lp_ref,
+                    fg_valid.clone(),
+                    Some(bg_raw),
+                    &eff_shape,
+                    dtype,
+                    tz_fm.eff_width,
+                    Some(tz_fm),
+                    &nan_payloads,
+                    &[],
+                    &[],
+                    has_nodata,
+                    chunk_int_mult,
+                    config,
+                    &mut bg_tz_bd,
+                    bg_tz_ent.as_mut(),
+                );
+                if bg_tz_trial.bit_len() < best_lp.bit_len() {
+                    best_lp = bg_tz_trial;
+                    best_bd = bg_tz_bd;
+                    best_ent = bg_tz_ent;
+                    best_is_sign_mag = false;
+                }
+            }
+
             let try_fg_sm = dtype.is_float()
-                && fg_fmeta.is_some_and(|m| m.kind == FloatEncodingKind::TotalOrderTzSqueeze)
+                && fg_fmeta.is_some_and(|m| {
+                    m.kind == FloatEncodingKind::TotalOrderTzSqueeze
+                        || (m.kind == FloatEncodingKind::DecimalScale && !m.all_ulp_zero)
+                })
                 && match config.float_mode {
                     FloatMode::AdaptiveSignMag => true,
                     FloatMode::AdaptiveSignMagFast | FloatMode::AdaptiveSignMagFastNoDecimal => {
-                        screen_sign_mag_gate(&raw_perm, &fg_valid, dtype) == SignMagGate::TryBoth
+                        let g = screen_sign_mag_gate(&raw_perm, &fg_valid, dtype);
+                        g == SignMagGate::TryBoth
+                            || (g == SignMagGate::OnlySignMag
+                                && fg_fmeta
+                                    .is_some_and(|m| m.kind == FloatEncodingKind::DecimalScale))
                     }
                     _ => false,
                 };

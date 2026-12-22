@@ -137,7 +137,7 @@ def main() -> None:
         ("LPCodecD\nSubDith", pde_by["lpcodecd-subdith"]["ac1"], "#047857"),
         ("ZFP 1.0\n(Block 4x4)", pde_by["zfp-abs"]["ac1"], "#64748b"),
         ("LERC 4.0\n(Tile Quant)", pde_by["lerc"]["ac1"], "#7c3aed"),
-        ("GeoZL-Linear\n(Undithered)", pde_by["geozl-med-entropy-linear"]["ac1"], "#0891b2"),
+        ("GeoZL-Linear", pde_by["geozl-med-entropy-linear"]["ac1"], "#0891b2"),
         ("Quant+Pcodec\n(Undithered)", pde_by["quant-pco"]["ac1"], "#d97706"),
         ("SPERR 0.8\n(Wavelet)", pde_by["sperr-pwe"]["ac1"], "#dc2626"),
         ("MGARD 1.7\n(Multigrid)", hpc_pde["mgard_abs"]["ac1"], "#0284c7"),
@@ -162,7 +162,7 @@ def main() -> None:
     style_ax(ax)
     box_items = [
         ("LPCodecD\nSubDith", pde_by["lpcodecd-subdith"]["box16_excess"], "#047857"),
-        ("GeoZL-Linear\n(Undithered)", pde_by["geozl-med-entropy-linear"]["box16_excess"], "#0891b2"),
+        ("GeoZL-Linear", pde_by["geozl-med-entropy-linear"]["box16_excess"], "#0891b2"),
         ("Quant+Pcodec\n(Undithered)", pde_by["quant-pco"]["box16_excess"], "#d97706"),
         ("ZFP 1.0\n(Block 4x4)", pde_by["zfp-abs"]["box16_excess"], "#64748b"),
         ("LERC 4.0\n(Tile Quant)", pde_by["lerc"]["box16_excess"], "#7c3aed"),

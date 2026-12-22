@@ -150,7 +150,7 @@ Vertical ocean salinity profiles (`practical salinity units`, `PSU`) collected a
 #### `argo_socean_temp_2d`
 - **Array**: `2D (304 × 396)` `[profile, pressure_level]`, `float32` (482 KB), `nodata=NaN` (28.0% missing).
 - **Uncertainty & Stratum**: Native archive/calibration `sigma/` map (median `σ = 0.002`, degC (ITS-90); `VQ-Xovr`: `±0.008893` median) · Stratum: *Weather NWP, Climate Reanalysis & Ocean Grids (`27.5%` global share)*.
-- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.86×`** (`2.85×`) · `±0.25σ` **`8.06×`** (`7.91×`) · `±0.50σ` **`9.57×`** (`9.40×`) · `±1.00σ` **`11.51×`** (`11.24×`) · `VQ-Xovr` **`17.68×`** (`17.35×`, `1.81 bits/val`).
+- **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`6.08×`** (`2.85×`) · `±0.25σ` **`8.06×`** (`7.91×`) · `±0.50σ` **`9.57×`** (`9.40×`) · `±1.00σ` **`11.51×`** (`11.24×`) · `VQ-Xovr` **`17.63×`** (`17.35×`, `1.81 bits/val`).
 - **Source**: Argo GDAC / CSIRO Delayed-Mode Southern Ocean Float WMO 5905023 (`5905023_prof.nc`) (CC BY 4.0 (International Argo Program / CSIRO)).
 
 ![argo_socean_temp_2d](images/samples/argo_socean_temp_2d.png)

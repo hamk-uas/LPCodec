@@ -26,26 +26,35 @@ Because several competitor codecs restrict dimensionality (e.g., `GeoZL` require
 
 | Codec | Eligible Arrays (`Raw MB`) | Codec `GLOBAL-VOL` | **`LPCodecD` Matched Subset** | Worldwide Bytes Saved (Codec vs. `LPCodecD`) | Throughput (`Enc / Dec MB/s`) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`LPCodecD` Default (`crates/lpcodec` MT)** | **73 / 73 (`598.0 MB`)** | **`2.42x`** | **`2.42x`** | **`58.7%` vs. `58.7%`** | `95.3 / 931.6` *(Rust 18T; `107.8 / 896.2` Fast)* |
-| **`LPCodecD` Default (`1T`)** | **73 / 73 (`598.0 MB`)** | **`2.42x`** | **`2.42x`** | **`58.7%` vs. `58.7%`** | `17.0 / 149.9` |
-| `LPCodec1 v0.5.0` (`MT`, retired baseline) | 73 / 73 (`598.0 MB`) | `2.30x`* | **`2.42x`** | `-13.15 MB` corpus savings in `LPCodecD` | `246.3 / 951.6` |
-| **Meta `OpenZL-Generic` (`0.3.0`, level 7)** | **73 / 73 (`598.0 MB`)** | `2.14x` | **`2.42x`** (`+13.1%`) | `53.3%` vs. **`58.7%`** | `47.0 / 853.0` (`1T`) |
-| `ByteShuf + Zstd-3` | 73 / 73 (`598.0 MB`) | `1.88x` | **`2.42x`** (`+28.7%`) | `46.8%` vs. **`58.7%`** | `239.8 / 1654.4` (`1T`) |
-| `Blosc-Zstd3-Bitshuffle` (EOPF Zarr std) | 73 / 73 (`598.0 MB`) | `1.80x` | **`2.42x`** (`+34.4%`) | `44.4%` vs. **`58.7%`** | `338.8 / 1410.2` (`1T`) |
-| `Zstd-3` | 73 / 73 (`598.0 MB`) | `1.73x` | **`2.42x`** (`+39.9%`) | `42.2%` vs. **`58.7%`** | `344.6 / 1284.7` (`1T`) |
-| **`Pcodec-8` (`1.1.0`)** | 65 / 73 (`553.1 MB`) | `2.01x` | **`2.27x`** (`+12.9%`) | `50.2%` vs. **`55.9%`** | `182.5 / 1648.1` (`1T`) |
-| **`GeoZL-Med-Entropy` (`0.31.0`, `>= 2D`)** | 60 / 73 (`545.6 MB`) | `2.02x` | **`2.43x`** (`+20.3%`) | `50.5%` vs. **`58.8%`** | `611.4 / 621.1` (`1T`) |
-| `GeoZL-Med-Pivco` (`>= 2D`) | 60 / 73 (`545.6 MB`) | `1.98x` | **`2.43x`** (`+22.7%`) | `49.5%` vs. **`58.8%`** | `296.3 / 1020.0` (`1T`) |
-| `GeoZL-Planar-Pivco` (`>= 2D`) | 60 / 73 (`545.6 MB`) | `1.94x` | **`2.43x`** (`+25.3%`) | `48.5%` vs. **`58.8%`** | `312.1 / 1923.6` (`1T`) |
-| `GeoZL-Planar-Pfor` (`>= 2D`) | 60 / 73 (`545.6 MB`) | `1.80x` | **`2.43x`** (`+35.0%`) | `44.4%` vs. **`58.8%`** | `602.6 / 3153.4` (`1T`) |
+| **`LPCodecD` Default (`crates/lpcodec` MT)** | **73 / 73 (`598.0 MB`)** | **`2.45x`** | **`2.45x`** | **`59.1%` vs. `59.1%`** | `95.3 / 931.6` *(Rust 18T; `107.8 / 896.2` Fast)* |
+| **`LPCodecD` Default (`1T`)** | **73 / 73 (`598.0 MB`)** | **`2.45x`** | **`2.45x`** | **`59.1%` vs. `59.1%`** | `17.0 / 149.9` |
+| `LPCodec1 v0.5.0` (`MT`, retired baseline) | 73 / 73 (`598.0 MB`) | `2.30x`* | **`2.45x`** | `-13.24 MB` corpus savings in `LPCodecD` | `246.3 / 951.6` |
+| **Meta `OpenZL-Generic` (`0.3.0`, level 7)** | **73 / 73 (`598.0 MB`)** | `2.14x` | **`2.45x`** (`+14.5%`) | `53.3%` vs. **`59.1%`** | `47.0 / 853.0` (`1T`) |
+| `ByteShuf + Zstd-3` | 73 / 73 (`598.0 MB`) | `1.88x` | **`2.45x`** (`+30.3%`) | `46.8%` vs. **`59.1%`** | `239.8 / 1654.4` (`1T`) |
+| `Blosc-Zstd3-Bitshuffle` (EOPF Zarr std) | 73 / 73 (`598.0 MB`) | `1.80x` | **`2.45x`** (`+36.1%`) | `44.4%` vs. **`59.1%`** | `338.8 / 1410.2` (`1T`) |
+| `Zstd-3` | 73 / 73 (`598.0 MB`) | `1.73x` | **`2.45x`** (`+41.6%`) | `42.2%` vs. **`59.1%`** | `344.6 / 1284.7` (`1T`) |
+| **`Pcodec-8` (`1.1.0`)** | 65 / 73 (`553.1 MB`) | `2.01x` | **`2.30x`** (`+14.4%`) | `50.2%` vs. **`56.5%`** | `182.5 / 1648.1` (`1T`) |
+| **`GeoZL-Med-Entropy` (`0.31.0`, `>= 2D`)** | 60 / 73 (`545.6 MB`) | `2.02x` | **`2.46x`** (`+21.8%`) | `50.5%` vs. **`59.3%`** | `611.4 / 621.1` (`1T`) |
+| `GeoZL-Med-Pivco` (`>= 2D`) | 60 / 73 (`545.6 MB`) | `1.98x` | **`2.46x`** (`+24.2%`) | `49.5%` vs. **`59.3%`** | `296.3 / 1020.0` (`1T`) |
+| `GeoZL-Planar-Pivco` (`>= 2D`) | 60 / 73 (`545.6 MB`) | `1.94x` | **`2.46x`** (`+26.8%`) | `48.5%` vs. **`59.3%`** | `312.1 / 1923.6` (`1T`) |
+| `GeoZL-Planar-Pfor` (`>= 2D`) | 60 / 73 (`545.6 MB`) | `1.80x` | **`2.46x`** (`+36.7%`) | `44.4%` vs. **`59.3%`** | `602.6 / 3153.4` (`1T`) |
 | `OpenZL-Delta-FieldLZ` (`integers`) | 41 / 73 (`365.1 MB`) | `2.40x` | **`3.14x`** (`+30.8%`) | `58.3%` vs. **`68.2%`** | `39.9 / 732.7` (`1T`) |
 | `OpenZL-Delta-Pivco` (`>=16-bit ints`) | 33 / 73 (`320.2 MB`) | `2.05x` | **`2.74x`** (`+33.7%`) | `51.2%` vs. **`63.5%`** | `691.0 / 1614.1` (`1T`) |
 | `HDiff + Zstd-9` (`>= 2D integers`) | 31 / 73 (`321.2 MB`) | `2.27x` | **`3.15x`** (`+38.8%`) | `55.9%` vs. **`68.3%`** | `68.9 / 500.8` (`1T`) |
-| `LERC 4.0` lossless (`2D/3D`) | 42 / 73 (`389.4 MB`) | `1.64x` | **`2.69x`** (`+64.0%`) | `39.0%` vs. **`62.8%`** | `208.9 / 795.9` (`1T`) |
+| `LERC 4.0` lossless (`2D/3D`) | 42 / 73 (`389.4 MB`) | `1.64x` | **`2.74x`** (`+67.1%`) | `39.0%` vs. **`63.5%`** | `208.9 / 795.9` (`1T`) |
 | `JPEG-LS / CharLS` lossless (`2D/3D u8/u16`) | 12 / 73 (`112.4 MB`) | `3.54x` | **`4.34x`** (`+22.6%`) | `71.8%` vs. **`77.0%`** | `115.6 / 122.1` (`1T`) |
-| `ZFP 1.0.1` Reversible (`1D–4D i32..f64`) | 37 / 73 (`248.0 MB`) | `1.20x` | **`2.13x`** (`+77.5%`) | `16.7%` vs. **`53.1%`** | `142.5 / 104.7` (`1T`) |
+| `ZFP 1.0.1` Reversible (`1D–4D i32..f64`) | 37 / 73 (`248.0 MB`) | `1.20x` | **`2.16x`** (`+80.0%`) | `16.7%` vs. **`53.7%`** | `142.5 / 104.7` (`1T`) |
 
 *(\*Weighted corpus ratio on all 73 scalar arrays; `LPCodecD` beats every universal and domain-specialized lossless baseline on its own supported subset while remaining 100% integer-decoded and Verus-verified.)*
+
+### 1.1 Where Dictionary (`OpenZL`) & Multi-Bin (`Pcodec`) Codecs Lead Losslessly — and Holistic Archive Design
+
+Across all 77 datasets (`73` scalar + `4` complex), `LPCodecD` is #1 or within `< 8%` of the best lossless codec on **70 arrays** (including 12th-order linear-predictive `FLAC-8` on the 5 acoustic waveforms, and `argo_socean_temp_2d` at `5.26` vs. `Pcodec` `5.99` and `OpenZL` `5.03` bits/element via `±1 ULP` `DecimalScale` detection). The **only 7 datasets** where `OpenZL` or `Pcodec` leads losslessly by `>= 10%` share a clear upstream structural cause—discrete low-bit-depth readings expanded onto irregular grids that inject empty binary gap bits between rungs:
+
+1. **Non-linear lookup tables & stretched detector ladders (`goes18_abi_rrqpe_3d`: `LPCodecD` `3.76` vs. `OpenZL` `2.69` b/el; `cells3d_confocal_4d`: `11.29` vs. `10.28` b/el):** `goes18_abi_rrqpe_3d` uses only `1,720` discrete `uint16` Z–R rainfall lookup codes (`33 -> 596 ...`), and `cells3d_confocal_4d` stretches 13-bit photomultiplier counts (`8,563` levels) across `0..65535`. Monotone rank compaction (`x -> rank(x)`) ahead of `LPCodecD` reaches `2.49` and `10.22` b/el (#1 on both), but embedding a `1.5–2.5 KB` lookup table in every `32 KB` Zarr chunk header would cost `0.4–1.2` b/el of framing overhead; storing raw retrieval/detector integers with a dataset-wide Zarr or Climate-and-Forecast (`CF`) lookup/scale table achieves the full gain at `0 B/chunk`.
+2. **Per-gate fractional calibration multipliers (`jason3_waveforms_2d`: `14.25` vs. `OpenZL` `10.01` b/el):** Ground SGDR processing multiplies `~8`-bit (`174–229` levels) Poseidon-3B radar counts by `104` distinct gate gains (`1001.8..1044.7`) and rounds to `int32` (`gcd = 1`). `OpenZL`'s `FieldLZ` matches repeated `int32` gate tokens (`10.01` b/el), whereas archiving uncalibrated gate counts + a `104`-float gate-gain attribute compresses to `~5.4` b/el.
+3. **Discrete polar-to-Cartesian float expansion (`openneuro_mri_t2star_complex_3d`: `48.6` vs. `OpenZL` `31.3` b/complex):** Converting `11–13`-bit discrete NIfTI magnitude and phase images to `mag * exp(i * phase)` produces repeated 8-byte `complex64` pairs matched by `OpenZL`; at physical scanner noise (`±0.25σ`), `LPCodecD` compresses the complex volume `5.88×` (`10.9` b/complex) without phase-wrap cliffs.
+4. **Interleaved multi-station clocks & sub-bit orbital curvature (`pco_airq_kafkats_1d` `8.54` vs. `OpenZL` `3.80`, `pco_airq_timestamp_1d` `18.86` vs. `Pcodec` `14.99`, and `jason3_altitude_1d` `2.45` vs. `OpenZL` `1.56` b/el):** Multiplexing 3 stations onto one Kafka stream creates a 5-cluster arrival-interval mixture (`{847, 918, 1694, 1765, 2612} ms`) that disappears when logs are split per sensor, while `jason3_altitude_1d` is already compressed `13.1×` (`96.5%` of 2nd differences in `{-1, 0, +1, +2}`, where `OpenZL` packs multi-sample `(0, 0, +1)` curvature runs below single-symbol `H₀ = 1.99` b/el).
 
 ---
 

@@ -4652,10 +4652,12 @@ fn compute_empirical_distortion_bytes(
     sigma_map: Option<&LoadedSigmaMap>,
     n_elems: usize,
     is_mult: bool,
-) -> (f64, Option<f64>) {
+) -> (f64, f64, Option<f64>, Option<f64>) {
     let mut sum_sq = 0.0f64;
+    let mut max_err = 0.0f64;
     let mut n_val = 0u64;
     let mut sum_zsq = 0.0f64;
+    let mut z_max_err = 0.0f64;
     let mut n_zval = 0u64;
 
     let (same_shape, d_rank, offset_rank, data_strides, map_strides) = if let Some(map) = sigma_map {
@@ -4702,6 +4704,10 @@ fn compute_empirical_distortion_bytes(
                 - (lpcodec_lab::int_raw_to_signed(dt, r0) as f64)
         };
         sum_sq += raw_diff * raw_diff;
+        let abs_diff = raw_diff.abs();
+        if abs_diff > max_err {
+            max_err = abs_diff;
+        }
         n_val += 1;
 
         if let Some(map) = sigma_map {
@@ -4725,6 +4731,10 @@ fn compute_empirical_distortion_bytes(
             if sig_i.is_finite() && sig_i > 0.0 {
                 let z = raw_diff / sig_i;
                 sum_zsq += z * z;
+                let abs_z = z.abs();
+                if abs_z > z_max_err {
+                    z_max_err = abs_z;
+                }
                 n_zval += 1;
             }
         }
@@ -4734,16 +4744,16 @@ fn compute_empirical_distortion_bytes(
     } else {
         0.0
     };
-    let z_rmse = if sigma_map.is_some() {
-        Some(if n_zval > 0 {
-            (sum_zsq / (n_zval as f64)).sqrt()
+    let (z_rmse, z_max) = if sigma_map.is_some() {
+        if n_zval > 0 {
+            (Some((sum_zsq / (n_zval as f64)).sqrt()), Some(z_max_err))
         } else {
-            0.0
-        })
+            (Some(0.0), Some(0.0))
+        }
     } else {
-        None
+        (None, None)
     };
-    (rmse, z_rmse)
+    (rmse, max_err, z_rmse, z_max)
 }
 
 /// Evaluate neutral `(bits_per_element, empirical_rmse)` curves across all 77 datasets for
@@ -4901,7 +4911,7 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
             };
             let (enc_d, _) = lpcodec::encode_array(&ds.arr.data, pd, &ds.arr.shape, &cfg_d).unwrap();
             let dec_d = lpcodec::decode_array_with_threads(&enc_d, n_el, 0).unwrap();
-            let (rmse_d, z_rmse_d) = compute_empirical_distortion_bytes(
+            let (rmse_d, max_d, z_rmse_d, z_max_d) = compute_empirical_distortion_bytes(
                 &ds.arr.data,
                 &dec_d.data,
                 dt,
@@ -4921,7 +4931,9 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
                 "bytes": enc_d.len(),
                 "bpe": d_bpe,
                 "rmse": rmse_d,
+                "max_err": max_d,
                 "z_rmse": z_rmse_d,
+                "z_max_err": z_max_d,
             }));
 
             let cfg_du = lpcodec::EncodeConfig {
@@ -4933,7 +4945,7 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
             };
             let (enc_du, _) = lpcodec::encode_array(&ds.arr.data, pd, &ds.arr.shape, &cfg_du).unwrap();
             let dec_du = lpcodec::decode_array_with_threads(&enc_du, n_el, 0).unwrap();
-            let (rmse_du, z_rmse_du) = compute_empirical_distortion_bytes(
+            let (rmse_du, max_du, z_rmse_du, z_max_du) = compute_empirical_distortion_bytes(
                 &ds.arr.data,
                 &dec_du.data,
                 dt,
@@ -4949,7 +4961,9 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
                     "bytes": enc_du.len(),
                     "bpe": (enc_du.len() as f64 * 8.0) / bpe_denom,
                     "rmse": rmse_du,
+                    "max_err": max_du,
                     "z_rmse": z_rmse_du,
+                    "z_max_err": z_max_du,
                 }));
             }
 
@@ -4972,7 +4986,7 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
             };
             let (enc_1, _) = lpcodec_v1::encode_array(&ds.arr.data, vd, &ds.arr.shape, &cfg_1).unwrap();
             let dec_1 = lpcodec_v1::decode_array_with_threads(&enc_1, n_el, 0).unwrap();
-            let (rmse_1, z_rmse_1) = compute_empirical_distortion_bytes(
+            let (rmse_1, max_1, z_rmse_1, z_max_1) = compute_empirical_distortion_bytes(
                 &ds.arr.data,
                 &dec_1.data,
                 dt,
@@ -4988,7 +5002,9 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
                     "bytes": enc_1.len(),
                     "bpe": (enc_1.len() as f64 * 8.0) / bpe_denom,
                     "rmse": rmse_1,
+                    "max_err": max_1,
                     "z_rmse": z_rmse_1,
+                    "z_max_err": z_max_1,
                 }));
             }
             Some(d_bpe)
@@ -5084,7 +5100,7 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
                     lpcodec::InvalidMapEntryPolicy::Lossless,
                 ) {
                     let dec_dm = lpcodec::decode_array_with_threads(&enc_dm, n_el, 0).unwrap();
-                    let (rmse_dm, z_rmse_dm) = compute_empirical_distortion_bytes(
+                    let (rmse_dm, max_dm, z_rmse_dm, z_max_dm) = compute_empirical_distortion_bytes(
                         &ds.arr.data,
                         &dec_dm.data,
                         dt,
@@ -5100,7 +5116,9 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
                             "bytes": enc_dm.len(),
                             "bpe": (enc_dm.len() as f64 * 8.0) / bpe_denom,
                             "rmse": rmse_dm,
+                            "max_err": max_dm,
                             "z_rmse": z_rmse_dm,
+                            "z_max_err": z_max_dm,
                         }));
                     }
                 }
@@ -5122,7 +5140,7 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
                     lpcodec::InvalidMapEntryPolicy::Lossless,
                 ) {
                     let dec_dum = lpcodec::decode_array_with_threads(&enc_dum, n_el, 0).unwrap();
-                    let (rmse_dum, z_rmse_dum) = compute_empirical_distortion_bytes(
+                    let (rmse_dum, max_dum, z_rmse_dum, z_max_dum) = compute_empirical_distortion_bytes(
                         &ds.arr.data,
                         &dec_dum.data,
                         dt,
@@ -5138,7 +5156,9 @@ fn run_appendix_rd(datasets: &[LoadedDataset], json_out: Option<&Path>) {
                             "bytes": enc_dum.len(),
                             "bpe": (enc_dum.len() as f64 * 8.0) / bpe_denom,
                             "rmse": rmse_dum,
+                            "max_err": max_dum,
                             "z_rmse": z_rmse_dum,
+                            "z_max_err": z_max_dum,
                         }));
                     }
                 }

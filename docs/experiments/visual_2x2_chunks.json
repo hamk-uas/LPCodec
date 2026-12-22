@@ -151,50 +151,50 @@
         "dct_ac1": -0.00225
       }
     ],
-    "srgb_dct5d_undith": [
+    "dct5d_undith": [
       {
         "target_bpe": 0.7,
         "achieved_bpe": 0.7,
         "compression_ratio": 22.85,
-        "param": 2.6677,
-        "rmse": 187.45,
-        "srgb_rmse_255": 7.76,
-        "psnr_db": 32.6,
-        "chunk_seam_jump_ratio": 1.549,
-        "pixel_ac1": 0.2404
+        "param": 2.4941,
+        "rmse": 168.95,
+        "srgb_rmse_255": 9.64,
+        "psnr_db": 33.51,
+        "chunk_seam_jump_ratio": 1.473,
+        "pixel_ac1": 0.2128
       },
       {
         "target_bpe": 1.0,
         "achieved_bpe": 1.0,
         "compression_ratio": 16.0,
-        "param": 2.4637,
-        "rmse": 143.66,
-        "srgb_rmse_255": 6.06,
-        "psnr_db": 34.92,
-        "chunk_seam_jump_ratio": 1.353,
-        "pixel_ac1": 0.1431
+        "param": 2.2945,
+        "rmse": 130.6,
+        "srgb_rmse_255": 7.7,
+        "psnr_db": 35.74,
+        "chunk_seam_jump_ratio": 1.253,
+        "pixel_ac1": 0.1247
       },
       {
         "target_bpe": 2.0,
-        "achieved_bpe": 2.0,
+        "achieved_bpe": 2.001,
         "compression_ratio": 8.0,
-        "param": 2.0093,
-        "rmse": 72.14,
-        "srgb_rmse_255": 3.2,
-        "psnr_db": 40.9,
-        "chunk_seam_jump_ratio": 1.002,
-        "pixel_ac1": -0.0369
+        "param": 1.837,
+        "rmse": 65.51,
+        "srgb_rmse_255": 4.1,
+        "psnr_db": 41.74,
+        "chunk_seam_jump_ratio": 1.049,
+        "pixel_ac1": -0.0373
       },
       {
         "target_bpe": 3.5,
         "achieved_bpe": 3.5,
         "compression_ratio": 4.57,
-        "param": 1.5362,
-        "rmse": 29.26,
-        "srgb_rmse_255": 1.3,
-        "psnr_db": 48.73,
-        "chunk_seam_jump_ratio": 0.904,
-        "pixel_ac1": -0.1383
+        "param": 1.3763,
+        "rmse": 27.99,
+        "srgb_rmse_255": 1.82,
+        "psnr_db": 49.12,
+        "chunk_seam_jump_ratio": 0.864,
+        "pixel_ac1": -0.1351
       }
     ],
     "geozl_linear": [
