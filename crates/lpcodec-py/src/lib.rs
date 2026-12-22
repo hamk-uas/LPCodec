@@ -809,7 +809,6 @@ impl PyBoxPartialDecodePlan {
     dither_key = None,
     preserve_signed_zero = true,
     preserve_zero_in_lossy = false,
-    exact_special_bits = None,
     valid_range_mode = "none",
     valid_range_min = None,
     valid_range_max = None,
@@ -843,7 +842,6 @@ fn encode_bytes<'py>(
     dither_key: Option<[u32; 4]>,
     preserve_signed_zero: bool,
     preserve_zero_in_lossy: bool,
-    exact_special_bits: Option<u64>,
     valid_range_mode: &str,
     valid_range_min: Option<f64>,
     valid_range_max: Option<f64>,
@@ -910,7 +908,6 @@ fn encode_bytes<'py>(
     cfg.dither = dither;
     cfg.preserve_signed_zero = Some(preserve_signed_zero);
     cfg.preserve_zero_in_lossy = preserve_zero_in_lossy;
-    cfg.exact_special_bits = exact_special_bits;
     cfg.valid_range = valid_range;
     cfg.categorical_values = categorical_values.unwrap_or_default();
     cfg.subchunk_target_elems = subchunk_target_elems;
@@ -1675,7 +1672,6 @@ fn py_effective_max_rel_error(
     dim_order = None,
     preserve_signed_zero = true,
     preserve_zero_in_lossy = false,
-    exact_special_bits = None,
     num_threads = 0,
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -1694,13 +1690,20 @@ fn py_reencode_bytes<'py>(
     dim_order: Option<Vec<usize>>,
     preserve_signed_zero: bool,
     preserve_zero_in_lossy: bool,
-    exact_special_bits: Option<u64>,
     num_threads: usize,
 ) -> PyResult<(Bound<'py, PyBytes>, PyEncodeStats)> {
     let raw = extract_bytes(py, encoded)?;
-    let dir = parse_chunk_directory(raw.as_ref(), max_elements).map_err(map_lpcodec_err)?;
-    let dt = dir.dtype();
-    let ndim = dir.shape().len();
+    let (is_float, ndim) = match parse_chunk_directory(raw.as_ref(), max_elements) {
+        Ok(dir) => (dir.dtype().is_float(), dir.shape().len()),
+        Err(LpcodecError::UnsupportedDtype) => {
+            let dec = py
+                .detach(|| decode_array_rev0(raw.as_ref(), max_elements))
+                .map_err(map_lpcodec_err)?;
+            let (_, _, _, is_flt) = rev0_dtype_to_info(dec.dtype);
+            (is_flt, dec.shape.len())
+        }
+        Err(e) => return Err(map_lpcodec_err(e)),
+    };
     let eff = parse_effort(effort)?;
     let base_tol = parse_tolerance(
         tolerance_mode,
@@ -1708,7 +1711,7 @@ fn py_reencode_bytes<'py>(
         tolerance_param_b,
         tolerance_keepbits,
     )?;
-    let tol = if !preserve_signed_zero && dt.is_float() {
+    let tol = if !preserve_signed_zero && is_float {
         match base_tol {
             Tolerance::Lossless => Tolerance::LosslessUnsignedZero,
             Tolerance::Relative { keepbits } => Tolerance::RelativeUnsignedZero { keepbits },
@@ -1746,7 +1749,6 @@ fn py_reencode_bytes<'py>(
     cfg.tolerance = tol;
     cfg.preserve_signed_zero = Some(preserve_signed_zero);
     cfg.preserve_zero_in_lossy = preserve_zero_in_lossy;
-    cfg.exact_special_bits = exact_special_bits;
     cfg.subchunk_target_elems = subchunk_target_elems;
     cfg.subchunk_shape = subchunk_shape;
     cfg.max_subchunk_shape = max_subchunk_shape;
@@ -1853,7 +1855,6 @@ fn rev0_dtype_to_info(dt: Rev0Dtype) -> (String, u8, bool, bool) {
     dither_mode = "auto",
     dither_key = None,
     preserve_zero_in_lossy = false,
-    exact_special_bits = None,
     valid_range_mode = "none",
     valid_range_min = None,
     valid_range_max = None,
@@ -1881,7 +1882,6 @@ fn py_encode_packed_bytes<'py>(
     dither_mode: &str,
     dither_key: Option<[u32; 4]>,
     preserve_zero_in_lossy: bool,
-    exact_special_bits: Option<u64>,
     valid_range_mode: &str,
     valid_range_min: Option<f64>,
     valid_range_max: Option<f64>,
@@ -1916,7 +1916,6 @@ fn py_encode_packed_bytes<'py>(
     cfg.max_subchunk_shape = max_subchunk_shape;
     cfg.dither = dither;
     cfg.preserve_zero_in_lossy = preserve_zero_in_lossy;
-    cfg.exact_special_bits = exact_special_bits;
     cfg.valid_range = valid_range;
     if let Some(cats) = categorical_values {
         cfg.categorical_values = cats;
@@ -1977,7 +1976,6 @@ fn py_decode_packed_bytes<'py>(
     dither_key = None,
     preserve_signed_zero = true,
     preserve_zero_in_lossy = false,
-    exact_special_bits = None,
     valid_range_mode = "none",
     valid_range_min = None,
     valid_range_max = None,
@@ -2004,7 +2002,6 @@ fn py_encode_subchunk_frame_at_index<'py>(
     dither_key: Option<[u32; 4]>,
     preserve_signed_zero: bool,
     preserve_zero_in_lossy: bool,
-    exact_special_bits: Option<u64>,
     valid_range_mode: &str,
     valid_range_min: Option<f64>,
     valid_range_max: Option<f64>,
@@ -2076,7 +2073,6 @@ fn py_encode_subchunk_frame_at_index<'py>(
     cfg.dither = dither;
     cfg.preserve_signed_zero = Some(preserve_signed_zero);
     cfg.preserve_zero_in_lossy = preserve_zero_in_lossy;
-    cfg.exact_special_bits = exact_special_bits;
     cfg.valid_range = valid_range;
     if let Some(cats) = categorical_values {
         cfg.categorical_values = cats;

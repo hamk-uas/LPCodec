@@ -431,8 +431,8 @@ def _transcode_single_chunk_bytes(
     dim_order: tuple[int, ...] | None = None,
     preserve_signed_zero: bool = True,
     preserve_zero_in_lossy: bool = False,
-    exact_special_bits: int | None = None,
     valid_range: ValidRange | None = None,
+    categorical_values: list[Any] | None = None,
     categorical_bits: list[int] | None = None,
 ) -> bytes:
     meta, raw_le = worker.decode_chunk(encoded)
@@ -451,8 +451,8 @@ def _transcode_single_chunk_bytes(
         dither=eff_dither,
         preserve_signed_zero=preserve_signed_zero,
         preserve_zero_in_lossy=preserve_zero_in_lossy,
-        exact_special_bits=exact_special_bits,
         valid_range=valid_range,
+        categorical_values=categorical_values,
         categorical_bits=categorical_bits,
     )
 
@@ -553,7 +553,10 @@ def _upgrade_v3_lpcodec_entry(
     )
     dither_cfg = dither_override if dither_override is not None else old_cfg.get("dither", "auto")
     vr = ValidRange.coerce(old_cfg.get("valid_range"))
-    cats = [int(x) for x in old_cfg["categorical_values"]] if old_cfg.get("categorical_values") else None
+    raw_cats = list(old_cfg["categorical_values"]) if old_cfg.get("categorical_values") else []
+    if old_cfg.get("exact_special_bits") is not None:
+        raw_cats.append(old_cfg["exact_special_bits"])
+    cats = raw_cats if raw_cats else None
 
     new_codec = lpcodec.LpcodecCodec(
         effort=effort,
@@ -566,7 +569,6 @@ def _upgrade_v3_lpcodec_entry(
         dither=dither_cfg,
         preserve_signed_zero=bool(old_cfg.get("preserve_signed_zero", True)),
         preserve_zero_in_lossy=bool(old_cfg.get("preserve_zero_in_lossy", False)),
-        exact_special_bits=old_cfg.get("exact_special_bits"),
         categorical_values=cats,
         valid_range=vr,
     )
@@ -580,7 +582,6 @@ def _upgrade_v3_lpcodec_entry(
         "dim_order": new_codec.dim_order,
         "preserve_signed_zero": new_codec.preserve_signed_zero,
         "preserve_zero_in_lossy": new_codec.preserve_zero_in_lossy,
-        "exact_special_bits": new_codec.exact_special_bits,
         "valid_range": new_codec.valid_range,
         "categorical_bits": list(new_codec.categorical_values) if new_codec.categorical_values else None,
     }
@@ -747,6 +748,12 @@ def transcode_path(
             eff = effort or comp.get("effort", "default")
             tol = tolerance if tolerance is not None else Tolerance.from_dict(comp.get("tolerance"))
             dith = dither if dither is not None else comp.get("dither", "auto")
+            cat_vals = list(comp["categorical_values"]) if comp.get("categorical_values") is not None else None
+            cat_bits = list(comp["categorical_bits"]) if comp.get("categorical_bits") is not None else None
+            if comp.get("exact_value") is not None:
+                cat_vals = (cat_vals or []) + [comp["exact_value"]]
+            elif comp.get("exact_special_bits") is not None:
+                cat_bits = (cat_bits or []) + [comp["exact_special_bits"]]
             new_nc = lpcodec.LPCodec(
                 effort=eff,
                 tolerance=tol,
@@ -758,11 +765,9 @@ def transcode_path(
                 dither=dith,
                 preserve_signed_zero=bool(comp.get("preserve_signed_zero", True)),
                 preserve_zero_in_lossy=bool(comp.get("preserve_zero_in_lossy", False)),
-                exact_value=comp.get("exact_value"),
-                exact_special_bits=comp.get("exact_special_bits"),
                 valid_range=comp.get("valid_range"),
-                categorical_values=comp.get("categorical_values"),
-                categorical_bits=comp.get("categorical_bits"),
+                categorical_values=cat_vals,
+                categorical_bits=cat_bits,
             )
             doc["compressor"] = new_nc.get_config()
             (dst_arr_dir / ".zarray").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
@@ -790,8 +795,8 @@ def transcode_path(
                     dim_order=tuple(new_nc.dim_order) if new_nc.dim_order else None,
                     preserve_signed_zero=new_nc.preserve_signed_zero,
                     preserve_zero_in_lossy=new_nc.preserve_zero_in_lossy,
-                    exact_special_bits=new_nc.exact_special_bits,
                     valid_range=ValidRange.coerce(new_nc.valid_range),
+                    categorical_values=new_nc.categorical_values,
                     categorical_bits=new_nc.categorical_bits,
                 )
                 dst_item.write_bytes(out_blob)

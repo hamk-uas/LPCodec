@@ -732,7 +732,7 @@ fn zarrs_v3_dither_signed_zero_exact_special_and_inf_metadata_roundtrip() {
     assert_eq!(def_json["dither"], serde_json::json!({"mode": "auto"}));
     assert_eq!(def_json["preserve_signed_zero"], serde_json::json!(true));
     assert_eq!(def_json["preserve_zero_in_lossy"], serde_json::json!(false));
-    assert!(def_json.get("exact_special_bits").is_none());
+    assert!(def_json.get("categorical_values").is_none());
     let legacy_min: LpcodecCodecConfiguration = serde_json::from_str(
         r#"{"effort":"default","tolerance":{"mode":"lossless"},"nodata_mode":"fill_value","subchunk_target_elems":16384}"#,
     )
@@ -749,7 +749,7 @@ fn zarrs_v3_dither_signed_zero_exact_special_and_inf_metadata_roundtrip() {
         .to_string();
     assert!(retired_err.contains("LPCodec1 Zarr array is retired") && retired_err.contains("0.5.0"));
 
-    // Configured dither + unsigned zero + exact_special_bits + ±Inf round-trips through Zarr v3 store & partial decode!
+    // Configured dither + unsigned zero + categorical_values + ±Inf round-trips through Zarr v3 store & partial decode!
     let k128 = derive_chunk_key(42, &[0, 0]);
     let key4 = [
         k128 as u32,
@@ -769,7 +769,7 @@ fn zarrs_v3_dither_signed_zero_exact_special_and_inf_metadata_roundtrip() {
         dither: LpcodecDitherConfig::Seeded { key: key4 },
         preserve_signed_zero: false,
         preserve_zero_in_lossy: true,
-        exact_special_bits: Some(special_f32.to_bits() as u64),
+        categorical_values: vec![special_f32.to_bits() as u64],
         ..Default::default()
     };
     let codec = Arc::new(LpcodecCodec::new_with_configuration(&cfg).unwrap());
@@ -1324,7 +1324,6 @@ fn declarative_heteroscedastic_dataset_seeded_max_subchunk_and_forward_compat_me
         },
         preserve_signed_zero: true,
         preserve_zero_in_lossy: true,
-        exact_special_bits: None,
         ..Default::default()
     };
     let codec = Arc::new(LpcodecCodec::new_with_configuration(&cfg).unwrap());
@@ -1688,6 +1687,134 @@ fn zarrs_v3_abs_and_rel_shot_compand_modes_roundtrip() {
         }
     }
 }
+
+#[test]
+fn zarrs_v3_complex_zero_fill_value_and_high_u64_hex_categorical_values() {
+    use lpcodec_zarrs::LpcodecDitherConfig;
+
+    // 1. `complex64` with Zarr v3 default `fill_value = 0+0j` under lossy dither MUST NOT map `0+0j`
+    //    to scalar `nodata = 0.0` (which would leave `0` components exact or turn `0+5j` into `NaN+5j`)!
+    let c_cfg = LpcodecCodecConfiguration {
+        effort: LpcodecEffortConfig::Fast,
+        tolerance: LpcodecToleranceConfig::Absolute { max_error: 0.05 },
+        dither: LpcodecDitherConfig::Seeded {
+            key: [11, 22, 33, 44],
+        },
+        ..Default::default()
+    };
+    let c_codec = Arc::new(LpcodecCodec::new_with_configuration(&c_cfg).unwrap());
+    let c_store = Arc::new(MemoryStore::new());
+    let c_arr = ArrayBuilder::new(
+        vec![8],
+        vec![8],
+        data_type::complex64(),
+        FillValue::from([0u8; 8]),
+    )
+    .array_to_bytes_codec(c_codec)
+    .build(c_store.clone(), "/c64")
+    .unwrap();
+    c_arr.store_metadata().unwrap();
+
+    // Complex pairs `[Re, Im]`: includes `[0.0, 5.0]`, `[3.0, 0.0]`, and `[0.0, 0.0]`.
+    let c_pairs: [f32; 16] = [
+        0.0, 5.0, 3.0, 0.0, 0.0, 0.0, -2.5, 1.25, 4.0, -0.5, 0.0, -7.0, 6.25, 0.0, 1.0, 2.0,
+    ];
+    let mut c_bytes = Vec::with_capacity(64);
+    for &v in &c_pairs {
+        c_bytes.extend_from_slice(&v.to_ne_bytes());
+    }
+    c_arr
+        .store_chunk(&[0], zarrs::array::ArrayBytes::from(c_bytes.clone()))
+        .unwrap();
+
+    // Verify raw chunk directory has `NodataValue::None` (NOT `Bits(0)`):
+    let raw_c_enc = c_store
+        .get(&StoreKey::new("c64/c/0").unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        lpcodec::parse_chunk_directory(&raw_c_enc, 16)
+            .unwrap()
+            .nodata(),
+        lpcodec::NodataValue::None
+    );
+
+    let c_reopen = Array::open(c_store, "/c64").unwrap();
+    let got_c_bytes = c_reopen
+        .retrieve_chunk::<zarrs::array::ArrayBytes<'_>>(&[0])
+        .unwrap()
+        .into_fixed()
+        .unwrap();
+    for (idx, chunk4) in got_c_bytes.chunks_exact(4).enumerate() {
+        let got_v = f32::from_ne_bytes([chunk4[0], chunk4[1], chunk4[2], chunk4[3]]);
+        assert!(got_v.is_finite(), "unexpected NaN/Inf at component {idx}");
+        assert!(
+            (got_v - c_pairs[idx]).abs() <= 0.050001,
+            "component {idx}: got {got_v} vs {}",
+            c_pairs[idx]
+        );
+    }
+
+    // Complex arrays with non-empty `categorical_values` must be rejected cleanly:
+    let bad_c_cfg = LpcodecCodecConfiguration {
+        categorical_values: vec![1.0f32.to_bits() as u64],
+        ..Default::default()
+    };
+    let bad_c_codec = Arc::new(LpcodecCodec::new_with_configuration(&bad_c_cfg).unwrap());
+    let bad_c_store = Arc::new(MemoryStore::new());
+    let bad_c_arr = ArrayBuilder::new(
+        vec![4],
+        vec![4],
+        data_type::complex64(),
+        FillValue::from([0u8; 8]),
+    )
+    .array_to_bytes_codec(bad_c_codec)
+    .build(bad_c_store, "/bad_c64")
+    .unwrap();
+    assert!(
+        bad_c_arr
+            .store_chunk(&[0], zarrs::array::ArrayBytes::from(c_bytes[..32].to_vec()))
+            .is_err()
+    );
+
+    // 2. `categorical_values >= 2^53` serialize as `"0x{:016x}"` hex strings in `zarr.json`
+    //    (while `< 2^53` stays JSON integer) and round-trip losslessly!
+    let small_cat: u64 = 42;
+    let high_cat_a: u64 = 0x3FF0_0000_0000_0001; // 1.0 + ULP in f64 (> 2^53!)
+    let high_cat_b: u64 = 0xFFFF_FFFF_FFFF_FFFE; // u64::MAX - 1 (> 2^53!)
+    let hex_cfg = LpcodecCodecConfiguration {
+        categorical_values: vec![small_cat, high_cat_a, high_cat_b],
+        ..Default::default()
+    };
+    let hex_json = serde_json::to_value(&hex_cfg).unwrap();
+    assert_eq!(
+        hex_json["categorical_values"],
+        serde_json::json!([42, "0x3ff0000000000001", "0xfffffffffffffffe"])
+    );
+    let parsed_hex_cfg: LpcodecCodecConfiguration = serde_json::from_value(hex_json).unwrap();
+    assert_eq!(parsed_hex_cfg, hex_cfg);
+
+    let u64_codec = Arc::new(LpcodecCodec::new_with_configuration(&hex_cfg).unwrap());
+    let u64_store = Arc::new(MemoryStore::new());
+    let u64_arr = ArrayBuilder::new(
+        vec![4],
+        vec![4],
+        data_type::uint64(),
+        FillValue::from(u64::MAX),
+    )
+    .array_to_bytes_codec(u64_codec)
+    .build(u64_store.clone(), "/u64_cats")
+    .unwrap();
+    u64_arr.store_metadata().unwrap();
+    let src_u64 = [small_cat, high_cat_a, high_cat_b, u64::MAX];
+    u64_arr.store_chunk(&[0], &src_u64).unwrap();
+    let got_u64: Vec<u64> = Array::open(u64_store, "/u64_cats")
+        .unwrap()
+        .retrieve_chunk(&[0])
+        .unwrap();
+    assert_eq!(got_u64, src_u64);
+}
+
 
 
 

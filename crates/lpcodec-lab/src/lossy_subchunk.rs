@@ -688,6 +688,7 @@ fn select_lossy_background(
     has_active_dither: bool,
 ) -> Option<u64> {
     let mut n_valid = 0usize;
+    let mut n_pos_zero = 0usize;
     let mut n_zero = 0usize;
     let mut has_neg = false;
     let w = dtype.bit_width();
@@ -699,6 +700,9 @@ fn select_lossy_background(
         }
         n_valid += 1;
         let rc = r & dtype.width_mask();
+        if rc == 0 {
+            n_pos_zero += 1;
+        }
         if dtype.is_float() {
             if (rc & (sign_bit - 1)) == 0 {
                 n_zero += 1;
@@ -716,7 +720,7 @@ fn select_lossy_background(
     if n_valid == 0 {
         return None;
     }
-    if preserve_zero_in_lossy && n_zero > 0 && n_zero < n_valid {
+    if preserve_zero_in_lossy && n_pos_zero > 0 {
         return Some(0);
     }
     // On dithered chunks without `preserve_zero_in_lossy`, avoid sub-chunk-dependent background
@@ -725,8 +729,8 @@ fn select_lossy_background(
     if dominant_bg_enabled
         && !has_active_dither
         && !has_neg
-        && n_zero >= 16
-        && n_zero * 12 >= n_valid
+        && n_pos_zero >= 16
+        && n_pos_zero * 12 >= n_valid
         && n_zero < n_valid
     {
         return Some(0);
@@ -767,8 +771,9 @@ fn select_lossy_background(
 /// signed `-0.0` in lossy modes.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LossyExactPolicy<'a> {
-    pub exact_special_bits: Option<u64>,
     pub preserve_signed_zero: Option<bool>,
+    pub preserve_zero_in_lossy: bool,
+    pub valid_range_forbids_neg_zero: bool,
     pub sem_cat_dict: Option<&'a ChunkCategoricalDict>,
 }
 
@@ -782,14 +787,11 @@ impl<'a> LossyExactPolicy<'a> {
         {
             return true;
         }
-        if let Some(sp) = self.exact_special_bits
-            && r0 == (sp & dtype.width_mask())
-        {
-            return true;
-        }
-        if self.preserve_signed_zero == Some(true)
+        if !self.valid_range_forbids_neg_zero
             && dtype.is_float()
             && r0 == (1u64 << (dtype.bit_width() - 1))
+            && (self.preserve_signed_zero == Some(true)
+                || (self.preserve_zero_in_lossy && self.preserve_signed_zero != Some(false)))
         {
             return true;
         }
@@ -1015,7 +1017,8 @@ pub fn try_encode_lossy_subchunk(
                         wire_raw[i] = r0;
                     }
                 } else {
-                    let r_in = if *unsigned_zero {
+                    let eff_uz = *unsigned_zero && !exact_policy.is_forbidden_recon(dtype, nodata, 0);
+                    let r_in = if eff_uz {
                         canonicalize_float_zero_raw(dtype, r0)
                     } else {
                         r0
@@ -1024,14 +1027,19 @@ pub fn try_encode_lossy_subchunk(
                     let exp0 = (r_in >> m) & exp_mask;
                     if exp0 < 2 || exp0 + 1 >= exp_mask {
                         must_pt[i] = true;
-                        wire_raw[i] = clamp_raw_to_valid_range(dtype, r_in, valid_range);
+                        let clamped = clamp_raw_to_valid_range(dtype, r_in, valid_range);
+                        wire_raw[i] = if !exact_policy.is_forbidden_recon(dtype, nodata, clamped) {
+                            clamped
+                        } else {
+                            clamp_raw_to_valid_range(dtype, r0, valid_range)
+                        };
                     } else {
                         let cw = quantize_float_rel_dither(
                             dtype,
                             nodata,
                             r0,
                             *keepbits,
-                            *unsigned_zero,
+                            eff_uz,
                             r64s[i],
                         );
                         let rh = clamp_raw_to_valid_range(

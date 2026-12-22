@@ -1592,7 +1592,7 @@ fn threefry_kat_subtractive_dither_and_boundary_seam_invariants() {
 }
 
 #[test]
-fn signed_zero_exact_special_bits_inf_isolation_and_robust_ols() {
+fn signed_zero_categorical_values_inf_isolation_and_robust_ols() {
     use lpcodec::DitherMode;
 
     // 1. Float zero-sign preservation vs canonicalization (`Lossless`, `LosslessUnsignedZero`,
@@ -1702,7 +1702,7 @@ fn signed_zero_exact_special_bits_inf_isolation_and_robust_ols() {
         }
     }
 
-    // 2. `exact_special_bits`: keep a non-nodata special sentinel (e.g. `-32768i16` alongside `nodata = -9999`,
+    // 2. `categorical_values`: keep non-nodata special sentinels (e.g. `-32768i16` alongside `nodata = -9999`,
     //    or `-999.0f32` alongside `nodata = FloatNaN`) 100% bit-exact in lossy modes!
     let mut i16_spec = Vec::with_capacity(256 * 2);
     for i in 0..256usize {
@@ -1720,7 +1720,7 @@ fn signed_zero_exact_special_bits_inf_isolation_and_robust_ols() {
             nodata: NodataValue::Bits((-9999i16 as u16) as u64),
             tolerance: Tolerance::Absolute { max_error: 6.0 },
             dither,
-            exact_special_bits: Some((-32768i16 as u16) as u64),
+            categorical_values: vec![(-32768i16 as u16) as u64],
             ..EncodeConfig::default()
         };
         let (enc_sp, _) = encode_array(&i16_spec, Dtype::I16, &[16, 16], &cfg_sp).unwrap();

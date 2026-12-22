@@ -157,10 +157,9 @@ export interface EncodeOptions {
   dither?: DitherSpec;
   preserveSignedZero?: boolean;
   preserveZeroInLossy?: boolean;
-  exactSpecialBits?: bigint | number | null;
   validRange?: ValidRangeSpec | null;
   categoricalValues?: readonly (number | bigint)[] | null;
-  categoricalBits?: readonly (number | bigint)[] | null;
+  categoricalBits?: readonly (number | bigint | string)[] | null;
   wasmInput?: WasmInitInput;
 }
 

@@ -1474,9 +1474,6 @@ pub unsafe extern "C" fn lpw_encode(
     dither_key_ptr: *const u32,
     preserve_signed_zero: i32,
     preserve_zero_in_lossy: u32,
-    has_exact_special_bits: u32,
-    exact_bits_lo: u32,
-    exact_bits_hi: u32,
     map_kind: u32,
     map_ptr: *const u8,
     map_len: usize,
@@ -1711,14 +1708,14 @@ pub unsafe extern "C" fn lpw_encode(
             _ => return set_err(LPW_ERR_GENERAL, "invalid preserve_signed_zero"),
         };
         cfg.preserve_zero_in_lossy = preserve_zero_in_lossy != 0;
-        cfg.exact_special_bits = if has_exact_special_bits != 0 {
-            Some((exact_bits_lo as u64) | ((exact_bits_hi as u64) << 32))
-        } else {
-            None
-        };
         cfg.valid_range = pending_vr;
-        if pending_cats.iter().any(|&b| (b & dt.width_mask()) != b) {
-            return set_err(LPW_ERR_GENERAL, "categorical value out of range for dtype");
+        if pending_cats.len() > 4096
+            || pending_cats.iter().any(|&b| {
+                (b & dt.width_mask()) != b
+                    || (dt.is_float() && NodataValue::FloatNaN.is_nodata_raw(dt, b))
+            })
+        {
+            return set_err(LPW_ERR_GENERAL, "categorical value out of range or NaN for dtype");
         }
         cfg.categorical_values = pending_cats;
 
@@ -1795,11 +1792,14 @@ pub unsafe extern "C" fn lpw_reencode(
             Ok(s) => s,
             Err(m) => return set_err(LPW_ERR_GENERAL, m),
         };
-        let dir = match parse_chunk_directory(encoded, max_elements) {
-            Ok(d) => d,
+        let ndim = match parse_chunk_directory(encoded, max_elements) {
+            Ok(d) => d.shape().len(),
+            Err(LpcodecError::UnsupportedDtype) => match decode_array_rev0(encoded, max_elements) {
+                Ok(dec) => dec.shape.len(),
+                Err(e) => return set_lp_err(e),
+            },
             Err(e) => return set_lp_err(e),
         };
-        let ndim = dir.shape().len();
         let effort = match effort_id {
             0 => Effort::Fast,
             1 => Effort::Default,
@@ -1924,9 +1924,6 @@ pub unsafe extern "C" fn lpw_encode_frame_at_index(
     dither_key_ptr: *const u32,
     preserve_signed_zero: i32,
     preserve_zero_in_lossy: u32,
-    has_exact_special_bits: u32,
-    exact_bits_lo: u32,
-    exact_bits_hi: u32,
 ) -> u32 {
     guard_u32(|| {
         let (pending_vr, pending_cats) = STATE.with(|c| {
@@ -2026,11 +2023,6 @@ pub unsafe extern "C" fn lpw_encode_frame_at_index(
             _ => return set_err(LPW_ERR_GENERAL, "invalid preserve_signed_zero"),
         };
         cfg.preserve_zero_in_lossy = preserve_zero_in_lossy != 0;
-        cfg.exact_special_bits = if has_exact_special_bits != 0 {
-            Some((exact_bits_lo as u64) | ((exact_bits_hi as u64) << 32))
-        } else {
-            None
-        };
         cfg.valid_range = pending_vr;
         cfg.categorical_values = pending_cats;
         match encode_subchunk_frame_at_index(
@@ -2302,9 +2294,6 @@ mod tests {
                 key.as_ptr(),
                 1,
                 1,
-                0,
-                0,
-                0,
                 0,
                 ptr::null(),
                 0,

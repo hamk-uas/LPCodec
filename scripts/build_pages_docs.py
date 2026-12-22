@@ -1066,7 +1066,7 @@ def build_portal_index(out_dir: Path, version: str) -> None:
       commit <a href="https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f"><code>7d9fe95fb8fd2be2cdaf255e55f33503fce1348f</code></a> (<code>v0.5.0</code>).
     </div>
     <div class="pill-row">
-      <span class="badge badge-ok">3,997 Verus Verified Items · 0 Errors</span>
+      <span class="badge badge-ok">4,088 Verus Verified Items · 0 Errors</span>
       <span class="badge">0D–15D Arrays · 1–64-bit Ints, F16, BF16, F32, F64, Complex64/128</span>
       <span class="badge">Lossless · Absolute · Relative · Abs+Rel · Subtractive Dithering</span>
       <span class="badge">HTTP Range Partial Sub-Chunk Decoding &amp; Zero-Drift Re-Tiling</span>

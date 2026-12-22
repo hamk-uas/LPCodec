@@ -21,13 +21,12 @@ from ._types import (
     normalize_decode_options,
     numpy_dtype_to_lpcodec,
     resolve_categorical_values,
-    resolve_exact_special_bits,
     scalar_to_nodata_args,
+    serialize_categorical_bits_json,
     validate_bool_flag,
     validate_categorical_bits,
     validate_dim_order,
     validate_effort,
-    validate_exact_special_bits,
     validate_max_subchunk_shape,
     validate_num_threads,
     validate_subchunk_shape,
@@ -58,11 +57,9 @@ class LPCodec(Codec):
         dither: Dither | dict[str, Any] | int | str | bool | None = "auto",
         preserve_signed_zero: bool = True,
         preserve_zero_in_lossy: bool = False,
-        exact_value: Any = None,
-        exact_special_bits: int | None = None,
         valid_range: ValidRange | dict[str, Any] | str | tuple[float | None, float | None] | None = None,
         categorical_values: Sequence[Any] | None = None,
-        categorical_bits: Sequence[int] | None = None,
+        categorical_bits: Sequence[int | str] | None = None,
         num_threads: int = 0,
     ) -> None:
         cur_fmt = MAGIC.decode("ascii")
@@ -90,10 +87,6 @@ class LPCodec(Codec):
         self.dither = self._dither.to_dict()
         self.preserve_signed_zero = validate_bool_flag(preserve_signed_zero, "preserve_signed_zero")
         self.preserve_zero_in_lossy = validate_bool_flag(preserve_zero_in_lossy, "preserve_zero_in_lossy")
-        if exact_value is not None and exact_special_bits is not None:
-            raise ValueError("Specify at most one of 'exact_value' or 'exact_special_bits'")
-        self.exact_value = exact_value
-        self.exact_special_bits = validate_exact_special_bits(exact_special_bits)
         self._valid_range = ValidRange.coerce(valid_range)
         self.valid_range = None if self._valid_range.is_none() else self._valid_range.to_dict()
         if categorical_values is not None and categorical_bits is not None:
@@ -117,7 +110,6 @@ class LPCodec(Codec):
         nodata_kind, nodata_bits = scalar_to_nodata_args(lp_dtype, self.nodata)
         tol_mode, tol_a, tol_b, tol_kb = self._tolerance.to_rust_args()
         dith_mode, dith_key = self._dither.to_rust_args()
-        spec_bits = resolve_exact_special_bits(lp_dtype, self.exact_value, self.exact_special_bits)
         vr_mode, vr_min, vr_max = self._valid_range.to_rust_args()
         cat_bits = resolve_categorical_values(lp_dtype, self.categorical_values, self.categorical_bits)
         msc_rust = max_subchunk_shape_to_rust(
@@ -142,7 +134,6 @@ class LPCodec(Codec):
             dither_key=dith_key,
             preserve_signed_zero=self.preserve_signed_zero,
             preserve_zero_in_lossy=self.preserve_zero_in_lossy,
-            exact_special_bits=spec_bits,
             valid_range_mode=vr_mode,
             valid_range_min=vr_min,
             valid_range_max=vr_max,
@@ -215,16 +206,12 @@ class LPCodec(Codec):
             cfg["preserve_signed_zero"] = False
         if self.preserve_zero_in_lossy:
             cfg["preserve_zero_in_lossy"] = True
-        if self.exact_value is not None:
-            cfg["exact_value"] = self.exact_value
-        if self.exact_special_bits is not None:
-            cfg["exact_special_bits"] = self.exact_special_bits
         if self.valid_range is not None:
             cfg["valid_range"] = self.valid_range
         if self.categorical_values is not None:
             cfg["categorical_values"] = list(self.categorical_values)
         if self.categorical_bits is not None:
-            cfg["categorical_bits"] = list(self.categorical_bits)
+            cfg["categorical_bits"] = serialize_categorical_bits_json(self.categorical_bits)
         if self.num_threads != 0:
             cfg["num_threads"] = self.num_threads
         return cfg

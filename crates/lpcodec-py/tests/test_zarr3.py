@@ -317,7 +317,7 @@ def test_zarr_v3_tolerance_modes_and_config_validation() -> None:
         got = reopened[:]
         assert np.array_equal(np.isnan(got), np.isnan(data))
 
-    # Dither, preserve_signed_zero=False, exact_special_bits, and ±Inf round-trip through Zarr v3 metadata.
+    # Dither, preserve_signed_zero=False, categorical_values, and ±Inf round-trip through Zarr v3 metadata.
     from lpcodec import Dither
 
     special_bits = int(np.float32(-999.0).view(np.uint32))
@@ -328,7 +328,7 @@ def test_zarr_v3_tolerance_modes_and_config_validation() -> None:
         dither=Dither.seeded([11, 22, 33, 44]),
         preserve_signed_zero=False,
         preserve_zero_in_lossy=True,
-        exact_special_bits=special_bits,
+        categorical_values=[special_bits],
     )
     assert LpcodecCodec.from_dict(codec_d.to_dict()) == codec_d
     s_d = MemoryStore()
@@ -1064,3 +1064,70 @@ def test_retired_magic_format_metadata_and_transcode_archive_script(tmp_path: An
         ),
         Dither,
     )
+
+
+def test_zarr_v3_complex64_default_zero_fill_and_u64_hex_categorical_values() -> None:
+    import lpcodec
+    from lpcodec import Dither, Tolerance
+
+    # 1. `complex64` Zarr v3 array with default `fill_value=0+0j` preserves `0+5j`, `3+0j`, and
+    #    unwritten `0+0j` chunks under both `zarr[:]` and `lpcodec.zarr_view(..., nodata_to_nan=True)`!
+    c_store = MemoryStore()
+    c_arr = zarr.create_array(
+        store=c_store,
+        shape=(8,),
+        chunks=(4,),  # chunk 0 written, chunk 1 unwritten (`0+0j` fill)!
+        dtype="complex64",
+        serializer=LpcodecCodec(
+            effort="fast",
+            tolerance=Tolerance.absolute(0.05),
+            dither=Dither.seeded(1234),
+        ),
+        compressors=None,
+    )
+    c_src = np.array([0.0 + 5.0j, 3.0 + 0.0j, 0.0 + 0.0j, -2.0 + 1.5j], dtype=np.complex64)
+    c_arr[:4] = c_src
+
+    c_open = zarr.open_array(store=c_store, mode="r")
+    got_c = c_open[:]
+    assert np.all(np.isfinite(got_c.real)) and np.all(np.isfinite(got_c.imag))
+    assert np.max(np.abs(got_c[:4].real - c_src.real)) <= 0.05 + 1e-6
+    assert np.max(np.abs(got_c[:4].imag - c_src.imag)) <= 0.05 + 1e-6
+    assert np.array_equal(got_c[4:], np.zeros((4,), dtype=np.complex64))
+
+    view_c = lpcodec.zarr_view(c_open, nodata_to_nan=True)[:]
+    assert np.all(np.isfinite(view_c.real)) and np.all(np.isfinite(view_c.imag))
+    assert np.array_equal(view_c[4:], np.zeros((4,), dtype=np.complex64))
+
+    # 2. `categorical_values >= 2^53` serialize as `"0x{:016x}"` hex strings in `zarr.json`
+    #    so browser `JSON.parse` never loses low mantissa bits!
+    high_f64_bits = int(np.float64(-9999.125).view(np.uint64))
+    assert high_f64_bits > (1 << 53)
+    hex_codec = LpcodecCodec(
+        effort="fast",
+        tolerance=Tolerance.absolute(0.1),
+        dither=Dither.seeded(99),
+        nodata_mode="nan_only",
+        categorical_values=[42, high_f64_bits],
+    )
+    cfg_dict = hex_codec.to_dict()["configuration"]  # type: ignore[index]
+    assert cfg_dict["categorical_values"] == [42, f"0x{high_f64_bits:016x}"]  # type: ignore[index]
+    assert LpcodecCodec.from_dict(hex_codec.to_dict()) == hex_codec
+
+    f_store = MemoryStore()
+    f_arr = zarr.create_array(
+        store=f_store,
+        shape=(8,),
+        chunks=(8,),
+        dtype="float64",
+        fill_value=np.nan,
+        serializer=hex_codec,
+        compressors=None,
+    )
+    f_src = np.array([-9999.125, np.nan, 1.0, 2.0, 3.0, 4.0, -9999.125, 5.0], dtype=np.float64)
+    f_arr[:] = f_src
+    f_got = zarr.open_array(store=f_store, mode="r")[:]
+    assert f_got[0] == -9999.125 and f_got[6] == -9999.125
+    assert np.isnan(f_got[1])
+    assert np.max(np.abs(f_got[2:6] - f_src[2:6])) <= 0.1 + 1e-9
+

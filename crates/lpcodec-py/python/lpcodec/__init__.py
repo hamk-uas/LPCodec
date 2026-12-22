@@ -53,7 +53,6 @@ from ._types import (
     max_subchunk_shape_to_rust,
     normalize_decode_options,
     resolve_categorical_values,
-    resolve_exact_special_bits,
     scalar_to_nodata_args,
     validate_bool_flag,
     validate_dim_order,
@@ -61,6 +60,7 @@ from ._types import (
     validate_max_subchunk_shape,
     validate_nan_sigma_policy,
     validate_num_threads,
+    validate_packed_bit_word,
     validate_subchunk_shape,
     validate_subchunk_target_elems,
 )
@@ -93,8 +93,6 @@ def encode_with_stats(
     dither: Dither | dict[str, Any] | int | str | bool | None = "auto",
     preserve_signed_zero: bool = True,
     preserve_zero_in_lossy: bool = False,
-    exact_value: Any = None,
-    exact_special_bits: int | None = None,
     valid_range: ValidRange | dict[str, Any] | str | tuple[float | None, float | None] | None = None,
     categorical_values: Sequence[Any] | None = None,
     categorical_bits: Sequence[int] | None = None,
@@ -137,10 +135,6 @@ def encode_with_stats(
             subchunk_shape = (*tuple(int(x) for x in subchunk_shape), 2)
         if dim_order is not None and len(dim_order) == len(logical_shape):
             dim_order = (*tuple(int(x) for x in dim_order), len(logical_shape))
-        if nodata is not None and isinstance(nodata, (complex, np.complexfloating)):
-            nodata = "nan" if ( np.isnan(nodata.real) or np.isnan(nodata.imag) ) else (
-                float(nodata.real) if nodata.real == nodata.imag else None
-            )
     elif arr.dtype == np.complex128 or arr.dtype == np.dtype("<c16") or arr.dtype == np.dtype(">c16"):
         is_complex = True
         arr_c = np.ascontiguousarray(arr, dtype="<c16")
@@ -152,10 +146,26 @@ def encode_with_stats(
             subchunk_shape = (*tuple(int(x) for x in subchunk_shape), 2)
         if dim_order is not None and len(dim_order) == len(logical_shape):
             dim_order = (*tuple(int(x) for x in dim_order), len(logical_shape))
-        if nodata is not None and isinstance(nodata, (complex, np.complexfloating)):
-            nodata = "nan" if ( np.isnan(nodata.real) or np.isnan(nodata.imag) ) else (
-                float(nodata.real) if nodata.real == nodata.imag else None
+    if is_complex:
+        if categorical_values is not None or categorical_bits is not None:
+            raise ValueError(
+                "categorical_values / categorical_bits are not supported on complex64/complex128 arrays"
             )
+        if nodata is not None:
+            if isinstance(nodata, str) and nodata.lower() == "nan":
+                nodata = "nan"
+            elif isinstance(nodata, (float, np.floating)) and bool(np.isnan(nodata)):
+                nodata = "nan"
+            elif (
+                isinstance(nodata, (complex, np.complexfloating))
+                and bool(np.isnan(nodata.real))
+                and bool(np.isnan(nodata.imag))
+            ):
+                nodata = "nan"
+            else:
+                raise ValueError(
+                    f"complex64/complex128 arrays only support nodata=None or 'nan' (NaN+NaNj), got {nodata!r}"
+                )
     le_raw, lp_dtype, shape = array_to_le_bytes(arr)
     eff = validate_effort(effort)
     err_map_bytes: memoryview | None = None
@@ -186,7 +196,6 @@ def encode_with_stats(
     dith = Dither.coerce(dither)
     psz = validate_bool_flag(preserve_signed_zero, "preserve_signed_zero")
     pzl = validate_bool_flag(preserve_zero_in_lossy, "preserve_zero_in_lossy")
-    spec_bits = resolve_exact_special_bits(lp_dtype, exact_value, exact_special_bits)
     vr = ValidRange.coerce(valid_range)
     vr_mode, vr_min, vr_max = vr.to_rust_args()
     cat_bits = resolve_categorical_values(lp_dtype, categorical_values, categorical_bits)
@@ -222,7 +231,6 @@ def encode_with_stats(
         dither_key=dith_key,
         preserve_signed_zero=psz,
         preserve_zero_in_lossy=pzl,
-        exact_special_bits=spec_bits,
         valid_range_mode=vr_mode,
         valid_range_min=vr_min,
         valid_range_max=vr_max,
@@ -254,8 +262,6 @@ def encode(
     dither: Dither | dict[str, Any] | int | str | bool | None = "auto",
     preserve_signed_zero: bool = True,
     preserve_zero_in_lossy: bool = False,
-    exact_value: Any = None,
-    exact_special_bits: int | None = None,
     valid_range: ValidRange | dict[str, Any] | str | tuple[float | None, float | None] | None = None,
     categorical_values: Sequence[Any] | None = None,
     categorical_bits: Sequence[int] | None = None,
@@ -278,8 +284,6 @@ def encode(
         dither=dither,
         preserve_signed_zero=preserve_signed_zero,
         preserve_zero_in_lossy=preserve_zero_in_lossy,
-        exact_value=exact_value,
-        exact_special_bits=exact_special_bits,
         valid_range=valid_range,
         categorical_values=categorical_values,
         categorical_bits=categorical_bits,
@@ -630,11 +634,9 @@ def reencode_with_stats(
     dim_order: Sequence[int] | None = None,
     preserve_signed_zero: bool = True,
     preserve_zero_in_lossy: bool = False,
-    exact_value: Any = None,
-    exact_special_bits: int | None = None,
     num_threads: int = 0,
 ) -> tuple[bytes, EncodeStats]:
-    """Re-encode an `LPCodecD` chunk (including arbitrary `subchunk_shape` re-tiling or `LPCodec-Micro` gateway streams)
+    """Re-encode an `LPCodecD` chunk (including arbitrary `subchunk_shape` re-tiling, `1..=64`-bit packed integers, or `LPCodec-Micro` gateway streams)
     while preserving chunk-global dither keys and avoiding multi-generation error accumulation."""
     eff = validate_effort(effort)
     tol = Tolerance.from_dict(tolerance)
@@ -648,8 +650,6 @@ def reencode_with_stats(
     msc_rust = max_subchunk_shape_to_rust(msc)
     order = validate_dim_order(dim_order)
     threads = validate_num_threads(num_threads)
-    dir_hdr = parse_chunk_directory(encoded) if max_elements is None else parse_chunk_directory(encoded, max_elements=max_elements)
-    spec_bits = resolve_exact_special_bits(dir_hdr.dtype, exact_value, exact_special_bits)
     tol_mode, tol_a, tol_b, tol_kb = tol.to_rust_args()
     kwargs: dict[str, Any] = {
         "effort": eff,
@@ -663,7 +663,6 @@ def reencode_with_stats(
         "dim_order": order,
         "preserve_signed_zero": psz,
         "preserve_zero_in_lossy": pzl,
-        "exact_special_bits": spec_bits,
         "num_threads": threads,
     }
     if max_elements is not None:
@@ -683,8 +682,6 @@ def reencode(
     dim_order: Sequence[int] | None = None,
     preserve_signed_zero: bool = True,
     preserve_zero_in_lossy: bool = False,
-    exact_value: Any = None,
-    exact_special_bits: int | None = None,
     num_threads: int = 0,
 ) -> bytes:
     """Re-encode an `LPCodecD` chunk preserving dither keys (`decode(reencoded) == decode(encoded)`)."""
@@ -699,8 +696,6 @@ def reencode(
         dim_order=dim_order,
         preserve_signed_zero=preserve_signed_zero,
         preserve_zero_in_lossy=preserve_zero_in_lossy,
-        exact_value=exact_value,
-        exact_special_bits=exact_special_bits,
         num_threads=num_threads,
     )
     return reencoded
@@ -725,8 +720,6 @@ def encode_subchunk_frame_at_index(
     dither: Dither | dict[str, Any] | int | str | bool | None = "none",
     preserve_signed_zero: bool = True,
     preserve_zero_in_lossy: bool = False,
-    exact_value: Any = None,
-    exact_special_bits: int | None = None,
     valid_range: ValidRange | dict[str, Any] | str | tuple[float | None, float | None] | None = None,
     categorical_values: Sequence[Any] | None = None,
     categorical_bits: Sequence[int] | None = None,
@@ -753,19 +746,29 @@ def encode_subchunk_frame_at_index(
     order = validate_dim_order(dim_order)
 
     if bit_width is not None:
+        if isinstance(bit_width, bool) or not isinstance(bit_width, int) or not (1 <= bit_width <= 64):
+            raise ValueError(f"bit_width must be an integer in 1..=64, got {bit_width!r}")
         if frame_tail_shape is None:
             raise ValueError("frame_tail_shape is required when encoding LSB-packed bit_width frames")
+        if categorical_values is not None:
+            raise ValueError("use categorical_bits when bit_width is specified")
         tail = [int(s) for s in frame_tail_shape]
+        bw = int(bit_width)
+        is_sig = bool(signed)
         nd_kind = "bits" if nodata is not None else "none"
-        nd_bits = int(nodata) & ((1 << int(bit_width)) - 1) if nodata is not None else 0
-        cat_b = [int(x) for x in categorical_bits] if categorical_bits is not None else None
+        nd_bits = validate_packed_bit_word(nodata, bw, is_sig, "nodata") if nodata is not None else 0
+        cat_b = (
+            [validate_packed_bit_word(x, bw, is_sig, "categorical_bits") for x in categorical_bits]
+            if categorical_bits is not None
+            else None
+        )
         return py_encode_subchunk_frame_at_index(
             frame,
             None,
             tail,
             frame_index,
-            bit_width=int(bit_width),
-            signed=bool(signed),
+            bit_width=bw,
+            signed=is_sig,
             effort=eff,
             tolerance_mode=tol_mode,
             tolerance_param_a=tol_a,
@@ -778,7 +781,6 @@ def encode_subchunk_frame_at_index(
             dither_key=dith_key,
             preserve_signed_zero=psz,
             preserve_zero_in_lossy=pzl,
-            exact_special_bits=exact_special_bits,
             valid_range_mode=vr_mode,
             valid_range_min=vr_min,
             valid_range_max=vr_max,
@@ -794,7 +796,6 @@ def encode_subchunk_frame_at_index(
     else:
         tail = list(shp)
     nd_kind, nd_bits = scalar_to_nodata_args(lp_dtype, nodata)
-    spec_bits = resolve_exact_special_bits(lp_dtype, exact_value, exact_special_bits)
     cat_b = resolve_categorical_values(lp_dtype, categorical_values, categorical_bits)
     return py_encode_subchunk_frame_at_index(
         le_raw,
@@ -813,7 +814,6 @@ def encode_subchunk_frame_at_index(
         dither_key=dith_key,
         preserve_signed_zero=psz,
         preserve_zero_in_lossy=pzl,
-        exact_special_bits=spec_bits,
         valid_range_mode=vr_mode,
         valid_range_min=vr_min,
         valid_range_max=vr_max,
@@ -943,7 +943,6 @@ def encode_packed(
     dim_order: Sequence[int] | None = None,
     dither: Dither | dict[str, Any] | int | str | bool | None = "auto",
     preserve_zero_in_lossy: bool = False,
-    exact_special_bits: int | None = None,
     valid_range: ValidRange | dict[str, Any] | str | tuple[float | None, float | None] | None = None,
     categorical_bits: Sequence[int] | None = None,
     num_threads: int = 0,
@@ -956,9 +955,10 @@ def encode_packed(
     """
     if isinstance(bit_width, bool) or not isinstance(bit_width, int) or not (1 <= bit_width <= 64):
         raise ValueError(f"bit_width must be an integer in 1..=64, got {bit_width!r}")
+    is_sig = bool(signed)
     if isinstance(data, np.ndarray):
         shp = [int(s) for s in (shape if shape is not None else data.shape)]
-        raw_packed: Any = _pack_numpy_bits_lsb(data, bit_width, bool(signed))
+        raw_packed: Any = _pack_numpy_bits_lsb(data, bit_width, is_sig)
     else:
         if shape is None:
             raise ValueError("shape is required when encoding pre-packed byte buffers")
@@ -978,12 +978,20 @@ def encode_packed(
     order = validate_dim_order(dim_order)
     threads = validate_num_threads(num_threads)
     nd_kind = "bits" if nodata_bits is not None else "none"
-    nd_val = (int(nodata_bits) & ((1 << bit_width) - 1)) if nodata_bits is not None else 0
-    cats = [int(x) & ((1 << bit_width) - 1) for x in categorical_bits] if categorical_bits is not None else None
+    nd_val = (
+        validate_packed_bit_word(nodata_bits, bit_width, is_sig, "nodata_bits")
+        if nodata_bits is not None
+        else 0
+    )
+    cats = (
+        [validate_packed_bit_word(x, bit_width, is_sig, "categorical_bits") for x in categorical_bits]
+        if categorical_bits is not None
+        else None
+    )
     encoded, _ = py_encode_packed_bytes(
         raw_packed,
         bit_width,
-        bool(signed),
+        is_sig,
         shp,
         effort=eff,
         tolerance_mode=tol_mode,
@@ -999,7 +1007,6 @@ def encode_packed(
         dither_mode=dith_mode,
         dither_key=dith_key,
         preserve_zero_in_lossy=pzl,
-        exact_special_bits=exact_special_bits,
         valid_range_mode=vr_mode,
         valid_range_min=vr_min,
         valid_range_max=vr_max,

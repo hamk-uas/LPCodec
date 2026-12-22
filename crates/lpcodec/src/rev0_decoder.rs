@@ -2071,7 +2071,26 @@ pub(crate) fn parse_chunk_header_base_rev0(
     }
     proof { assert(encoded@.subrange(0, 8) =~= REV0_MAGIC@); }
 
-    let dtype = read_dtype_header(&mut reader)?;
+    let dtype = match read_dtype_header(&mut reader) {
+        Ok(dt) => dt,
+        Err(e) => {
+            if encoded.len() >= 16
+                && encoded[8] == 0xFF
+                && encoded[9] == b'F'
+                && encoded[10] == b'R'
+                && encoded[11] == b'M'
+                && encoded[12] == 0
+                && encoded[13] == 0
+                && encoded[14] == 0
+                && encoded[15] == 0
+            {
+                return Err(LpcodecError::InvalidHeader(
+                    "dithered streaming frame at frame_index > 0 must be concatenated via mux_subchunk_frames before decoding",
+                ));
+            }
+            return Err(e);
+        }
+    };
     let ghost p_dt = reader.pos() as int;
     let ndim_u64 = reader.read_bits(4)?;
     proof {
@@ -2274,7 +2293,7 @@ pub open spec fn pack_raw_u64_array_rev0_spec(
     }
 }
 
-fn pack_raw_u64_array_rev0(
+pub(crate) fn pack_raw_u64_array_rev0(
     raw_elems: &[u64],
     dt: Rev0Dtype,
 ) -> (res: Result<Vec<u8>, LpcodecError>)

@@ -23,7 +23,7 @@ use crate::lossy_subchunk::{
     try_encode_lossy_subchunk,
 };
 use crate::step_map::{
-    AxisKnotMode, ChunkLossySpec, resolve_chunk_lossy_spec, resolve_chunk_lossy_spec_with_threads,
+    AxisKnotMode, ChunkLossySpec, resolve_chunk_lossy_spec_with_threads,
 };
 use crate::mask::{MaskCoding, decode_mask, encode_mask};
 use crate::ols::{Ar1Gram, Ar2Gram, fit_arma2_fibers, fit_cross_gain_and_r2};
@@ -50,6 +50,11 @@ use crate::subexp::{
 };
 
 pub const MAGIC: [u8; 8] = *b"LPCodecD";
+/// In-flight positional streaming frame envelope (`16`-byte prefix + `u64_le(frame_idx)`) emitted by
+/// [`encode_subchunk_frame_at_index`] whenever `chunk_key.is_some() && frame_idx > 0`, ensuring
+/// [`mux_subchunk_frames`] verifies exact `Threefry` frame offsets and standalone `decode_array`
+/// rejects un-muxed non-zero-origin dithered frames instead of silently decoding at `origin = 0`.
+pub const STREAMING_FRAME_ENVELOPE_PREFIX: [u8; 16] = *b"LPCodecD\xFFFRM\0\0\0\0";
 /// Internal lab-only header magic used strictly when `lpcodec-bench` ablation modes override Phase-1A
 /// research flags (`coef_shift != 4`, `kalman_ma != Off`, etc.), keeping `b"LPCodecD"` 100% pure Revision 0.
 const LAB_ABLATION_MAGIC: [u8; 8] = *b"LPCodecA";
@@ -300,9 +305,6 @@ pub struct EncodeConfig {
     pub dither_cond: bool,
     /// Preserve exact `0` / `+0.0` values losslessly via the decoupled background mask in bounded-error modes.
     pub preserve_zero_in_lossy: bool,
-    /// Optional non-`nodata` special raw bit pattern (e.g. `-32768i16` saturation flag or `-999.0f32`)
-    /// preserved 100% bit-for-bit in bounded-error lossy modes (merged into `categorical_values`).
-    pub exact_special_bits: Option<u64>,
     /// Optional list of unordered categorical / sentinel raw element bit patterns (`1..=4096`)
     /// preserved 100% bit-for-bit in both lossless and lossy modes, excluded from continuous linear
     /// prediction, and protected against lossy collisions (`out[i] in C <=> in[i] in C`).
@@ -353,7 +355,6 @@ impl Default for EncodeConfig {
             dither_mode: DitherMode::Auto,
             dither_cond: true,
             preserve_zero_in_lossy: false,
-            exact_special_bits: None,
             categorical_values: Vec::new(),
             preserve_signed_zero: None,
             valid_range: ValidRange::None,
@@ -5030,24 +5031,33 @@ fn encode_one_subchunk(
     let mut raw_perm = permute_slice(raw_orig, sc_shape, &plan.perm);
 
     let exact_policy = LossyExactPolicy {
-        exact_special_bits: config.exact_special_bits,
         preserve_signed_zero: config.preserve_signed_zero,
+        preserve_zero_in_lossy: config.preserve_zero_in_lossy,
+        valid_range_forbids_neg_zero: dtype.is_float() && valid_range.min_raw == Some(0),
         sem_cat_dict,
     };
 
-    // Canonicalize `-0.0` -> `+0.0` (when unsigned-zero, `preserve_signed_zero == Some(false)`,
+    // Canonicalize `-0.0` -> `+0.0` in non-bit-exact modes (when unsigned-zero, `preserve_signed_zero == Some(false)`,
     // or `valid_range` lower-bounds at `+0.0`) and/or pre-apply deterministic `BitRound` (+ `valid_range` clamp)
     // when undithered `Relative*` is requested.
     if dtype.is_float() {
-        let canon_neg_zero_for_vr =
-            valid_range.min_raw == Some(0) || config.preserve_signed_zero == Some(false);
+        let is_strict_lossless =
+            !lossy_enabled && matches!(config.tolerance, Tolerance::Lossless);
+        let allow_psz_canon =
+            !matches!(config.tolerance, Tolerance::Lossless | Tolerance::Relative { .. });
+        let plus_zero_is_nodata = config.nodata.is_nodata_raw(dtype, 0);
+        let canon_neg_zero_for_vr = !is_strict_lossless
+            && !plus_zero_is_nodata
+            && (valid_range.min_raw == Some(0)
+                || (allow_psz_canon && config.preserve_signed_zero == Some(false)));
         if let Some(ChunkLossySpec::FloatRel {
             keepbits,
             unsigned_zero,
         }) = lossy_spec
             && chunk_key.is_none()
         {
-            let uz = *unsigned_zero || canon_neg_zero_for_vr;
+            let uz = (*unsigned_zero || canon_neg_zero_for_vr)
+                && !exact_policy.is_forbidden_recon(dtype, config.nodata, 0);
             for r in &mut raw_perm {
                 if !config.nodata.is_nodata_raw(dtype, *r)
                     && !exact_policy.must_passthrough(dtype, *r)
@@ -5066,7 +5076,9 @@ fn encode_one_subchunk(
                     };
                 }
             }
-        } else if matches!(config.tolerance, Tolerance::LosslessUnsignedZero) || canon_neg_zero_for_vr
+        } else if (matches!(config.tolerance, Tolerance::LosslessUnsignedZero)
+            || canon_neg_zero_for_vr)
+            && !exact_policy.is_forbidden_recon(dtype, config.nodata, 0)
         {
             for r in &mut raw_perm {
                 if !config.nodata.is_nodata_raw(dtype, *r)
@@ -5126,12 +5138,17 @@ fn encode_one_subchunk(
         let mut rw = BitWriter::with_capacity_bytes(raw_bytes_cost);
         write_sc_mode(&mut rw, ScMode::Raw, chunk_has_nodata);
         let mut raw_bytes = vec![0u8; raw_payload_bytes];
+        let is_strict_lossless =
+            !lossy_enabled && matches!(config.tolerance, Tolerance::Lossless);
+        let allow_psz_canon =
+            !matches!(config.tolerance, Tolerance::Lossless | Tolerance::Relative { .. });
         let canon_zero = dtype.is_float()
+            && !is_strict_lossless
             && (matches!(
                 config.tolerance,
                 Tolerance::LosslessUnsignedZero | Tolerance::RelativeUnsignedZero { .. }
             ) || valid_range.min_raw == Some(0)
-                || config.preserve_signed_zero == Some(false));
+                || (allow_psz_canon && config.preserve_signed_zero == Some(false)));
         for (i, &r) in raw_o.iter().enumerate() {
             let rc = if config.nodata.is_nodata_raw(dtype, r)
                 || exact_policy.must_passthrough(dtype, r)
@@ -6412,11 +6429,37 @@ fn encode_array_inner(
     mut entropy_acc: Option<&mut EvalAcc>,
 ) -> Result<(Vec<u8>, EncodeStats), LpcodecError> {
     let dtype = dtype.canonicalize()?;
+    let norm_nodata = config.nodata.normalize_for_dtype(dtype);
+    let mut owned_cfg: Option<EncodeConfig> = None;
+    if norm_nodata != config.nodata {
+        let mut c = config.clone();
+        c.nodata = norm_nodata;
+        owned_cfg = Some(c);
+    }
+    let config = owned_cfg.as_ref().unwrap_or(config);
+    if config.subchunk_target_elems == 0 {
+        return Err(LpcodecError::InvalidConfig(
+            "subchunk_target_elems must be >= 1",
+        ));
+    }
     if !(1..=12).contains(&config.coef_shift) {
         return Err(LpcodecError::InvalidConfig("coef_shift must be in 1..=12"));
     }
     if shape.len() > 15 {
         return Err(LpcodecError::InvalidConfig("ndim must be <= 15"));
+    }
+    match config.tolerance {
+        Tolerance::LosslessUnsignedZero
+        | Tolerance::Relative { .. }
+        | Tolerance::RelativeUnsignedZero { .. }
+        | Tolerance::AbsAndRel { .. }
+            if !dtype.is_float() =>
+        {
+            return Err(LpcodecError::InvalidConfig(
+                "floating-point tolerance requires a floating-point dtype",
+            ));
+        }
+        _ => {}
     }
     if let Tolerance::Absolute { max_error } = config.tolerance
         && (!max_error.is_finite() || max_error < 0.0)
@@ -6456,7 +6499,6 @@ fn encode_array_inner(
         shape,
         config.nodata,
         &config.categorical_values,
-        config.exact_special_bits,
         config.preserve_signed_zero,
         prelim_lossy_requested,
         config.palette_subchunk,
@@ -6467,11 +6509,20 @@ fn encode_array_inner(
 
     let resolved_valid_range = config.valid_range.resolve(dtype)?;
     if !resolved_valid_range.is_none() {
+        let vr_forbids_neg_zero = dtype.is_float() && resolved_valid_range.min_raw == Some(0);
+        let plus_zero_forbidden = config.nodata.is_nodata_raw(dtype, 0)
+            || sem_cat_dict.is_some_and(|sd| sd.contains(dtype, 0));
+        let neg_zero_unclampable = (!prelim_lossy_requested
+            && matches!(config.tolerance, Tolerance::Lossless))
+            || plus_zero_forbidden;
         for i in 0..num_elems {
             let r = read_raw_element(data, dtype, i);
             if !config.nodata.is_nodata_raw(dtype, r)
                 && !sem_cat_dict.is_some_and(|sd| sd.contains(dtype, r))
-                && !input_elem_in_valid_range(dtype, r, resolved_valid_range)
+                && (!input_elem_in_valid_range(dtype, r, resolved_valid_range)
+                    || (vr_forbids_neg_zero
+                        && neg_zero_unclampable
+                        && (r & dtype.width_mask()) == (1u64 << (dtype.bit_width() - 1))))
             {
                 return Err(LpcodecError::InvalidConfig(
                     "valid finite input element lies outside config.valid_range",
@@ -7454,6 +7505,11 @@ fn parse_chunk_header_ext(
     prefix_total_bytes: Option<usize>,
     allow_lossy_spec: bool,
 ) -> Result<ParsedChunkHeader, LpcodecError> {
+    if encoded.len() >= 16 && encoded[..16] == STREAMING_FRAME_ENVELOPE_PREFIX {
+        return Err(LpcodecError::InvalidHeader(
+            "dithered streaming frame at frame_index > 0 must be concatenated via mux_subchunk_frames before decoding",
+        ));
+    }
     let mut reader = BitReader::new(encoded);
     let magic = reader.read_aligned_bytes(8)?;
     let (ovr, lab_ovr) = if magic == MAGIC {
@@ -9264,14 +9320,39 @@ pub fn encode_subchunk_frame_at_index(
     config: &EncodeConfig,
 ) -> Result<Vec<u8>, LpcodecError> {
     let dtype = dtype.canonicalize()?;
+    if config.subchunk_target_elems == 0 {
+        return Err(LpcodecError::InvalidConfig(
+            "subchunk_target_elems must be >= 1",
+        ));
+    }
     if frame_tail_shape.len() >= 15 {
         return Err(LpcodecError::InvalidConfig(
             "frame_tail_shape rank must be <= 14",
         ));
     }
+    let norm_nodata = config.nodata.normalize_for_dtype(dtype);
+    let mut owned_cfg: Option<EncodeConfig> = None;
+    if norm_nodata != config.nodata {
+        let mut c = config.clone();
+        c.nodata = norm_nodata;
+        owned_cfg = Some(c);
+    }
+    let config = owned_cfg.as_ref().unwrap_or(config);
+
     let mut frame_shape = Vec::with_capacity(1 + frame_tail_shape.len());
     frame_shape.push(1);
     frame_shape.extend_from_slice(frame_tail_shape);
+    let ndim = frame_shape.len();
+    if let Some(max_sc) = &config.max_subchunk_shape
+        && max_sc.len() != ndim
+    {
+        return Err(LpcodecError::InvalidConfig("invalid max_subchunk_shape"));
+    }
+    if let Some(sc) = &config.subchunk_shape
+        && (sc.len() != ndim || sc.iter().any(|&d| d == 0))
+    {
+        return Err(LpcodecError::InvalidConfig("invalid explicit subchunk_shape"));
+    }
     let frame_elems = checked_num_elements(&frame_shape)?;
     let expected_bytes = dtype
         .packed_byte_len(frame_elems)
@@ -9282,19 +9363,32 @@ pub fn encode_subchunk_frame_at_index(
             actual: frame_data.len(),
         });
     }
+    if frame_elems == 0 {
+        return Err(LpcodecError::InvalidConfig(
+            "encode_subchunk_frame_at_index requires non-empty frame (frame_elems >= 1)",
+        ));
+    }
+
+    let prelim_lossy_requested = !matches!(
+        config.tolerance,
+        Tolerance::Lossless | Tolerance::LosslessUnsignedZero
+    );
     let frame_cat_dict: Option<ChunkCategoricalDict> = {
         let mask = dtype.width_mask();
         let mut decl = Vec::new();
         for &v in &config.categorical_values {
-            let vc = v & mask;
-            if !config.nodata.is_nodata_raw(dtype, vc) && !decl.contains(&vc) {
-                decl.push(vc);
+            if (v & mask) != v {
+                return Err(LpcodecError::InvalidConfig(
+                    "categorical_values bit pattern exceeds dtype width",
+                ));
             }
-        }
-        if let Some(sp) = config.exact_special_bits {
-            let spc = sp & mask;
-            if !config.nodata.is_nodata_raw(dtype, spc) && !decl.contains(&spc) {
-                decl.push(spc);
+            if dtype.is_float() && NodataValue::FloatNaN.is_nodata_raw(dtype, v) {
+                return Err(LpcodecError::InvalidConfig(
+                    "categorical_values cannot contain NaN; use nodata = FloatNaN",
+                ));
+            }
+            if !config.nodata.is_nodata_raw(dtype, v) && !decl.contains(&v) {
+                decl.push(v);
             }
         }
         if decl.is_empty() {
@@ -9306,11 +9400,20 @@ pub fn encode_subchunk_frame_at_index(
 
     let resolved_vr = config.valid_range.resolve(dtype)?;
     if !resolved_vr.is_none() {
+        let vr_forbids_neg_zero = dtype.is_float() && resolved_vr.min_raw == Some(0);
+        let plus_zero_forbidden = config.nodata.is_nodata_raw(dtype, 0)
+            || frame_cat_dict.as_ref().is_some_and(|sd| sd.contains(dtype, 0));
+        let neg_zero_unclampable = (!prelim_lossy_requested
+            && matches!(config.tolerance, Tolerance::Lossless))
+            || plus_zero_forbidden;
         for i in 0..frame_elems {
             let r = read_raw_element(frame_data, dtype, i);
             if !config.nodata.is_nodata_raw(dtype, r)
                 && !frame_cat_dict.as_ref().is_some_and(|sd| sd.contains(dtype, r))
-                && !input_elem_in_valid_range(dtype, r, resolved_vr)
+                && (!input_elem_in_valid_range(dtype, r, resolved_vr)
+                    || (vr_forbids_neg_zero
+                        && neg_zero_unclampable
+                        && (r & dtype.width_mask()) == (1u64 << (dtype.bit_width() - 1))))
             {
                 return Err(LpcodecError::InvalidConfig(
                     "valid finite frame element lies outside config.valid_range",
@@ -9319,16 +9422,37 @@ pub fn encode_subchunk_frame_at_index(
         }
     }
 
-    let lossy_spec = resolve_chunk_lossy_spec(
+    let mut lossy_spec = resolve_chunk_lossy_spec_with_threads(
         frame_data,
         dtype,
         &frame_shape,
         config.nodata,
+        frame_cat_dict.as_ref(),
         config.tolerance,
         None,
+        1,
     )?;
+    if matches!(
+        config.dither_mode,
+        DitherMode::AutoWithRelative | DitherMode::SeededWithRelative(_)
+    ) && let Some(ChunkLossySpec::FloatRel {
+        keepbits,
+        unsigned_zero,
+    }) = lossy_spec
+    {
+        let m = dtype.mantissa_bits();
+        if keepbits <= 50 && keepbits + 2 <= m {
+            let k_wire = if keepbits == 0 { 2 } else { keepbits + 1 };
+            lossy_spec = Some(ChunkLossySpec::FloatRel {
+                keepbits: k_wire,
+                unsigned_zero,
+            });
+        } else {
+            lossy_spec = None;
+        }
+    }
     let lossy_enabled = lossy_spec.is_some();
-    let chunk_key = if lossy_enabled && frame_elems > 0 {
+    let chunk_key = if lossy_enabled {
         match config.dither_mode {
             DitherMode::Auto | DitherMode::AutoWithRelative => {
                 return Err(LpcodecError::InvalidConfig(
@@ -9341,7 +9465,6 @@ pub fn encode_subchunk_frame_at_index(
         None
     };
 
-    let ndim = frame_shape.len();
     let plan = match &config.order_strategy {
         OrderStrategy::Fixed(p) => {
             p.validate(ndim)?;
@@ -9354,6 +9477,7 @@ pub fn encode_subchunk_frame_at_index(
         vs[0] = frame_idx.checked_add(1).ok_or(LpcodecError::InvalidConfig("frame_idx overflow"))?;
         vs
     };
+    let _ = checked_num_elements(&virtual_shape)?;
     let full_strides = compute_strides(&virtual_shape);
     let mut origin = vec![0usize; ndim];
     origin[0] = frame_idx;
@@ -9388,7 +9512,7 @@ pub fn encode_subchunk_frame_at_index(
 
     let allow_lossy_bg = chunk_key.is_none() || config.preserve_zero_in_lossy;
     let lab_ovr = LabResearchOverrides::from_config(config);
-    let mut out = write_chunk_header_and_knot(
+    let inner_hdr = write_chunk_header_and_knot(
         dtype,
         &frame_shape,
         &frame_shape,
@@ -9406,8 +9530,18 @@ pub fn encode_subchunk_frame_at_index(
         DirWidth::U16,
         tile_bytes.len(),
     )?;
-    out.extend_from_slice(&tile_bytes);
-    Ok(out)
+    if chunk_key.is_some() && frame_idx > 0 {
+        let mut out = Vec::with_capacity(24 + inner_hdr.len() + tile_bytes.len());
+        out.extend_from_slice(&STREAMING_FRAME_ENVELOPE_PREFIX);
+        out.extend_from_slice(&(frame_idx as u64).to_le_bytes());
+        out.extend_from_slice(&inner_hdr);
+        out.extend_from_slice(&tile_bytes);
+        Ok(out)
+    } else {
+        let mut out = inner_hdr;
+        out.extend_from_slice(&tile_bytes);
+        Ok(out)
+    }
 }
 
 /// Concatenate `K >= 1` pre-encoded single-subchunk `[1, D_1, ..., D_{m-1}]` `LPCodecD` frames
@@ -9416,6 +9550,11 @@ pub fn encode_subchunk_frame_at_index(
 pub fn mux_subchunk_frames(frames: &[&[u8]]) -> Result<Vec<u8>, LpcodecError> {
     if frames.is_empty() {
         return Err(LpcodecError::InvalidConfig("mux_subchunk_frames requires >= 1 frame"));
+    }
+    if frames[0].len() >= 16 && frames[0][..16] == STREAMING_FRAME_ENVELOPE_PREFIX {
+        return Err(LpcodecError::InvalidHeader(
+            "first frame in mux_subchunk_frames must have frame_index == 0",
+        ));
     }
     let h0 = parse_chunk_header(frames[0], usize::MAX)?;
     if h0.chunk_is_raw || h0.ndim == 0 || h0.shape[0] != 1 || h0.sc_shape != h0.shape {
@@ -9446,8 +9585,43 @@ pub fn mux_subchunk_frames(frames: &[&[u8]]) -> Result<Vec<u8>, LpcodecError> {
     let mut tile_slices: Vec<&[u8]> = Vec::with_capacity(frames.len());
     let mut payload_bytes = 0usize;
 
-    for &f in frames {
-        let hf = parse_chunk_header(f, usize::MAX)?;
+    for (fi, &f) in frames.iter().enumerate() {
+        let (inner_f, env_idx) =
+            if f.len() >= 24 && f[..16] == STREAMING_FRAME_ENVELOPE_PREFIX {
+                let idx = u64::from_le_bytes(f[16..24].try_into().unwrap());
+                (&f[24..], Some(idx))
+            } else {
+                (f, None)
+            };
+        if h0.chunk_key.is_some() {
+            if fi == 0 {
+                if env_idx.is_some() {
+                    return Err(LpcodecError::InvalidHeader(
+                        "first frame in mux_subchunk_frames must have frame_index == 0",
+                    ));
+                }
+            } else {
+                match env_idx {
+                    None => {
+                        return Err(LpcodecError::InvalidConfig(
+                            "cannot mux multiple standalone dithered chunks encoded at origin 0; use encode_subchunk_frame_at_index(..., frame_idx) or DitherMode::None",
+                        ));
+                    }
+                    Some(idx) if idx != (fi as u64) => {
+                        return Err(LpcodecError::InvalidHeader(
+                            "dithered frame_index mismatch in mux_subchunk_frames",
+                        ));
+                    }
+                    Some(_) => {}
+                }
+            }
+        } else if env_idx.is_some() {
+            return Err(LpcodecError::InvalidHeader(
+                "unexpected dithered frame envelope on undithered stream in mux_subchunk_frames",
+            ));
+        }
+
+        let hf = parse_chunk_header(inner_f, usize::MAX)?;
         if hf.chunk_is_raw
             || hf.dtype != h0.dtype
             || hf.shape != h0.shape
@@ -9467,7 +9641,7 @@ pub fn mux_subchunk_frames(frames: &[&[u8]]) -> Result<Vec<u8>, LpcodecError> {
                 "incompatible frame headers in mux_subchunk_frames",
             ));
         }
-        let slice = &f[hf.payload_offset..];
+        let slice = &inner_f[hf.payload_offset..];
         payload_bytes = payload_bytes
             .checked_add(slice.len())
             .ok_or(LpcodecError::InvalidHeader("mux payload overflow"))?;
@@ -9548,8 +9722,14 @@ pub fn reencode_preserving_dither(
     let orig_hdr = parse_chunk_header(encoded, max_elements)?;
     let dec = decode_array_with_threads(encoded, max_elements, new_config.num_threads)?;
     let mut cfg = new_config.clone();
+    if cfg.nodata == NodataValue::None && orig_hdr.nodata != NodataValue::None {
+        cfg.nodata = orig_hdr.nodata;
+    }
     if let Some(ck) = orig_hdr.chunk_key {
         cfg.dither_mode = DitherMode::SeededWithRelative(ck);
+        if orig_hdr.allow_lossy_bg {
+            cfg.preserve_zero_in_lossy = true;
+        }
     } else if orig_hdr.lossy_enabled {
         cfg.dither_mode = DitherMode::None;
     }

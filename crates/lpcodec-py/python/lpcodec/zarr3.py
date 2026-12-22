@@ -4,7 +4,7 @@ Matches `crates/lpcodec-zarrs` metadata and semantics 1-to-1:
 - Codec name: `"lpcodec-dev"` (URI alias `"https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev"`).
 - Configuration keys: `effort`, `tolerance`, `nodata_mode`, `subchunk_target_elems`,
   optional `subchunk_shape`, `max_subchunk_shape`, `dim_order`, `dither`, `valid_range`,
-  `categorical_values`, `preserve_signed_zero`, `preserve_zero_in_lossy`, `exact_special_bits`.
+  `categorical_values`, `preserve_signed_zero`, `preserve_zero_in_lossy`.
 - Implements `ArrayBytesCodecPartialDecodeMixin` so subset reads fetch and decode only the
   intersecting ND sub-chunks via `lpcodec`'s Verus-verified `parse_chunk_directory_prefix`,
   `plan_partial_decode`, and `gather_partial_decode`.
@@ -76,13 +76,14 @@ from ._types import (
     max_subchunk_shape_to_rust,
     normalize_decode_options,
     numpy_dtype_to_lpcodec,
+    resolve_categorical_values,
     scalar_to_nodata_args,
+    serialize_categorical_bits_json,
     u128_to_key4,
     validate_bool_flag,
     validate_categorical_bits,
     validate_dim_order,
     validate_effort,
-    validate_exact_special_bits,
     validate_max_subchunk_shape,
     validate_nan_sigma_policy,
     validate_nodata_mode,
@@ -106,7 +107,6 @@ _ALLOWED_CONFIG_KEYS: frozenset[str] = frozenset(
         "dither",
         "preserve_signed_zero",
         "preserve_zero_in_lossy",
-        "exact_special_bits",
         "categorical_values",
         "valid_range",
     }
@@ -155,19 +155,17 @@ def _zdtype_to_lpcodec_ext(zdtype: ZDType[Any, Any]) -> tuple[str, bool]:
 def _map_complex_fill_value(lp_dtype: str, fill_value: Any, nodata_mode: str) -> tuple[str, int]:
     if nodata_mode == "none":
         return ("none", 0)
-    if nodata_mode == "nan_only" or fill_value is None:
-        return ("float_nan", 0) if nodata_mode == "nan_only" else ("none", 0)
+    if nodata_mode == "nan_only":
+        return ("float_nan", 0)
+    if fill_value is None:
+        return ("none", 0)
     if nodata_mode != "fill_value":
         validate_nodata_mode(nodata_mode)
     c_dt = np.dtype("<c8") if lp_dtype == "float32" else np.dtype("<c16")
     f_dt = np.dtype("<f4") if lp_dtype == "float32" else np.dtype("<f8")
     comp = np.asarray(fill_value, dtype=c_dt).reshape(1).view(f_dt)
-    if np.isnan(comp[0]) or np.isnan(comp[1]):
+    if bool(np.isnan(comp[0])) and bool(np.isnan(comp[1])):
         return ("float_nan", 0)
-    re_bits = int.from_bytes(comp[0:1].tobytes(), "little")
-    im_bits = int.from_bytes(comp[1:2].tobytes(), "little")
-    if re_bits == im_bits:
-        return ("bits", re_bits)
     return ("none", 0)
 
 
@@ -368,7 +366,6 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
     dither: Dither = Dither()
     preserve_signed_zero: bool = True
     preserve_zero_in_lossy: bool = False
-    exact_special_bits: int | None = None
     categorical_values: tuple[int, ...] = ()
     valid_range: ValidRange = ValidRange()
     num_threads: int | None = field(default=None, compare=False)
@@ -387,8 +384,7 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
         dither: Dither | dict[str, Any] | int | str | bool | None = "auto",
         preserve_signed_zero: bool = True,
         preserve_zero_in_lossy: bool = False,
-        exact_special_bits: int | None = None,
-        categorical_values: Sequence[int] | None = None,
+        categorical_values: Sequence[int | str] | None = None,
         valid_range: ValidRange | dict[str, Any] | str | tuple[float | None, float | None] | None = None,
         num_threads: int | None = None,
         _allow_unknown_encoder_modes: bool = False,
@@ -413,7 +409,6 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
         dith = Dither.coerce(dither, allow_unknown_mode=_allow_unknown_encoder_modes)
         psz = validate_bool_flag(preserve_signed_zero, "preserve_signed_zero")
         pzl = validate_bool_flag(preserve_zero_in_lossy, "preserve_zero_in_lossy")
-        esb = validate_exact_special_bits(exact_special_bits)
         cats = validate_categorical_bits(categorical_values)
         vr = ValidRange.coerce(valid_range)
         nth = None if num_threads is None else validate_num_threads(num_threads)
@@ -428,7 +423,6 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
         object.__setattr__(self, "dither", dith)
         object.__setattr__(self, "preserve_signed_zero", psz)
         object.__setattr__(self, "preserve_zero_in_lossy", pzl)
-        object.__setattr__(self, "exact_special_bits", esb)
         object.__setattr__(self, "categorical_values", cats)
         object.__setattr__(self, "valid_range", vr)
         object.__setattr__(self, "num_threads", nth)
@@ -469,7 +463,6 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
             dither=cfg.get("dither", "auto"),  # type: ignore[arg-type]
             preserve_signed_zero=cfg.get("preserve_signed_zero", True),  # type: ignore[arg-type]
             preserve_zero_in_lossy=cfg.get("preserve_zero_in_lossy", False),  # type: ignore[arg-type]
-            exact_special_bits=cfg.get("exact_special_bits"),  # type: ignore[arg-type]
             categorical_values=cfg.get("categorical_values"),  # type: ignore[arg-type]
             valid_range=cfg.get("valid_range"),  # type: ignore[arg-type]
             _allow_unknown_encoder_modes=True,
@@ -492,10 +485,8 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
             cfg["max_subchunk_shape"] = list(self.max_subchunk_shape)
         if self.dim_order is not None:
             cfg["dim_order"] = list(self.dim_order)
-        if self.exact_special_bits is not None:
-            cfg["exact_special_bits"] = self.exact_special_bits
         if self.categorical_values:
-            cfg["categorical_values"] = list(self.categorical_values)
+            cfg["categorical_values"] = serialize_categorical_bits_json(self.categorical_values)
         if not self.valid_range.is_none():
             cfg["valid_range"] = self.valid_range.to_dict()
         return {
@@ -517,11 +508,17 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
         dtype: ZDType[Any, Any],
         chunk_grid: Any,
     ) -> None:
-        _lp_dt, is_complex = _zdtype_to_lpcodec_ext(dtype)
+        lp_dt, is_complex = _zdtype_to_lpcodec_ext(dtype)
         ndim = len(shape)
         max_ndim = 14 if is_complex else 15
         if ndim > max_ndim:
             raise ValueError(f"LPCodec supports at most {max_ndim} dimensions for {dtype}, got {ndim}")
+        if self.categorical_values:
+            if is_complex:
+                raise ValueError(
+                    "categorical_values are not supported on complex64/complex128 Zarr arrays"
+                )
+            resolve_categorical_values(lp_dt, None, self.categorical_values)
         if self.subchunk_shape is not None and len(self.subchunk_shape) not in (
             (ndim, ndim + 1) if is_complex else (ndim,)
         ):
@@ -609,7 +606,14 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
         tol_mode, tol_a, tol_b, tol_kb = self.tolerance.to_rust_args()
         dith_mode, dith_key = self.dither.to_rust_args()
         vr_mode, vr_min, vr_max = self.valid_range.to_rust_args()
-        cat_list = list(self.categorical_values) if self.categorical_values else None
+        if self.categorical_values:
+            if is_complex:
+                raise ValueError(
+                    "categorical_values are not supported on complex64/complex128 Zarr arrays"
+                )
+            cat_list = resolve_categorical_values(lp_dtype, None, self.categorical_values)
+        else:
+            cat_list = None
         with _claim_zarr_threads(self.num_threads) as threads:
             encoded, _stats = encode_bytes(
                 le_raw,
@@ -630,7 +634,6 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
                 dither_key=dith_key,
                 preserve_signed_zero=self.preserve_signed_zero,
                 preserve_zero_in_lossy=self.preserve_zero_in_lossy,
-                exact_special_bits=self.exact_special_bits,
                 valid_range_mode=vr_mode,
                 valid_range_min=vr_min,
                 valid_range_max=vr_max,
@@ -1863,7 +1866,6 @@ def _is_all_fill_chunk(
     lp_dtype: str,
     is_complex: bool,
     nodata_mode: str,
-    exact_special_bits: int | None,
 ) -> bool:
     if fill_value is None:
         return False
@@ -1881,9 +1883,6 @@ def _is_all_fill_chunk(
                 comp_f = arr_c.real if comp_idx == 0 else arr_c.imag
                 if not bool(np.isnan(comp_f).all()):
                     return False
-                if exact_special_bits is not None and exact_special_bits != int(fv_u[comp_idx]):
-                    if bool(np.any(col_u == exact_special_bits)):
-                        return False
             else:
                 if not bool(np.all(col_u == fv_u[comp_idx])):
                     return False
@@ -1902,12 +1901,7 @@ def _is_all_fill_chunk(
             all_nan = bool(np.all(((raw_u & 0x7F80) == 0x7F80) & ((raw_u & 0x007F) != 0)))
         else:
             all_nan = bool(np.isnan(arr_le).all())
-        if not all_nan:
-            return False
-        if exact_special_bits is not None and exact_special_bits != fv_bits:
-            if bool(np.any(raw_u == exact_special_bits)):
-                return False
-        return True
+        return all_nan
     return bool(np.all(raw_u == fv_u))
 
 
@@ -2243,7 +2237,6 @@ def write_zarr(
             stored_dtype,
             is_complex,
             lp_codec.nodata_mode,
-            lp_codec.exact_special_bits,
         ):
             return None
 
@@ -2291,7 +2284,14 @@ def write_zarr(
 
         dith_mode, dith_key = _dither_for_chunk(chunk_coords)
         vr_mode, vr_min, vr_max = lp_codec.valid_range.to_rust_args()
-        cat_list = list(lp_codec.categorical_values) if lp_codec.categorical_values else None
+        if lp_codec.categorical_values:
+            if is_complex:
+                raise ValueError(
+                    "categorical_values are not supported on complex64/complex128 Zarr arrays"
+                )
+            cat_list = resolve_categorical_values(stored_dtype, None, lp_codec.categorical_values)
+        else:
+            cat_list = None
         with _claim_zarr_threads(eff_codec_threads) as threads:
             encoded, _ = encode_bytes(
                 le_raw,
@@ -2312,7 +2312,6 @@ def write_zarr(
                 dither_key=dith_key,
                 preserve_signed_zero=lp_codec.preserve_signed_zero,
                 preserve_zero_in_lossy=lp_codec.preserve_zero_in_lossy,
-                exact_special_bits=lp_codec.exact_special_bits,
                 valid_range_mode=vr_mode,
                 valid_range_min=vr_min,
                 valid_range_max=vr_max,

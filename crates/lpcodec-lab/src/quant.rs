@@ -201,7 +201,9 @@ impl ValidRange {
                     return Err(LpcodecError::InvalidConfig("valid_range min > max"));
                 }
                 if min.is_none() && max.is_none() {
-                    return Ok(ResolvedValidRange::default());
+                    return Err(LpcodecError::InvalidConfig(
+                        "valid_range Bounds requires at least one of min or max",
+                    ));
                 }
 
                 if dt.is_float() {
@@ -229,16 +231,20 @@ impl ValidRange {
                         let half = 1i128 << (w - 1);
                         (-half, half - 1)
                     };
+                    // `dom_lo` is `0` or `-2^(w-1)` and `dom_hi + 1` is `2^w` or `2^(w-1)` —
+                    // BOTH are exact powers of two in IEEE-754 `f64` with zero rounding!
+                    let dom_lo_f64 = dom_lo as f64;
+                    let dom_hi_plus_1_f64 = ((dom_hi as u128) + 1) as f64;
                     let min_i = match min {
                         None => None,
                         Some(lo) => {
                             let c = lo.ceil();
-                            if c > dom_hi as f64 {
+                            if c >= dom_hi_plus_1_f64 {
                                 return Err(LpcodecError::InvalidConfig(
                                     "valid_range min exceeds integer dtype maximum",
                                 ));
                             }
-                            Some(if c <= dom_lo as f64 {
+                            Some(if c <= dom_lo_f64 {
                                 dom_lo
                             } else {
                                 (c as i128).clamp(dom_lo, dom_hi)
@@ -249,12 +255,12 @@ impl ValidRange {
                         None => None,
                         Some(hi) => {
                             let f = hi.floor();
-                            if f < dom_lo as f64 {
+                            if f < dom_lo_f64 {
                                 return Err(LpcodecError::InvalidConfig(
                                     "valid_range max is below integer dtype minimum",
                                 ));
                             }
-                            Some(if f >= dom_hi as f64 {
+                            Some(if f >= dom_hi_plus_1_f64 {
                                 dom_hi
                             } else {
                                 (f as i128).clamp(dom_lo, dom_hi)
@@ -375,7 +381,7 @@ fn float_bound_floor_raw(dtype: Dtype, hi: f64) -> Result<u64, LpcodecError> {
     let w = dtype.bit_width();
     let sign_bit = 1u64 << (w - 1);
     if hi == 0.0 {
-        return Ok(if hi.is_sign_negative() { sign_bit } else { 0 });
+        return Ok(0);
     }
     let max_pos = max_finite_pos_float_raw(dtype);
     let max_val = raw_float_to_f64(dtype, max_pos);
