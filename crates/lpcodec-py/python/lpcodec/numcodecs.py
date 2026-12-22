@@ -10,7 +10,7 @@ from numcodecs.abc import Codec
 from numcodecs.compat import ensure_bytes, ndarray_copy
 from numcodecs.registry import register_codec
 
-from ._lpcodec import LPCODEC_V3_NAME, decode_bytes, encode_bytes, py_parse_chunk_directory
+from ._lpcodec import LPCODEC_V3_NAME, MAGIC, decode_bytes, encode_bytes, py_parse_chunk_directory
 from ._types import (
     Dither,
     Tolerance,
@@ -47,6 +47,7 @@ class LPCodec(Codec):
     def __init__(
         self,
         *,
+        format: str = MAGIC.decode("ascii"),
         effort: str = "default",
         tolerance: Tolerance | dict[str, Any] | None = None,
         nodata: Any = None,
@@ -64,6 +65,16 @@ class LPCodec(Codec):
         categorical_bits: Sequence[int] | None = None,
         num_threads: int = 0,
     ) -> None:
+        cur_fmt = MAGIC.decode("ascii")
+        if format != cur_fmt:
+            if format == "LPCodec1":
+                raise ValueError(
+                    "LPCodec1 codec config is retired in lpcodec >= 0.6; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py"
+                )
+            raise ValueError(
+                f"Unsupported LPCodec format {format!r} (this build supports {cur_fmt!r}); upgrade lpcodec or transcode via scripts/transcode_archive.py"
+            )
+        self.format = format
         self.effort = validate_effort(effort)
         self._tolerance = Tolerance.from_dict(tolerance)
         self.tolerance = self._tolerance.to_dict()

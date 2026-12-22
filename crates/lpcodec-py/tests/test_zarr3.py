@@ -125,6 +125,7 @@ def test_zarr_v3_all_native_dtypes_roundtrip_and_reopen(
         {
             "name": LPCODEC_V3_NAME,
             "configuration": {
+                "format": "LPCodecD",
                 "effort": "fast",
                 "tolerance": {"mode": "lossless"},
                 "nodata_mode": "fill_value",
@@ -905,4 +906,161 @@ def test_redteam_valid_range_categorical_values_and_unclipped_decode_as() -> Non
     assert abs(float(dec_f32.mean())) < 0.12
 
 
+def test_retired_magic_format_metadata_and_transcode_archive_script(tmp_path: Any) -> None:
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+    import lpcodec
+    from lpcodec import Dither, Tolerance
+    from zarr.storage import LocalStore
 
+    repo_root = Path(__file__).resolve().parents[3]
+    script = repo_root / "scripts" / "transcode_archive.py"
+
+    # 1. Zarr v3 metadata writes `"format": "LPCodecD"`, and `"format": "LPCodec1"` or `b"LPCodec1"`
+    #    chunk bytes raise an actionable migration error:
+    c_dev = LpcodecCodec(effort="fast")
+    assert c_dev.to_dict()["configuration"]["format"] == "LPCodecD"  # type: ignore[index]
+    with pytest.raises(ValueError, match="LPCodec1 Zarr array is retired.*0\\.5\\.0"):
+        LpcodecCodec(format="LPCodec1")
+
+    rng = np.random.default_rng(7)
+    sample = rng.integers(-500, 500, size=(128,), dtype=np.int16)
+    enc_ok, st_ok = lpcodec.encode_with_stats(
+        sample, tolerance=Tolerance.absolute(2), dither=Dither.seeded(123456)
+    )
+    assert lpcodec.parse_chunk_directory(enc_ok).dither_chunk_key == st_ok.dither_chunk_key == 123456
+    fake_v1 = b"LPCodec1" + enc_ok[8:]
+    with pytest.raises(ValueError, match="LPCodec1 bitstream is retired.*0\\.5\\.0"):
+        lpcodec.decode(fake_v1)
+
+    # 2. `--inspect` detects simulated legacy `LPCodec1` `zarr.json` without needing `lpcodec==0.5.0`:
+    legacy_probe = tmp_path / "legacy_v1.zarr"
+    legacy_probe.mkdir()
+    (legacy_probe / "zarr.json").write_text(
+        json.dumps(
+            {
+                "zarr_format": 3,
+                "node_type": "array",
+                "shape": [16],
+                "data_type": "int16",
+                "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [16]}},
+                "chunk_key_encoding": {"name": "default", "configuration": {"separator": "/"}},
+                "fill_value": 0,
+                "codecs": [{"name": "lpcodec", "configuration": {"effort": "default"}}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    insp_proc = subprocess.run(
+        [sys.executable, str(script), "--inspect", str(legacy_probe)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    insp_doc = json.loads(insp_proc.stdout)
+    assert insp_doc["arrays"][0]["lpcodec_format"] == "LPCodec1"
+    assert insp_doc["arrays"][0]["needs_transcode"] is True
+
+    # 3. End-to-end persistent subprocess transcoding (`--old-python sys.executable`) on:
+    #    (a) a lossy dithered `.lpc` chunk (verifying `dither_chunk_key` seed replay = 0 extra drift on integers!),
+    #    (b) a multi-array Zarr v3 store containing an unsharded array, a `sharding_indexed` array with
+    #        an unwritten inner slot + `crc32c` index checksum, and a non-LPCodec coordinate array!
+    in_lpc = tmp_path / "src_dith.lpc"
+    out_lpc = tmp_path / "dst_dith.lpc"
+    in_lpc.write_bytes(enc_ok)
+    subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            str(in_lpc),
+            "-o",
+            str(out_lpc),
+            "--old-python",
+            sys.executable,
+            "--effort",
+            "best",
+            "--abs-error",
+            "2",
+        ],
+        check=True,
+    )
+    out_bytes = out_lpc.read_bytes()
+    assert lpcodec.parse_chunk_directory(out_bytes).dither_chunk_key == 123456
+    assert np.array_equal(lpcodec.decode(out_bytes), lpcodec.decode(enc_ok))
+
+    src_store_dir = tmp_path / "src_group.zarr"
+    dst_store_dir = tmp_path / "dst_group.zarr"
+    src_store = LocalStore(src_store_dir)
+    zarr.create_group(store=src_store)
+
+    # Non-LPCodec coordinate array (copied verbatim):
+    coords_arr = zarr.create_array(
+        store=src_store, name="lat", shape=(16,), chunks=(8,), dtype="float64", compressors=None
+    )
+    coords_data = np.linspace(-45.0, 45.0, 16, dtype=np.float64)
+    coords_arr[:] = coords_data
+
+    # Sharded LPCodec array (`index_location="start"`, leaving bottom half unwritten):
+    sh_arr = zarr.create_array(
+        store=src_store,
+        name="field",
+        shape=(16, 16),
+        chunks=(16, 16),
+        dtype="int16",
+        fill_value=-9999,
+        serializer=lpcodec.sharded_codec(
+            chunk_shape=(8, 8),
+            effort="fast",
+            tolerance=Tolerance.absolute(3),
+            dither=Dither.seeded(777),
+        ),
+        compressors=None,
+    )
+    field_top = (np.arange(8 * 16, dtype=np.int16).reshape(8, 16) * 5 - 100).astype(np.int16)
+    field_top[0, 0] = -9999
+    sh_arr[:8, :] = field_top
+    expected_field = sh_arr[:]
+
+    subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            str(src_store_dir),
+            "-o",
+            str(dst_store_dir),
+            "--old-python",
+            sys.executable,
+            "--effort",
+            "best",
+        ],
+        check=True,
+    )
+    reopened_coords = zarr.open_array(LocalStore(dst_store_dir), path="lat", mode="r")[:]
+    reopened_field = zarr.open_array(LocalStore(dst_store_dir), path="field", mode="r")[:]
+    assert np.array_equal(reopened_coords, coords_data)
+    assert np.array_equal(reopened_field, expected_field)
+
+    # 4. Legacy per-subchunk dithered chunks (`dither_chunk_key=None`, `had_subchunk_dither=True`)
+    #    refuse fresh-seed lossy re-dithering unless `allow_redither=True` or `dither="none"`:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("transcode_archive", script)
+    assert spec is not None and spec.loader is not None
+    ta_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ta_mod)
+    legacy_dith_meta = {"dither_chunk_key": None, "had_subchunk_dither": True}
+    with pytest.raises(ValueError, match="double MSE"):
+        ta_mod._resolve_dither_for_transcode(
+            legacy_dith_meta, Tolerance.absolute(0.1), "auto", False
+        )
+    assert ta_mod._resolve_dither_for_transcode(
+        legacy_dith_meta, Tolerance.absolute(0.1), "none", False
+    ) == "none"
+    assert isinstance(
+        ta_mod._resolve_dither_for_transcode(
+            legacy_dith_meta, Tolerance.absolute(0.1), "auto", True
+        ),
+        Dither,
+    )

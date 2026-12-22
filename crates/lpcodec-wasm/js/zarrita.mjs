@@ -6,6 +6,7 @@
 import {
   LPCODEC_V3_NAME,
   LPCODEC_V3_URI,
+  MAGIC,
   castScalarSync,
   configureLpcodec,
   decodeSync,
@@ -124,7 +125,19 @@ export class LpcodecZarritaCodec {
   #expectedElems;
 
   constructor(configuration = {}, meta) {
-    this.#cfg = configuration ?? {};
+    const cfg = configuration ?? {};
+    const fmt = cfg.format ?? MAGIC;
+    if (fmt !== MAGIC) {
+      if (fmt === "LPCodec1") {
+        throw new Error(
+          "LPCodec1 Zarr array is retired in lpcodec >= 0.6; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py"
+        );
+      }
+      throw new Error(
+        `Unsupported LPCodec Zarr format ${JSON.stringify(fmt)} (this build supports ${JSON.stringify(MAGIC)}); upgrade lpcodec or transcode via scripts/transcode_archive.py`
+      );
+    }
+    this.#cfg = cfg;
     this.#meta = meta;
     this.#expectedElems = (meta?.shape ?? []).reduce((a, b) => a * b, 1);
   }
@@ -197,7 +210,19 @@ export class LpcodecZarritaCodec {
  * ```
  */
 function normalizeZarrCodecConfig(rawCfg = {}) {
+  const fmt = rawCfg.format ?? MAGIC;
+  if (fmt !== MAGIC) {
+    if (fmt === "LPCodec1") {
+      throw new Error(
+        "LPCodec1 Zarr array is retired in lpcodec >= 0.6; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py"
+      );
+    }
+    throw new Error(
+      `Unsupported LPCodec Zarr format ${JSON.stringify(fmt)} (this build supports ${JSON.stringify(MAGIC)}); upgrade lpcodec or transcode via scripts/transcode_archive.py`
+    );
+  }
   const out = {
+    format: fmt,
     effort: rawCfg.effort ?? "default",
     tolerance: rawCfg.tolerance ?? { mode: "lossless" },
     nodata_mode: rawCfg.nodata_mode ?? "fill_value",

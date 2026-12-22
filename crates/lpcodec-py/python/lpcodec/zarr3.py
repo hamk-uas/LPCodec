@@ -43,6 +43,7 @@ from zarr.storage import StorePath
 from ._lpcodec import (
     LPCODEC_V3_NAME,
     LPCODEC_V3_URI,
+    MAGIC,
     MAX_PARTIAL_DECODE_REQS,
     BoxPartialDecodePlan,
     ChunkDirectory,
@@ -90,8 +91,11 @@ from ._types import (
     validate_subchunk_target_elems,
 )
 
+_CURRENT_FORMAT: str = MAGIC.decode("ascii")
+
 _ALLOWED_CONFIG_KEYS: frozenset[str] = frozenset(
     {
+        "format",
         "effort",
         "tolerance",
         "nodata_mode",
@@ -353,6 +357,7 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
 
     is_fixed_size: bool = False
 
+    format: str = _CURRENT_FORMAT
     effort: str = "default"
     tolerance: Tolerance = Tolerance()
     nodata_mode: str = "fill_value"
@@ -371,6 +376,7 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
     def __init__(
         self,
         *,
+        format: str = _CURRENT_FORMAT,
         effort: str = "default",
         tolerance: Tolerance | dict[str, Any] | None = None,
         nodata_mode: str = "fill_value",
@@ -387,6 +393,16 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
         num_threads: int | None = None,
         _allow_unknown_encoder_modes: bool = False,
     ) -> None:
+        if not isinstance(format, str) or not format:
+            raise ValueError(f"format must be a non-empty string, got {format!r}")
+        if format != _CURRENT_FORMAT:
+            if format == "LPCodec1":
+                raise ValueError(
+                    "LPCodec1 Zarr array is retired in lpcodec >= 0.6; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py"
+                )
+            raise ValueError(
+                f"Unsupported LPCodec Zarr format {format!r} (this build supports {_CURRENT_FORMAT!r}); upgrade lpcodec or transcode via scripts/transcode_archive.py"
+            )
         eff = validate_effort(effort)
         tol = Tolerance.from_dict(tolerance, allow_unknown_mode=_allow_unknown_encoder_modes)
         nm = validate_nodata_mode(nodata_mode)
@@ -401,6 +417,7 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
         cats = validate_categorical_bits(categorical_values)
         vr = ValidRange.coerce(valid_range)
         nth = None if num_threads is None else validate_num_threads(num_threads)
+        object.__setattr__(self, "format", format)
         object.__setattr__(self, "effort", eff)
         object.__setattr__(self, "tolerance", tol)
         object.__setattr__(self, "nodata_mode", nm)
@@ -441,6 +458,7 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
                 f"Unknown LpcodecCodec configuration fields: {sorted(unknown_cfg)}"
             )
         return cls(
+            format=cfg.get("format", _CURRENT_FORMAT),  # type: ignore[arg-type]
             effort=cfg.get("effort", "default"),  # type: ignore[arg-type]
             tolerance=cfg.get("tolerance"),  # type: ignore[arg-type]
             nodata_mode=cfg.get("nodata_mode", "fill_value"),  # type: ignore[arg-type]
@@ -459,6 +477,7 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
 
     def to_dict(self) -> dict[str, JSON]:
         cfg: dict[str, JSON] = {
+            "format": self.format,
             "effort": self.effort,
             "tolerance": self.tolerance.to_dict(),
             "nodata_mode": self.nodata_mode,

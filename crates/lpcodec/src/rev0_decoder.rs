@@ -72,6 +72,33 @@ verus! {
 
 pub const REV0_MAGIC: [u8; 8] = *b"LPCodecD";
 
+#[inline]
+pub(crate) fn bad_magic_header_error(magic: &[u8]) -> (err: LpcodecError)
+    requires
+        magic@.len() >= 8,
+{
+    if magic[0] == b'L'
+        && magic[1] == b'P'
+        && magic[2] == b'C'
+        && magic[3] == b'o'
+        && magic[4] == b'd'
+        && magic[5] == b'e'
+        && magic[6] == b'c'
+    {
+        if magic[7] == b'1' {
+            LpcodecError::InvalidHeader(
+                "LPCodec1 bitstream is retired in lpcodec >= 0.6; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py",
+            )
+        } else {
+            LpcodecError::InvalidHeader(
+                "unsupported LPCodec format generation in magic header; upgrade lpcodec or transcode via scripts/transcode_archive.py",
+            )
+        }
+    } else {
+        LpcodecError::InvalidHeader("bad LPCodecD magic")
+    }
+}
+
 /// Decoded `"LPCodecD"` Revision-0 N-D array supporting all `1..=64`-bit dtypes.
 pub struct Rev0DecodedArray {
     pub dtype: Rev0Dtype,
@@ -2040,7 +2067,7 @@ pub(crate) fn parse_chunk_header_base_rev0(
                 assert(false);
             }
         }
-        return Err(LpcodecError::InvalidHeader("bad LPCodecD magic"));
+        return Err(bad_magic_header_error(magic));
     }
     proof { assert(encoded@.subrange(0, 8) =~= REV0_MAGIC@); }
 

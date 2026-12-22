@@ -601,6 +601,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_format() -> String {
+    String::from_utf8_lossy(&lpcodec::MAGIC).into_owned()
+}
+
 /// Pseudorandom `Threefry-4x32-12` subtractive dithering configuration in Zarr v3 JSON metadata.
 /// Uses `[u32; 4]` for seeded 128-bit keys so every element is `< 2^32 < 2^53` (100% IEEE-754 JSON-safe).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -792,6 +796,9 @@ impl LpcodecValidRangeConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LpcodecCodecConfiguration {
+    /// Wire-format generation identifier matching the 8-byte chunk magic (defaults to current `lpcodec::MAGIC`).
+    #[serde(default = "default_format")]
+    pub format: String,
     /// Encoder effort level (`"fast"`, `"default"`, or `"best"`).
     #[serde(default)]
     pub effort: LpcodecEffortConfig,
@@ -836,6 +843,7 @@ pub struct LpcodecCodecConfiguration {
 impl Default for LpcodecCodecConfiguration {
     fn default() -> Self {
         Self {
+            format: default_format(),
             effort: LpcodecEffortConfig::Default,
             tolerance: LpcodecToleranceConfig::Lossless,
             nodata_mode: LpcodecNodataMode::FillValue,
@@ -875,6 +883,19 @@ impl LpcodecCodec {
     pub fn new_with_configuration(
         config: &LpcodecCodecConfiguration,
     ) -> Result<Self, PluginCreateError> {
+        let supported_fmt = default_format();
+        if config.format != supported_fmt {
+            if config.format == "LPCodec1" {
+                return Err(PluginCreateError::Other(
+                    "LPCodec1 Zarr array is retired in lpcodec >= 0.6; decode with lpcodec==0.5.0 or transcode via scripts/transcode_archive.py"
+                        .into(),
+                ));
+            }
+            return Err(PluginCreateError::Other(format!(
+                "unsupported LPCodec Zarr format {:?} (this build supports {:?}); upgrade lpcodec or transcode via scripts/transcode_archive.py",
+                config.format, supported_fmt
+            )));
+        }
         if config.subchunk_target_elems == 0 {
             return Err(PluginCreateError::Other(
                 "subchunk_target_elems must be >= 1".to_string(),

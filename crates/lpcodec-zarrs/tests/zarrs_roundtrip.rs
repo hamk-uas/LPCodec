@@ -728,6 +728,7 @@ fn zarrs_v3_dither_signed_zero_exact_special_and_inf_metadata_roundtrip() {
     // `preserve_zero_in_lossy`) into Zarr v3 JSON while deserializing older minimal `zarr.json` cleanly.
     let def_codec = LpcodecCodec::default();
     let def_json = serde_json::to_value(def_codec.configuration_typed()).unwrap();
+    assert_eq!(def_json["format"], serde_json::json!("LPCodecD"));
     assert_eq!(def_json["dither"], serde_json::json!({"mode": "auto"}));
     assert_eq!(def_json["preserve_signed_zero"], serde_json::json!(true));
     assert_eq!(def_json["preserve_zero_in_lossy"], serde_json::json!(false));
@@ -737,6 +738,16 @@ fn zarrs_v3_dither_signed_zero_exact_special_and_inf_metadata_roundtrip() {
     )
     .unwrap();
     assert_eq!(&legacy_min, def_codec.configuration_typed());
+
+    // Retired `LPCodec1` or unknown future `format` strings in Zarr metadata fail upfront with actionable guidance:
+    let retired_cfg = LpcodecCodecConfiguration {
+        format: "LPCodec1".to_string(),
+        ..Default::default()
+    };
+    let retired_err = LpcodecCodec::new_with_configuration(&retired_cfg)
+        .unwrap_err()
+        .to_string();
+    assert!(retired_err.contains("LPCodec1 Zarr array is retired") && retired_err.contains("0.5.0"));
 
     // Configured dither + unsigned zero + exact_special_bits + ±Inf round-trips through Zarr v3 store & partial decode!
     let k128 = derive_chunk_key(42, &[0, 0]);

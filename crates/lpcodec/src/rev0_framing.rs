@@ -648,7 +648,7 @@ pub(crate) fn decode_raw_chunk_rev0(
                 }
             };
         }
-        return Err(LpcodecError::InvalidHeader("bad LPCodecD magic"));
+        return Err(crate::rev0_decoder::bad_magic_header_error(encoded));
     }
     proof {
         assert(encoded@.subrange(0, 8) =~= REV0_MAGIC@);
