@@ -62,13 +62,22 @@ function isFloatNanBits(dtype, bits) {
 
 function mapZarritaFillValueToNodata(dataType, fillValue, nodataMode = "fill_value") {
   if (nodataMode === "none") return null;
+  const isComplex = dataType === "complex64" || dataType === "complex128";
   if (nodataMode === "nan_only" || nodataMode === "nan") {
-    return FLOAT_DTYPES.has(dataType) ? "nan" : null;
+    return FLOAT_DTYPES.has(dataType) || isComplex ? "nan" : null;
   }
   if (nodataMode !== "fill_value") {
     throw new Error(`Invalid LPCodec nodata_mode: ${nodataMode}`);
   }
   if (fillValue === null || fillValue === undefined) return null;
+  if (isComplex) {
+    if (Array.isArray(fillValue) && fillValue.length === 2) {
+      const isNanPart = (x) =>
+        (typeof x === "number" && Number.isNaN(x)) || x === "NaN";
+      return isNanPart(fillValue[0]) && isNanPart(fillValue[1]) ? "nan" : null;
+    }
+    return null;
+  }
   if (typeof fillValue === "number" && Number.isNaN(fillValue)) return "nan";
   if (typeof fillValue === "string") {
     if (fillValue === "NaN") return "nan";
@@ -191,7 +200,6 @@ export class LpcodecZarritaCodec {
       dither: cfg.dither ?? "auto",
       preserveSignedZero: cfg.preserve_signed_zero ?? true,
       preserveZeroInLossy: cfg.preserve_zero_in_lossy ?? false,
-      exactSpecialBits: cfg.exact_special_bits ?? null,
       validRange: cfg.valid_range ?? null,
       categoricalBits: cfg.categorical_values ?? null,
     });
@@ -245,14 +253,33 @@ function normalizeZarrCodecConfig(rawCfg = {}) {
   if (rawCfg.dim_order !== undefined && rawCfg.dim_order !== null) {
     out.dim_order = Array.from(rawCfg.dim_order);
   }
-  if (rawCfg.exact_special_bits !== undefined && rawCfg.exact_special_bits !== null) {
-    out.exact_special_bits = rawCfg.exact_special_bits;
-  }
   if (rawCfg.valid_range !== undefined && rawCfg.valid_range !== null) {
     out.valid_range = rawCfg.valid_range;
   }
   if (rawCfg.categorical_values !== undefined && rawCfg.categorical_values !== null) {
-    out.categorical_values = Array.from(rawCfg.categorical_values);
+    out.categorical_values = Array.from(rawCfg.categorical_values, (entry) => {
+      let b;
+      if (typeof entry === "bigint") {
+        b = entry;
+      } else if (typeof entry === "number") {
+        if (!Number.isInteger(entry) || entry < 0 || !Number.isSafeInteger(entry)) {
+          throw new Error(
+            `Zarr categorical_values number ${entry} is negative or exceeds Number.MAX_SAFE_INTEGER (2^53 - 1); use a BigInt or "0x..." hex string`
+          );
+        }
+        b = BigInt(entry);
+      } else if (typeof entry === "string") {
+        b = BigInt(entry.trim());
+      } else {
+        throw new Error(`Invalid Zarr categorical_values entry: ${String(entry)}`);
+      }
+      if (b < 0n || b > 0xffff_ffff_ffff_ffffn) {
+        throw new Error(`Zarr categorical_values entry out of u64 range: ${entry}`);
+      }
+      return b <= 0x1f_ffff_ffff_ffffn
+        ? Number(b)
+        : "0x" + b.toString(16).padStart(16, "0");
+    });
   }
   return out;
 }

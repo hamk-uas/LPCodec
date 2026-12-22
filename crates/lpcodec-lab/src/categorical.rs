@@ -38,7 +38,7 @@ pub struct ChunkCategoricalDict {
     pub symbols: Vec<u64>,
     /// Sorted `(symbol_raw, dict_index)` pairs for zero-allocation `O(log D)` membership & index lookup.
     sorted_lookup: Vec<(u64, usize)>,
-    /// `true` when explicitly requested by user `categorical_values` / `exact_special_bits`
+    /// `true` when explicitly requested by user `categorical_values`
     /// (enables mixed categorical+continuous overlays and bidirectional lossy collision protection);
     /// `false` when auto-discovered for a pure lossless categorical/segmentation chunk.
     pub is_semantic_protected: bool,
@@ -1352,7 +1352,7 @@ pub fn compute_equality_subchunk_shape(
 
 /// Resolve the chunk-header `ChunkCategoricalDict` (plus `is_pure_categorical_chunk` hint for
 /// equality-aware axis ordering and sub-chunk shaping):
-/// - If the caller configured `categorical_values` or `exact_special_bits`: builds a semantic
+/// - If the caller configured `categorical_values`: builds a semantic
 ///   protected dictionary (`is_semantic_protected = true`, `1..=4096` non-`nodata` symbols sorted
 ///   by descending chunk frequency).
 /// - Otherwise, when `!lossy_enabled && allow_palette && float_is_bit_exact`: checks whether all
@@ -1366,7 +1366,6 @@ pub fn resolve_chunk_categorical_dict(
     shape: &[usize],
     nodata: NodataValue,
     user_categorical_values: &[u64],
-    exact_special_bits: Option<u64>,
     preserve_signed_zero: Option<bool>,
     lossy_enabled: bool,
     allow_palette: bool,
@@ -1379,15 +1378,18 @@ pub fn resolve_chunk_categorical_dict(
     // 1. User-declared semantic categorical values:
     let mut decl: Vec<u64> = Vec::new();
     for &v in user_categorical_values {
-        let vc = v & mask;
-        if !nodata.is_nodata_raw(dtype, vc) && !decl.contains(&vc) {
-            decl.push(vc);
+        if (v & mask) != v {
+            return Err(LpcodecError::InvalidConfig(
+                "categorical_values bit pattern exceeds dtype width",
+            ));
         }
-    }
-    if let Some(sp) = exact_special_bits {
-        let spc = sp & mask;
-        if !nodata.is_nodata_raw(dtype, spc) && !decl.contains(&spc) {
-            decl.push(spc);
+        if dtype.is_float() && NodataValue::FloatNaN.is_nodata_raw(dtype, v) {
+            return Err(LpcodecError::InvalidConfig(
+                "categorical_values cannot contain NaN; use nodata = FloatNaN",
+            ));
+        }
+        if !nodata.is_nodata_raw(dtype, v) && !decl.contains(&v) {
+            decl.push(v);
         }
     }
     // Note: `preserve_signed_zero == Some(true)` on floats continues to pass `-0.0` through

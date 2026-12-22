@@ -560,7 +560,7 @@ def page_shell(title: str, root_rel: str, version: str, active: str, body: str, 
   <footer>
     LPCodec v{html.escape(version)} · Development wire format <code>LPCodecD</code> (<code>lpcodec-dev</code>) ·
     <a href="https://github.com/OlliNiemitalo/LPCodec">OlliNiemitalo/LPCodec</a> ·
-    Dedicated to the public domain under CC0-1.0 Universal
+    Licensed under the Apache License, Version 2.0 · 2026 HAMK Häme University of Applied Sciences
   </footer>
   {scripts}
 </body>
@@ -1066,7 +1066,7 @@ def build_portal_index(out_dir: Path, version: str) -> None:
       commit <a href="https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f"><code>7d9fe95fb8fd2be2cdaf255e55f33503fce1348f</code></a> (<code>v0.5.0</code>).
     </div>
     <div class="pill-row">
-      <span class="badge badge-ok">3,997 Verus Verified Items · 0 Errors</span>
+      <span class="badge badge-ok">4,088 Verus Verified Items · 0 Errors</span>
       <span class="badge">0D–15D Arrays · 1–64-bit Ints, F16, BF16, F32, F64, Complex64/128</span>
       <span class="badge">Lossless · Absolute · Relative · Abs+Rel · Subtractive Dithering</span>
       <span class="badge">HTTP Range Partial Sub-Chunk Decoding &amp; Zero-Drift Re-Tiling</span>

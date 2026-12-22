@@ -1798,7 +1798,7 @@ pub open spec fn float_rel_in_active_octave_spec(dtype: Dtype, r: u64, keepbits:
 
 /// Proxy 2 (Context-Independent Single-Element Purity):
 /// Pure single-sample mathematical function mapping `(raw, r64)` -> `recon` for `FloatRel`
-/// (`nodata in {None, FloatNaN}`, `exact_special_bits == None`), taking ZERO neighbor/tile arguments!
+/// (`nodata in {None, FloatNaN}`), taking ZERO neighbor/tile arguments!
 #[verifier::opaque]
 pub open spec fn float_rel_dither_pure_elem_spec(
     dtype: Dtype,
@@ -2040,7 +2040,6 @@ pub open spec fn chunk_rel_dither_integrity_spec(
     _sc_shape: Seq<usize>,
     keepbits: u32,
     keep_signed_zero: bool,
-    exact_special_bits: Option<u64>,
     dither: DitherMode,
     dither_chunk_key: Option<[u32; 4]>,
 ) -> bool {
@@ -2067,8 +2066,7 @@ pub open spec fn chunk_rel_dither_integrity_spec(
                     )
                     && ((keepbits <= 50u32
                         && add(keepbits, 2u32) <= crate::quant::float_mant_bits_spec(dtype)
-                        && matches!(nodata, NodataValue::None | NodataValue::FloatNaN)
-                        && exact_special_bits.is_none())
+                        && matches!(nodata, NodataValue::None | NodataValue::FloatNaN))
                         ==> (
                             r1 == float_rel_dither_pure_elem_spec(
                                 dtype, nodata, r0, keepbits, keep_signed_zero, dither_u64_at_spec(ck, i as nat),
@@ -2866,7 +2864,7 @@ pub(crate) fn float_is_zero_dith_exec(dtype: Dtype, raw: u64) -> (z: bool)
 }
 
 /// Verified single-element `FloatRel` dither evaluation matching `float_rel_dither_pure_elem_spec`
-/// (with optional `exact_special_bits` and scalar `nodata` collision passthrough).
+/// (with scalar `nodata` collision passthrough).
 #[cfg_attr(verus_only, verifier::spinoff_prover)]
 #[cfg_attr(verus_only, verifier::rlimit(50))]
 #[allow(clippy::too_many_arguments)]
@@ -2876,7 +2874,6 @@ pub(crate) fn float_rel_dither_elem_exec(
     raw: u64,
     keepbits: u32,
     keep_signed_zero: bool,
-    exact_special_bits: Option<u64>,
     chunk_key: [u32; 4],
     global_idx: usize,
 ) -> (recon: u64)
@@ -2888,7 +2885,10 @@ pub(crate) fn float_rel_dither_elem_exec(
         crate::quant::float_rel_elem_ok(
             dtype,
             nodata,
-            if nodata.is_nodata_raw_spec(dtype, raw) || keep_signed_zero {
+            if nodata.is_nodata_raw_spec(dtype, raw)
+                || keep_signed_zero
+                || nodata.is_nodata_raw_spec(dtype, 0u64)
+            {
                 raw
             } else {
                 crate::quant::canonicalize_float_zero_raw_spec(dtype, raw)
@@ -2908,8 +2908,7 @@ pub(crate) fn float_rel_dither_elem_exec(
         ),
         ((keepbits <= 50u32
             && add(keepbits, 2u32) <= crate::quant::float_mant_bits_spec(dtype)
-            && matches!(nodata, NodataValue::None | NodataValue::FloatNaN)
-            && exact_special_bits.is_none())
+            && matches!(nodata, NodataValue::None | NodataValue::FloatNaN))
             ==> (
                 recon == float_rel_dither_pure_elem_spec(
                     dtype,
@@ -2933,13 +2932,14 @@ pub(crate) fn float_rel_dither_elem_exec(
             )),
 {
     proof { reveal(float_rel_dither_pure_elem_spec); }
-    let r_in: u64 = if !nodata.is_nodata_raw(dtype, raw) && !keep_signed_zero {
+    let eff_keep_sz: bool = keep_signed_zero || nodata.is_nodata_raw(dtype, 0);
+    let r_in: u64 = if !nodata.is_nodata_raw(dtype, raw) && !eff_keep_sz {
         crate::quant::canonicalize_float_zero_raw(dtype, raw)
     } else {
         raw
     };
     proof {
-        if !nodata.is_nodata_raw_spec(dtype, raw) && !keep_signed_zero && crate::quant::float_is_zero_spec(dtype, raw) {
+        if !nodata.is_nodata_raw_spec(dtype, raw) && !eff_keep_sz && crate::quant::float_is_zero_spec(dtype, raw) {
             assert(r_in == 0u64);
         }
         crate::quant::lemma_float_rel_elem_ok_refl(dtype, nodata, r_in, keepbits);
@@ -2973,11 +2973,6 @@ pub(crate) fn float_rel_dither_elem_exec(
         Dtype::F32 => 0x7F_FFFFu64,
         _ => 0x000F_FFFF_FFFF_FFFFu64,
     };
-    if let Some(sp) = exact_special_bits {
-        if r_in == (sp & dtype.width_mask()) {
-            return r_in;
-        }
-    }
     if keepbits > 50 || keepbits + 2 > m || nodata.is_nodata_raw(dtype, r_in) {
         return r_in;
     }

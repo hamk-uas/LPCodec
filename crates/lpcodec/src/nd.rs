@@ -85,8 +85,6 @@ pub struct EncodeConfig {
     /// Keep exact `0` / `+0.0` values losslessly via background masking in bounded-error modes
     /// (defaults to `false` in `"LPCodecD"` so subtractive dithering remains unbiased white across `0`).
     pub preserve_zero_in_lossy: bool,
-    /// Optional non-`nodata` special scalar raw bit pattern kept 100% bit-exact in lossy modes.
-    pub exact_special_bits: Option<u64>,
     /// Optional list of categorical / sentinel raw bit patterns (`1..=4096`) preserved bit-exact in lossy modes.
     pub categorical_values: Vec<u64>,
     /// Optional FPU-free `[min, max]` domain range enforced on valid finite outputs in lossy modes.
@@ -166,7 +164,6 @@ impl EncodeConfig {
             dither_cond: true,
             preserve_signed_zero: None,
             preserve_zero_in_lossy: false,
-            exact_special_bits: None,
             categorical_values: empty_cat,
             valid_range: ValidRange::None,
             effort,
@@ -278,6 +275,10 @@ pub open spec fn valid_shape_and_order_spec(
                     && (num_elems > 0 ==> sc@[d] >= 1)
                 ),
         }
+        && match config.max_subchunk_shape {
+            None => true,
+            Some(msc) => msc@.len() == ndim,
+        }
         && match config.order_strategy {
             crate::order::OrderStrategy::Fixed(p) => p.wf(ndim),
             _ => true,
@@ -333,6 +334,8 @@ pub open spec fn valid_lossless_encode_input(
 }
 
 /// Encode an arbitrary ND C-contiguous little-endian array into a self-describing `"LPCodecD"` Revision-0 chunk.
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(40))]
 pub fn encode_array(
     data: &[u8],
     dtype: Dtype,
@@ -406,11 +409,9 @@ pub fn encode_array(
                                     0 <= i < num_elems as int ==> ({
                                         let r0 = crate::dtype::le_bytes_to_u64_spec(data@, dtype, i * bw);
                                         let r1 = crate::dtype::le_bytes_to_u64_spec(dec_bytes, dtype, i * bw);
-                                        r1 == (if nd.is_nodata_raw_spec(dtype, r0) {
-                                            r0
-                                        } else {
-                                            crate::quant::canonicalize_float_zero_raw_spec(dtype, r0)
-                                        })
+                                        r1 == crate::quant::canonicalize_float_zero_safe_spec(
+                                            dtype, nd, config.categorical_values@, false, r0,
+                                        )
                                         && crate::quant::cat_and_valid_range_elem_ok(
                                             dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
                                         )
@@ -450,21 +451,30 @@ pub fn encode_array(
                                         crate::quant::float_rel_elem_ok(
                                             dtype,
                                             nd,
-                                            if nd.is_nodata_raw_spec(dtype, r0) || keep_eff_sz {
-                                                r0
-                                            } else {
-                                                crate::quant::canonicalize_float_zero_raw_spec(dtype, r0)
-                                            },
+                                            crate::quant::canonicalize_float_zero_safe_spec(
+                                                dtype, nd, config.categorical_values@, keep_eff_sz, r0,
+                                            ),
                                             r1,
                                             keepbits,
                                         )
                                         && crate::quant::cat_and_valid_range_elem_ok(
                                             dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
                                         )
+                                        && crate::quant::zero_and_sign_elem_ok(
+                                            dtype,
+                                            nd,
+                                            config.valid_range,
+                                            config.categorical_values@,
+                                            config.preserve_zero_in_lossy,
+                                            false,
+                                            config.preserve_signed_zero == Some(true),
+                                            r0,
+                                            r1,
+                                        )
                                     }))
                                 && (unclamped ==> crate::dither::chunk_rel_dither_integrity_spec(
                                     data@, dec_bytes, dtype, nd, shape@, stats.subchunk_shape@,
-                                    keepbits, true, config.exact_special_bits, config.dither, stats.dither_chunk_key,
+                                    keepbits, true, config.dither, stats.dither_chunk_key,
                                 ))
                             }
                             None => false,
@@ -500,21 +510,30 @@ pub fn encode_array(
                                         crate::quant::float_rel_elem_ok(
                                             dtype,
                                             nd,
-                                            if nd.is_nodata_raw_spec(dtype, r0) {
-                                                r0
-                                            } else {
-                                                crate::quant::canonicalize_float_zero_raw_spec(dtype, r0)
-                                            },
+                                            crate::quant::canonicalize_float_zero_safe_spec(
+                                                dtype, nd, config.categorical_values@, false, r0,
+                                            ),
                                             r1,
                                             keepbits,
                                         )
                                         && crate::quant::cat_and_valid_range_elem_ok(
                                             dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
                                         )
+                                        && crate::quant::zero_and_sign_elem_ok(
+                                            dtype,
+                                            nd,
+                                            config.valid_range,
+                                            config.categorical_values@,
+                                            config.preserve_zero_in_lossy,
+                                            true,
+                                            false,
+                                            r0,
+                                            r1,
+                                        )
                                     }))
                                 && (unclamped ==> crate::dither::chunk_rel_dither_integrity_spec(
                                     data@, dec_bytes, dtype, nd, shape@, stats.subchunk_shape@,
-                                    keepbits, false, config.exact_special_bits, config.dither, stats.dither_chunk_key,
+                                    keepbits, false, config.dither, stats.dither_chunk_key,
                                 ))
                             }
                             None => false,
@@ -559,6 +578,17 @@ pub fn encode_array(
                                                 crate::quant::float_abs_elem_ok(dtype, nd, r0, r1, clean_bits)
                                                 && crate::quant::cat_and_valid_range_elem_ok(
                                                     dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
+                                                )
+                                                && crate::quant::zero_and_sign_elem_ok(
+                                                    dtype,
+                                                    nd,
+                                                    config.valid_range,
+                                                    config.categorical_values@,
+                                                    config.preserve_zero_in_lossy,
+                                                    config.preserve_signed_zero == Some(false),
+                                                    config.preserve_signed_zero == Some(true),
+                                                    r0,
+                                                    r1,
                                                 )
                                             })
                                     } else {
@@ -635,16 +665,25 @@ pub fn encode_array(
                                                 || crate::quant::float_rel_elem_ok(
                                                     dtype,
                                                     nd,
-                                                    if nd.is_nodata_raw_spec(dtype, r0) || keep_eff_sz {
-                                                        r0
-                                                    } else {
-                                                        crate::quant::canonicalize_float_zero_raw_spec(dtype, r0)
-                                                    },
+                                                    crate::quant::canonicalize_float_zero_safe_spec(
+                                                        dtype, nd, config.categorical_values@, keep_eff_sz, r0,
+                                                    ),
                                                     r1,
                                                     keepbits,
                                                 ))
                                             && crate::quant::cat_and_valid_range_elem_ok(
                                                 dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
+                                            )
+                                            && crate::quant::zero_and_sign_elem_ok(
+                                                dtype,
+                                                nd,
+                                                config.valid_range,
+                                                config.categorical_values@,
+                                                config.preserve_zero_in_lossy,
+                                                config.preserve_signed_zero == Some(false),
+                                                config.preserve_signed_zero == Some(true),
+                                                r0,
+                                                r1,
                                             )
                                         })
                                 }
@@ -805,6 +844,8 @@ pub fn encode_then_decode_lossless_verified(
 
 /// Encode an ND C-contiguous little-endian array using an explicit per-subchunk
 /// [`SubchunkDither`] replay plan.
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(40))]
 pub fn encode_array_with_subchunk_dither(
     data: &[u8],
     dtype: Dtype,
@@ -851,11 +892,9 @@ pub fn encode_array_with_subchunk_dither(
                                     0 <= i < num_elems as int ==> ({
                                         let r0 = crate::dtype::le_bytes_to_u64_spec(data@, dtype, i * bw);
                                         let r1 = crate::dtype::le_bytes_to_u64_spec(dec_bytes, dtype, i * bw);
-                                        r1 == (if nd.is_nodata_raw_spec(dtype, r0) {
-                                            r0
-                                        } else {
-                                            crate::quant::canonicalize_float_zero_raw_spec(dtype, r0)
-                                        })
+                                        r1 == crate::quant::canonicalize_float_zero_safe_spec(
+                                            dtype, nd, config.categorical_values@, false, r0,
+                                        )
                                         && crate::quant::cat_and_valid_range_elem_ok(
                                             dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
                                         )
@@ -889,16 +928,25 @@ pub fn encode_array_with_subchunk_dither(
                                         crate::quant::float_rel_elem_ok(
                                             dtype,
                                             nd,
-                                            if nd.is_nodata_raw_spec(dtype, r0) || keep_eff_sz {
-                                                r0
-                                            } else {
-                                                crate::quant::canonicalize_float_zero_raw_spec(dtype, r0)
-                                            },
+                                            crate::quant::canonicalize_float_zero_safe_spec(
+                                                dtype, nd, config.categorical_values@, keep_eff_sz, r0,
+                                            ),
                                             r1,
                                             keepbits,
                                         )
                                         && crate::quant::cat_and_valid_range_elem_ok(
                                             dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
+                                        )
+                                        && crate::quant::zero_and_sign_elem_ok(
+                                            dtype,
+                                            nd,
+                                            config.valid_range,
+                                            config.categorical_values@,
+                                            config.preserve_zero_in_lossy,
+                                            false,
+                                            config.preserve_signed_zero == Some(true),
+                                            r0,
+                                            r1,
                                         )
                                     }))
                             }
@@ -929,16 +977,25 @@ pub fn encode_array_with_subchunk_dither(
                                         crate::quant::float_rel_elem_ok(
                                             dtype,
                                             nd,
-                                            if nd.is_nodata_raw_spec(dtype, r0) {
-                                                r0
-                                            } else {
-                                                crate::quant::canonicalize_float_zero_raw_spec(dtype, r0)
-                                            },
+                                            crate::quant::canonicalize_float_zero_safe_spec(
+                                                dtype, nd, config.categorical_values@, false, r0,
+                                            ),
                                             r1,
                                             keepbits,
                                         )
                                         && crate::quant::cat_and_valid_range_elem_ok(
                                             dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
+                                        )
+                                        && crate::quant::zero_and_sign_elem_ok(
+                                            dtype,
+                                            nd,
+                                            config.valid_range,
+                                            config.categorical_values@,
+                                            config.preserve_zero_in_lossy,
+                                            true,
+                                            false,
+                                            r0,
+                                            r1,
                                         )
                                     }))
                             }
@@ -975,6 +1032,17 @@ pub fn encode_array_with_subchunk_dither(
                                                 crate::quant::float_abs_elem_ok(dtype, nd, r0, r1, clean_bits)
                                                 && crate::quant::cat_and_valid_range_elem_ok(
                                                     dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
+                                                )
+                                                && crate::quant::zero_and_sign_elem_ok(
+                                                    dtype,
+                                                    nd,
+                                                    config.valid_range,
+                                                    config.categorical_values@,
+                                                    config.preserve_zero_in_lossy,
+                                                    config.preserve_signed_zero == Some(false),
+                                                    config.preserve_signed_zero == Some(true),
+                                                    r0,
+                                                    r1,
                                                 )
                                             })
                                     } else {
@@ -1042,16 +1110,25 @@ pub fn encode_array_with_subchunk_dither(
                                                 || crate::quant::float_rel_elem_ok(
                                                     dtype,
                                                     nd,
-                                                    if nd.is_nodata_raw_spec(dtype, r0) || keep_eff_sz {
-                                                        r0
-                                                    } else {
-                                                        crate::quant::canonicalize_float_zero_raw_spec(dtype, r0)
-                                                    },
+                                                    crate::quant::canonicalize_float_zero_safe_spec(
+                                                        dtype, nd, config.categorical_values@, keep_eff_sz, r0,
+                                                    ),
                                                     r1,
                                                     keepbits,
                                                 ))
                                             && crate::quant::cat_and_valid_range_elem_ok(
                                                 dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
+                                            )
+                                            && crate::quant::zero_and_sign_elem_ok(
+                                                dtype,
+                                                nd,
+                                                config.valid_range,
+                                                config.categorical_values@,
+                                                config.preserve_zero_in_lossy,
+                                                config.preserve_signed_zero == Some(false),
+                                                config.preserve_signed_zero == Some(true),
+                                                r0,
+                                                r1,
                                             )
                                         })
                                 }
@@ -1142,6 +1219,11 @@ pub open spec fn valid_reencode_input(
                                 && (num_elems > 0 ==> sc@[d] >= 1)
                             ),
                     })
+                    && (match config.max_subchunk_shape {
+                        None => true,
+                        Some(msc) => msc@.len() == shape_seq.len(),
+                    })
+                    && config.categorical_values@.len() == 0
                     && match config.order_strategy {
                         OrderStrategy::Fixed(p) => p.wf(shape_seq.len()),
                         _ => true,
@@ -1153,8 +1235,8 @@ pub open spec fn valid_reencode_input(
 
 /// Re-encode a valid `"LPCodecD"` Revision-0 chunk (including **arbitrary changes in
 /// `subchunk_shape` and `order_strategy`** across dithered, heteroscedastic, `SmoothKnot`,
-/// `ExactSlices`, `FloatShotCompand`, `ValidRange`, and lossless streams!) with deductively
-/// verified **zero additional quantization error**.
+/// `ExactSlices`, `FloatShotCompand`, `ValidRange`, `1..=64`-bit packed `IntBits`/`UintBits`,
+/// and lossless streams!) with deductively verified **zero additional quantization error**.
 pub fn reencode_preserving_dither(
     encoded: &[u8],
     max_elements: usize,
@@ -1164,19 +1246,30 @@ pub fn reencode_preserving_dither(
         valid_reencode_input(encoded@, max_elements, *config) ==> res.is_ok(),
         match res {
             Ok((reencoded, _stats)) => {
-                match crate::decoder::spec_decode_array(encoded@, max_elements) {
-                    Some((dtype, shape_seq, orig_bytes)) => {
-                        let num_elems_nat = crate::dtype::shape_prod_spec(shape_seq, shape_seq.len() as int);
-                        num_elems_nat <= usize::MAX as nat
-                        && crate::decoder::spec_decode_array(reencoded@, num_elems_nat as usize)
-                            == Some((dtype, shape_seq, orig_bytes))
-                        && (forall|lim: usize|
-                            #![trigger crate::decoder::spec_decode_array(reencoded@, lim)]
-                            lim >= (num_elems_nat as usize) ==>
-                                crate::decoder::spec_decode_array(reencoded@, lim)
-                                    == Some((dtype, shape_seq, orig_bytes)))
+                if crate::decoder::spec_decode_array(encoded@, max_elements).is_some() {
+                    let (dtype, shape_seq, orig_bytes) =
+                        crate::decoder::spec_decode_array(encoded@, max_elements).unwrap();
+                    let num_elems_nat = crate::dtype::shape_prod_spec(shape_seq, shape_seq.len() as int);
+                    num_elems_nat <= usize::MAX as nat
+                    && crate::decoder::spec_decode_array(reencoded@, num_elems_nat as usize)
+                        == Some((dtype, shape_seq, orig_bytes))
+                    && (forall|lim: usize|
+                        #![trigger crate::decoder::spec_decode_array(reencoded@, lim)]
+                        lim >= (num_elems_nat as usize) ==>
+                            crate::decoder::spec_decode_array(reencoded@, lim)
+                                == Some((dtype, shape_seq, orig_bytes)))
+                } else {
+                    match crate::rev0_decoder::spec_decode_array_rev0(encoded@, max_elements) {
+                        Some((rdt, shape_seq, orig_bytes)) => {
+                            let num_elems_nat = crate::rev0_framing::rev0_shape_prod_spec(
+                                shape_seq, shape_seq.len() as int,
+                            );
+                            num_elems_nat <= usize::MAX as nat
+                            && crate::rev0_decoder::spec_decode_array_rev0(reencoded@, num_elems_nat as usize)
+                                == Some((rdt, shape_seq, orig_bytes))
+                        }
+                        None => false,
                     }
-                    None => false,
                 }
             }
             Err(_) => true,
@@ -1318,6 +1411,17 @@ pub fn encode_array_heteroscedastic(
                                     && crate::quant::cat_and_valid_range_elem_ok(
                                         dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
                                     )
+                                    && crate::quant::zero_and_sign_elem_ok(
+                                        dtype,
+                                        nd,
+                                        config.valid_range,
+                                        config.categorical_values@,
+                                        config.preserve_zero_in_lossy,
+                                        config.preserve_signed_zero == Some(false),
+                                        config.preserve_signed_zero == Some(true),
+                                        r0,
+                                        r1,
+                                    )
                                     && ((!dtype.is_float_spec()
                                         && config.preserve_zero_in_lossy
                                         && !nd.is_nodata_raw_spec(dtype, r0)
@@ -1409,6 +1513,17 @@ pub fn encode_array_heteroscedastic_with_policy(
                                     )
                                     && crate::quant::cat_and_valid_range_elem_ok(
                                         dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
+                                    )
+                                    && crate::quant::zero_and_sign_elem_ok(
+                                        dtype,
+                                        nd,
+                                        config.valid_range,
+                                        config.categorical_values@,
+                                        config.preserve_zero_in_lossy,
+                                        config.preserve_signed_zero == Some(false),
+                                        config.preserve_signed_zero == Some(true),
+                                        r0,
+                                        r1,
                                     )
                                     && ((!dtype.is_float_spec()
                                         && config.preserve_zero_in_lossy
@@ -1995,7 +2110,8 @@ pub fn encode_array_noise_sigma_map_with_policy(
 }
 
 /// Encode an LSB-packed arbitrary-width (`1..=64`-bit integer or standard float) array into
-/// `"LPCodecD"` Revision-0, verified against [`crate::rev0_decoder::decode_array_rev0`].
+/// `"LPCodecD"` Revision-0, deductively verified across both lossless and bounded-error modes
+/// against [`crate::rev0_decoder::decode_array_rev0`].
 pub fn encode_packed_array_rev0(
     data: &[u8],
     dt: Rev0Dtype,
@@ -2006,11 +2122,25 @@ pub fn encode_packed_array_rev0(
         (matches!(config.tolerance, Tolerance::Lossless)
             && matches!(config.valid_range, ValidRange::None)
             && config.categorical_values@.len() == 0
+            && config.subchunk_shape.is_none()
+            && config.max_subchunk_shape.is_none()
+            && !matches!(config.order_strategy, OrderStrategy::Fixed(_))
             && crate::rev0_framing::valid_raw_chunk_input_rev0(data@, dt, shape@)) ==> res.is_ok(),
+        (!dt.is_float_spec()
+            && matches!(
+                config.tolerance,
+                Tolerance::LosslessUnsignedZero
+                    | Tolerance::Relative { .. }
+                    | Tolerance::RelativeUnsignedZero { .. }
+                    | Tolerance::AbsAndRel { .. }
+            )) ==> res.is_err(),
+        !crate::quant::categorical_values_wf_spec(dt, config.categorical_values@) ==> res.is_err(),
         match res {
             Ok((encoded, _stats)) => {
                 let n_nat = crate::rev0_framing::rev0_shape_prod_spec(shape@, shape@.len() as int);
+                let nd = crate::quant::normalize_nodata_rev0_spec(config.nodata, dt);
                 n_nat <= usize::MAX as nat
+                && crate::quant::categorical_values_wf_spec(dt, config.categorical_values@)
                 && match crate::rev0_decoder::spec_decode_array_rev0(encoded@, n_nat as usize) {
                     Some((d_dt, d_sh, dec_bytes)) => {
                         d_dt == dt
@@ -2020,6 +2150,19 @@ pub fn encode_packed_array_rev0(
                             encoded@.len() <= 11 + 7 * shape@.len() + data@.len()
                             && dec_bytes == data@
                         ))
+                        && (forall|i: nat|
+                            #![trigger crate::rev0_prim::read_packed_elem_spec(dec_bytes, dt, i)]
+                            i < n_nat ==> crate::quant::rev0_elem_contract_ok(
+                                dt,
+                                nd,
+                                config.tolerance,
+                                config.valid_range,
+                                config.categorical_values@,
+                                config.preserve_zero_in_lossy,
+                                config.preserve_signed_zero,
+                                crate::rev0_prim::read_packed_elem_spec(data@, dt, i),
+                                crate::rev0_prim::read_packed_elem_spec(dec_bytes, dt, i),
+                            ))
                     }
                     None => false,
                 }
@@ -2031,8 +2174,9 @@ pub fn encode_packed_array_rev0(
 }
 
 /// Concatenate `K >= 1` pre-encoded single-subchunk `[1, D_1, ..., D_{m-1}]` `"LPCodecD"` frames
-/// (including `LPCodec-Micro` sensor frames or dithered streaming frames) into a single
-/// `[K, D_1, ..., D_{m-1}]` chunk **without decompressing or re-encoding payload bits**.
+/// (including `LPCodec-Micro` sensor frames or dithered streaming frames produced via
+/// [`encode_subchunk_frame_at_index`]) into a single `[K, D_1, ..., D_{m-1}]` chunk **without
+/// decompressing or re-encoding payload bits**.
 pub fn mux_subchunk_frames(frames: &[&[u8]]) -> (res: Result<Vec<u8>, LpcodecError>)
     ensures
         frames@.len() == 0 ==> res.is_err(),
@@ -2040,13 +2184,22 @@ pub fn mux_subchunk_frames(frames: &[&[u8]]) -> (res: Result<Vec<u8>, LpcodecErr
             Ok(encoded) => {
                 let k_len = frames@.len();
                 k_len >= 1
-                && match crate::rev0_decoder::parse_ready_header_rev0_spec(encoded@, usize::MAX) {
+                && (k_len == 1 ==> (
+                    !crate::rev0_encode::has_streaming_frame_envelope_spec(frames@[0]@)
+                    && encoded@ == frames@[0]@
+                ))
+                && (k_len >= 2 ==> match crate::rev0_decoder::parse_ready_header_rev0_spec(
+                    encoded@,
+                    usize::MAX,
+                ) {
                     Some(mhdr) => {
                         !mhdr.tile.chunk_is_raw
                         && mhdr.shape.len() >= 1
                         && mhdr.shape[0] == k_len
                         && mhdr.sc_shape.len() == mhdr.shape.len()
                         && mhdr.sc_shape[0] == 1usize
+                        && mhdr.sc_shape.subrange(1, mhdr.sc_shape.len() as int)
+                            == mhdr.shape.subrange(1, mhdr.shape.len() as int)
                         && match crate::rev0_decoder::parse_subchunk_directory_rev0_spec(
                             encoded@,
                             mhdr.payload_offset,
@@ -2055,37 +2208,60 @@ pub fn mux_subchunk_frames(frames: &[&[u8]]) -> (res: Result<Vec<u8>, LpcodecErr
                         ) {
                             Some(mslices) => {
                                 mslices.len() == k_len
-                                && forall|fi: int| #![trigger frames@[fi]] 0 <= fi < k_len as int ==> (
-                                    match crate::rev0_decoder::parse_ready_header_rev0_spec(
-                                        frames@[fi]@,
+                                && forall|fi: int| #![trigger frames@[fi]] 0 <= fi < k_len as int ==> ({
+                                    let raw_f = frames@[fi]@;
+                                    let has_env = crate::rev0_encode::has_streaming_frame_envelope_spec(raw_f);
+                                    let env_ok = if mhdr.tile.chunk_key.is_some() && fi >= 1 {
+                                        has_env
+                                            && crate::rev0_encode::streaming_frame_envelope_idx_spec(raw_f)
+                                                == (fi as u64)
+                                    } else {
+                                        !has_env
+                                    };
+                                    let inner_f = if has_env {
+                                        raw_f.subrange(24, raw_f.len() as int)
+                                    } else {
+                                        raw_f
+                                    };
+                                    env_ok
+                                    && match crate::rev0_decoder::parse_ready_header_rev0_spec(
+                                        inner_f,
                                         usize::MAX,
                                     ) {
                                         Some(fhdr) => {
                                             !fhdr.tile.chunk_is_raw
                                             && fhdr.tile.dtype == mhdr.tile.dtype
+                                            && fhdr.tile.nodata == mhdr.tile.nodata
+                                            && fhdr.tile.allow_lossy_bg == mhdr.tile.allow_lossy_bg
+                                            && fhdr.tile.chunk_int_mult == mhdr.tile.chunk_int_mult
+                                            && fhdr.tile.chunk_key == mhdr.tile.chunk_key
+                                            && fhdr.tile.valid_range == mhdr.tile.valid_range
+                                            && fhdr.tile.perm == mhdr.tile.perm
+                                            && fhdr.tile.groups == mhdr.tile.groups
                                             && fhdr.shape.len() == mhdr.shape.len()
                                             && fhdr.shape[0] == 1usize
+                                            && fhdr.sc_shape == fhdr.shape
                                             && fhdr.shape.subrange(1, fhdr.shape.len() as int)
                                                 == mhdr.shape.subrange(1, mhdr.shape.len() as int)
-                                            && fhdr.payload_offset < frames@[fi]@.len()
+                                            && fhdr.payload_offset < inner_f.len()
                                             && mslices[fi].0 + mslices[fi].1 <= encoded@.len()
                                             && encoded@.subrange(
                                                 mslices[fi].0 as int,
                                                 (mslices[fi].0 + mslices[fi].1) as int,
-                                            ) == frames@[fi]@.subrange(
+                                            ) == inner_f.subrange(
                                                 fhdr.payload_offset as int,
-                                                frames@[fi]@.len() as int,
+                                                inner_f.len() as int,
                                             )
                                         }
                                         None => false,
                                     }
-                                )
+                                })
                             }
                             None => false,
                         }
                     }
                     None => false,
-                }
+                })
             }
             Err(_) => true,
         },
@@ -2095,7 +2271,8 @@ pub fn mux_subchunk_frames(frames: &[&[u8]]) -> (res: Result<Vec<u8>, LpcodecErr
 
 /// Encode a single streaming C-order sensor frame `frame_data` of shape `[1, frame_tail_shape...]`
 /// at leading frame index `frame_idx` (`origin = [frame_idx, 0, ..., 0]`) for zero-transcode
-/// concatenation via [`mux_subchunk_frames`].
+/// concatenation via [`mux_subchunk_frames`], deductively verified across both lossless and
+/// bounded-error modes at `origin = [frame_idx, 0, ..., 0]`.
 pub fn encode_subchunk_frame_at_index(
     frame_data: &[u8],
     dt: Rev0Dtype,
@@ -2104,6 +2281,15 @@ pub fn encode_subchunk_frame_at_index(
     config: &EncodeConfig,
 ) -> (res: Result<Vec<u8>, LpcodecError>)
     ensures
+        (!dt.is_float_spec()
+            && matches!(
+                config.tolerance,
+                Tolerance::LosslessUnsignedZero
+                    | Tolerance::Relative { .. }
+                    | Tolerance::RelativeUnsignedZero { .. }
+                    | Tolerance::AbsAndRel { .. }
+            )) ==> res.is_err(),
+        !crate::quant::categorical_values_wf_spec(dt, config.categorical_values@) ==> res.is_err(),
         match res {
             Ok(encoded) => {
                 frame_tail_shape@.len() <= 14
@@ -2112,15 +2298,32 @@ pub fn encode_subchunk_frame_at_index(
                         frame_tail_shape@, frame_tail_shape@.len() as int,
                     );
                     let full_shape = seq![1usize] + frame_tail_shape@;
-                    tail_elems_nat <= usize::MAX as nat
-                    && match crate::rev0_decoder::spec_decode_array_rev0(
-                        encoded@, tail_elems_nat as usize,
+                    let nd = crate::quant::normalize_nodata_rev0_spec(config.nodata, dt);
+                    1 <= tail_elems_nat && tail_elems_nat <= usize::MAX as nat
+                    && crate::quant::categorical_values_wf_spec(dt, config.categorical_values@)
+                    && match crate::rev0_encode::spec_decode_subchunk_frame_at_index_rev0(
+                        encoded@,
+                        frame_idx,
+                        tail_elems_nat as usize,
                     ) {
                         Some((d_dt, d_sh, dec_bytes)) => {
                             d_dt == dt
                             && d_sh == full_shape
                             && dec_bytes.len() == frame_data@.len()
                             && (matches!(config.tolerance, Tolerance::Lossless) ==> dec_bytes == frame_data@)
+                            && (forall|i: nat|
+                                #![trigger crate::rev0_prim::read_packed_elem_spec(dec_bytes, dt, i)]
+                                i < tail_elems_nat ==> crate::quant::rev0_elem_contract_ok(
+                                    dt,
+                                    nd,
+                                    config.tolerance,
+                                    config.valid_range,
+                                    config.categorical_values@,
+                                    config.preserve_zero_in_lossy,
+                                    config.preserve_signed_zero,
+                                    crate::rev0_prim::read_packed_elem_spec(frame_data@, dt, i),
+                                    crate::rev0_prim::read_packed_elem_spec(dec_bytes, dt, i),
+                                ))
                         }
                         None => false,
                     }

@@ -548,7 +548,13 @@ impl NodataValue {
     pub const fn normalize_for_dtype(self, dtype: Dtype) -> Self {
         match self {
             Self::None => Self::None,
-            Self::Bits(b) => Self::Bits(b & dtype.width_mask()),
+            Self::Bits(b) => {
+                if (b & dtype.width_mask()) == b {
+                    Self::Bits(b)
+                } else {
+                    Self::None
+                }
+            }
             Self::FloatNaN => {
                 if dtype.is_float() {
                     Self::FloatNaN

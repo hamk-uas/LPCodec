@@ -161,6 +161,10 @@ pub open spec fn audit_encode_shape_domain(
                     && (num_elems > 0 ==> sc@[d] >= 1)
                 ),
         }
+        && match config.max_subchunk_shape {
+            None => true,
+            Some(msc) => msc@.len() == ndim,
+        }
         && match config.order_strategy {
             OrderStrategy::Fixed(p) => audit_dim_plan_valid(p, ndim),
             OrderStrategy::GreedyCorr | OrderStrategy::GreedyForward | OrderStrategy::Exhaustive => true,
@@ -1896,7 +1900,6 @@ fn clone_config_with_tolerance(c: &EncodeConfig, tol: Tolerance) -> (res: Encode
         dither_cond: c.dither_cond,
         preserve_signed_zero: c.preserve_signed_zero,
         preserve_zero_in_lossy: c.preserve_zero_in_lossy,
-        exact_special_bits: c.exact_special_bits,
         categorical_values: cat_vals,
         valid_range: c.valid_range,
         effort: c.effort,
@@ -1932,9 +1935,13 @@ pub(crate) fn audit_e2e_lossless_unsigned_zero(
                     let r0 = audit_le_elem_u64(data@, dtype, i);
                     let r1 = audit_le_elem_u64(res.2.data@, dtype, i);
                     (audit_is_nodata(dtype, config.nodata, r0) ==> r1 == r0)
+                    && (!audit_is_nodata(dtype, config.nodata, r0)
+                        ==> !audit_is_nodata(dtype, config.nodata, r1))
                     && ((!audit_is_nodata(dtype, config.nodata, r0) && !audit_float_is_zero(dtype, r0))
                         ==> r1 == r0)
-                    && ((!audit_is_nodata(dtype, config.nodata, r0) && audit_float_is_zero(dtype, r0))
+                    && ((!audit_is_nodata(dtype, config.nodata, r0)
+                        && audit_float_is_zero(dtype, r0)
+                        && !audit_is_nodata(dtype, config.nodata, 0u64))
                         ==> r1 == 0u64)
                     && ((!audit_is_nodata(dtype, config.nodata, r0) && audit_float_is_finite(dtype, r0))
                         ==> (
@@ -1967,9 +1974,13 @@ pub(crate) fn audit_e2e_lossless_unsigned_zero(
             let r0 = audit_le_elem_u64(data@, dtype, i);
             let r1 = audit_le_elem_u64(dec.data@, dtype, i);
             (audit_is_nodata(dtype, config.nodata, r0) ==> r1 == r0)
+            && (!audit_is_nodata(dtype, config.nodata, r0)
+                ==> !audit_is_nodata(dtype, config.nodata, r1))
             && ((!audit_is_nodata(dtype, config.nodata, r0) && !audit_float_is_zero(dtype, r0))
                 ==> r1 == r0)
-            && ((!audit_is_nodata(dtype, config.nodata, r0) && audit_float_is_zero(dtype, r0))
+            && ((!audit_is_nodata(dtype, config.nodata, r0)
+                && audit_float_is_zero(dtype, r0)
+                && !audit_is_nodata(dtype, config.nodata, 0u64))
                 ==> r1 == 0u64)
             && ((!audit_is_nodata(dtype, config.nodata, r0) && audit_float_is_finite(dtype, r0))
                 ==> (
@@ -1984,10 +1995,17 @@ pub(crate) fn audit_e2e_lossless_unsigned_zero(
             let r0 = audit_le_elem_u64(data@, dtype, i);
             let r1 = audit_le_elem_u64(dec.data@, dtype, i);
             let _ = crate::dtype::le_bytes_to_u64_spec(dec.data@, dtype, i * bw);
+            assert(!crate::quant::seq_contains_u64_spec(config.categorical_values@, r0));
+            assert(!crate::quant::seq_contains_u64_spec(config.categorical_values@, 0u64));
             assert(nd.is_nodata_raw_spec(dtype, r0) == audit_is_nodata(dtype, config.nodata, r0));
+            assert(nd.is_nodata_raw_spec(dtype, r1) == audit_is_nodata(dtype, config.nodata, r1));
+            assert(nd.is_nodata_raw_spec(dtype, 0u64) == audit_is_nodata(dtype, config.nodata, 0u64));
             lemma_audit_float_specs_eq(dtype, r0);
             lemma_audit_float_specs_eq(dtype, 0u64);
-            if !audit_is_nodata(dtype, config.nodata, r0) && audit_float_is_zero(dtype, r0) {
+            if !audit_is_nodata(dtype, config.nodata, r0)
+                && audit_float_is_zero(dtype, r0)
+                && !audit_is_nodata(dtype, config.nodata, 0u64)
+            {
                 assert(r1 == 0u64);
                 match dtype {
                     Dtype::F16 => {
@@ -2062,8 +2080,16 @@ pub(crate) fn audit_e2e_relative_unsigned_zero(
                     let r1 = audit_le_elem_u64(res.1.data@, dtype, i);
                     ((audit_is_nodata(dtype, config.nodata, r0) || !audit_float_is_finite(dtype, r0))
                         ==> r1 == r0)
-                    && ((!audit_is_nodata(dtype, config.nodata, r0) && audit_float_is_zero(dtype, r0))
+                    && (!audit_is_nodata(dtype, config.nodata, r0)
+                        ==> !audit_is_nodata(dtype, config.nodata, r1))
+                    && ((!audit_is_nodata(dtype, config.nodata, r0)
+                        && audit_float_is_zero(dtype, r0)
+                        && !audit_is_nodata(dtype, config.nodata, 0u64))
                         ==> r1 == 0u64)
+                    && ((!audit_is_nodata(dtype, config.nodata, r0)
+                        && audit_float_is_zero(dtype, r0)
+                        && audit_is_nodata(dtype, config.nodata, 0u64))
+                        ==> r1 == r0)
                     && ((!audit_is_nodata(dtype, config.nodata, r0)
                         && audit_float_is_finite(dtype, r0)
                         && !audit_float_is_zero(dtype, r0))
@@ -2104,8 +2130,16 @@ pub(crate) fn audit_e2e_relative_unsigned_zero(
             let r1 = audit_le_elem_u64(dec.data@, dtype, i);
             ((audit_is_nodata(dtype, config.nodata, r0) || !audit_float_is_finite(dtype, r0))
                 ==> r1 == r0)
-            && ((!audit_is_nodata(dtype, config.nodata, r0) && audit_float_is_zero(dtype, r0))
+            && (!audit_is_nodata(dtype, config.nodata, r0)
+                ==> !audit_is_nodata(dtype, config.nodata, r1))
+            && ((!audit_is_nodata(dtype, config.nodata, r0)
+                && audit_float_is_zero(dtype, r0)
+                && !audit_is_nodata(dtype, config.nodata, 0u64))
                 ==> r1 == 0u64)
+            && ((!audit_is_nodata(dtype, config.nodata, r0)
+                && audit_float_is_zero(dtype, r0)
+                && audit_is_nodata(dtype, config.nodata, 0u64))
+                ==> r1 == r0)
             && ((!audit_is_nodata(dtype, config.nodata, r0)
                 && audit_float_is_finite(dtype, r0)
                 && !audit_float_is_zero(dtype, r0))
@@ -2127,7 +2161,11 @@ pub(crate) fn audit_e2e_relative_unsigned_zero(
             let r0 = audit_le_elem_u64(data@, dtype, i);
             let r1 = audit_le_elem_u64(dec.data@, dtype, i);
             let _ = crate::dtype::le_bytes_to_u64_spec(dec.data@, dtype, i * bw);
+            assert(!crate::quant::seq_contains_u64_spec(config.categorical_values@, r0));
+            assert(!crate::quant::seq_contains_u64_spec(config.categorical_values@, 0u64));
             assert(nd.is_nodata_raw_spec(dtype, r0) == audit_is_nodata(dtype, config.nodata, r0));
+            assert(nd.is_nodata_raw_spec(dtype, r1) == audit_is_nodata(dtype, config.nodata, r1));
+            assert(nd.is_nodata_raw_spec(dtype, 0u64) == audit_is_nodata(dtype, config.nodata, 0u64));
             lemma_audit_float_specs_eq(dtype, r0);
             lemma_audit_float_specs_eq(dtype, 0u64);
             match dtype {
@@ -3146,6 +3184,67 @@ proof fn lemma_audit_box_partial_gather_bridge(
         full_bytes,
     );
     let out = gather_res.unwrap()@;
+    lemma_audit_box_elem_match(
+        prefix,
+        encoded,
+        max_elements,
+        dir,
+        plan,
+        box_start,
+        box_shape,
+        out,
+        dtype,
+        shape,
+        full_bytes,
+    );
+}
+
+proof fn lemma_audit_box_elem_match(
+    prefix: Seq<u8>,
+    encoded: Seq<u8>,
+    max_elements: usize,
+    dir: ChunkDirectory,
+    plan: BoxPartialDecodePlan,
+    box_start: Seq<usize>,
+    box_shape: Seq<usize>,
+    out: Seq<u8>,
+    dtype: Dtype,
+    shape: Seq<usize>,
+    full_bytes: Seq<u8>,
+)
+    requires
+        prefix.len() <= encoded.len(),
+        encoded.subrange(0, prefix.len() as int) =~= prefix,
+        crate::decoder::parse_chunk_header_prefix_spec(prefix, max_elements) == Some(dir.to_spec()),
+        dir.wf_spec(),
+        crate::decoder::spec_decode_array(encoded, max_elements) == Some((dtype, shape, full_bytes)),
+        crate::decoder::box_plan_matches_spec(plan, dir, box_start, box_shape),
+        full_bytes.len() == (dir.num_elems_spec() as nat) * (dtype.byte_width_spec() as nat),
+        out.len() == plan.num_elems_spec() * dtype.byte_width_spec(),
+        forall|q: int| #![trigger crate::decoder::elem_u64_at_spec(out, dtype, q)]
+            0 <= q < plan.num_elems_spec() ==> ({
+                let coord_q = crate::tile_proof::box_global_coord_spec(box_start, box_shape, q as nat);
+                let g_q = crate::decoder::coord_to_flat_spec(coord_q, shape);
+                crate::decoder::elem_u64_at_spec(out, dtype, q)
+                    == crate::decoder::elem_u64_at_spec(full_bytes, dtype, g_q as int)
+            }),
+    ensures
+        ({
+            let num_box = audit_shape_prod(box_shape);
+            plan.num_elems_spec() as nat == num_box
+            && out.len() == num_box * audit_byte_width(dtype)
+            && (forall|q: int|
+                #![trigger audit_le_elem_u64(out, dtype, q)]
+                #![trigger audit_box_global_coord(box_start, box_shape, q)]
+                0 <= q < num_box ==> ({
+                    let coord_q = audit_box_global_coord(box_start, box_shape, q);
+                    let g_q = audit_coord_to_flat(coord_q, shape);
+                    g_q < audit_shape_prod(shape)
+                    && audit_le_elem_u64(out, dtype, q)
+                        == audit_le_elem_u64(full_bytes, dtype, g_q as int)
+                }))
+        }),
+{
     let ndim = shape.len() as int;
     let bw = audit_byte_width(dtype) as int;
     reveal(crate::decoder::spec_decode_array);
@@ -4402,7 +4501,6 @@ fn clone_config_dither(
         res.tolerance == tol,
         res.dither == dither,
         res.preserve_signed_zero == c.preserve_signed_zero,
-        res.exact_special_bits == c.exact_special_bits,
         forall|data: Seq<u8>, dtype: Dtype, shape: Seq<usize>|
             #![trigger audit_encode_shape_domain(data, dtype, shape, res)]
             audit_encode_shape_domain(data, dtype, shape, *c)
@@ -4412,7 +4510,6 @@ fn clone_config_dither(
     let ghost pre = out;
     out.dither = dither;
     out.preserve_signed_zero = c.preserve_signed_zero;
-    out.exact_special_bits = c.exact_special_bits;
     proof {
         assert forall|data: Seq<u8>, dtype: Dtype, shape: Seq<usize>|
             #![trigger audit_encode_shape_domain(data, dtype, shape, out)]
@@ -4429,9 +4526,9 @@ fn clone_config_dither(
 /// and `decode_array`) with `.unwrap()` on EVERY call that:
 /// 1. Under `Tolerance::Relative { keepbits }` + `DitherMode::SeededWithRelative(seed_key)`,
 ///    no sample ever falls back to undithered `bitround_raw` (`chunk_rel_dither_integrity_spec`),
-///    and when `keepbits <= 50 && keepbits + 2 <= M`, `nodata in {None, FloatNaN}`, and
-///    `exact_special_bits` is unset, EVERY normal sample in `2 <= exp <= exp_mask - 2` takes the
-///    active `drop_dith = M - keepbits - 1` `Threefry-4x32-12` coset-dither branch (never falling
+///    and when `keepbits <= 50 && keepbits + 2 <= M` and `nodata in {None, FloatNaN}`,
+///    EVERY normal sample in `2 <= exp <= exp_mask - 2` takes the active
+///    `drop_dith = M - keepbits - 1` `Threefry-4x32-12` coset-dither branch (never falling
 ///    back to lossless or undithered rounding across octave boundaries)!
 /// 2. Under `Tolerance::Absolute { max_error }` + `DitherMode::Seeded(seed_key)` across all 12
 ///    integer and float dtypes, no sample ever falls back to undithered lossy quantization
@@ -4485,7 +4582,6 @@ pub(crate) fn audit_e2e_dither_no_undithered_fallback(
             res.0.subchunk_shape@,
             keepbits,
             true,
-            f_cfg.exact_special_bits,
             DitherMode::SeededWithRelative(seed_key),
             res.0.dither_chunk_key,
         ),
@@ -4521,8 +4617,7 @@ pub(crate) fn audit_e2e_dither_no_undithered_fallback(
                     let r64_i = crate::dither::dither_u64_at_spec(seed_key, i as nat);
                     ((keepbits <= 50u32
                         && add(keepbits, 2u32) <= m
-                        && matches!(f_cfg.nodata, NodataValue::None | NodataValue::FloatNaN)
-                        && f_cfg.exact_special_bits.is_none())
+                        && matches!(f_cfg.nodata, NodataValue::None | NodataValue::FloatNaN))
                         ==> (
                             // Proxy 2: Pure context-independent chunk-global realization (zero neighbor contagion & zero re-tiling drift!)
                             r1 == crate::dither::float_rel_dither_pure_elem_spec(
@@ -4685,8 +4780,7 @@ pub(crate) fn audit_e2e_dither_no_undithered_fallback(
             let r64_i = crate::dither::dither_u64_at_spec(seed_key, i as nat);
             ((keepbits <= 50u32
                 && add(keepbits, 2u32) <= m
-                && matches!(f_cfg.nodata, NodataValue::None | NodataValue::FloatNaN)
-                && f_cfg.exact_special_bits.is_none())
+                && matches!(f_cfg.nodata, NodataValue::None | NodataValue::FloatNaN))
                 ==> (
                     r1 == crate::dither::float_rel_dither_pure_elem_spec(
                         f_dtype, nd_f, r0, keepbits, true, r64_i,
@@ -4744,7 +4838,6 @@ pub(crate) fn audit_e2e_dither_no_undithered_fallback(
             if keepbits <= 50u32
                 && add(keepbits, 2u32) <= m
                 && matches!(f_cfg.nodata, NodataValue::None | NodataValue::FloatNaN)
-                && f_cfg.exact_special_bits.is_none()
                 && !audit_is_nodata(f_dtype, f_cfg.nodata, r0)
                 && 2u64 <= audit_float_exp(f_dtype, r0)
                 && add(audit_float_exp(f_dtype, r0), 1u64) < exp_mask

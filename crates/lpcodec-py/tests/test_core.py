@@ -206,7 +206,7 @@ def test_python_dither_signed_zero_exact_value_and_inf() -> None:
     assert np.mean(np.diff(got_u, axis=1) == 0) > 0.75
     assert np.mean(np.diff(got_d, axis=1) == 0) < 0.02
 
-    # 2. Signed zero preservation vs canonicalization + ±Inf + exact_value.
+    # 2. Signed zero preservation vs canonicalization + ±Inf + categorical_values.
     arr = np.array(
         [[0.0, -0.0, np.inf, -np.inf], [np.nan, -999.0, 1.25, -2.5]],
         dtype=np.float32,
@@ -223,7 +223,7 @@ def test_python_dither_signed_zero_exact_value_and_inf() -> None:
             tolerance=Tolerance.absolute(0.05),
             dither=Dither.seeded(12345),
             preserve_signed_zero=False,
-            exact_value=-999.0,
+            categorical_values=[-999.0],
         )
     )
     assert np.copysign(1.0, got_abs[0, 1]) == 1.0
@@ -715,3 +715,88 @@ def test_abs_and_rel_frame_at_index_and_packed_integers() -> None:
     arr_i4 = dec_i4.to_numpy()
     assert arr_i4.dtype == np.int8 and arr_i4.shape == (2, 4)
     assert np.array_equal(arr_i4.ravel(), np.array([0, 1, 2, 3, -2, -1, -4, -3], dtype=np.int8))
+
+
+def test_adversarial_option_data_combinations_core() -> None:
+    import lpcodec
+    from lpcodec import Dither, Tolerance, ValidRange
+
+    # 1. `encode_packed` rejects float tolerances, accepts signed negative `nodata_bits=-8` / `categorical_bits=[-7]`,
+    #    raises `ValueError` (never `OverflowError`) on out-of-range bit words, and `lpcodec.reencode` works on `int6`!
+    arr_i6 = np.array([[-32, -7, 0, 15], [31, -1, 0, 12]], dtype=np.int8)
+    with pytest.raises(ValueError):
+        lpcodec.encode_packed(arr_i6, bit_width=6, signed=True, tolerance=Tolerance.relative_keepbits(2))
+    with pytest.raises(ValueError):
+        lpcodec.encode_packed(arr_i6, bit_width=6, signed=True, nodata_bits=10**30)
+    with pytest.raises(ValueError):
+        lpcodec.encode_packed(arr_i6, bit_width=6, signed=False, nodata_bits=-1)
+
+    enc_i6 = lpcodec.encode_packed(
+        arr_i6,
+        bit_width=6,
+        signed=True,
+        tolerance=Tolerance.absolute(2),
+        dither=Dither.seeded(555),
+        nodata_bits=-32,
+        categorical_bits=[-7],
+        preserve_zero_in_lossy=True,
+        subchunk_shape=(1, 4),
+    )
+    re_i6 = lpcodec.reencode(enc_i6, effort="best", subchunk_shape=(2, 4))
+    got_i6 = lpcodec.decode_packed(re_i6).to_numpy()
+    assert np.array_equal(got_i6, lpcodec.decode_packed(enc_i6).to_numpy())
+    assert got_i6[0, 0] == -32 and got_i6[0, 1] == -7
+    assert got_i6[0, 2] == 0 and got_i6[1, 2] == 0
+
+    # 2. Empty streaming frame raises `ValueError` (never panics!), and dithered non-zero streaming frame
+    #    envelope blocks standalone decode and out-of-order muxing:
+    with pytest.raises(ValueError):
+        lpcodec.encode_subchunk_frame_at_index(np.zeros((0, 4), dtype=np.int16), frame_index=0)
+    f0 = lpcodec.encode_subchunk_frame_at_index(
+        np.ones((8,), dtype=np.float32),
+        frame_index=0,
+        tolerance=Tolerance.relative_keepbits(2),
+        dither=Dither.seeded_with_relative(99),
+    )
+    f1 = lpcodec.encode_subchunk_frame_at_index(
+        np.ones((8,), dtype=np.float32),
+        frame_index=1,
+        tolerance=Tolerance.relative_keepbits(2),
+        dither=Dither.seeded_with_relative(99),
+    )
+    with pytest.raises(ValueError):
+        lpcodec.decode(f1)
+    with pytest.raises(ValueError):
+        lpcodec.mux_subchunk_frames([f1, f0])
+    mux_ok = lpcodec.decode(lpcodec.mux_subchunk_frames([f0, f1]))
+    assert np.all(np.abs(mux_ok.astype(np.float64) - 1.0) <= (1.0 / 9.0) + 1e-12)
+
+    # 3. `complex64` rejects finite `nodata` (`0+0j`, `1+2j`) and `categorical_values`, while allowing `nodata="nan"` / `nan+nanj`:
+    c_arr = np.array([0.0 + 5.0j, 3.0 + 0.0j, np.nan + 1j * np.nan], dtype=np.complex64)
+    with pytest.raises(ValueError, match="nodata"):
+        lpcodec.encode(c_arr, nodata=0.0 + 0.0j)
+    with pytest.raises(ValueError, match="nodata"):
+        lpcodec.encode(c_arr, nodata=1.0 + 2.0j)
+    with pytest.raises(ValueError, match="categorical"):
+        lpcodec.encode(c_arr, categorical_values=[1.0])
+    c_dec = lpcodec.decode(
+        lpcodec.encode(c_arr, nodata=complex(np.nan, np.nan), tolerance=Tolerance.absolute(0.05)),
+        as_complex=True,
+    )
+    assert abs(c_dec[0] - (0.0 + 5.0j)) <= 0.08
+    assert abs(c_dec[1] - (3.0 + 0.0j)) <= 0.08
+    assert np.isnan(c_dec[2].real) and np.isnan(c_dec[2].imag)
+
+    # 4. Float `preserve_zero_in_lossy=True` preserves `-0.0` vs `+0.0`, `ValidRange.bounds(float(2**63), None)`
+    #    rejects `int64` `2**63 - 1`, and `Lossless + NonNegative` rejects `[-0.0]`:
+    z4 = np.array([0.0, -0.0, 0.0, -0.0], dtype=np.float32)
+    z4_dec = lpcodec.decode(
+        lpcodec.encode(z4, tolerance=Tolerance.absolute(0.5), dither=Dither.seeded(7), preserve_zero_in_lossy=True)
+    )
+    assert np.array_equal(z4_dec.view(np.uint32), z4.view(np.uint32))
+
+    with pytest.raises(ValueError):
+        lpcodec.encode(np.array([np.iinfo(np.int64).max], dtype=np.int64), valid_range=ValidRange.bounds(float(1 << 63), None))
+    with pytest.raises(ValueError):
+        lpcodec.encode(np.array([-0.0], dtype=np.float32), valid_range=ValidRange.non_negative())
+

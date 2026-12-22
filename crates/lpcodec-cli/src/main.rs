@@ -107,7 +107,6 @@ Options:
                                  Unordered discrete values preserved 100% bit-exact in lossless & lossy modes
       --categorical-bits <B0,B1,...>
                                  Raw scalar bit patterns preserved 100% bit-exact as categorical values
-      --exact-bits <HEX_OR_U64>  Extra scalar raw bit pattern preserved bit-exact in lossy modes
       --frame-index <IDX>        Encode as single streaming [1, ...] frame at index IDX for `lpcodec mux`
       --subchunk-elems <N>       Target elements per ND sub-chunk [default: 16384]
       --subchunk-shape <D0,...>  Explicit ND sub-chunk shape
@@ -681,7 +680,6 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
     let mut valid_range = ValidRange::None;
     let mut cat_values_str: Option<&str> = None;
     let mut cat_bits_str: Option<&str> = None;
-    let mut exact_special_bits: Option<u64> = None;
     let mut frame_index: Option<usize> = None;
     let mut subchunk_elems = 16_384usize;
     let mut subchunk_shape: Option<Vec<usize>> = None;
@@ -925,9 +923,6 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
             "--valid-range" => valid_range = parse_valid_range_arg(next_val(args, &mut i, arg)?)?,
             "--categorical-values" => cat_values_str = Some(next_val(args, &mut i, arg)?),
             "--categorical-bits" => cat_bits_str = Some(next_val(args, &mut i, arg)?),
-            "--exact-bits" => {
-                exact_special_bits = Some(parse_u64_hex_or_dec(next_val(args, &mut i, arg)?, arg)?);
-            }
             "--frame-index" => {
                 frame_index = Some(
                     next_val(args, &mut i, arg)?
@@ -1015,7 +1010,6 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
         };
         cfg.preserve_zero_in_lossy = preserve_zero_in_lossy;
         cfg.valid_range = valid_range;
-        cfg.exact_special_bits = exact_special_bits;
         cfg.subchunk_target_elems = subchunk_elems;
         cfg.subchunk_shape = subchunk_shape;
         cfg.max_subchunk_shape = max_subchunk_shape;
@@ -1029,13 +1023,20 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
         };
         if let Some(nd_s) = nodata_str {
             let raw_b = parse_u64_hex_or_dec(nd_s.strip_prefix("bits:").unwrap_or(nd_s), "--nodata")?;
-            cfg.nodata = NodataValue::Bits(raw_b & wmask);
+            if (raw_b & wmask) != raw_b {
+                return Err(format!("--nodata bits 0x{raw_b:x} exceed packed bit width"));
+            }
+            cfg.nodata = NodataValue::Bits(raw_b);
         }
         if let Some(cb_s) = cat_bits_str {
             let mut cbs = Vec::new();
             for p in cb_s.split(',') {
                 if !p.trim().is_empty() {
-                    cbs.push(parse_u64_hex_or_dec(p.trim(), "--categorical-bits")? & wmask);
+                    let raw_b = parse_u64_hex_or_dec(p.trim(), "--categorical-bits")?;
+                    if (raw_b & wmask) != raw_b {
+                        return Err(format!("categorical bits 0x{raw_b:x} exceed packed bit width"));
+                    }
+                    cbs.push(raw_b);
                 }
             }
             cfg.categorical_values = cbs;
@@ -1100,12 +1101,14 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
     cfg.preserve_signed_zero = preserve_signed_zero;
     cfg.preserve_zero_in_lossy = preserve_zero_in_lossy;
     cfg.valid_range = valid_range;
-    cfg.exact_special_bits = exact_special_bits;
     cfg.subchunk_target_elems = subchunk_elems;
     cfg.subchunk_shape = subchunk_shape;
     cfg.max_subchunk_shape = max_subchunk_shape;
     cfg.num_threads = num_threads;
     if let Some(cv_s) = cat_values_str {
+        if input_is_complex {
+            return Err("categorical_values is not supported on complex64/complex128 arrays".into());
+        }
         let mut cbs = Vec::new();
         for p in cv_s.split(',') {
             let t = p.trim();
@@ -1119,6 +1122,9 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
         }
         cfg.categorical_values = cbs;
     } else if let Some(cb_s) = cat_bits_str {
+        if input_is_complex {
+            return Err("categorical_bits is not supported on complex64/complex128 arrays".into());
+        }
         let mut cbs = Vec::new();
         for p in cb_s.split(',') {
             if !p.trim().is_empty() {
@@ -1132,7 +1138,13 @@ fn cmd_encode(args: &[String]) -> Result<(), String> {
         cfg.categorical_values = cbs;
     }
     if let Some(nd_s) = nodata_str {
-        cfg.nodata = parse_nodata_arg(nd_s, dtype)?;
+        let parsed_nd = parse_nodata_arg(nd_s, dtype)?;
+        if input_is_complex && matches!(parsed_nd, NodataValue::Bits(_)) {
+            return Err(
+                "complex64/complex128 arrays only support `--nodata nan` or `--nodata none`".into(),
+            );
+        }
+        cfg.nodata = parsed_nd;
     }
     if let Some(perm) = dim_order {
         let plan = DimPlan::from_perm(perm).map_err(|e| e.to_string())?;

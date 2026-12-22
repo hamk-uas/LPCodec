@@ -424,8 +424,8 @@ fn lpcodecd_rev0_golden_wire_compatibility() {
     assert_eq!(dec_i6.data, GOLDEN_INT6_EXPECTED);
 }
 
-/// Extract every `#[...]` / `#![...]` attribute `(is_inner, inner_text)` from stripped Rust source.
-fn extract_all_attributes(code: &str) -> Vec<(bool, &str)> {
+/// Extract every `#[...]` / `#![...]` attribute `(is_inner, inner_text, end_byte_idx)` from stripped Rust source.
+fn extract_all_attributes(code: &str) -> Result<Vec<(bool, &str, usize)>, String> {
     let bytes = code.as_bytes();
     let mut attrs = Vec::new();
     let mut i = 0usize;
@@ -449,15 +449,118 @@ fn extract_all_attributes(code: &str) -> Vec<(bool, &str)> {
                     }
                     j += 1;
                 }
-                assert_eq!(depth, 0, "unclosed attribute `[` in source");
-                attrs.push((is_inner, &code[open_idx + 1..j - 1]));
+                if depth != 0 {
+                    return Err("unclosed attribute `[` in source".into());
+                }
+                attrs.push((is_inner, &code[open_idx + 1..j - 1], j));
                 i = j;
                 continue;
             }
         }
         i += 1;
     }
-    attrs
+    Ok(attrs)
+}
+
+/// Parse the exact Rust item keyword + identifier immediately governed by an outer attribute ending
+/// at `attr_end_idx`, skipping whitespace and any stacked `#[...]` outer attributes, and allowing
+/// only canonical visibility/qualifier tokens (`pub`, `pub(...)`, `const`, `async`, `extern`).
+fn parse_governed_item_after_attr(
+    code: &str,
+    attr_end_idx: usize,
+) -> Result<(&str, &str, usize), String> {
+    let bytes = code.as_bytes();
+    let mut i = attr_end_idx;
+    loop {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'#' && bytes[i + 1] == b'[' {
+            let mut depth = 1usize;
+            i += 2;
+            while i < bytes.len() && depth > 0 {
+                if bytes[i] == b'[' {
+                    depth += 1;
+                } else if bytes[i] == b']' {
+                    depth -= 1;
+                }
+                i += 1;
+            }
+            if depth != 0 {
+                return Err("unclosed stacked attribute `[`".into());
+            }
+            continue;
+        }
+        break;
+    }
+    loop {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            return Err("unexpected EOF after attribute".into());
+        }
+        if bytes[i] == b'"' {
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'"' {
+                i += 1;
+            }
+            if i < bytes.len() {
+                i += 1;
+            }
+            continue;
+        }
+        if !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'_') {
+            return Err(format!(
+                "unexpected non-identifier token `{}` after attribute",
+                &code[i..code.len().min(i + 32)]
+            ));
+        }
+        let s = i;
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+            i += 1;
+        }
+        let kw = &code[s..i];
+        if kw == "pub" {
+            let mut p = i;
+            while p < bytes.len() && bytes[p].is_ascii_whitespace() {
+                p += 1;
+            }
+            if p < bytes.len() && bytes[p] == b'(' {
+                let mut depth = 1usize;
+                p += 1;
+                while p < bytes.len() && depth > 0 {
+                    if bytes[p] == b'(' {
+                        depth += 1;
+                    } else if bytes[p] == b')' {
+                        depth -= 1;
+                    }
+                    p += 1;
+                }
+                if depth != 0 {
+                    return Err("unclosed `pub(...)` visibility".into());
+                }
+                i = p;
+            }
+            continue;
+        }
+        if matches!(kw, "const" | "async" | "extern") {
+            continue;
+        }
+        // `kw` is the governed item keyword (`fn`, `struct`, `enum`, `impl`, `mod`, etc.)!
+        let after_kw = i;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'_') {
+            return Err(format!("missing item identifier after `{kw}`"));
+        }
+        let ns = i;
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+            i += 1;
+        }
+        return Ok((kw, &code[ns..i], after_kw));
+    }
 }
 
 /// Extract the `(start, end)` byte intervals inside every `verus! { ... }` macro invocation.
@@ -502,12 +605,17 @@ fn audit_single_source_file(
     expected_external_body: &BTreeSet<(&'static str, &'static str)>,
     expected_external_types: &BTreeSet<(&'static str, &'static str)>,
     public_api_files: &BTreeSet<&'static str>,
-    found_external_body: &mut BTreeSet<(String, String)>,
-    found_external_types: &mut BTreeSet<(String, String)>,
+    found_external_body: &mut Vec<(String, String)>,
+    found_external_types: &mut Vec<(String, String)>,
 ) -> Result<(), String> {
     let code = strip_comments_and_strings(raw);
+    if code.contains("r#") {
+        return Err(format!(
+            "FORBIDDEN raw identifier `r#...` found in {file_name}!"
+        ));
+    }
 
-    // 1. Zero forbidden bypass primitives or conditional-compilation ghost macros anywhere in `src/`.
+    // 1. Zero forbidden bypass primitives, file-inclusion macros, or conditional-compilation ghost macros anywhere in `src/`.
     for forbidden_ident in [
         "assume",
         "admit",
@@ -522,6 +630,11 @@ fn audit_single_source_file(
         "axiom",
         "verus_keep_ghost",
         "AllocationFailed",
+        "include",
+        "include_str",
+        "include_bytes",
+        "env",
+        "option_env",
     ] {
         if contains_ident(&code, forbidden_ident) {
             return Err(format!(
@@ -533,12 +646,16 @@ fn audit_single_source_file(
         return Err(format!("FORBIDDEN `cfg!(...)` macro found in {file_name}!"));
     }
 
-    // 2. Audit every `#[...]` / `#![...]` attribute:
+    // 2–4. Audit every `#[...]` / `#![...]` attribute with exact governed-item token parsing
+    //      and zero-deduplication multiset tracking:
     //    - Ban ALL syntactic forms of `external` (`#[verifier::external]`, `#[verifier(external)]`,
     //      `#[cfg_attr(verus_only, verifier::external)]`, `#[cfg_attr(verus_only, verifier(external))]`).
     //    - Ban ALL `cfg(...)` / `not(verus_only)` gating except `cfg(verus_only)` and the two
     //      exact `lib.rs` lines (`allow(...)` lint suppression and `unit_tests` test module).
-    for (is_inner, attr) in extract_all_attributes(&code) {
+    //    - Enforce exact `external_type_specification` (`struct` only) and `external_body` (`fn` only)
+    //      allowlists without whitespace assumptions or `BTreeSet` duplicate masking!
+    let all_attrs = extract_all_attributes(&code)?;
+    for &(is_inner, attr, attr_end) in &all_attrs {
         let norm = normalize_ws(attr);
         if contains_ident(&norm, "external") {
             return Err(format!(
@@ -568,104 +685,119 @@ fn audit_single_source_file(
                 ));
             }
         }
-    }
-
-    // 3. Audit every `external_type_specification` against the strict allowlist (forbidding
-    //    `external_body` on external type specs so fields remain transparent).
-    let mut type_pos = 0usize;
-    while let Some(rel) = code[type_pos..].find("external_type_specification") {
-        let attr_idx = type_pos + rel;
-        let after = &code[attr_idx..];
-        let struct_rel = after.find("struct ").ok_or_else(|| {
-            format!("`external_type_specification` not followed by `struct` in {file_name}")
-        })?;
-        let between = &after[..struct_rel];
-        if contains_ident(between, "external_body") {
-            return Err(format!(
-                "`external_type_specification` in {file_name} must not combine with `external_body`!"
-            ));
-        }
-        let after_struct = &after[struct_rel + "struct ".len()..];
-        let struct_name: String = after_struct
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .collect();
-        if !expected_external_types.contains(&(file_name, struct_name.as_str())) {
-            return Err(format!(
-                "UNAPPROVED `external_type_specification` `{file_name}::{struct_name}`!"
-            ));
-        }
-        found_external_types.insert((file_name.to_string(), struct_name));
-        type_pos = attr_idx + "external_type_specification".len();
-    }
-
-    // 4. Audit every `external_body` occurrence against the strict allowlist, pinning
-    //    contract and body for `f64_to_bits_exec` / `f64_from_bits_exec` and forbidding
-    //    any postcondition (`ensures` or `returns`) on untrusted heuristic hints.
-    let mut search_pos = 0usize;
-    while let Some(rel) = code[search_pos..].find("external_body") {
-        let attr_idx = search_pos + rel;
-        let after = &code[attr_idx..];
-        let fn_rel = after
-            .find("fn ")
-            .ok_or_else(|| format!("external_body not followed by fn in {file_name}"))?;
-        let after_fn = &after[fn_rel + 3..];
-        let fn_name: String = after_fn
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .collect();
-        let (sig_and_head, body) = split_fn_sig_and_body(after_fn);
-
-        if !expected_external_body.contains(&(file_name, fn_name.as_str())) {
-            return Err(format!(
-                "UNAPPROVED `external_body` function `{file_name}::{fn_name}`!"
-            ));
-        }
-
-        if fn_name == "f64_to_bits_exec" {
-            if normalize_ws(sig_and_head)
-                != "f64_to_bits_exec(x: f64) -> (bits: u64) ensures bits == vstd::float::FloatBitsProperties::to_bits_spec(&x),"
-            {
-                return Err("`f64_to_bits_exec` signature or trusted `ensures` contract changed!".into());
-            }
-            if normalize_ws(body) != "x.to_bits()" {
-                return Err("`f64_to_bits_exec` body must remain exact `x.to_bits()`".into());
-            }
-        } else if fn_name == "f64_from_bits_exec" {
-            if normalize_ws(sig_and_head)
-                != "f64_from_bits_exec(bits: u64) -> (x: f64) requires (bits & 0x7FFF_FFFF_FFFF_FFFFu64) <= 0x7FF0_0000_0000_0000u64 || bits == 0x7FF8_0000_0000_0000u64, ensures vstd::float::FloatBitsProperties::to_bits_spec(&x) == bits,"
-            {
-                return Err("`f64_from_bits_exec` signature or trusted `requires`/`ensures` contract changed!".into());
-            }
-            if normalize_ws(body) != "f64::from_bits(bits)" {
-                return Err("`f64_from_bits_exec` body must remain exact `f64::from_bits(bits)`".into());
-            }
-        } else if file_name == "par.rs" && fn_name == "run" {
-            let expected_sig = "run<T: Send, F: Fn(usize) -> T + Sync>( n: usize, threads: usize, f: &F, ) -> (out: Vec<Option<T>>) requires forall|i: usize| i < n ==> #[trigger] f.requires((i,)), ensures out@.len() == n, forall|i: int| 0 <= i < n ==> match #[trigger] out@[i] { Some(v) => f.ensures((i as usize,), v), None => true, },";
-            let expected_body = "if n == 0 { return Vec::new(); } let nw = threads.min(n); if nw <= 1 { let mut out = Vec::with_capacity(n); let mut i = 0; while i < n { out.push(Some(f(i))); i += 1; } return out; } let mut out: Vec<Option<T>> = Vec::with_capacity(n); let mut zi = 0usize; while zi < n { out.push(None); zi += 1; } let next = std::sync::atomic::AtomicUsize::new(0); let parts: Vec<Vec<(usize, T)>> = std::thread::scope(|s| { let mut handles = Vec::with_capacity(nw); let mut wi = 0usize; while wi < nw { let next_ref = &next; if let Ok(h) = std::thread::Builder::new().spawn_scoped(s, move || { let mut local = Vec::new(); loop { if next_ref.load(std::sync::atomic::Ordering::Relaxed) >= n { break; } let i = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed); if i >= n { break; } local.push((i, f(i))); } local }) { handles.push(h); } wi += 1; } let mut collected = Vec::with_capacity(handles.len()); let mut iter = handles.into_iter(); while let Some(h) = iter.next() { if let Ok(local) = h.join() { collected.push(local); } } collected }); let mut p_iter = parts.into_iter(); while let Some(part) = p_iter.next() { let mut item_iter = part.into_iter(); while let Some((i, val)) = item_iter.next() { if i < n { out[i] = Some(val); } } } out";
-            if normalize_ws(sig_and_head) != normalize_ws(expected_sig) {
+        if contains_ident(&norm, "external_type_specification") {
+            if is_inner {
                 return Err(format!(
-                    "`par::run` signature or trusted `requires`/`ensures` contract changed!\nGot:      {}\nExpected: {}",
-                    normalize_ws(sig_and_head),
-                    normalize_ws(expected_sig),
+                    "FORBIDDEN inner `#![...external_type_specification...]` in {file_name}!"
                 ));
             }
-            if normalize_ws(body) != normalize_ws(expected_body) {
+            let (kw, item_name, after_kw) = parse_governed_item_after_attr(&code, attr_end)?;
+            if kw != "struct" {
                 return Err(format!(
-                    "`par::run` safe-Rust body changed!\nGot:      {}\nExpected: {}",
-                    normalize_ws(body),
-                    normalize_ws(expected_body),
+                    "`external_type_specification` in {file_name} must govern `struct`, found `{kw} {item_name}`!"
                 ));
             }
-        } else if contains_ident(sig_and_head, "ensures") || contains_ident(sig_and_head, "returns")
-        {
-            return Err(format!(
-                "Untrusted hint `{file_name}::{fn_name}` MUST NOT carry an `ensures` or `returns` postcondition!"
-            ));
+            let between = &code[attr_end..after_kw];
+            if contains_ident(between, "external_body") || contains_ident(&norm, "external_body") {
+                return Err(format!(
+                    "`external_type_specification` in {file_name} must not combine with `external_body`!"
+                ));
+            }
+            if !expected_external_types.contains(&(file_name, item_name)) {
+                return Err(format!(
+                    "UNAPPROVED `external_type_specification` `{file_name}::{item_name}`!"
+                ));
+            }
+            if found_external_types
+                .iter()
+                .any(|(f, n)| f == file_name && n == item_name)
+            {
+                return Err(format!(
+                    "DUPLICATE `external_type_specification` `{file_name}::{item_name}`!"
+                ));
+            }
+            found_external_types.push((file_name.to_string(), item_name.to_string()));
         }
+        if contains_ident(&norm, "external_body") {
+            if is_inner {
+                return Err(format!(
+                    "FORBIDDEN inner `#![...external_body...]` in {file_name}!"
+                ));
+            }
+            let (kw, fn_name, after_kw) = parse_governed_item_after_attr(&code, attr_end)?;
+            if kw != "fn" {
+                return Err(format!(
+                    "`external_body` in {file_name} must govern `fn`, found `{kw} {fn_name}`!"
+                ));
+            }
+            let mut after_fn = &code[after_kw..];
+            after_fn = after_fn.trim_start();
+            let (sig_and_head, body) = split_fn_sig_and_body(after_fn);
 
-        found_external_body.insert((file_name.to_string(), fn_name));
-        search_pos = attr_idx + "external_body".len();
+            if !expected_external_body.contains(&(file_name, fn_name)) {
+                return Err(format!(
+                    "UNAPPROVED `external_body` function `{file_name}::{fn_name}`!"
+                ));
+            }
+            if found_external_body
+                .iter()
+                .any(|(f, n)| f == file_name && n == fn_name)
+            {
+                return Err(format!(
+                    "DUPLICATE `external_body` function `{file_name}::{fn_name}`!"
+                ));
+            }
+
+            if fn_name == "f64_to_bits_exec" {
+                if normalize_ws(sig_and_head)
+                    != "f64_to_bits_exec(x: f64) -> (bits: u64) ensures bits == vstd::float::FloatBitsProperties::to_bits_spec(&x),"
+                {
+                    return Err("`f64_to_bits_exec` signature or trusted `ensures` contract changed!".into());
+                }
+                if normalize_ws(body) != "x.to_bits()" {
+                    return Err("`f64_to_bits_exec` body must remain exact `x.to_bits()`".into());
+                }
+            } else if fn_name == "f64_from_bits_exec" {
+                if normalize_ws(sig_and_head)
+                    != "f64_from_bits_exec(bits: u64) -> (x: f64) requires (bits & 0x7FFF_FFFF_FFFF_FFFFu64) <= 0x7FF0_0000_0000_0000u64 || bits == 0x7FF8_0000_0000_0000u64, ensures vstd::float::FloatBitsProperties::to_bits_spec(&x) == bits,"
+                {
+                    return Err("`f64_from_bits_exec` signature or trusted `requires`/`ensures` contract changed!".into());
+                }
+                if normalize_ws(body) != "f64::from_bits(bits)" {
+                    return Err("`f64_from_bits_exec` body must remain exact `f64::from_bits(bits)`".into());
+                }
+            } else if file_name == "par.rs" && fn_name == "run" {
+                let expected_sig = "run<T: Send, F: Fn(usize) -> T + Sync>( n: usize, threads: usize, f: &F, ) -> (out: Vec<Option<T>>) requires forall|i: usize| i < n ==> #[trigger] f.requires((i,)), ensures out@.len() == n, forall|i: int| 0 <= i < n ==> match #[trigger] out@[i] { Some(v) => f.ensures((i as usize,), v), None => true, },";
+                let expected_body = "if n == 0 { return Vec::new(); } let nw = threads.min(n); if nw <= 1 { let mut out = Vec::with_capacity(n); let mut i = 0; while i < n { out.push(Some(f(i))); i += 1; } return out; } let mut out: Vec<Option<T>> = Vec::with_capacity(n); let mut zi = 0usize; while zi < n { out.push(None); zi += 1; } let next = std::sync::atomic::AtomicUsize::new(0); let parts: Vec<Vec<(usize, T)>> = std::thread::scope(|s| { let mut handles = Vec::with_capacity(nw); let mut wi = 0usize; while wi < nw { let next_ref = &next; if let Ok(h) = std::thread::Builder::new().spawn_scoped(s, move || { let mut local = Vec::new(); loop { if next_ref.load(std::sync::atomic::Ordering::Relaxed) >= n { break; } let i = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed); if i >= n { break; } local.push((i, f(i))); } local }) { handles.push(h); } wi += 1; } let mut collected = Vec::with_capacity(handles.len()); let mut iter = handles.into_iter(); while let Some(h) = iter.next() { if let Ok(local) = h.join() { collected.push(local); } } collected }); let mut p_iter = parts.into_iter(); while let Some(part) = p_iter.next() { let mut item_iter = part.into_iter(); while let Some((i, val)) = item_iter.next() { if i < n { out[i] = Some(val); } } } out";
+                if normalize_ws(sig_and_head) != normalize_ws(expected_sig) {
+                    return Err(format!(
+                        "`par::run` signature or trusted `requires`/`ensures` contract changed!\nGot:      {}\nExpected: {}",
+                        normalize_ws(sig_and_head),
+                        normalize_ws(expected_sig),
+                    ));
+                }
+                if normalize_ws(body) != normalize_ws(expected_body) {
+                    return Err(format!(
+                        "`par::run` safe-Rust body changed!\nGot:      {}\nExpected: {}",
+                        normalize_ws(body),
+                        normalize_ws(expected_body),
+                    ));
+                }
+            } else if contains_ident(sig_and_head, "ensures") || contains_ident(sig_and_head, "returns")
+            {
+                return Err(format!(
+                    "Untrusted hint `{file_name}::{fn_name}` MUST NOT carry an `ensures` or `returns` postcondition!"
+                ));
+            }
+
+            found_external_body.push((file_name.to_string(), fn_name.to_string()));
+        }
+    }
+    if contains_ident(&code, "external_body") && all_attrs.iter().filter(|a| contains_ident(a.1, "external_body")).count() != code.matches("external_body").count() {
+        return Err(format!("stray `external_body` token outside `#[...]` in {file_name}!"));
+    }
+    if contains_ident(&code, "external_type_specification") && all_attrs.iter().filter(|a| contains_ident(a.1, "external_type_specification")).count() != code.matches("external_type_specification").count() {
+        return Err(format!("stray `external_type_specification` token outside `#[...]` in {file_name}!"));
     }
 
     // 5. In `lib.rs`, all internal modules MUST be `pub(crate) mod` (never `pub mod`),
@@ -842,13 +974,18 @@ fn tcb_and_verification_loophole_audit() {
     .into_iter()
     .collect();
 
-    let mut found_external_body: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut found_external_types: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut entries: Vec<_> = fs::read_dir(&src_dir)
-        .expect("read src dir")
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|ext| ext == "rs"))
-        .collect();
+    let mut found_external_body_list: Vec<(String, String)> = Vec::new();
+    let mut found_external_types_list: Vec<(String, String)> = Vec::new();
+    let mut entries = Vec::new();
+    for dir_ent in fs::read_dir(&src_dir).expect("read src dir") {
+        let p = dir_ent.unwrap().path();
+        assert!(
+            p.is_file() && p.extension().is_some_and(|ext| ext == "rs"),
+            "Unexpected subdirectory or non-.rs file in `crates/lpcodec/src`: {}",
+            p.display()
+        );
+        entries.push(p);
+    }
     entries.sort();
     assert!(!entries.is_empty());
 
@@ -861,13 +998,20 @@ fn tcb_and_verification_loophole_audit() {
             &expected_external_body,
             &expected_external_types,
             &public_api_files,
-            &mut found_external_body,
-            &mut found_external_types,
+            &mut found_external_body_list,
+            &mut found_external_types_list,
         ) {
             panic!("{msg}");
         }
     }
 
+    let found_external_body: BTreeSet<(String, String)> =
+        found_external_body_list.iter().cloned().collect();
+    assert_eq!(
+        found_external_body.len(),
+        found_external_body_list.len(),
+        "duplicate `external_body` items detected"
+    );
     let expected_owned: BTreeSet<(String, String)> = expected_external_body
         .iter()
         .map(|(f, n)| ((*f).to_string(), (*n).to_string()))
@@ -877,6 +1021,13 @@ fn tcb_and_verification_loophole_audit() {
         "`external_body` set diverged from allowlist"
     );
 
+    let found_external_types: BTreeSet<(String, String)> =
+        found_external_types_list.iter().cloned().collect();
+    assert_eq!(
+        found_external_types.len(),
+        found_external_types_list.len(),
+        "duplicate `external_type_specification` items detected"
+    );
     let expected_types_owned: BTreeSet<(String, String)> = expected_external_types
         .iter()
         .map(|(f, n)| ((*f).to_string(), (*n).to_string()))
@@ -920,11 +1071,23 @@ fn tcb_and_verification_loophole_audit() {
         "rel_db_ceil_f64_bits_spec",
         "canonicalize_float_zero_raw_spec",
         "cat_and_valid_range_elem_ok",
+        "cat_and_valid_range_rev0_elem_ok",
         "elem_in_valid_range_output_spec",
+        "elem_in_valid_range_output_rev0_spec",
+        "categorical_values_wf_spec",
+        "zero_and_sign_elem_ok",
+        "rev0_elem_contract_ok",
+        "rev0_int_abs_elem_ok",
         "seq_contains_u64_spec",
         "shape_prod_spec",
         "le_bytes_to_u64_spec",
     ];
+    let audit_verus_spans = extract_verus_block_spans(&audit_src);
+    assert_eq!(
+        audit_verus_spans.len(),
+        1,
+        "`theorem_audit.rs` must have exactly 1 `verus! {{ ... }}` block!"
+    );
 
     for sentinel in [
         "audit_e2e_lossless",
@@ -950,6 +1113,15 @@ fn tcb_and_verification_loophole_audit() {
         let idx = audit_src
             .find(&marker)
             .unwrap_or_else(|| panic!("Missing sentinel `{sentinel}` in `theorem_audit.rs`!"));
+        assert!(
+            audit_verus_spans[0].0 <= idx && idx < audit_verus_spans[0].1,
+            "Sentinel `{sentinel}` must reside inside `verus! {{ ... }}`!"
+        );
+        assert_eq!(
+            audit_src.matches(&marker).count(),
+            1,
+            "Sentinel `{sentinel}` must appear once in `theorem_audit.rs`!"
+        );
         let after_fn = &audit_src[idx + "fn ".len()..];
         let (sig, body) = split_fn_sig_and_body(after_fn);
 
@@ -1031,7 +1203,6 @@ fn tcb_and_verification_loophole_audit() {
 fn loophole_scanner_catches_adversarial_bypasses() {
     let empty_eb: BTreeSet<(&'static str, &'static str)> = BTreeSet::new();
     let empty_et: BTreeSet<(&'static str, &'static str)> = BTreeSet::new();
-    let pub_files: BTreeSet<&'static str> = ["decoder.rs"].into_iter().collect();
 
     let adversarial_snippets: &[(&str, &str)] = &[
         (
@@ -1090,17 +1261,35 @@ fn loophole_scanner_catches_adversarial_bypasses() {
             "broadcast axiom",
             "verus! { pub broadcast axiom fn fake_axiom() ensures false; }",
         ),
+        (
+            "external_body newline-split fn above allowlisted fn",
+            "verus! {\n#[verifier::external_body]\nfn\nsneak() ensures false {}\n#[verifier::external_body]\nfn f64_to_bits_exec(x: f64) -> (bits: u64) ensures bits == vstd::float::FloatBitsProperties::to_bits_spec(&x), { x.to_bits() }\n}",
+        ),
+        (
+            "external_body on struct",
+            "verus! { #[verifier::external_body] pub struct Sneak(u8); }",
+        ),
+        (
+            "include! macro bypass",
+            "include!(\"unscanned.inc\");",
+        ),
+        (
+            "raw identifier r#unsafe bypass",
+            "fn sneak() { r#unsafe {} }",
+        ),
     ];
 
+    let quant_allow: BTreeSet<(&'static str, &'static str)> =
+        [("quant.rs", "f64_to_bits_exec")].into_iter().collect();
     for &(label, snippet) in adversarial_snippets {
-        let mut feb = BTreeSet::new();
-        let mut fet = BTreeSet::new();
+        let mut feb = Vec::new();
+        let mut fet = Vec::new();
         let res = audit_single_source_file(
-            "decoder.rs",
+            "quant.rs",
             snippet,
-            &empty_eb,
+            &quant_allow,
             &empty_et,
-            &pub_files,
+            &["quant.rs", "decoder.rs"].into_iter().collect(),
             &mut feb,
             &mut fet,
         );
@@ -1108,6 +1297,25 @@ fn loophole_scanner_catches_adversarial_bypasses() {
             res.is_err(),
             "Loophole scanner FAILED to reject adversarial snippet ({label}):\n{snippet}"
         );
+    }
+
+    // Also verify `lib.rs` multiline `pub\nmod` and unapproved `pub\nuse` rejection:
+    for bad_lib in [
+        "pub\nmod\nrev0_enc_engine;\npub(crate) mod theorem_audit;",
+        "pub\nuse\nrev0_enc_engine::foo;\npub(crate) mod theorem_audit;",
+    ] {
+        let mut feb = Vec::new();
+        let mut fet = Vec::new();
+        let res = audit_single_source_file(
+            "lib.rs",
+            bad_lib,
+            &empty_eb,
+            &empty_et,
+            &["decoder.rs"].into_iter().collect(),
+            &mut feb,
+            &mut fet,
+        );
+        assert!(res.is_err(), "Loophole scanner failed to reject bad lib.rs:\n{bad_lib}");
     }
 }
 

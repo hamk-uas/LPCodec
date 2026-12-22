@@ -1162,6 +1162,31 @@ pub fn resolve_chunk_lossy_spec_with_threads(
     num_threads: usize,
 ) -> Result<Option<ChunkLossySpec>, LpcodecError> {
     let n = checked_num_elements(shape)?;
+    match tol {
+        Tolerance::LosslessUnsignedZero
+        | Tolerance::Relative { .. }
+        | Tolerance::RelativeUnsignedZero { .. }
+        | Tolerance::AbsAndRel { .. }
+            if !dtype.is_float() =>
+        {
+            return Err(LpcodecError::InvalidConfig(
+                "floating-point tolerance requires a floating-point dtype",
+            ));
+        }
+        Tolerance::Absolute { max_error } if !max_error.is_finite() || max_error < 0.0 => {
+            return Err(LpcodecError::InvalidConfig(
+                "Absolute max_error must be finite and >= 0",
+            ));
+        }
+        Tolerance::AbsAndRel { max_abs_error, .. }
+            if !max_abs_error.is_finite() || max_abs_error < 0.0 =>
+        {
+            return Err(LpcodecError::InvalidConfig(
+                "AbsAndRel max_abs_error must be finite and >= 0",
+            ));
+        }
+        _ => {}
+    }
     if n == 0 {
         return Ok(None);
     }

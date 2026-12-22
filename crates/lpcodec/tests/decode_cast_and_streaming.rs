@@ -808,4 +808,216 @@ fn decode_as_bidirectional_nodata_preservation_across_rounding_underflow_and_dit
     }
 }
 
+#[test]
+fn adversarial_option_data_combinations_roundtrip_and_rejections() {
+    use lpcodec::{
+        DitherMode, Rev0Dtype, Tolerance, ValidRange, decode_array_rev0,
+        encode_packed_array_rev0, encode_subchunk_frame_at_index, mux_subchunk_frames,
+        reencode_preserving_dither,
+    };
+
+    // 1. Packed `IntBits(4)` / `IntBits(6)` rejects float-only tolerances, enforces lossy bounds +
+    //    `preserve_zero_in_lossy` + `ValidRange`, and supports `reencode_preserving_dither`!
+    let packed_i4 = vec![0x10u8, 0x32, 0xFE, 0xDC]; // [0, 1, 2, 3, -2, -1, -4, -3]
+    for bad_tol in [
+        Tolerance::Relative { keepbits: 2 },
+        Tolerance::RelativeUnsignedZero { keepbits: 2 },
+        Tolerance::AbsAndRel {
+            max_abs_error: 1.0,
+            keepbits: 2,
+        },
+        Tolerance::LosslessUnsignedZero,
+    ] {
+        let mut bad_cfg = EncodeConfig::default();
+        bad_cfg.tolerance = bad_tol;
+        assert!(matches!(
+            encode_packed_array_rev0(&packed_i4, Rev0Dtype::IntBits(4), &[2, 4], &bad_cfg),
+            Err(LpcodecError::InvalidConfig(_))
+        ));
+    }
+
+    let mut cfg_i4 = EncodeConfig::with_effort(Effort::Fast);
+    cfg_i4.tolerance = Tolerance::Absolute { max_error: 2.0 };
+    cfg_i4.dither = DitherMode::Seeded([9, 8, 7, 6]);
+    cfg_i4.preserve_zero_in_lossy = true;
+    cfg_i4.subchunk_shape = Some(vec![1, 4]);
+    let (enc_i4, _) =
+        encode_packed_array_rev0(&packed_i4, Rev0Dtype::IntBits(4), &[2, 4], &cfg_i4).unwrap();
+    let dec_i4 = decode_array_rev0(&enc_i4, 8).unwrap();
+    assert_eq!(dec_i4.data[0] & 0x0F, 0, "preserve_zero_in_lossy must keep nibble 0 exact");
+
+    let mut retile_cfg = EncodeConfig::with_effort(Effort::Best);
+    retile_cfg.subchunk_shape = Some(vec![2, 4]);
+    let (re_i4, _) = reencode_preserving_dither(&enc_i4, 8, &retile_cfg).unwrap();
+    let dec_re_i4 = decode_array_rev0(&re_i4, 8).unwrap();
+    assert_eq!(dec_re_i4.data, dec_i4.data, "reencode on IntBits(4) must be zero-drift");
+
+    // 2. `encode_subchunk_frame_at_index` rejects empty frames, enforces tight
+    //    `SeededWithRelative` `1 / (2^(keepbits+1) + 1)` bound, and `mux_subchunk_frames` prevents
+    //    origin-0 dither aliasing, out-of-order muxing, and standalone decode of non-zero dithered frames!
+    assert!(matches!(
+        encode_subchunk_frame_at_index(&[], Rev0Dtype::I16, &[0, 8], 0, &EncodeConfig::default()),
+        Err(LpcodecError::InvalidConfig(_))
+    ));
+
+    let ones_f32: Vec<u8> = [1.0f32; 64].iter().flat_map(|v| v.to_le_bytes()).collect();
+    let mut rel_frame_cfg = EncodeConfig::with_effort(Effort::Default);
+    rel_frame_cfg.tolerance = Tolerance::Relative { keepbits: 2 }; // strict limit = 1 / 9
+    rel_frame_cfg.dither = DitherMode::SeededWithRelative([123, 456, 789, 1011]);
+    let sf0 = encode_subchunk_frame_at_index(&ones_f32, Rev0Dtype::F32, &[64], 0, &rel_frame_cfg)
+        .unwrap();
+    let sf1 = encode_subchunk_frame_at_index(&ones_f32, Rev0Dtype::F32, &[64], 1, &rel_frame_cfg)
+        .unwrap();
+    let sf2 = encode_subchunk_frame_at_index(&ones_f32, Rev0Dtype::F32, &[64], 2, &rel_frame_cfg)
+        .unwrap();
+    // Non-zero dithered streaming frame envelope cannot be decoded standalone as origin-0:
+    assert!(decode_array(&sf1, 64).is_err());
+    // Out-of-order or duplicate frame indices must be rejected by `mux_subchunk_frames`:
+    assert!(mux_subchunk_frames(&[sf0.as_slice(), sf2.as_slice(), sf1.as_slice()]).is_err());
+    assert!(mux_subchunk_frames(&[sf0.as_slice(), sf0.as_slice()]).is_err());
+    // Standalone `encode_array` dithered frames (which all have origin 0) cannot be muxed at index >= 1:
+    let (plain0, _) = encode_array(&ones_f32, Dtype::F32, &[1, 64], &rel_frame_cfg).unwrap();
+    let (plain1, _) = encode_array(&ones_f32, Dtype::F32, &[1, 64], &rel_frame_cfg).unwrap();
+    assert!(mux_subchunk_frames(&[plain0.as_slice(), plain1.as_slice()]).is_err());
+
+    let mux_rel =
+        mux_subchunk_frames(&[sf0.as_slice(), sf1.as_slice(), sf2.as_slice()]).unwrap();
+    let dec_mux_rel = decode_array(&mux_rel, 192).unwrap();
+    for b in dec_mux_rel.data.chunks_exact(4) {
+        let y = f32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64;
+        assert!(
+            (y - 1.0).abs() * 9.0 <= 1.0 + 1e-12,
+            "SeededWithRelative frame exceeded 1/9 bound: y={y}"
+        );
+    }
+
+    // 3. Float `preserve_zero_in_lossy = true` on 100%-zero arrays (preserving `-0.0` vs `+0.0`),
+    //    categorical-majority arrays (`[999, 999, 999, 0.0]`), `+0.0` `nodata` alongside `-0.0`,
+    //    and `reencode_preserving_dither` preserving sparse zeros without bloat:
+    let all_signed_zeros: Vec<u8> = [0.0f32, -0.0f32, 0.0f32, -0.0f32]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let mut pz_cfg = EncodeConfig::with_effort(Effort::Default);
+    pz_cfg.tolerance = Tolerance::Absolute { max_error: 0.5 };
+    pz_cfg.dither = DitherMode::Seeded([1, 2, 3, 4]);
+    pz_cfg.preserve_zero_in_lossy = true;
+    let (enc_pz, _) = encode_array(&all_signed_zeros, Dtype::F32, &[4], &pz_cfg).unwrap();
+    let dec_pz = decode_array(&enc_pz, 4).unwrap();
+    assert_eq!(dec_pz.data, all_signed_zeros, "preserve_zero_in_lossy + signed zero must keep +/-0.0 bit-exact");
+
+    pz_cfg.preserve_signed_zero = Some(false);
+    let (enc_pz_uz, _) = encode_array(&all_signed_zeros, Dtype::F32, &[4], &pz_cfg).unwrap();
+    let dec_pz_uz = decode_array(&enc_pz_uz, 4).unwrap();
+    assert_eq!(dec_pz_uz.data, vec![0u8; 16], "preserve_signed_zero=false must canonicalize -0.0 -> +0.0");
+
+    // When `+0.0` IS `nodata = Bits(0)`, valid `-0.0` must NOT canonicalize into false `nodata = +0.0`!
+    let mut uz_nd0 = EncodeConfig::default();
+    uz_nd0.tolerance = Tolerance::LosslessUnsignedZero;
+    uz_nd0.nodata = NodataValue::Bits(0);
+    let (enc_nd0, _) = encode_array(&all_signed_zeros, Dtype::F32, &[4], &uz_nd0).unwrap();
+    let dec_nd0 = decode_array(&enc_nd0, 4).unwrap();
+    assert_eq!(dec_nd0.data, all_signed_zeros);
+
+    let cat_maj: Vec<u8> = [999.0f32, 999.0f32, 999.0f32, 0.0f32]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let mut cat_pz = EncodeConfig::with_effort(Effort::Default);
+    cat_pz.tolerance = Tolerance::Absolute { max_error: 0.5 };
+    cat_pz.dither = DitherMode::Seeded([5, 6, 7, 8]);
+    cat_pz.preserve_zero_in_lossy = true;
+    cat_pz.categorical_values = vec![999.0f32.to_bits() as u64];
+    let (enc_cat_pz, _) = encode_array(&cat_maj, Dtype::F32, &[4], &cat_pz).unwrap();
+    let dec_cat_pz = decode_array(&enc_cat_pz, 4).unwrap();
+    assert_eq!(dec_cat_pz.data, cat_maj);
+
+    // Sparse background zero MRI-like array: `reencode_preserving_dither` restores `preserve_zero_in_lossy`!
+    let mut sparse_bg = Vec::with_capacity(1024 * 4);
+    for i in 0..1024usize {
+        let v: f32 = if i < 768 { 0.0 } else { 100.0 + (i as f32) * 0.25 };
+        sparse_bg.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut bg_cfg = EncodeConfig::with_effort(Effort::Fast);
+    bg_cfg.tolerance = Tolerance::Absolute { max_error: 0.5 };
+    bg_cfg.dither = DitherMode::Seeded([42, 0, 0, 0]);
+    bg_cfg.preserve_zero_in_lossy = true;
+    bg_cfg.subchunk_shape = Some(vec![256]);
+    let (enc_bg, _) = encode_array(&sparse_bg, Dtype::F32, &[1024], &bg_cfg).unwrap();
+    let mut re_bg_cfg = EncodeConfig::with_effort(Effort::Best);
+    re_bg_cfg.subchunk_shape = Some(vec![512]); // Note: preserve_zero_in_lossy left false on re_bg_cfg!
+    let (re_bg, _) = reencode_preserving_dither(&enc_bg, 1024, &re_bg_cfg).unwrap();
+    assert_eq!(decode_array(&re_bg, 1024).unwrap().data, decode_array(&enc_bg, 1024).unwrap().data);
+    assert!(
+        re_bg.len() <= enc_bg.len() + 64,
+        "reencode lost background zero mask and bloated: {} vs {} bytes",
+        re_bg.len(),
+        enc_bg.len()
+    );
+
+    // 4. `ValidRange` edge cases: `BoundsBits(None, None)`, `min = 2^63` on `i64::MAX`, `max = -0.0`, and `Lossless + NonNegative` on `[-0.0]`:
+    let zero_f32 = 0.0f32.to_le_bytes();
+    let mut bad_empty_bounds = EncodeConfig::default();
+    bad_empty_bounds.valid_range = ValidRange::BoundsBits {
+        min_f64_bits: None,
+        max_f64_bits: None,
+    };
+    assert!(matches!(
+        encode_array(&zero_f32, Dtype::F32, &[1], &bad_empty_bounds),
+        Err(LpcodecError::InvalidConfig(_))
+    ));
+
+    let i64_max_bytes = i64::MAX.to_le_bytes();
+    let mut vr_2p63 = EncodeConfig::default();
+    vr_2p63.valid_range = ValidRange::at_least(9_223_372_036_854_775_808.0); // 2^63 > i64::MAX!
+    assert!(matches!(
+        encode_array(&i64_max_bytes, Dtype::I64, &[1], &vr_2p63),
+        Err(LpcodecError::InvalidConfig(_))
+    ));
+
+    let mut vr_neg_zero_hi = EncodeConfig::default();
+    vr_neg_zero_hi.tolerance = Tolerance::Absolute { max_error: 1.0 };
+    vr_neg_zero_hi.dither = DitherMode::Seeded([1, 1, 1, 1]);
+    vr_neg_zero_hi.valid_range = ValidRange::between(0.0, -0.0);
+    let (enc_z0, _) = encode_array(&zero_f32, Dtype::F32, &[1], &vr_neg_zero_hi).unwrap();
+    assert_eq!(decode_array(&enc_z0, 1).unwrap().data, zero_f32);
+
+    let neg_zero_f32 = (-0.0f32).to_le_bytes();
+    let mut ll_nn = EncodeConfig::default();
+    ll_nn.valid_range = ValidRange::NonNegative;
+    assert!(matches!(
+        encode_array(&neg_zero_f32, Dtype::F32, &[1], &ll_nn),
+        Err(LpcodecError::InvalidConfig(_))
+    ));
+
+    // 5. Out-of-width & float-NaN `categorical_values`, out-of-width `NodataValue::Bits`, and wrong-rank `max_subchunk_shape`:
+    let i16_sample = 42i16.to_le_bytes();
+    let mut bad_cat_w = EncodeConfig::default();
+    bad_cat_w.categorical_values = vec![0x1_0000];
+    assert!(matches!(
+        encode_array(&i16_sample, Dtype::I16, &[1], &bad_cat_w),
+        Err(LpcodecError::InvalidConfig(_))
+    ));
+
+    let mut bad_cat_nan = EncodeConfig::default();
+    bad_cat_nan.categorical_values = vec![f32::NAN.to_bits() as u64];
+    assert!(matches!(
+        encode_array(&zero_f32, Dtype::F32, &[1], &bad_cat_nan),
+        Err(LpcodecError::InvalidConfig(_))
+    ));
+
+    let mut oow_nd = EncodeConfig::default();
+    oow_nd.nodata = NodataValue::Bits(256); // > u8::MAX -> normalizes to NodataValue::None!
+    let (enc_u8, _) = encode_array(&[0u8, 1, 2, 255], Dtype::U8, &[4], &oow_nd).unwrap();
+    assert_eq!(parse_chunk_directory(&enc_u8, 4).unwrap().nodata(), NodataValue::None);
+
+    let mut bad_msc = EncodeConfig::default();
+    bad_msc.max_subchunk_shape = Some(vec![4, 4, 4]); // rank 3 != shape rank 2!
+    assert!(matches!(
+        encode_array(&[0u8; 16], Dtype::U8, &[4, 4], &bad_msc),
+        Err(LpcodecError::InvalidConfig(_))
+    ));
+}
+
+
 

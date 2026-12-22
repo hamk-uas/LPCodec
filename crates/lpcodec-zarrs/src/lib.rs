@@ -593,6 +593,74 @@ impl LpcodecToleranceConfig {
     }
 }
 
+mod json_safe_u64_vec {
+    use serde::de::{self, SeqAccess, Visitor};
+    use serde::ser::SerializeSeq;
+    use serde::{Deserializer, Serializer};
+    use std::fmt;
+
+    const MAX_JSON_SAFE_INT: u64 = (1u64 << 53) - 1;
+
+    pub fn serialize<S: Serializer>(vals: &Vec<u64>, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(vals.len()))?;
+        for &v in vals {
+            if v <= MAX_JSON_SAFE_INT {
+                seq.serialize_element(&v)?;
+            } else {
+                let hex = format!("0x{v:016x}");
+                seq.serialize_element(&hex)?;
+            }
+        }
+        seq.end()
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u64>, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum U64OrHex {
+            Int(u64),
+            Str(String),
+        }
+
+        struct VecVisitor;
+        impl<'de> Visitor<'de> for VecVisitor {
+            type Value = Vec<u64>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a sequence of JSON-safe u64 integers (< 2^53) or \"0x...\" hex strings")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                while let Some(elem) = seq.next_element::<U64OrHex>()? {
+                    let v = match elem {
+                        U64OrHex::Int(n) => n,
+                        U64OrHex::Str(s) => {
+                            let t = s.trim();
+                            if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X"))
+                            {
+                                u64::from_str_radix(hex, 16).map_err(|e| {
+                                    de::Error::custom(format!(
+                                        "invalid hex categorical_values entry {s:?}: {e}"
+                                    ))
+                                })?
+                            } else {
+                                t.parse::<u64>().map_err(|e| {
+                                    de::Error::custom(format!(
+                                        "invalid categorical_values entry {s:?}: {e}"
+                                    ))
+                                })?
+                            }
+                        }
+                    };
+                    out.push(v);
+                }
+                Ok(out)
+            }
+        }
+
+        deserializer.deserialize_seq(VecVisitor)
+    }
+}
+
 fn default_subchunk_target_elems() -> usize {
     16_384
 }
@@ -829,11 +897,13 @@ pub struct LpcodecCodecConfiguration {
     /// Whether exact `0` / `+0.0` values are kept un-dithered via background masking in lossy modes (default: `false` for unbiased white dither).
     #[serde(default)]
     pub preserve_zero_in_lossy: bool,
-    /// Optional non-`nodata` special scalar raw bit pattern kept 100% bit-exact in lossy modes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exact_special_bits: Option<u64>,
     /// Optional list of categorical / sentinel raw bit patterns (`1..=4096`) preserved bit-exact in lossy modes.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Values `>= 2^53` serialize as `"0x{:016x}"` hex strings so `JSON.parse` in browsers / `zarrita.js` never loses precision.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "json_safe_u64_vec"
+    )]
     pub categorical_values: Vec<u64>,
     /// Optional FPU-free `[min, max]` domain range enforced on valid finite outputs in lossy modes.
     #[serde(default, skip_serializing_if = "LpcodecValidRangeConfig::is_none")]
@@ -854,7 +924,6 @@ impl Default for LpcodecCodecConfiguration {
             dither: LpcodecDitherConfig::Auto,
             preserve_signed_zero: true,
             preserve_zero_in_lossy: false,
-            exact_special_bits: None,
             categorical_values: Vec::new(),
             valid_range: LpcodecValidRangeConfig::None,
         }
@@ -1025,7 +1094,11 @@ impl LpcodecCodec {
         cfg.dither = DitherMode::Auto;
         cfg.preserve_signed_zero = Some(self.config.preserve_signed_zero);
         cfg.preserve_zero_in_lossy = self.config.preserve_zero_in_lossy;
-        cfg.exact_special_bits = self.config.exact_special_bits;
+        if is_complex && !self.config.categorical_values.is_empty() {
+            return Err(CodecError::Other(
+                "categorical_values is not supported on complex64/complex128 arrays".into(),
+            ));
+        }
         cfg.categorical_values = self.config.categorical_values.clone();
         cfg.valid_range = self.config.valid_range.to_valid_range();
         cfg.subchunk_target_elems = if is_complex {
@@ -1257,12 +1330,12 @@ fn map_fill_value_to_nodata_ext(
             let re_le = native_bytes_to_le_u64(&bytes[..bw]);
             let im_le = native_bytes_to_le_u64(&bytes[bw..]);
             if NodataValue::FloatNaN.is_nodata_raw(dtype, re_le)
-                || NodataValue::FloatNaN.is_nodata_raw(dtype, im_le)
+                && NodataValue::FloatNaN.is_nodata_raw(dtype, im_le)
             {
                 Ok(NodataValue::FloatNaN)
-            } else if re_le == im_le {
-                Ok(NodataValue::Bits(re_le))
             } else {
+                // Finite complex fill values (such as Zarr v3's default `0+0j`) cannot map to a
+                // componentwise `[Re, Im]` scalar nodata without corrupting valid `0+bj` / `a+0j` samples!
                 Ok(NodataValue::None)
             }
         }
@@ -3055,8 +3128,7 @@ fn is_all_fill_value_le(
     dtype: Dtype,
     is_complex: bool,
     fill_value: &FillValue,
-    nodata_mode: LpcodecNodataMode,
-    exact_special_bits: Option<u64>,
+    _nodata_mode: LpcodecNodataMode,
 ) -> Result<bool, CodecError> {
     let bw = dtype.byte_width();
     let comps = if is_complex { 2usize } else { 1usize };
@@ -3064,14 +3136,9 @@ fn is_all_fill_value_le(
     if fv_ne.len() != comps * bw {
         return Err(CodecError::Other("fill_value byte width mismatch".into()));
     }
-    let nodata = map_fill_value_to_nodata_ext(dtype, is_complex, fill_value, nodata_mode)?;
     let mut fv_le = [0u64; 2];
-    let mut fv_is_nan = [false; 2];
     for c in 0..comps {
         fv_le[c] = native_bytes_to_le_u64(&fv_ne[c * bw..(c + 1) * bw]);
-        fv_is_nan[c] = matches!(nodata, NodataValue::FloatNaN)
-            && dtype.is_float()
-            && NodataValue::FloatNaN.is_nodata_raw(dtype, fv_le[c]);
     }
     for (idx, word) in le_bytes.chunks_exact(bw).enumerate() {
         let c = idx % comps;
@@ -3084,15 +3151,7 @@ fn is_all_fill_value_le(
             ]),
             _ => return Ok(false),
         };
-        if exact_special_bits == Some(raw) {
-            if raw != fv_le[c] {
-                return Ok(false);
-            }
-        } else if fv_is_nan[c] {
-            if !NodataValue::FloatNaN.is_nodata_raw(dtype, raw) {
-                return Ok(false);
-            }
-        } else if raw != fv_le[c] {
+        if raw != fv_le[c] {
             return Ok(false);
         }
     }
@@ -3376,7 +3435,6 @@ pub fn store_subset_heteroscedastic<TStorage: ?Sized + ReadableWritableStorageTr
                             is_complex,
                             array.fill_value(),
                             inner_lp.config.nodata_mode,
-                            inner_lp.config.exact_special_bits,
                         )
                         .map_err(ArrayError::CodecError)?;
 
@@ -3546,7 +3604,6 @@ pub fn store_subset_heteroscedastic<TStorage: ?Sized + ReadableWritableStorageTr
                 is_complex,
                 array.fill_value(),
                 lp_codec.config.nodata_mode,
-                lp_codec.config.exact_special_bits,
             )
             .map_err(ArrayError::CodecError)?;
         if elide {

@@ -2120,7 +2120,7 @@ fn main_parity_hardening_cast_prefix_and_zero_transcode_mux() {
         NodataValue::Bits(10_000_000_000_000_000_000u64)
     );
 
-    // 2. `exact_special_bits`, `preserve_signed_zero`, and `max_subchunk_shape`:
+    // 2. `categorical_values`, `preserve_signed_zero`, and `max_subchunk_shape`:
     let mut i16_spec = Vec::with_capacity(256 * 2);
     for i in 0..256usize {
         let v: i16 = if i == 13 {
@@ -2136,7 +2136,7 @@ fn main_parity_hardening_cast_prefix_and_zero_transcode_mux() {
     cfg_sp.nodata = NodataValue::Bits((-9999i16 as u16) as u64);
     cfg_sp.tolerance = Tolerance::Absolute { max_error: 6.0 };
     cfg_sp.dither_mode = DitherMode::Seeded([9, 8, 7, 6]);
-    cfg_sp.exact_special_bits = Some((-32768i16 as u16) as u64);
+    cfg_sp.categorical_values = vec![(-32768i16 as u16) as u64];
     cfg_sp.max_subchunk_shape = Some(vec![8, 8]);
     let (enc_sp, st_sp) = encode_array(&i16_spec, Dtype::I16, &[16, 16], &cfg_sp).unwrap();
     assert!(st_sp.subchunk_shape[0] <= 8 && st_sp.subchunk_shape[1] <= 8);

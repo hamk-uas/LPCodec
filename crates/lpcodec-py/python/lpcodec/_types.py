@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -1181,44 +1182,33 @@ def validate_bool_flag(value: Any, name: str) -> bool:
     return value
 
 
-def validate_exact_special_bits(value: Any) -> int | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > 0xFFFF_FFFF_FFFF_FFFF:
-        raise ValueError(f"exact_special_bits must be an integer in 0..=2^64-1, got {value!r}")
-    return int(value)
-
-
-def resolve_exact_special_bits(
-    lp_dtype: str,
-    exact_value: Any,
-    exact_special_bits: int | None,
-) -> int | None:
-    if exact_value is not None and exact_special_bits is not None:
-        raise ValueError("Specify at most one of 'exact_value' or 'exact_special_bits'")
-    if exact_special_bits is not None:
-        return validate_exact_special_bits(exact_special_bits)
-    if exact_value is None:
-        return None
-    kind, bits = scalar_to_nodata_args(lp_dtype, exact_value)
-    if kind == "float_nan":
-        raise ValueError("exact_value cannot be generic NaN; pass nodata='nan' or exact_special_bits")
-    return bits
-
-
 def validate_categorical_bits(value: Any) -> tuple[int, ...]:
-    """Validate raw `u64` categorical bit patterns (`0..=2^64-1`, up to 4096 entries)."""
+    """Validate raw `u64` categorical bit patterns (`0..=2^64-1` ints or `'0x...'` hex strings, up to 4096 entries)."""
     if value is None:
         return ()
     if isinstance(value, (str, bytes, bytearray)):
         raise TypeError(f"categorical_values must be a sequence, got {type(value).__name__}")
     out: list[int] = []
     for x in value:
-        if isinstance(x, bool) or not isinstance(x, (int, np.integer)):
+        if isinstance(x, str):
+            s = x.strip()
+            if len(s) > 2 and (s.startswith("0x") or s.startswith("0X")):
+                try:
+                    iv = int(s[2:], 16)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"categorical_values hex string must be '0x<hex>', got {x!r}"
+                    ) from exc
+            else:
+                raise ValueError(
+                    f"categorical_values string entries must be '0x<hex>', got {x!r}"
+                )
+        elif isinstance(x, bool) or not isinstance(x, (int, np.integer)):
             raise ValueError(
-                f"categorical_values raw bit entries must be integers in 0..=2^64-1, got {x!r}"
+                f"categorical_values raw bit entries must be integers in 0..=2^64-1 or '0x<hex>', got {x!r}"
             )
-        iv = int(x)
+        else:
+            iv = int(x)
         if iv < 0 or iv > 0xFFFF_FFFF_FFFF_FFFF:
             raise ValueError(
                 f"categorical_values raw bit entries must be in 0..=2^64-1, got {x!r}"
@@ -1229,6 +1219,35 @@ def validate_categorical_bits(value: Any) -> tuple[int, ...]:
     return tuple(out)
 
 
+def serialize_categorical_bits_json(bits: Sequence[int]) -> list[int | str]:
+    """Serialize `u64` categorical bit patterns safely for IEEE 754 JSON parsers (`< 2^53` as `int`, `>= 2^53` as `'0x{:016x}'`)."""
+    out: list[int | str] = []
+    for b in bits:
+        iv = int(b)
+        if iv <= 0x001F_FFFF_FFFF_FFFF:
+            out.append(iv)
+        else:
+            out.append(f"0x{iv:016x}")
+    return out
+
+
+def validate_packed_bit_word(value: Any, bit_width: int, signed: bool, name: str) -> int:
+    """Validate and mask a raw bit word (or signed negative integer when `signed=True`) for `bit_width`-bit packed integers."""
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+        raise TypeError(f"{name} must be an integer, got {type(value).__name__}")
+    iv = int(value)
+    mask = (1 << bit_width) - 1
+    if iv < 0:
+        if signed and -(1 << (bit_width - 1)) <= iv < 0:
+            return iv & mask
+        raise ValueError(
+            f"{name} {value!r} out of range for {'signed' if signed else 'unsigned'} {bit_width}-bit integer"
+        )
+    if iv > mask:
+        raise ValueError(f"{name} {value!r} exceeds {bit_width}-bit width mask 0x{mask:x}")
+    return iv
+
+
 def resolve_categorical_values(
     lp_dtype: str,
     categorical_values: Any,
@@ -1237,8 +1256,19 @@ def resolve_categorical_values(
     """Resolve scalar `categorical_values` (or raw `u64` `categorical_bits`) into raw bit patterns."""
     if categorical_values is not None and categorical_bits is not None:
         raise ValueError("Specify at most one of 'categorical_values' or 'categorical_bits'")
+    le_dt = lpcodec_dtype_to_numpy(lp_dtype, little_endian=True)
+    width_mask = (1 << (le_dt.itemsize * 8)) - 1
     if categorical_bits is not None:
         bits_t = validate_categorical_bits(categorical_bits)
+        for b in bits_t:
+            if (b & width_mask) != b:
+                raise ValueError(
+                    f"categorical_bits entry 0x{b:x} exceeds {lp_dtype} bit width"
+                )
+            if lp_dtype in FLOAT_DTYPES and is_float_nan_bits(lp_dtype, b):
+                raise ValueError(
+                    "categorical_bits cannot contain NaN bit patterns; pass nodata='nan' instead"
+                )
         return list(bits_t) if bits_t else None
     if categorical_values is None:
         return None
@@ -1253,7 +1283,7 @@ def resolve_categorical_values(
         kind, bits = scalar_to_nodata_args(lp_dtype, v)
         if kind == "float_nan":
             raise ValueError(
-                "categorical_values cannot contain NaN; pass nodata='nan' or raw integer categorical_bits"
+                "categorical_values cannot contain NaN; pass nodata='nan' instead"
             )
         out.append(bits)
     if len(out) > 4096:
@@ -1688,11 +1718,13 @@ __all__ = [
     "max_subchunk_shape_to_rust",
     "numpy_dtype_to_lpcodec",
     "scalar_to_nodata_args",
+    "serialize_categorical_bits_json",
     "validate_dim_order",
     "validate_effort",
     "validate_max_subchunk_shape",
     "validate_nan_sigma_policy",
     "validate_nodata_mode",
+    "validate_packed_bit_word",
     "validate_subchunk_shape",
     "validate_subchunk_target_elems",
 ]

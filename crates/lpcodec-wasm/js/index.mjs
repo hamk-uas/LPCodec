@@ -1349,9 +1349,6 @@ export function encodeSync(data, dtype, shape, options = {}) {
     mapShape[0] = maxErrors.length;
   }
 
-  const hasExact = options.exactSpecialBits !== undefined && options.exactSpecialBits !== null ? 1 : 0;
-  const exactBits = hasExact ? BigInt(options.exactSpecialBits) : 0n;
-
   if (maxScU32 !== null) {
     const mrc = withWasmU32(w, maxScU32, (mPtr, mNdim) =>
       w.lpw_set_encode_max_sc_shape(mPtr, mNdim) >>> 0
@@ -1393,9 +1390,6 @@ export function encodeSync(data, dtype, shape, options = {}) {
                   dkPtr,
                   preserveSignedZero ? 1 : 0,
                   preserveZeroInLossy ? 1 : 0,
-                  hasExact,
-                  Number(exactBits & 0xffff_ffffn),
-                  Number((exactBits >> 32n) & 0xffff_ffffn),
                   mapKind,
                   mPtr,
                   mLen,
@@ -1447,6 +1441,33 @@ function normalizeValidRange(vr) {
   throw new Error(`Invalid validRange specification: ${JSON.stringify(vr)}`);
 }
 
+function parseRawBitWordU64(b) {
+  if (typeof b === "bigint") {
+    if (b < 0n || b > 0xffff_ffff_ffff_ffffn) {
+      throw new Error(`categoricalBits entry out of u64 range: ${b}`);
+    }
+    return b;
+  }
+  if (typeof b === "number") {
+    if (!Number.isInteger(b) || b < 0 || !Number.isSafeInteger(b)) {
+      throw new Error(
+        `categoricalBits number ${b} is negative or exceeds Number.MAX_SAFE_INTEGER (2^53 - 1); pass a BigInt or "0x..." hex string`
+      );
+    }
+    return BigInt(b);
+  }
+  if (typeof b === "string") {
+    const t = b.trim();
+    if (t.length === 0) throw new Error("Empty categoricalBits string");
+    const val = BigInt(t);
+    if (val < 0n || val > 0xffff_ffff_ffff_ffffn) {
+      throw new Error(`categoricalBits string out of u64 range: ${b}`);
+    }
+    return val;
+  }
+  throw new Error(`Invalid categoricalBits entry: ${String(b)}`);
+}
+
 function applyPendingValidRangeAndCategorical(w, dtypeOrNull, options) {
   const vr = normalizeValidRange(options.validRange ?? options.valid_range);
   const vrc = w.lpw_set_encode_valid_range(vr.mode, vr.hasMin, vr.min, vr.hasMax, vr.max) >>> 0;
@@ -1459,7 +1480,7 @@ function applyPendingValidRangeAndCategorical(w, dtypeOrNull, options) {
   }
   let bitsList = null;
   if (rawCatBits !== null && rawCatBits !== undefined) {
-    bitsList = Array.from(rawCatBits, (b) => BigInt(b));
+    bitsList = Array.from(rawCatBits, parseRawBitWordU64);
   } else if (rawCatVals !== null && rawCatVals !== undefined) {
     if (!dtypeOrNull) throw new Error("categoricalValues requires a standard scalar dtype; use categoricalBits for packed integers");
     bitsList = Array.from(rawCatVals, (v) => scalarToNodata(dtypeOrNull, v).bits);
@@ -1596,8 +1617,6 @@ export function encodeSubchunkFrameAtIndexSync(data, dtype, frameTailShape, fram
   const nd = scalarToNodata(dtype, options.nodata);
   const dither = normalizeDither(options.dither ?? "none");
   const dimOrder = options.dimOrder ?? null;
-  const hasExact = options.exactSpecialBits !== undefined && options.exactSpecialBits !== null ? 1 : 0;
-  const exactBits = hasExact ? BigInt(options.exactSpecialBits) : 0n;
   applyPendingValidRangeAndCategorical(w, dtype, options);
   const rc = withWasmBytes(w, rawBytes, (dPtr, dLen) =>
     withWasmU32(w, frameTailShape, (tsPtr, tsNdim) =>
@@ -1623,10 +1642,7 @@ export function encodeSubchunkFrameAtIndexSync(data, dtype, frameTailShape, fram
             dither.mode,
             dkPtr,
             preserveSignedZero ? 1 : 0,
-            preserveZeroInLossy ? 1 : 0,
-            hasExact,
-            Number(exactBits & 0xffff_ffffn),
-            Number((exactBits >> 32n) & 0xffff_ffffn)
+            preserveZeroInLossy ? 1 : 0
           ) >>> 0
         )
       )

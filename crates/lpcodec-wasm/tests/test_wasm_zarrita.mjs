@@ -24,6 +24,7 @@ import {
   get,
   getSubchunkBox,
   iterSubchunkBox,
+  lpcodecCodecConfig,
   readSubchunkBoxFromStore,
   registerLpcodec,
   slice,
@@ -1356,6 +1357,34 @@ cz[:] = np.linspace(60.0, 83.0, 24)
     const v1Fake = arEnc.slice();
     v1Fake[7] = "1".charCodeAt(0); // b"LPCodec1"
     await assert.rejects(() => decode(v1Fake), /LPCodec1 bitstream is retired.*0\.5\.0/);
+
+    // 5b. Adversarial checks: `reencode` on 6-bit packed int, dithered streaming frame envelope
+    //     rejecting origin-0 aliasing & standalone decode, and `"0x{:016x}"` `>= 2^53` `categorical_values`!
+    const p6Enc = await encodePacked(new Uint8Array([0x05, 0x7c, 0x12]), 6, true, [4], {
+      tolerance: { mode: "absolute", max_error: 1 },
+      dither: { mode: "seeded", key: [33, 0, 0, 0] },
+      preserveZeroInLossy: true,
+    });
+    const p6Re = await reencode(p6Enc, { effort: "best" });
+    assert.deepEqual((await decodePacked(p6Re)).packedBytes, (await decodePacked(p6Enc)).packedBytes);
+
+    await assert.rejects(() => decode(f1), /Invalid|Unsupported|Header/i);
+    await assert.rejects(() => muxSubchunkFrames([f1, f0]));
+    const plainDith0 = await encode(new Int16Array([10, 20, 30, 40]), "int16", [1, 4], {
+      tolerance: { mode: "absolute", max_error: 2 },
+      dither: { mode: "seeded", key: [5, 0, 0, 0] },
+    });
+    const plainDith1 = await encode(new Int16Array([50, 60, 70, 80]), "int16", [1, 4], {
+      tolerance: { mode: "absolute", max_error: 2 },
+      dither: { mode: "seeded", key: [5, 0, 0, 0] },
+    });
+    await assert.rejects(() => muxSubchunkFrames([plainDith0, plainDith1]));
+
+    const highBig = 0x3ff0000000000001n;
+    const zCfgHex = lpcodecCodecConfig({
+      categorical_values: [42, highBig],
+    });
+    assert.deepEqual(zCfgHex.configuration.categorical_values, [42, "0x3ff0000000000001"]);
   }
 }
 console.log("lpcodec-wasm outDtype & sub-chunk streaming tests passed!");

@@ -1,7 +1,8 @@
 /*
  * lpcodec.h — C99 / C++11 C-ABI for the formally verified LPCodecD array codec.
  *
- * Licensed under CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/).
+ * Copyright 2026 HAMK Häme University of Applied Sciences
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 #ifndef LPCODEC_H
@@ -210,9 +211,6 @@ typedef struct lpcodec_encode_config_t {
     int32_t preserve_signed_zero;
     /** Keep exact 0 / +0.0 un-dithered via background masking in lossy modes (default: false). */
     bool preserve_zero_in_lossy;
-    /** Preserve an additional non-nodata raw scalar bit pattern bit-exact in lossy modes. */
-    bool has_exact_special_bits;
-    uint64_t exact_special_bits;
 
     /** Worker threads for parallel sub-chunk encoding (0 = automatic, 1 = single-threaded). */
     size_t num_threads;

@@ -183,8 +183,6 @@ pub struct lpcodec_encode_config_t {
 
     pub preserve_signed_zero: i32,
     pub preserve_zero_in_lossy: bool,
-    pub has_exact_special_bits: bool,
-    pub exact_special_bits: u64,
 
     pub num_threads: usize,
 
@@ -424,8 +422,6 @@ fn default_c_encode_config() -> lpcodec_encode_config_t {
         dither_key: [0; 4],
         preserve_signed_zero: -1,
         preserve_zero_in_lossy: false,
-        has_exact_special_bits: false,
-        exact_special_bits: 0,
         num_threads: 0,
         max_subchunk_shape: ptr::null(),
         max_subchunk_shape_ndim: 0,
@@ -600,11 +596,6 @@ unsafe fn convert_encode_config(
         _ => return Err(lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG),
     };
     out.preserve_zero_in_lossy = c.preserve_zero_in_lossy;
-    out.exact_special_bits = if c.has_exact_special_bits {
-        Some(c.exact_special_bits)
-    } else {
-        None
-    };
     if !c.max_subchunk_shape.is_null() || c.max_subchunk_shape_ndim > 0 {
         if c.max_subchunk_shape_ndim != ndim {
             return Err(lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG);
@@ -641,7 +632,12 @@ unsafe fn convert_encode_config(
     if !c.categorical_bits.is_null() || c.num_categorical_values > 0 {
         let cats = unsafe { slice_from_raw(c.categorical_bits, c.num_categorical_values)? };
         let wmask = dtype.width_mask();
-        if cats.iter().any(|&b| (b & wmask) != b) {
+        if cats.len() > 4096
+            || cats.iter().any(|&b| {
+                (b & wmask) != b
+                    || (dtype.is_float() && NodataValue::FloatNaN.is_nodata_raw(dtype, b))
+            })
+        {
             return Err(lpcodec_status_t::LPCODEC_ERR_INVALID_CONFIG);
         }
         out.categorical_values = cats.to_vec();
@@ -2202,8 +2198,22 @@ pub unsafe extern "C" fn lpcodec_reencode(
             Ok(s) => s,
             Err(s) => return s,
         };
-        let dir = match parse_chunk_directory(bytes, max_elements) {
-            Ok(d) => d,
+        let (proxy_dtype, ndim) = match parse_chunk_directory(bytes, max_elements) {
+            Ok(d) => (d.dtype(), d.shape().len()),
+            Err(LpcodecError::UnsupportedDtype) => match decode_array_rev0(bytes, max_elements) {
+                Ok(dec) => {
+                    let pdt = match dec.dtype {
+                        Rev0Dtype::UintBits(_)
+                        | Rev0Dtype::U8
+                        | Rev0Dtype::U16
+                        | Rev0Dtype::U32
+                        | Rev0Dtype::U64 => Dtype::U64,
+                        _ => Dtype::I64,
+                    };
+                    (pdt, dec.shape.len())
+                }
+                Err(e) => return map_err(e),
+            },
             Err(e) => return map_err(e),
         };
         let rust_cfg = if cfg.is_null() {
@@ -2213,7 +2223,7 @@ pub unsafe extern "C" fn lpcodec_reencode(
                 return lpcodec_status_t::LPCODEC_ERR_NULL_POINTER;
             }
             let c_ref = unsafe { &*cfg };
-            match unsafe { convert_encode_config(c_ref, dir.dtype(), dir.shape().len()) } {
+            match unsafe { convert_encode_config(c_ref, proxy_dtype, ndim) } {
                 Ok(rc) => rc,
                 Err(s) => return s,
             }
