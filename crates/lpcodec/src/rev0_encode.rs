@@ -2815,6 +2815,403 @@ pub(crate) fn encode_array_float_abs_rev0(
     Ok((raw_enc, raw_stats))
 }
 
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(80))]
+pub(crate) fn encode_array_float_abs_and_rel_rev0(
+    data: &[u8],
+    dtype: Dtype,
+    shape: &[usize],
+    config: &EncodeConfig,
+    clean_bits: u64,
+    keepbits: u32,
+    subchunk_dither: Option<&[SubchunkDither]>,
+) -> (res: Result<(Vec<u8>, EncodeStats), LpcodecError>)
+    requires
+        dtype.is_float_spec(),
+        clean_bits > 0u64,
+        float_is_finite_spec(Dtype::F64, clean_bits),
+        !float_sign_bit_spec(Dtype::F64, clean_bits),
+    ensures
+        (subchunk_dither.is_none()
+            && crate::nd::valid_encode_input_shape_spec(data@, dtype, shape@, *config))
+            ==> res.is_ok(),
+        match res {
+            Ok((encoded, stats)) => {
+                shape_prod_spec(shape@, shape@.len() as int) <= usize::MAX as nat
+                && ({
+                    let num_elems = shape_prod_spec(shape@, shape@.len() as int) as usize;
+                    let bw = dtype.byte_width_spec() as int;
+                    let nd = config.nodata.normalize_for_dtype_spec(dtype);
+                    let keep_sz: bool = match config.preserve_signed_zero {
+                        Some(b) => b,
+                        None => true,
+                    };
+                    let keep_eff_sz = keep_sz && !valid_range_forbids_neg_zero_spec(dtype, config.valid_range);
+                    encoded@.len() <= 153 + 5 * (stats.num_subchunks as nat) + data@.len()
+                    && (stats.num_subchunks == 1 ==> encoded@.len() <= 154 + data@.len())
+                    && (stats.num_subchunks == 0 ==> encoded@.len() <= 153)
+                    && (num_elems == 0 ==> stats.num_subchunks == 0)
+                    && (num_elems > 0 ==> 1 <= stats.num_subchunks && stats.num_subchunks <= num_elems)
+                    && (match subchunk_dither {
+                        Some(sd) => sd@.len() == stats.num_subchunks,
+                        None => true,
+                    })
+                    && match spec_decode_array(encoded@, num_elems) {
+                        Some((d_dt, d_sh, dec_bytes)) => {
+                            d_dt == dtype
+                            && d_sh == shape@
+                            && dec_bytes.len() == data@.len()
+                            && (forall|max_elems: usize|
+                                #![trigger spec_decode_array(encoded@, max_elems)]
+                                max_elems >= num_elems ==>
+                                    spec_decode_array(encoded@, max_elems) == Some((dtype, shape@, dec_bytes)))
+                            && (forall|i: int| #![trigger le_bytes_to_u64_spec(dec_bytes, dtype, i * bw)]
+                                0 <= i < num_elems as int ==> ({
+                                    let r0 = le_bytes_to_u64_spec(data@, dtype, i * bw);
+                                    let r1 = le_bytes_to_u64_spec(dec_bytes, dtype, i * bw);
+                                    (float_abs_elem_ok(dtype, nd, r0, r1, clean_bits)
+                                        || float_rel_elem_ok(
+                                            dtype,
+                                            nd,
+                                            if nd.is_nodata_raw_spec(dtype, r0) || keep_eff_sz {
+                                                r0
+                                            } else {
+                                                canonicalize_float_zero_raw_spec(dtype, r0)
+                                            },
+                                            r1,
+                                            keepbits,
+                                        ))
+                                    && cat_and_valid_range_elem_ok(
+                                        dtype,
+                                        nd,
+                                        config.valid_range,
+                                        config.categorical_values@,
+                                        r0,
+                                        r1,
+                                    )
+                                }))
+                            && ((matches!(config.valid_range, ValidRange::None) && subchunk_dither.is_none())
+                                ==> chunk_abs_dither_integrity_spec(
+                                    data@, dec_bytes, dtype, shape@, stats.subchunk_shape@,
+                                    config.dither, config.preserve_signed_zero, stats.dither_chunk_key,
+                                ))
+                        }
+                        None => false,
+                    }
+                })
+            }
+            Err(_) => true,
+        },
+{
+    let (num_elems, def_sc, def_num_sc) = validate_shape_and_config_std(data, dtype, shape, config)?;
+    let nd = config.nodata.normalize_for_dtype(dtype);
+    let unclamped = config.valid_range.is_none() && config.categorical_values.is_empty();
+    let bw = dtype.byte_width();
+    let rdt = Rev0Dtype::from_base_dtype(dtype);
+    let keep_sz: bool = match config.preserve_signed_zero {
+        Some(b) => b,
+        None => true,
+    };
+    let keep_eff_sz =
+        keep_sz && !valid_range_forbids_neg_zero_exec(dtype, config.valid_range);
+
+    match encode_chunk_rev0_hint(data, rdt, shape, config, subchunk_dither) {
+        Ok((cand_enc, mut cand_stats)) => {
+            if let Some((dir, dec_bytes)) = check_cand_common(
+                cand_enc.as_slice(),
+                &mut cand_stats,
+                dtype,
+                shape,
+                num_elems,
+                config.num_threads,
+                false,
+            ) {
+                let need_abs_dith = config.valid_range.is_none()
+                    && subchunk_dither.is_none()
+                    && num_elems > 0
+                    && !matches!(config.dither, DitherMode::None);
+                let lossy_wire_active = !dir.is_chunk_raw() && dir.tile_hdr.lossy_spec.is_some();
+                if need_abs_dith && !lossy_wire_active && cand_stats.dither_chunk_key.is_none() {
+                    cand_stats.dither_chunk_key = resolve_abs_dither_key_exec(config.dither, num_elems);
+                }
+                let wire_key_ok: bool = if !need_abs_dith
+                    || (!lossy_wire_active && dir.chunk_dither_key().is_none())
+                {
+                    true
+                } else {
+                    dir.chunk_dither_key() == cand_stats.dither_chunk_key
+                };
+                let dither_key_ok: bool = if !wire_key_ok {
+                    false
+                } else if !need_abs_dith {
+                    true
+                } else {
+                    match config.dither {
+                        DitherMode::Seeded(k) | DitherMode::SeededWithRelative(k) => {
+                            cand_stats.dither_chunk_key == Some(k)
+                        }
+                        _ => cand_stats.dither_chunk_key.is_some(),
+                    }
+                };
+                if dither_key_ok {
+                    let n_blocks = witness_block_count(num_elems);
+                    let eff_threads = crate::par::effective_threads(config.num_threads, num_elems);
+                    let dec_slice = dec_bytes.as_slice();
+                    let dir_ref = &dir;
+                    let ck_opt = cand_stats.dither_chunk_key;
+                    let vr_val = config.valid_range;
+                    let cats_slice = config.categorical_values.as_slice();
+                    let check_ar_range = |start: usize, end: usize| -> (ok: bool)
+                        requires
+                            start <= end <= num_elems,
+                            dtype.is_float_spec(),
+                            float_is_finite_spec(Dtype::F64, clean_bits),
+                            !float_sign_bit_spec(Dtype::F64, clean_bits),
+                            bw == dtype.byte_width_spec(),
+                            data@.len() == (num_elems as nat) * (bw as nat),
+                            dec_slice@.len() == data@.len(),
+                            need_abs_dith ==> ck_opt.is_some(),
+                        ensures
+                            ok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
+                                start as int <= k < end as int ==> ({
+                                    let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
+                                    let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
+                                    (float_abs_elem_ok(dtype, nd, r0, r1, clean_bits)
+                                        || float_rel_elem_ok(
+                                            dtype,
+                                            nd,
+                                            if nd.is_nodata_raw_spec(dtype, r0) || keep_eff_sz {
+                                                r0
+                                            } else {
+                                                canonicalize_float_zero_raw_spec(dtype, r0)
+                                            },
+                                            r1,
+                                            keepbits,
+                                        ))
+                                    && cat_and_valid_range_elem_ok(
+                                        dtype, nd, vr_val, cats_slice@, r0, r1,
+                                    )
+                                    && (need_abs_dith ==> float_abs_elem_dither_or_exact_spec(
+                                        dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
+                                    ))
+                                })),
+                    {
+                        let mut rok = true;
+                        let mut i: usize = start;
+                        while i < end && rok
+                            invariant
+                                start <= i <= end <= num_elems,
+                                dtype.is_float_spec(),
+                                float_is_finite_spec(Dtype::F64, clean_bits),
+                                !float_sign_bit_spec(Dtype::F64, clean_bits),
+                                bw == dtype.byte_width_spec(),
+                                data@.len() == (num_elems as nat) * (bw as nat),
+                                dec_slice@.len() == data@.len(),
+                                need_abs_dith ==> ck_opt.is_some(),
+                                rok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
+                                    start as int <= k < i as int ==> ({
+                                        let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
+                                        let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
+                                        (float_abs_elem_ok(dtype, nd, r0, r1, clean_bits)
+                                            || float_rel_elem_ok(
+                                                dtype,
+                                                nd,
+                                                if nd.is_nodata_raw_spec(dtype, r0) || keep_eff_sz {
+                                                    r0
+                                                } else {
+                                                    canonicalize_float_zero_raw_spec(dtype, r0)
+                                                },
+                                                r1,
+                                                keepbits,
+                                            ))
+                                        && cat_and_valid_range_elem_ok(
+                                            dtype, nd, vr_val, cats_slice@, r0, r1,
+                                        )
+                                        && (need_abs_dith ==> float_abs_elem_dither_or_exact_spec(
+                                            dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
+                                        ))
+                                    })),
+                            decreases if rok { 1int } else { 0int }, end - i,
+                        {
+                            proof {
+                                lemma_elem_byte_end(i as int, num_elems as int, bw as int);
+                            }
+                            let r0 = read_raw_element(data, dtype, i);
+                            let r1 = read_raw_element(dec_slice, dtype, i);
+                            let r_eff = if nd.is_nodata_raw(dtype, r0) || keep_eff_sz {
+                                r0
+                            } else {
+                                canonicalize_float_zero_raw(dtype, r0)
+                            };
+                            let bound_ok = float_abs_elem_check_exec(dtype, nd, r0, r1, clean_bits)
+                                || float_rel_elem_check_exec(dtype, nd, r_eff, r1, keepbits);
+                            if !bound_ok
+                                || !cat_and_valid_range_elem_check_exec(
+                                    dtype, nd, vr_val, cats_slice, r0, r1,
+                                )
+                            {
+                                rok = false;
+                            } else if need_abs_dith {
+                                let ck = ck_opt.unwrap();
+                                if !lossy_wire_active {
+                                    let cz = canonicalize_float_zero_raw(dtype, r0);
+                                    let exact_ok = r1 == r0 || (!keep_sz && cz == 0 && r1 == 0);
+                                    proof {
+                                        if !keep_sz && cz == 0u64 && !float_is_zero_spec(dtype, r0) {
+                                            assert(r0 == 0u64);
+                                            match dtype {
+                                                Dtype::F16 => { assert(((0u64 >> 10u32) & 0x1Fu64) == 0u64 && (0u64 & 0x3FFu64) == 0u64) by (bit_vector); }
+                                                Dtype::BF16 => { assert(((0u64 >> 7u32) & 0xFFu64) == 0u64 && (0u64 & 0x7Fu64) == 0u64) by (bit_vector); }
+                                                Dtype::F32 => { assert(((0u64 >> 23u32) & 0xFFu64) == 0u64 && (0u64 & 0x7F_FFFFu64) == 0u64) by (bit_vector); }
+                                                _ => { assert(((0u64 >> 52u32) & 0x7FFu64) == 0u64 && (0u64 & 0x000F_FFFF_FFFF_FFFFu64) == 0u64) by (bit_vector); }
+                                            }
+                                            assert(float_is_zero_spec(dtype, r0));
+                                        }
+                                    }
+                                    if !exact_ok {
+                                        rok = false;
+                                    }
+                                } else {
+                                    let w = dither_witness_for_elem_hint(dir_ref, dtype, r0, r1, ck, i);
+                                    let dith_ok = if w.is_compand {
+                                        check_compand_dither_or_exact_exec(
+                                            dtype, r0, r1, keep_sz, w.compand, w.q, ck, i,
+                                        )
+                                    } else {
+                                        check_float_abs_dither_or_exact_exec(
+                                            dtype, r0, r1, keep_sz, w.sbits, w.b_bits, w.q, ck, i,
+                                        )
+                                    };
+                                    if !dith_ok {
+                                        rok = false;
+                                    }
+                                }
+                            }
+                            if rok {
+                                i += 1;
+                            }
+                        }
+                        rok
+                    };
+                    let ghost ar_pred = |k: int| -> bool {
+                        let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
+                        let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
+                        (float_abs_elem_ok(dtype, nd, r0, r1, clean_bits)
+                            || float_rel_elem_ok(
+                                dtype,
+                                nd,
+                                if nd.is_nodata_raw_spec(dtype, r0) || keep_eff_sz {
+                                    r0
+                                } else {
+                                    canonicalize_float_zero_raw_spec(dtype, r0)
+                                },
+                                r1,
+                                keepbits,
+                            ))
+                        && cat_and_valid_range_elem_ok(
+                            dtype, nd, vr_val, cats_slice@, r0, r1,
+                        )
+                        && (need_abs_dith ==> float_abs_elem_dither_or_exact_spec(
+                            dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
+                        ))
+                    };
+                    let block_fn = |bi: usize| -> (ok: bool)
+                        requires
+                            bi < n_blocks,
+                        ensures
+                            ok ==> ({
+                                let s_nat: nat = (bi as nat) * (WITNESS_BLOCK_ELEMS as nat);
+                                let e_nat: nat = if ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat) <= (num_elems as nat) {
+                                    ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat)
+                                } else {
+                                    num_elems as nat
+                                };
+                                forall|k: int| (s_nat as int) <= k < (e_nat as int) ==> #[trigger] ar_pred(k)
+                            }),
+                    {
+                        let (start, end) = witness_block_bounds(bi, n_blocks, num_elems);
+                        let rok = check_ar_range(start, end);
+                        proof {
+                            if rok {
+                                assert forall|k: int| start as int <= k < end as int implies #[trigger] ar_pred(k) by {
+                                    let _ = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
+                                };
+                            }
+                        }
+                        rok
+                    };
+                    let all_ok = verify_blocks_parallel(num_elems, n_blocks, eff_threads, Ghost(ar_pred), &block_fn);
+                    proof {
+                        if all_ok {
+                            assert(dec_slice@ == dec_bytes@);
+                            assert forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int))]
+                                0 <= k < num_elems as int
+                            implies ar_pred(k) by {
+                                assert(ar_pred(k));
+                            };
+                        }
+                    }
+                    if all_ok {
+                        if let Some(sd) = subchunk_dither {
+                            if sd.len() != cand_stats.num_subchunks {
+                                return Err(LpcodecError::InvalidConfig(
+                                    "subchunk_dither slice length does not match subchunk count",
+                                ));
+                            }
+                        }
+                        return Ok((cand_enc, cand_stats));
+                    }
+                }
+            }
+        }
+        Err(e) => {
+            if !unclamped {
+                return Err(e);
+            }
+        }
+    }
+
+    if !unclamped {
+        return Err(LpcodecError::InvalidConfig(
+            "float_abs_and_rel valid_range or categorical_values candidate failed verification",
+        ));
+    }
+
+    let ck_opt = if subchunk_dither.is_some() {
+        None
+    } else {
+        resolve_abs_dither_key_exec(config.dither, num_elems)
+    };
+    let (raw_enc, raw_stats) = encode_chunk_raw_std_verified(
+        data, dtype, shape, num_elems, def_sc, def_num_sc, ck_opt,
+    );
+    proof {
+        assert forall|i: int| #![trigger le_bytes_to_u64_spec(data@, dtype, i * (bw as int))]
+            0 <= i < num_elems as int
+        implies ({
+            let r0 = le_bytes_to_u64_spec(data@, dtype, i * (bw as int));
+            float_abs_elem_ok(dtype, nd, r0, r0, clean_bits)
+            && cat_and_valid_range_elem_ok(
+                dtype, nd, config.valid_range, config.categorical_values@, r0, r0,
+            )
+        }) by {
+            lemma_elem_byte_end(i, num_elems as int, bw as int);
+            let r0 = le_bytes_to_u64_spec(data@, dtype, i * (bw as int));
+            lemma_le_bytes_to_u64_masked(data@, dtype, i * (bw as int));
+            assert(crate::quant::float_scaled_int_spec(Dtype::F64, clean_bits) >= 0);
+            assert(!crate::quant::seq_contains_u64_spec(config.categorical_values@, r0));
+        };
+    }
+    if let Some(sd) = subchunk_dither {
+        if sd.len() != raw_stats.num_subchunks {
+            return Err(LpcodecError::InvalidConfig(
+                "subchunk_dither slice length does not match subchunk count",
+            ));
+        }
+    }
+    Ok((raw_enc, raw_stats))
+}
+
 // =========================================================================
 // 5. Verified Heteroscedastic Broadcast Map Encoder
 // =========================================================================

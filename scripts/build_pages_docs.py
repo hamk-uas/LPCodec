@@ -8,7 +8,7 @@ Generates:
   - /c/index.html        C99 / C++11 FFI (lpcodec.h) & Embedded MCU C99 (lpcodec_micro.h) API reference
   - /wasm/index.html     WebAssembly & zarrita.js TypeScript/JS API reference
   - /cli/index.html      Command-line interface (lpcodec) reference
-  - /spec/index.html     Frozen LPCodec1 wire format specification
+  - /spec/index.html     LPCodecD Revision-0 wire format specification
   - /verification/       Verus deductive formal verification & TCB reference
   - /paper/main.pdf      Technical paper PDF
   - /.nojekyll           Disables Jekyll processing on GitHub Pages
@@ -32,10 +32,10 @@ import markdown
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 RUST_CRATES = [
-    ("lpcodec", "lpcodec", "Formally verified core ND lossless & error-bounded codec, sub-chunk directory, partial box decode, and zero-drift dither-preserving re-encode."),
-    ("lpcodec-zarrs", "lpcodec_zarrs", "Zarr v3 array-to-bytes codec plugin for Rust zarrs (sync & async partial sub-chunk decoding, complex64/128 adapter)."),
-    ("lpcodec-micro", "lpcodec_micro", "#![no_std], zero-FPU Rust encoder & zero-transcode multi-packet Zarr v3 chunk muxer for RV32IMAC / ESP32-C6 MCUs."),
-    ("lpcodec-wasm", "lpcodec_wasm", "Zero-dependency wasm32-unknown-unknown exports powering browser & Node.js LPCodec1 encode, decode, and HTTP Range box reads."),
+    ("lpcodec", "lpcodec", "Formally verified core ND lossless & error-bounded codec, 1..=64-bit integer & float pipelines, partial box decode, and zero-drift re-encode."),
+    ("lpcodec-zarrs", "lpcodec_zarrs", "Zarr v3 array-to-bytes codec plugin for Rust zarrs (sync & async partial sub-chunk decoding, complex64/128 adapter, \"lpcodec-dev\")."),
+    ("lpcodec-micro", "lpcodec_micro", "#![no_std], zero-FPU Rust encoder & zero-transcode multi-packet Zarr v3 chunk muxer for 1..=32-bit RV32IMAC / ESP32-C6 MCUs."),
+    ("lpcodec-wasm", "lpcodec_wasm", "Zero-dependency wasm32-unknown-unknown exports powering browser & Node.js LPCodecD encode, decode, and HTTP Range box reads."),
 ]
 
 
@@ -535,7 +535,7 @@ def render_topbar(root_rel: str, version: str, active: str) -> str:
   <a class="topbar-brand" href="{prefix}index.html">
     <span>LPCodec Docs</span>
     <span class="badge">v{html.escape(version)}</span>
-    <span class="badge badge-ok">LPCodec1 · Verus Verified</span>
+    <span class="badge badge-ok">LPCodecD · Verus Verified</span>
   </a>
   <nav class="topnav">{nav_html}</nav>
 </header>"""
@@ -558,7 +558,7 @@ def page_shell(title: str, root_rel: str, version: str, active: str, body: str, 
   {render_topbar(root_rel, version, active)}
   {body}
   <footer>
-    LPCodec v{html.escape(version)} · Wire format <code>LPCodec1</code> ·
+    LPCodec v{html.escape(version)} · Development wire format <code>LPCodecD</code> (<code>lpcodec-dev</code>) ·
     <a href="https://github.com/OlliNiemitalo/LPCodec">OlliNiemitalo/LPCodec</a> ·
     Licensed under the Apache License, Version 2.0 · 2026 HAMK Häme University of Applied Sciences
   </footer>
@@ -1056,19 +1056,20 @@ def build_portal_index(out_dir: Path, version: str) -> None:
   <section class="hero">
     <h1>LPCodec API Documentation</h1>
     <p>Unified multi-language API reference and wire-format documentation for <strong>LPCodec v{html.escape(version)}</strong>
-       (<code>LPCodec1</code>) — a formally verified multi-dimensional lossless and error-bounded array codec for Zarr v3,
-       scientific computing, browsers, and embedded sensors.</p>
+       (<code>LPCodecD</code> / Zarr &amp; Python codec ID <code>&quot;lpcodec-dev&quot;</code>) — a formally verified
+       multi-dimensional lossless and error-bounded array codec for Zarr v3, scientific computing, browsers, and embedded sensors.</p>
     <div style="margin:0.9rem 0 1.1rem;padding:0.8rem 1rem;border-radius:8px;border:1px solid #d4a72c;background:rgba(212,167,44,0.12);font-size:0.93rem;">
-      <strong>Warning — Evaluation Only (Upcoming Format Deprecation):</strong>
-      The <code>LPCodec1</code> format (<code>b&quot;LPCodec1&quot;</code>) will be deprecated in a future implementation
-      version due to projected significant lossy-mode improvements in a near-term <strong>LPCodec2</strong> format.
-      <code>LPCodec1</code> can be used in evaluation and benchmarking, but <strong>should not be used in production</strong>.
+      <strong>Active Development Notice (<code>LPCodecD</code> on <code>lpcodec2</code>):</strong>
+      <code>LPCodecD</code> (<code>b&quot;LPCodecD&quot;</code>, codec ID <code>&quot;lpcodec-dev&quot;</code>) is the living
+      pre-freeze format on the <code>lpcodec2</code> branch; the final next-generation format name remains reserved until
+      explicit specification freeze. Users needing an evaluation-only <code>LPCodec1</code> implementation should refer to
+      commit <a href="https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f"><code>7d9fe95fb8fd2be2cdaf255e55f33503fce1348f</code></a> (<code>v0.5.0</code>).
     </div>
     <div class="pill-row">
-      <span class="badge badge-ok">3,243 Verus Verified Items · 0 Errors</span>
-      <span class="badge">0D–15D Arrays · Int8–Int64, F16, BF16, F32, F64, Complex64/128</span>
-      <span class="badge">Lossless · Absolute · Relative · Subtractive Dithering</span>
-      <span class="badge">HTTP Range Partial Sub-Chunk Decoding</span>
+      <span class="badge badge-ok">3,920 Verus Verified Items · 0 Errors</span>
+      <span class="badge">0D–15D Arrays · 1–64-bit Ints, F16, BF16, F32, F64, Complex64/128</span>
+      <span class="badge">Lossless · Absolute · Relative · Abs+Rel · Subtractive Dithering</span>
+      <span class="badge">HTTP Range Partial Sub-Chunk Decoding &amp; Zero-Drift Re-Tiling</span>
     </div>
   </section>
 
@@ -1083,9 +1084,11 @@ def build_portal_index(out_dir: Path, version: str) -> None:
           <a href="./rust/lpcodec/fn.decode_array.html">decode_array</a>
           <a href="./rust/lpcodec/fn.decode_array_as.html">decode_array_as</a>
           <a href="./rust/lpcodec/fn.reencode_preserving_dither.html">reencode_preserving_dither</a>
+          <a href="./rust/lpcodec/fn.mux_subchunk_frames.html">mux_subchunk_frames</a>
           <a href="./rust/lpcodec/struct.DecodeOutputSpec.html">DecodeOutputSpec</a>
           <a href="./rust/lpcodec/struct.ChunkDirectory.html">ChunkDirectory</a>
           <a href="./rust/lpcodec/enum.Tolerance.html">Tolerance</a>
+          <a href="./rust/lpcodec/enum.ValidRange.html">ValidRange</a>
           <a href="./rust/lpcodec_zarrs/struct.LpcodecCodec.html">lpcodec_zarrs::LpcodecCodec</a>
           <a href="./rust/lpcodec_zarrs/fn.retrieve_subset_as.html">retrieve_subset_as</a>
           <a href="./rust/lpcodec_micro/index.html">lpcodec_micro</a>
@@ -1098,16 +1101,17 @@ def build_portal_index(out_dir: Path, version: str) -> None:
       <div>
         <h2><a href="./python/lpcodec.html">Python, Zarr v3 &amp; NumCodecs</a> <span class="badge">pdoc</span></h2>
         <p>Zero-<code>unsafe</code> PyO3 (<code>abi3-py311</code>) bindings for NumPy, Zarr-Python v3
-           (<code>"lpcodec"</code>), <code>numcodecs</code>, reader-side <code>out_dtype</code> views, sub-chunk streaming, and zero-drift re-encoding.</p>
+           (<code>"lpcodec-dev"</code>), <code>numcodecs</code>, reader-side <code>out_dtype</code> views, sub-chunk streaming, and zero-drift re-encoding.</p>
         <div class="symbol-links">
           <a href="./python/lpcodec.html#encode">lpcodec.encode</a>
           <a href="./python/lpcodec.html#decode">lpcodec.decode</a>
+          <a href="./python/lpcodec.html#encode_packed">lpcodec.encode_packed</a>
           <a href="./python/lpcodec.html#iter_subchunks">lpcodec.iter_subchunks</a>
           <a href="./python/lpcodec.html#zarr_view">lpcodec.zarr_view</a>
           <a href="./python/lpcodec.html#iter_zarr_subchunks">lpcodec.iter_zarr_subchunks</a>
           <a href="./python/lpcodec.html#reencode">lpcodec.reencode</a>
           <a href="./python/lpcodec.html#Tolerance">Tolerance</a>
-          <a href="./python/lpcodec.html#Dither">Dither</a>
+          <a href="./python/lpcodec.html#ValidRange">ValidRange</a>
           <a href="./python/lpcodec/zarr3.html#LpcodecCodec">zarr3.LpcodecCodec</a>
           <a href="./python/lpcodec/numcodecs.html#LPCodec">numcodecs.LPCodec</a>
         </div>
@@ -1123,8 +1127,9 @@ def build_portal_index(out_dir: Path, version: str) -> None:
         <div class="symbol-links">
           <a href="./c/index.html#lpcodec-h-lpcodec-encode">lpcodec_encode</a>
           <a href="./c/index.html#lpcodec-h-lpcodec-decode">lpcodec_decode</a>
+          <a href="./c/index.html#lpcodec-h-lpcodec-reencode">lpcodec_reencode</a>
+          <a href="./c/index.html#lpcodec-h-lpcodec-encode-packed">lpcodec_encode_packed</a>
           <a href="./c/index.html#lpcodec-h-lpcodec-decode-ex">lpcodec_decode_ex</a>
-          <a href="./c/index.html#lpcodec-h-lpcodec-decode-subchunks-ex-cb">lpcodec_decode_subchunks_ex_cb</a>
           <a href="./c/index.html#lpcodec-h-lpcodec-box-plan-create">lpcodec_box_plan_create</a>
           <a href="./c/index.html#lpcodec-micro-h-lpc-micro-encode-subchunk">lpc_micro_encode_subchunk</a>
           <a href="./c/index.html#lpcodec-micro-h-lpc-micro-encode-chunk">lpc_micro_encode_chunk</a>
@@ -1137,15 +1142,16 @@ def build_portal_index(out_dir: Path, version: str) -> None:
       <div>
         <h2><a href="./wasm/index.html">WebAssembly &amp; zarrita.js</a> <span class="badge">TS / JS</span></h2>
         <p>Browser &amp; Node.js WebAssembly bindings and Zarr v3 <code>zarrita.js</code> codec with HTTP
-           <code>Range</code> sub-chunk partial reads, reader-side <code>outDtype</code> rounding, and tile streaming.</p>
+           <code>Range</code> sub-chunk partial reads, reader-side <code>outDtype</code> rounding, re-encoding, and tile streaming.</p>
         <div class="symbol-links">
           <a href="./wasm/index.html#lpcodec-wasm-encode">encode</a>
           <a href="./wasm/index.html#lpcodec-wasm-decode">decode</a>
+          <a href="./wasm/index.html#lpcodec-wasm-reencode">reencode</a>
+          <a href="./wasm/index.html#lpcodec-wasm-encodepacked">encodePacked</a>
           <a href="./wasm/index.html#lpcodec-wasm-decodesubchunks">decodeSubchunks</a>
           <a href="./wasm/index.html#lpcodec-wasm-readsubchunkbox">readSubchunkBox</a>
           <a href="./wasm/index.html#lpcodec-wasm-zarrita-lpcodeczarritacodec">LpcodecZarritaCodec</a>
           <a href="./wasm/index.html#lpcodec-wasm-zarrita-getsubchunkbox">getSubchunkBox</a>
-          <a href="./wasm/index.html#lpcodec-wasm-zarrita-itersubchunkbox">iterSubchunkBox</a>
         </div>
       </div>
       <div style="margin-top:1rem;"><a href="./wasm/index.html">Open WASM &amp; zarrita reference →</a></div>

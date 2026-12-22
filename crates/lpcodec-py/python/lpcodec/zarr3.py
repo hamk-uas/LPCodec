@@ -1,9 +1,10 @@
-"""Zarr v3 `ArrayBytesCodec` + partial-decode adapter for `LPCodec1`.
+"""Zarr v3 `ArrayBytesCodec` + partial-decode adapter for `LPCodecD` (`lpcodec-dev`).
 
 Matches `crates/lpcodec-zarrs` metadata and semantics 1-to-1:
-- Codec name: `"lpcodec"` (URI alias `"https://github.com/OlliNiemitalo/LPCodec#lpcodec-v1"`).
+- Codec name: `"lpcodec-dev"` (URI alias `"https://github.com/OlliNiemitalo/LPCodec#lpcodec-dev"`).
 - Configuration keys: `effort`, `tolerance`, `nodata_mode`, `subchunk_target_elems`,
-  optional `subchunk_shape` and `dim_order`.
+  optional `subchunk_shape`, `max_subchunk_shape`, `dim_order`, `dither`, `valid_range`,
+  `categorical_values`, `preserve_signed_zero`, `preserve_zero_in_lossy`, `exact_special_bits`.
 - Implements `ArrayBytesCodecPartialDecodeMixin` so subset reads fetch and decode only the
   intersecting ND sub-chunks via `lpcodec`'s Verus-verified `parse_chunk_directory_prefix`,
   `plan_partial_decode`, and `gather_partial_decode`.

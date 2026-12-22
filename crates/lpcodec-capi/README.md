@@ -54,6 +54,7 @@ int main(void) {
   - `LPCODEC_ROUND_STOCHASTIC`: Unbiased `Threefry-4x32-12` rounding (`opts.rounding_seed[4]`), recommended when narrowing `F64/F32 -> BF16/F16` prior to spatial/temporal averaging.
   - `LPCODEC_ROUND_TRUNCATE` / `opts.saturate_overflow = true`: Prevents finite float values from overflowing to `±Inf` (protecting semantic `±Inf` sentinels on `F16`).
   - `opts.nodata_to_nan = true`: Maps integer/bit `nodata` sentinels directly to canonical quiet `NaN` on floating-point `out_dtype`.
+- **`lpcodec_reencode` / `lpcodec_encode_subchunk_frame_at_index` / `lpcodec_mux_subchunk_frames` / `lpcodec_encode_packed`:** Re-tile existing lossy chunks with zero extra error (`lpcodec_reencode`), concatenate streaming `[1, ...]` sensor frames without re-encoding (`lpcodec_mux_subchunk_frames`), and compress arbitrary `1`–`64`-bit LSB-packed integers (`lpcodec_encode_packed` / `lpcodec_decode_packed`).
 - **`lpcodec_decode_subchunks_cb` / `lpcodec_decode_subchunks_ex_cb`:** Streams each decoded L1 sub-chunk `(tile_idx, ndim, origin, shape, data_ptr, data_len, user_ctx)` sequentially in `tile_idx` order (while decoding tiles in parallel when `num_threads != 1`) for bounded-memory reductions, GPU staging, or custom block quantization; returning non-zero aborts immediately with `LPCODEC_ERR_CALLBACK_ABORTED`.
 
 ## License

@@ -90,8 +90,34 @@ typedef enum lpcodec_tolerance_mode_t {
     /** Noise-floor calibrated: noise_sigma = tolerance_param_a, step_over_sigma = tolerance_param_b. */
     LPCODEC_TOL_NOISE_SIGMA = 8,
     /** Zarr scale_offset physical error: phys_max_error = tolerance_param_a, scale = tolerance_param_b. */
-    LPCODEC_TOL_SCALE_OFFSET_ERROR = 9
+    LPCODEC_TOL_SCALE_OFFSET_ERROR = 9,
+    /** Combined C0 read-plus-shot-noise bound: max_abs_error = tolerance_param_a, keepbits = tolerance_keepbits. */
+    LPCODEC_TOL_ABS_AND_REL_KEEPBITS = 10,
+    /** Combined C0 read-plus-shot-noise bound: max_abs_error = tolerance_param_a, max_rel_error = tolerance_param_b. */
+    LPCODEC_TOL_ABS_AND_REL_MAX_ERROR = 11,
+    /** Combined C0 read-plus-shot-noise bound in decibels: max_abs_error = tolerance_param_a, max_error_db = tolerance_param_b. */
+    LPCODEC_TOL_ABS_AND_REL_DB = 12
 } lpcodec_tolerance_mode_t;
+
+/** Physical domain clamping modes for lossy reconstruction. */
+typedef enum lpcodec_valid_range_mode_t {
+    /** Unbounded domain (default). */
+    LPCODEC_VRANGE_NONE = 0,
+    /** Clamp valid non-categorical reconstructions to >= +0.0 / >= 0. */
+    LPCODEC_VRANGE_NON_NEGATIVE = 1,
+    /** Clamp valid non-categorical reconstructions to strictly > 0. */
+    LPCODEC_VRANGE_STRICTLY_POSITIVE = 2,
+    /** Clamp valid non-categorical reconstructions to [valid_range_min, valid_range_max]. */
+    LPCODEC_VRANGE_BOUNDS = 3
+} lpcodec_valid_range_mode_t;
+
+/** Policy when a heteroscedastic sigma/max_error map contains NaN/Inf/<0 at a valid data element. */
+typedef enum lpcodec_nan_sigma_policy_t {
+    /** Reject invalid map entries at valid pixels with LPCODEC_ERR_INVALID_CONFIG (default). */
+    LPCODEC_NAN_SIGMA_ERROR = 0,
+    /** Promote sub-chunks / pixels with invalid map entries to exact lossless passthrough. */
+    LPCODEC_NAN_SIGMA_LOSSLESS = 1
+} lpcodec_nan_sigma_policy_t;
 
 /** Missing / fill sentinel classification. */
 typedef enum lpcodec_nodata_kind_t {
@@ -191,9 +217,27 @@ typedef struct lpcodec_encode_config_t {
 
     /** Worker threads for parallel sub-chunk encoding (0 = automatic, 1 = single-threaded). */
     size_t num_threads;
+
+    /** Optional per-axis upper bound on automatic sub-chunk dimensions (0 = uncapped on that axis; NULL for none). */
+    const size_t *max_subchunk_shape;
+    size_t max_subchunk_shape_ndim;
+
+    /** Optional physical domain clamping in lossy modes (default: LPCODEC_VRANGE_NONE). */
+    lpcodec_valid_range_mode_t valid_range_mode;
+    bool has_valid_range_min;
+    double valid_range_min;
+    bool has_valid_range_max;
+    double valid_range_max;
+
+    /** Optional array of raw scalar bit patterns preserved 100% bit-exact as unordered categories. */
+    const uint64_t *categorical_bits;
+    size_t num_categorical_values;
+
+    /** Policy for NaN/Inf/<0 entries in heteroscedastic max_error / noise_sigma maps. */
+    lpcodec_nan_sigma_policy_t nan_sigma_policy;
 } lpcodec_encode_config_t;
 
-/** Summary statistics returned optionally by lpcodec_encode(). */
+/** Summary statistics returned optionally by lpcodec_encode() / lpcodec_reencode(). */
 typedef struct lpcodec_encode_stats_t {
     size_t ndim;
     size_t subchunk_shape[LPCODEC_MAX_NDIM];
@@ -202,6 +246,11 @@ typedef struct lpcodec_encode_stats_t {
     size_t mode_constant;
     size_t mode_raw;
     size_t mode_lp;
+    size_t mode_palette;
+    size_t mode_dithered;
+    bool chunk_raw_bypass;
+    bool has_dither_chunk_key;
+    uint32_t dither_chunk_key[4];
 } lpcodec_encode_stats_t;
 
 /** Parsed chunk header and sub-chunk directory metadata. */
@@ -216,6 +265,8 @@ typedef struct lpcodec_chunk_info_t {
     size_t data_offset;
     lpcodec_nodata_kind_t nodata_kind;
     uint64_t nodata_bits;
+    bool has_dither_chunk_key;
+    uint32_t dither_chunk_key[4];
 } lpcodec_chunk_info_t;
 
 /** Opaque handle for verified axis-aligned box partial decoding. */
@@ -477,6 +528,67 @@ LPCODEC_API lpcodec_status_t lpcodec_decode_subchunks_ex_cb(
     const lpcodec_decode_options_t *opts,
     lpcodec_subchunk_cb_t cb,
     void *user_ctx
+);
+
+/**
+ * Re-encode an existing LPCodecD chunk (including arbitrary subchunk_shape or dim_order changes)
+ * while preserving chunk-global subtractive dither keys so zero additional error is introduced.
+ */
+LPCODEC_API lpcodec_status_t lpcodec_reencode(
+    const uint8_t *encoded,
+    size_t encoded_len,
+    size_t max_elements,
+    const lpcodec_encode_config_t *cfg,
+    lpcodec_buffer_t *out_encoded,
+    lpcodec_encode_stats_t *out_stats
+);
+
+/**
+ * Encode a single streaming C-order sensor frame `[1, frame_tail_shape[0..tail_ndim]]` at leading
+ * index `frame_idx` (`origin = [frame_idx, 0, ..., 0]`) for zero-transcode concatenation via
+ * lpcodec_mux_subchunk_frames().
+ */
+LPCODEC_API lpcodec_status_t lpcodec_encode_subchunk_frame_at_index(
+    const void *frame_data,
+    size_t frame_len,
+    lpcodec_dtype_t dtype,
+    const size_t *frame_tail_shape,
+    size_t tail_ndim,
+    size_t frame_idx,
+    const lpcodec_encode_config_t *cfg,
+    lpcodec_buffer_t *out_encoded
+);
+
+/**
+ * Encode an LSB-packed arbitrary-width (`1..=64`-bit signed or unsigned integer, e.g. int4/uint12/int24)
+ * C-contiguous ND array into a self-describing LPCodecD chunk.
+ */
+LPCODEC_API lpcodec_status_t lpcodec_encode_packed(
+    const void *data,
+    size_t data_len,
+    uint8_t bit_width,
+    bool is_signed,
+    const size_t *shape,
+    size_t ndim,
+    const lpcodec_encode_config_t *cfg,
+    lpcodec_buffer_t *out_encoded,
+    lpcodec_encode_stats_t *out_stats
+);
+
+/**
+ * Decode any `1..=64`-bit integer or standard floating-point LPCodecD chunk into LSB-packed
+ * little-endian bytes (`ceil(num_elems * bit_width / 8)` bytes) plus bit-width/sign/shape metadata.
+ */
+LPCODEC_API lpcodec_status_t lpcodec_decode_packed(
+    const uint8_t *encoded,
+    size_t encoded_len,
+    size_t max_elements,
+    lpcodec_buffer_t *out_data,
+    uint8_t *out_bit_width,
+    bool *out_is_signed,
+    bool *out_is_float,
+    size_t out_shape[LPCODEC_MAX_NDIM],
+    size_t *out_ndim
 );
 
 #ifdef __cplusplus

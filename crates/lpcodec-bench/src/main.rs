@@ -3412,6 +3412,21 @@ fn verify_and_time_tolerance(
                 bound
             );
         }
+        lpcodec::Tolerance::AbsAndRel {
+            max_abs_error,
+            keepbits,
+        } => {
+            let rel_bound = 2.0_f64.powi(-(keepbits as i32) - 1) * (1.0 + 1e-6);
+            assert!(
+                max_abs_err <= max_abs_error * (1.0 + 1e-12) || max_rel_err <= rel_bound,
+                "{}: max_abs_err {} / max_rel_err {} exceeded abs_and_rel ({}, {})",
+                ds.meta.name,
+                max_abs_err,
+                max_rel_err,
+                max_abs_error,
+                rel_bound
+            );
+        }
         lpcodec::Tolerance::Lossless | lpcodec::Tolerance::LosslessUnsignedZero => {}
     }
 

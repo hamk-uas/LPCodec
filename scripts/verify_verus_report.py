@@ -6,10 +6,10 @@ Checks that:
    and the exact pinned item count `EXPECTED_VERIFIED_COUNT` (so any silently dropped or unverified
    item immediately fails CI).
 2. Every function recorded across all modules in `smt-run-module-times` succeeded (`success == true`).
-3. Module `theorem_audit` ran in Verus SMT verification with all 14 independent public-API sentinels
+3. Module `theorem_audit` ran in Verus SMT verification with all 18 independent public-API sentinels
    succeeded (`success == true`).
-4. All 34 public API entry points across `nd`, `decoder`, `quant`, `dtype`, `order`, and `dither`
-   appear in `smt-run-module-times` with `success == true`.
+4. All 47 public API entry points across `nd`, `rev0_decoder`, `decoder`, `quant`, `dtype`, `order`,
+   and `dither` appear in `smt-run-module-times` with `success == true`.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import json
 import sys
 from pathlib import Path
 
-EXPECTED_VERIFIED_COUNT = 3905
+EXPECTED_VERIFIED_COUNT = 3920
 
 REQUIRED_SENTINELS = (
     "lpcodec::theorem_audit::audit_e2e_lossless",
@@ -38,6 +38,7 @@ REQUIRED_SENTINELS = (
     "lpcodec::theorem_audit::audit_e2e_decode_as_and_tile_decode",
     "lpcodec::theorem_audit::audit_e2e_dither_no_undithered_fallback",
     "lpcodec::theorem_audit::audit_e2e_valid_range_and_categorical",
+    "lpcodec::theorem_audit::audit_e2e_abs_and_rel_shot_compand",
 )
 
 REQUIRED_PUBLIC_ENTRYPOINTS = (
@@ -82,6 +83,9 @@ REQUIRED_PUBLIC_ENTRYPOINTS = (
     "lpcodec::decoder::gather_box_partial_decode_as_with_threads",
     "lpcodec::quant::Tolerance::relative_max_error",
     "lpcodec::quant::Tolerance::relative_db",
+    "lpcodec::quant::Tolerance::abs_and_rel",
+    "lpcodec::quant::Tolerance::abs_and_rel_max_error",
+    "lpcodec::quant::Tolerance::abs_and_rel_db",
     "lpcodec::quant::Tolerance::resolved_keepbits",
     "lpcodec::quant::Tolerance::effective_max_rel_error",
     "lpcodec::quant::Tolerance::from_cf_physical_error",

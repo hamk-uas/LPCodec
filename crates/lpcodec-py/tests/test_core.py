@@ -668,8 +668,50 @@ def test_partial_decode_as_and_iter_subchunks_exact_parity() -> None:
     assert np.array_equal(box_reassembled.view(np.uint16), ref_box.view(np.uint16))
 
 
+def test_abs_and_rel_frame_at_index_and_packed_integers() -> None:
+    # 1. Read-plus-shot-noise companding tolerances (`abs_and_rel*`):
+    arr = np.concatenate([
+        np.linspace(-0.2, 0.2, 64, dtype=np.float32),
+        np.linspace(10.0, 2000.0, 192, dtype=np.float32),
+    ]).reshape(16, 16)
+    arr[0, 0] = np.nan
+    for tol, abs_lim, rel_lim in [
+        (Tolerance.abs_and_rel(0.02, keepbits=8), 0.02, 1.0 / ((1 << 9) + 1)),
+        (Tolerance.abs_and_rel_max_error(0.02, 0.005), 0.02, 0.005),
+        (Tolerance.abs_and_rel_db(0.02, 0.25), 0.02, 10.0 ** (0.25 / 10.0) - 1.0),
+    ]:
+        enc = encode(arr, tolerance=tol, nodata="nan", dither=123)
+        got = decode(enc)
+        assert np.isnan(got[0, 0])
+        fin = np.isfinite(arr)
+        x = arr[fin].astype(np.float64)
+        y = got[fin].astype(np.float64)
+        assert np.all(np.abs(y - x) <= np.maximum(abs_lim, rel_lim * np.abs(x)) + 1e-6)
 
+    # 2. Streaming `encode_subchunk_frame_at_index` + `mux_subchunk_frames` matches chunk-global dither:
+    frames = []
+    src3 = np.arange(3 * 8, dtype=np.int16).reshape(3, 8) * 5
+    for idx in range(3):
+        frames.append(
+            lpcodec.encode_subchunk_frame_at_index(
+                src3[idx],
+                frame_index=idx,
+                tolerance=Tolerance.absolute(2),
+                dither=lpcodec.Dither.seeded(999),
+            )
+        )
+    muxed = lpcodec.mux_subchunk_frames(frames)
+    dec_mux = decode(muxed)
+    assert dec_mux.shape == (3, 8)
+    assert np.all(np.abs(dec_mux.astype(np.int32) - src3.astype(np.int32)) <= 2)
 
-
-
-
+    # 3. Arbitrary `1..=64`-bit LSB-packed integers (`int4` & `uint12`):
+    packed_i4 = bytes([0x10, 0x32, 0xFE, 0xDC])  # [0, 1, 2, 3, -2, -1, -4, -3]
+    enc_i4 = lpcodec.encode_packed(packed_i4, bit_width=4, signed=True, shape=(2, 4))
+    dec_i4 = lpcodec.decode_packed(enc_i4)
+    assert dec_i4.bit_width == 4 and dec_i4.signed and not dec_i4.is_float
+    assert dec_i4.shape == (2, 4)
+    assert dec_i4.packed_bytes == packed_i4
+    arr_i4 = dec_i4.to_numpy()
+    assert arr_i4.dtype == np.int8 and arr_i4.shape == (2, 4)
+    assert np.array_equal(arr_i4.ravel(), np.array([0, 1, 2, 3, -2, -1, -4, -3], dtype=np.int8))

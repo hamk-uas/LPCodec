@@ -19,10 +19,18 @@ Prebuilt standalone binaries for Linux, macOS, and Windows are also attached to 
 lpcodec encode temperature.npy -o temperature.lpc --nodata nan --stats
 lpcodec decode temperature.lpc -o restored.npy
 
-# Accuracy-bounded compression (Absolute, Relative fractional/dB/keepbits, or CF physical error)
+# Accuracy-bounded compression (Absolute, Relative fractional/dB/keepbits, read+shot Abs+Rel, or CF physical error)
 lpcodec encode radiance.npy -o radiance.lpc --abs-error 0.01 --dither auto
 lpcodec encode lidar_beta.npy -o lidar_beta.lpc --nodata nan --rel-error 1e-3 --dither auto-with-relative
+lpcodec encode detector.npy -o detector.lpc --abs-and-rel-error 0.05,1e-3 --valid-range non-negative
 lpcodec encode pressure.npy -o pressure.lpc --keepbits 10
+
+# Zero-additional-error re-encoding / re-tiling & streaming frame muxing
+lpcodec reencode radiance.lpc -o radiance_retiled.lpc --effort best --subchunk-shape 8,32,32
+lpcodec mux frame0.lpc frame1.lpc frame2.lpc -o cube.lpc
+
+# Packed narrow integer raw binary (`int1..int63` / `uint1..uint63`, e.g. ML int4 or 12-bit ADC)
+lpcodec encode weights.i4 -o weights.lpc --dtype int4 --shape 1024,512
 
 # Fast header/directory inspection without decoding payload bytes
 lpcodec inspect temperature.lpc --json

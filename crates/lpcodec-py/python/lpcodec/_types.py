@@ -49,6 +49,9 @@ VALID_TOLERANCE_MODES: frozenset[str] = frozenset(
         "relative_keepbits",
         "relative_max_error",
         "relative_db",
+        "abs_and_rel_keepbits",
+        "abs_and_rel_max_error",
+        "abs_and_rel_db",
         "cf_physical_error",
         "scale_offset_error",
         "noise_sigma",
@@ -281,6 +284,7 @@ class Tolerance:
 
     mode: str = "lossless"
     max_error: float | None = None
+    max_abs_error: float | None = None
     axis: int | None = None
     max_errors: tuple[float, ...] | None = None
     keepbits: int | None = None
@@ -321,6 +325,7 @@ class Tolerance:
         if self.mode == "lossless":
             for fld in (
                 "max_error",
+                "max_abs_error",
                 "axis",
                 "max_errors",
                 "keepbits",
@@ -384,6 +389,38 @@ class Tolerance:
         elif self.mode == "relative_db":
             if self.max_error_db is None:
                 raise ValueError("relative_db tolerance requires 'max_error_db'")
+            object.__setattr__(
+                self, "max_error_db", _check_finite_pos(self.max_error_db, "max_error_db")
+            )
+        elif self.mode == "abs_and_rel_keepbits":
+            if self.max_abs_error is None:
+                raise ValueError("abs_and_rel_keepbits tolerance requires 'max_abs_error'")
+            if self.keepbits is None or isinstance(self.keepbits, bool) or not isinstance(self.keepbits, int):
+                raise ValueError("abs_and_rel_keepbits tolerance requires integer 'keepbits'")
+            if self.keepbits < 0 or self.keepbits > 0xFFFF_FFFF:
+                raise ValueError(f"keepbits must be in 0..=2^32-1, got {self.keepbits!r}")
+            object.__setattr__(
+                self, "max_abs_error", _check_finite_nonneg(self.max_abs_error, "max_abs_error")
+            )
+        elif self.mode == "abs_and_rel_max_error":
+            if self.max_abs_error is None or self.max_rel_error is None:
+                raise ValueError(
+                    "abs_and_rel_max_error tolerance requires 'max_abs_error' and 'max_rel_error'"
+                )
+            object.__setattr__(
+                self, "max_abs_error", _check_finite_nonneg(self.max_abs_error, "max_abs_error")
+            )
+            object.__setattr__(
+                self, "max_rel_error", _check_finite_pos(self.max_rel_error, "max_rel_error")
+            )
+        elif self.mode == "abs_and_rel_db":
+            if self.max_abs_error is None or self.max_error_db is None:
+                raise ValueError(
+                    "abs_and_rel_db tolerance requires 'max_abs_error' and 'max_error_db'"
+                )
+            object.__setattr__(
+                self, "max_abs_error", _check_finite_nonneg(self.max_abs_error, "max_abs_error")
+            )
             object.__setattr__(
                 self, "max_error_db", _check_finite_pos(self.max_error_db, "max_error_db")
             )
@@ -478,6 +515,51 @@ class Tolerance:
     @classmethod
     def relative_db(cls, max_error_db: float) -> Tolerance:
         return cls(mode="relative_db", max_error_db=max_error_db)
+
+    @classmethod
+    def abs_and_rel_keepbits(cls, max_abs_error: float, keepbits: int) -> Tolerance:
+        """Combined $C^0$ read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, |x| / (2^(keepbits + 1) + 1))`."""
+        return cls(mode="abs_and_rel_keepbits", max_abs_error=max_abs_error, keepbits=keepbits)
+
+    @classmethod
+    def abs_and_rel_max_error(cls, max_abs_error: float, max_rel_error: float) -> Tolerance:
+        """Combined $C^0$ read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, max_rel_error * |x|)`."""
+        return cls(
+            mode="abs_and_rel_max_error",
+            max_abs_error=max_abs_error,
+            max_rel_error=max_rel_error,
+        )
+
+    @classmethod
+    def abs_and_rel_db(cls, max_abs_error: float, max_error_db: float) -> Tolerance:
+        """Combined $C^0$ read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, (10^(max_error_db/20) - 1) * |x|)`."""
+        return cls(
+            mode="abs_and_rel_db",
+            max_abs_error=max_abs_error,
+            max_error_db=max_error_db,
+        )
+
+    @classmethod
+    def abs_and_rel(
+        cls,
+        max_abs_error: float,
+        max_rel_error: float | None = None,
+        *,
+        keepbits: int | None = None,
+        max_error_db: float | None = None,
+    ) -> Tolerance:
+        """Convenience constructor for combined $C^0$ read-plus-shot-noise companding (`FloatShotCompand`)."""
+        n_set = (max_rel_error is not None) + (keepbits is not None) + (max_error_db is not None)
+        if n_set != 1:
+            raise ValueError(
+                "Tolerance.abs_and_rel requires exactly one of 'max_rel_error', 'keepbits', or 'max_error_db'"
+            )
+        if max_rel_error is not None:
+            return cls.abs_and_rel_max_error(max_abs_error, max_rel_error)
+        if keepbits is not None:
+            return cls.abs_and_rel_keepbits(max_abs_error, keepbits)
+        assert max_error_db is not None
+        return cls.abs_and_rel_db(max_abs_error, max_error_db)
 
     @classmethod
     def from_cf_physical_error(cls, phys_max_error: float, scale_factor: float) -> Tolerance:
@@ -611,6 +693,24 @@ class Tolerance:
                     f"relative_db tolerance requires exactly {{'max_error_db'}}, got {sorted(extra_keys)}"
                 )
             return cls.relative_db(data["max_error_db"])
+        if mode == "abs_and_rel_keepbits":
+            if extra_keys != {"max_abs_error", "keepbits"}:
+                raise ValueError(
+                    f"abs_and_rel_keepbits tolerance requires exactly {{'max_abs_error', 'keepbits'}}, got {sorted(extra_keys)}"
+                )
+            return cls.abs_and_rel_keepbits(data["max_abs_error"], data["keepbits"])
+        if mode == "abs_and_rel_max_error":
+            if extra_keys != {"max_abs_error", "max_rel_error"}:
+                raise ValueError(
+                    f"abs_and_rel_max_error tolerance requires exactly {{'max_abs_error', 'max_rel_error'}}, got {sorted(extra_keys)}"
+                )
+            return cls.abs_and_rel_max_error(data["max_abs_error"], data["max_rel_error"])
+        if mode == "abs_and_rel_db":
+            if extra_keys != {"max_abs_error", "max_error_db"}:
+                raise ValueError(
+                    f"abs_and_rel_db tolerance requires exactly {{'max_abs_error', 'max_error_db'}}, got {sorted(extra_keys)}"
+                )
+            return cls.abs_and_rel_db(data["max_abs_error"], data["max_error_db"])
         if mode == "cf_physical_error":
             if extra_keys != {"phys_max_error", "scale_factor"}:
                 raise ValueError(
@@ -680,6 +780,24 @@ class Tolerance:
             return {"mode": "relative_max_error", "max_rel_error": self.max_rel_error}
         if self.mode == "relative_db":
             return {"mode": "relative_db", "max_error_db": self.max_error_db}
+        if self.mode == "abs_and_rel_keepbits":
+            return {
+                "mode": "abs_and_rel_keepbits",
+                "max_abs_error": self.max_abs_error,
+                "keepbits": self.keepbits,
+            }
+        if self.mode == "abs_and_rel_max_error":
+            return {
+                "mode": "abs_and_rel_max_error",
+                "max_abs_error": self.max_abs_error,
+                "max_rel_error": self.max_rel_error,
+            }
+        if self.mode == "abs_and_rel_db":
+            return {
+                "mode": "abs_and_rel_db",
+                "max_abs_error": self.max_abs_error,
+                "max_error_db": self.max_error_db,
+            }
         if self.mode == "cf_physical_error":
             return {
                 "mode": "cf_physical_error",
@@ -727,6 +845,12 @@ class Tolerance:
             return ("relative_max_error", self.max_rel_error, None, None)
         if self.mode == "relative_db":
             return ("relative_db", self.max_error_db, None, None)
+        if self.mode == "abs_and_rel_keepbits":
+            return ("abs_and_rel_keepbits", self.max_abs_error, None, self.keepbits)
+        if self.mode == "abs_and_rel_max_error":
+            return ("abs_and_rel_max_error", self.max_abs_error, self.max_rel_error, None)
+        if self.mode == "abs_and_rel_db":
+            return ("abs_and_rel_db", self.max_abs_error, self.max_error_db, None)
         if self.mode == "cf_physical_error":
             return ("cf_physical_error", self.phys_max_error, self.scale_factor, None)
         if self.mode == "scale_offset_error":
@@ -1205,7 +1329,7 @@ class ValidRange:
         if isinstance(value, str):
             norm = value.replace("-", "_")
             return cls(mode=norm)
-        if isinstance(value, tuple) and len(value) == 2:
+        if isinstance(value, (tuple, list)) and len(value) == 2:
             return cls.bounds(min=value[0], max=value[1])
         if isinstance(value, dict):
             if "mode" not in value:

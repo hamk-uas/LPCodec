@@ -312,6 +312,9 @@ pub open spec fn valid_encode_input(
             Tolerance::LosslessUnsignedZero => dtype.is_float_spec(),
             Tolerance::Relative { .. } | Tolerance::RelativeUnsignedZero { .. } => dtype.is_float_spec(),
             Tolerance::Absolute { max_error } => crate::quant::abs_tol_is_valid_f64_spec(max_error),
+            Tolerance::AbsAndRel { max_abs_error, .. } => {
+                dtype.is_float_spec() && crate::quant::abs_tol_is_valid_f64_spec(max_abs_error)
+            }
         }
 }
 
@@ -585,6 +588,73 @@ pub fn encode_array(
                     Err(_) => true,
                 }
             },
+            Tolerance::AbsAndRel {
+                max_abs_error,
+                keepbits,
+            } => {
+                ((!dtype.is_float_spec() || !crate::quant::abs_tol_is_valid_f64_spec(max_abs_error))
+                    ==> res.is_err())
+                && match res {
+                    Ok((encoded, stats)) => {
+                        let clean_bits = vstd::float::FloatBitsProperties::to_bits_abs_spec(&max_abs_error);
+                        dtype.is_float_spec()
+                        && crate::quant::abs_tol_is_valid_f64_spec(max_abs_error)
+                        && crate::quant::float_is_finite_spec(Dtype::F64, clean_bits)
+                        && !crate::quant::float_sign_bit_spec(Dtype::F64, clean_bits)
+                        && crate::dtype::shape_prod_spec(shape@, shape@.len() as int) <= usize::MAX as nat
+                        && ({
+                            let num_elems = crate::dtype::shape_prod_spec(shape@, shape@.len() as int) as usize;
+                            let bw = dtype.byte_width_spec() as int;
+                            let nd = config.nodata.normalize_for_dtype_spec(dtype);
+                            let keep_sz: bool = match config.preserve_signed_zero {
+                                Some(b) => b,
+                                None => true,
+                            };
+                            let keep_eff_sz = keep_sz
+                                && !crate::quant::valid_range_forbids_neg_zero_spec(dtype, config.valid_range);
+                            match crate::decoder::spec_decode_array(encoded@, num_elems) {
+                                Some((d_dt, d_sh, dec_bytes)) => {
+                                    d_dt == dtype
+                                    && d_sh == shape@
+                                    && dec_bytes.len() == data@.len()
+                                    && (forall|max_elems: usize|
+                                        #![trigger crate::decoder::spec_decode_array(encoded@, max_elems)]
+                                        max_elems >= num_elems ==>
+                                            crate::decoder::spec_decode_array(encoded@, max_elems)
+                                                == Some((dtype, shape@, dec_bytes)))
+                                    && ((clean_bits > 0u64 && matches!(config.valid_range, ValidRange::None))
+                                        ==> crate::dither::chunk_abs_dither_integrity_spec(
+                                            data@, dec_bytes, dtype, shape@, stats.subchunk_shape@,
+                                            config.dither, config.preserve_signed_zero, stats.dither_chunk_key,
+                                        ))
+                                    && forall|i: int| #![trigger crate::dtype::le_bytes_to_u64_spec(dec_bytes, dtype, i * bw)]
+                                        0 <= i < num_elems as int ==> ({
+                                            let r0 = crate::dtype::le_bytes_to_u64_spec(data@, dtype, i * bw);
+                                            let r1 = crate::dtype::le_bytes_to_u64_spec(dec_bytes, dtype, i * bw);
+                                            (crate::quant::float_abs_elem_ok(dtype, nd, r0, r1, clean_bits)
+                                                || crate::quant::float_rel_elem_ok(
+                                                    dtype,
+                                                    nd,
+                                                    if nd.is_nodata_raw_spec(dtype, r0) || keep_eff_sz {
+                                                        r0
+                                                    } else {
+                                                        crate::quant::canonicalize_float_zero_raw_spec(dtype, r0)
+                                                    },
+                                                    r1,
+                                                    keepbits,
+                                                ))
+                                            && crate::quant::cat_and_valid_range_elem_ok(
+                                                dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
+                                            )
+                                        })
+                                }
+                                None => false,
+                            }
+                        })
+                    }
+                    Err(_) => true,
+                }
+            },
         },
 {
     match config.tolerance {
@@ -611,6 +681,33 @@ pub fn encode_array(
                 AbsTolBoundary::FloatBits(bits) => crate::rev0_encode::encode_array_float_abs_rev0(
                     data, dtype, shape, config, bits, None,
                 ),
+            }
+        }
+        Tolerance::AbsAndRel {
+            max_abs_error,
+            keepbits,
+        } => {
+            if !dtype.is_float() {
+                return Err(LpcodecError::InvalidConfig(
+                    "Tolerance::AbsAndRel requires a floating-point dtype",
+                ));
+            }
+            let b = validate_abs_tolerance_boundary(dtype, max_abs_error)?;
+            let AbsTolBoundary::FloatBits(bits) = b else {
+                unreachable!()
+            };
+            if bits == 0 {
+                let keep_sz: bool = match config.preserve_signed_zero {
+                    Some(v) => v,
+                    None => true,
+                };
+                crate::rev0_encode::encode_array_relative_rev0(
+                    data, dtype, shape, config, keepbits, keep_sz, None,
+                )
+            } else {
+                crate::rev0_encode::encode_array_float_abs_and_rel_rev0(
+                    data, dtype, shape, config, bits, keepbits, None,
+                )
             }
         }
     }
@@ -907,6 +1004,64 @@ pub fn encode_array_with_subchunk_dither(
                     Err(_) => true,
                 }
             },
+            Tolerance::AbsAndRel {
+                max_abs_error,
+                keepbits,
+            } => {
+                ((!dtype.is_float_spec() || !crate::quant::abs_tol_is_valid_f64_spec(max_abs_error))
+                    ==> res.is_err())
+                && match res {
+                    Ok((encoded, stats)) => {
+                        let clean_bits = vstd::float::FloatBitsProperties::to_bits_abs_spec(&max_abs_error);
+                        dtype.is_float_spec()
+                        && crate::quant::abs_tol_is_valid_f64_spec(max_abs_error)
+                        && subchunk_dither@.len() == stats.num_subchunks
+                        && crate::quant::float_is_finite_spec(Dtype::F64, clean_bits)
+                        && !crate::quant::float_sign_bit_spec(Dtype::F64, clean_bits)
+                        && crate::dtype::shape_prod_spec(shape@, shape@.len() as int) <= usize::MAX as nat
+                        && ({
+                            let num_elems = crate::dtype::shape_prod_spec(shape@, shape@.len() as int) as usize;
+                            let bw = dtype.byte_width_spec() as int;
+                            let nd = config.nodata.normalize_for_dtype_spec(dtype);
+                            let keep_sz: bool = match config.preserve_signed_zero {
+                                Some(b) => b,
+                                None => true,
+                            };
+                            let keep_eff_sz = keep_sz
+                                && !crate::quant::valid_range_forbids_neg_zero_spec(dtype, config.valid_range);
+                            match crate::decoder::spec_decode_array(encoded@, num_elems) {
+                                Some((d_dt, d_sh, dec_bytes)) => {
+                                    d_dt == dtype
+                                    && d_sh == shape@
+                                    && dec_bytes.len() == data@.len()
+                                    && forall|i: int| #![trigger crate::dtype::le_bytes_to_u64_spec(dec_bytes, dtype, i * bw)]
+                                        0 <= i < num_elems as int ==> ({
+                                            let r0 = crate::dtype::le_bytes_to_u64_spec(data@, dtype, i * bw);
+                                            let r1 = crate::dtype::le_bytes_to_u64_spec(dec_bytes, dtype, i * bw);
+                                            (crate::quant::float_abs_elem_ok(dtype, nd, r0, r1, clean_bits)
+                                                || crate::quant::float_rel_elem_ok(
+                                                    dtype,
+                                                    nd,
+                                                    if nd.is_nodata_raw_spec(dtype, r0) || keep_eff_sz {
+                                                        r0
+                                                    } else {
+                                                        crate::quant::canonicalize_float_zero_raw_spec(dtype, r0)
+                                                    },
+                                                    r1,
+                                                    keepbits,
+                                                ))
+                                            && crate::quant::cat_and_valid_range_elem_ok(
+                                                dtype, nd, config.valid_range, config.categorical_values@, r0, r1,
+                                            )
+                                        })
+                                }
+                                None => false,
+                            }
+                        })
+                    }
+                    Err(_) => true,
+                }
+            },
         },
 {
     match config.tolerance {
@@ -933,6 +1088,33 @@ pub fn encode_array_with_subchunk_dither(
                 AbsTolBoundary::FloatBits(bits) => crate::rev0_encode::encode_array_float_abs_rev0(
                     data, dtype, shape, config, bits, Some(subchunk_dither),
                 ),
+            }
+        }
+        Tolerance::AbsAndRel {
+            max_abs_error,
+            keepbits,
+        } => {
+            if !dtype.is_float() {
+                return Err(LpcodecError::InvalidConfig(
+                    "Tolerance::AbsAndRel requires a floating-point dtype",
+                ));
+            }
+            let b = validate_abs_tolerance_boundary(dtype, max_abs_error)?;
+            let AbsTolBoundary::FloatBits(bits) = b else {
+                unreachable!()
+            };
+            if bits == 0 {
+                let keep_sz: bool = match config.preserve_signed_zero {
+                    Some(v) => v,
+                    None => true,
+                };
+                crate::rev0_encode::encode_array_relative_rev0(
+                    data, dtype, shape, config, keepbits, keep_sz, Some(subchunk_dither),
+                )
+            } else {
+                crate::rev0_encode::encode_array_float_abs_and_rel_rev0(
+                    data, dtype, shape, config, bits, keepbits, Some(subchunk_dither),
+                )
             }
         }
     }

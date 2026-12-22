@@ -936,6 +936,7 @@ fn tcb_and_verification_loophole_audit() {
         "audit_e2e_decode_as_and_tile_decode",
         "audit_e2e_dither_no_undithered_fallback",
         "audit_e2e_valid_range_and_categorical",
+        "audit_e2e_abs_and_rel_shot_compand",
     ] {
         let marker = format!("fn {sentinel}(");
         let idx = audit_src

@@ -20,7 +20,7 @@ export interface ZarritaLikeChunk {
   stride: number[];
 }
 
-/** Zarr v3 `array_to_bytes` codec adapter for `zarrita.js` backed by the Verus-verified `LPCodec1` WASM engine. */
+/** Zarr v3 `array_to_bytes` codec adapter for `zarrita.js` backed by the Verus-verified `LPCodecD` WASM engine. */
 export declare class LpcodecZarritaCodec {
   readonly kind = "array_to_bytes";
   constructor(configuration?: Record<string, unknown>, meta?: ZarritaLikeChunkMeta);
@@ -32,12 +32,12 @@ export declare class LpcodecZarritaCodec {
   encode(chunk: ZarritaLikeChunk): Promise<Uint8Array>;
 }
 
-/** Construct a complete Zarr v3 `"lpcodec"` codec metadata entry `{ name, configuration }` for `zarrita.create(...)`. */
+/** Construct a complete Zarr v3 `"lpcodec-dev"` codec metadata entry `{ name, configuration }` for `zarrita.create(...)`. */
 export declare function lpcodecCodecConfig(
   configuration?: Record<string, unknown>
-): { name: "lpcodec"; configuration: Record<string, unknown> };
+): { name: "lpcodec-dev"; configuration: Record<string, unknown> };
 
-/** Parsed `"lpcodec"` compression metadata read from a Zarr v3 array's `zarr.json` (unsharded or `sharding_indexed`). */
+/** Parsed `"lpcodec-dev"` compression metadata read from a Zarr v3 array's `zarr.json` (unsharded or `sharding_indexed`). */
 export interface LpcodecZarrCodecInfo {
   configuration: Record<string, unknown>;
   isSharded: boolean;
@@ -46,13 +46,13 @@ export interface LpcodecZarrCodecInfo {
   indexLocation: "start" | "end" | null;
 }
 
-/** Read back the normalized `"lpcodec"` compression options stored in `arr`'s `zarr.json` (unwrapping `sharding_indexed` automatically). */
+/** Read back the normalized `"lpcodec-dev"` compression options stored in `arr`'s `zarr.json` (unwrapping `sharding_indexed` automatically). */
 export declare function inspectZarrCodec(
   arr: { readonly store: RangeReadableStore; readonly path: string; readonly chunks?: readonly number[] },
   options?: { storeOptions?: { signal?: AbortSignal } }
 ): Promise<LpcodecZarrCodecInfo | null>;
 
-/** Register `"lpcodec"` and its canonical extension URI in `zarrita`'s `registry` map. */
+/** Register `"lpcodec-dev"` and its canonical extension URI in `zarrita`'s `registry` map. */
 export declare function registerLpcodec<
   R extends Map<string, () => unknown>
 >(
@@ -177,7 +177,7 @@ export interface LpcodecZarritaGetOptions extends DecodeOptions {
   v3DefaultChunkKey?: boolean;
   nodataMode?: "fill_value" | "nan_only" | "nan" | "none";
   storeOptions?: { signal?: AbortSignal };
-  /** Optional explicit fallback `get(arr, selection, options)` for non-`"lpcodec"` arrays. */
+  /** Optional explicit fallback `get(arr, selection, options)` for non-`"lpcodec-dev"` arrays. */
   fallbackGet?: (arr: unknown, selection: unknown, options?: unknown) => Promise<unknown>;
 }
 
@@ -230,9 +230,9 @@ export type LpcodecGetResult<
     : ZarritaLikeChunk | number | bigint;
 
 /**
- * Drop-in replacement for `zarrita.get(arr, selection, options)` that performs `LPCodec1`
+ * Drop-in replacement for `zarrita.get(arr, selection, options)` that performs `LPCodecD`
  * sub-chunk HTTP `Range` partial reads across intersecting chunks / `sharding_indexed` shards
- * when `arr` uses `"lpcodec"`, and delegates to `zarrita.get` otherwise.
+ * when `arr` uses `"lpcodec-dev"`, and delegates to `zarrita.get` otherwise.
  */
 export declare function get<
   Arr extends {
