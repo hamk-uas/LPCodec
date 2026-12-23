@@ -718,7 +718,7 @@ proof fn lemma_bitround_rel_implies_audit_1074(
 /// 1. End-to-end total lossless round-trip + worst-case size sentinel:
 /// both `encode_array(...).unwrap()` and `decode_array(...).unwrap()` MUST succeed on the
 /// independently specified domain `audit_encode_shape_domain`, and `encoded.len()` is bounded
-/// by `"LPCodecD"` Revision-0's sub-chunk-independent `11 + 7 * ndim + data.len()` ceiling!
+/// by `"LPCodec2"` Revision-0's sub-chunk-independent `11 + 7 * ndim + data.len()` ceiling!
 pub(crate) fn audit_e2e_lossless(
     data: &[u8],
     dtype: Dtype,
@@ -4210,7 +4210,7 @@ pub(crate) fn audit_e2e_heteroscedastic_and_sigma_map(
 /// 14. End-to-end zero-additional-error recompression & re-tiling sentinel (`reencode_preserving_dither`):
 /// proves using ONLY public APIs (`decode_array`, `EncodeConfig::with_effort`, and
 /// `reencode_preserving_dither`) with `.unwrap()` on EVERY call that:
-/// 1. For ANY valid `"LPCodecD"` Revision-0 chunk (lossless, dithered, or heteroscedastic) with
+/// 1. For ANY valid `"LPCodec2"` Revision-0 chunk (lossless, dithered, or heteroscedastic) with
 ///    `orig_bytes.len() < u32::MAX`, `reencode_preserving_dither` with `EncodeConfig::with_effort(effort)`
 ///    (and arbitrary valid `subchunk_shape` re-tiling) succeeds unconditionally (`unwrap()`) and
 ///    `decode_array` (`unwrap()`) recovers the EXACT original `(dtype, shape, data)` bit-for-bit

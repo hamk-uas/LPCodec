@@ -1,4 +1,4 @@
-//! Formally verified `"LPCodecD"` Revision-0 N-D LP residual cascade & lossless pre-transform
+//! Formally verified `"LPCodec2"` Revision-0 N-D LP residual cascade & lossless pre-transform
 //! decoder (`0` `unsafe`, `0` `assume`, `0` `admit`, `0` `external_body`), proved both sound and
 //! complete (`Ok <=> Some`, `Err <=> None`) against its pure mathematical specifications.
 
@@ -354,7 +354,7 @@ pub open spec fn decode_float_transform_meta_rev0_spec(
     }
 }
 
-/// Read a `"LPCodecD"` Revision-0 `FloatTransformMeta` header (`TotalOrderTzSqueeze`,
+/// Read a `"LPCodec2"` Revision-0 `FloatTransformMeta` header (`TotalOrderTzSqueeze`,
 /// `SignSplitCenteredMag`, or `DecimalScale`) and establish `res.wf(dtype)` + `Ok <=> Some`.
 #[cfg_attr(verus_only, verifier::spinoff_prover)]
 #[cfg_attr(verus_only, verifier::rlimit(80))]
@@ -2461,7 +2461,7 @@ fn invert_cascade_rev0_exec(
     Ok((u_cur, d_cur))
 }
 
-/// Decode a `"LPCodecD"` Revision-0 N-D LP residual cascade into `n` `eff_width`-bit signed values.
+/// Decode a `"LPCodec2"` Revision-0 N-D LP residual cascade into `n` `eff_width`-bit signed values.
 #[cfg_attr(verus_only, verifier::rlimit(80))]
 pub(crate) fn decode_lp_cascade_rev0(
     reader: &mut BitReader<'_>,

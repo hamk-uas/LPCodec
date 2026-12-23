@@ -1,7 +1,7 @@
-//! Formally verified `"LPCodecD"` Revision-0 multi-dimensional array chunk encoder,
+//! Formally verified `"LPCodec2"` Revision-0 multi-dimensional array chunk encoder,
 //! heteroscedastic uncertainty-map encoders, zero-additional-error dither-preserving
 //! re-tiling/re-ordering transcoder, arbitrary `1..=64`-bit packed encoder, and
-//! zero-transcode streaming frame muxer (`b"LPCodecD"`).
+//! zero-transcode streaming frame muxer (`b"LPCodec2"`).
 
 pub use crate::decoder::{
     ChunkDirectory, DecodedArray, MAGIC, MAX_CHANNEL_SLICES, MAX_PER_SLICE_K, decode_array,
@@ -37,8 +37,8 @@ pub(crate) fn select_sample_tile_indices(num_tiles: usize, max_samples: usize) -
 
 verus! {
 
-/// Encoder effort preset (all presets emit canonical `"LPCodecD"` Revision-0 bitstreams decoded by
-/// the exact same FPU-free decoder).
+/// Encoder effort preset (all presets emit standard `"LPCodec2"` bitstreams decoded by
+/// the exact same integer-only decoder).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effort {
     /// Fast O(n) correlation-based axis ordering (`GreedyCorr`).
@@ -49,7 +49,7 @@ pub enum Effort {
     Best,
 }
 
-/// Production encoder configuration for `"LPCodecD"` Revision-0 (defaults to 100% bit-exact lossless).
+/// Production encoder configuration for `"LPCodec2"` (defaults to 100% bit-exact lossless).
 #[derive(Debug, Clone)]
 pub struct EncodeConfig {
     pub nodata: NodataValue,
@@ -83,7 +83,7 @@ pub struct EncodeConfig {
     /// Optional override for float signed-zero (`-0.0` vs `+0.0`) preservation in `Tolerance::Absolute`.
     pub preserve_signed_zero: Option<bool>,
     /// Keep exact `0` / `+0.0` values losslessly via background masking in bounded-error modes
-    /// (defaults to `false` in `"LPCodecD"` so subtractive dithering remains unbiased white across `0`).
+    /// (defaults to `false` in `"LPCodec2"` so subtractive dithering remains unbiased white across `0`).
     pub preserve_zero_in_lossy: bool,
     /// Optional list of categorical / sentinel raw bit patterns (`1..=4096`) preserved bit-exact in lossy modes.
     pub categorical_values: Vec<u64>,
@@ -95,7 +95,7 @@ pub struct EncodeConfig {
     pub num_threads: usize,
 }
 
-/// Summary metadata returned alongside encoded `"LPCodecD"` bytes.
+/// Summary metadata returned alongside encoded `"LPCodec2"` bytes.
 #[derive(Debug, Clone)]
 pub struct EncodeStats {
     pub chosen_plan: DimPlan,
@@ -333,7 +333,7 @@ pub open spec fn valid_encode_input(
 
 /// Open specification predicate characterizing every valid lossless input for which
 /// `encode_array` is **mathematically guaranteed to succeed (`res.is_ok()`)** and satisfy
-/// the tight `"LPCodecD"` sub-chunk-independent size bound `<= 11 + 7 * ndim + data.len()`
+/// the tight `"LPCodec2"` sub-chunk-independent size bound `<= 11 + 7 * ndim + data.len()`
 /// and bit-exact round-trip theorem.
 pub open spec fn valid_lossless_encode_input(
     data: Seq<u8>,
@@ -350,7 +350,7 @@ pub open spec fn valid_lossless_encode_input(
         && valid_encode_input_shape_spec(data, dtype, shape, config)
 }
 
-/// Encode an arbitrary ND C-contiguous little-endian array into a self-describing `"LPCodecD"` Revision-0 chunk.
+/// Encode an arbitrary ND C-contiguous little-endian array into a self-describing `"LPCodec2"` chunk.
 #[cfg_attr(verus_only, verifier::spinoff_prover)]
 #[cfg_attr(verus_only, verifier::rlimit(40))]
 pub fn encode_array(
@@ -1308,7 +1308,7 @@ pub open spec fn valid_reencode_input(
         }
 }
 
-/// Re-encode a valid `"LPCodecD"` Revision-0 chunk (including **arbitrary changes in
+/// Re-encode a valid `"LPCodec2"` chunk (including **arbitrary changes in
 /// `subchunk_shape` and `order_strategy`** across dithered, heteroscedastic, `SmoothKnot`,
 /// `ExactSlices`, `FloatShotCompand`, `ValidRange`, `1..=64`-bit packed `IntBits`/`UintBits`,
 /// and lossless streams!) with deductively verified **zero additional quantization error**.
@@ -1429,7 +1429,7 @@ pub open spec fn valid_noise_sigma_map_encode_input(
             )
 }
 
-/// Encode an ND C-contiguous little-endian array into `"LPCodecD"` Revision-0 with a
+/// Encode an ND C-contiguous little-endian array into `"LPCodec2"` with a
 /// NumPy-broadcastable heteroscedastic `max_error` map (`map_f64_le` of shape `map_shape`).
 pub fn encode_array_heteroscedastic(
     data: &[u8],
@@ -1659,7 +1659,7 @@ pub fn encode_array_heteroscedastic_with_policy(
     )
 }
 
-/// Encode an ND C-contiguous little-endian array into `"LPCodecD"` Revision-0 calibrated to a
+/// Encode an ND C-contiguous little-endian array into `"LPCodec2"` calibrated to a
 /// NumPy-broadcastable uncertainty map `(sigma_f64_le, sigma_shape)` with step ratio `step_over_sigma`.
 #[cfg_attr(verus_only, verifier::spinoff_prover)]
 #[cfg_attr(verus_only, verifier::rlimit(60))]
@@ -2301,7 +2301,7 @@ pub fn encode_array_noise_sigma_map_with_policy(
 }
 
 /// Encode an LSB-packed arbitrary-width (`1..=64`-bit integer or standard float) array into
-/// `"LPCodecD"` Revision-0, deductively verified across both lossless and bounded-error modes
+/// `"LPCodec2"`, deductively verified across both lossless and bounded-error modes
 /// against [`crate::rev0_decoder::decode_array_rev0`].
 pub fn encode_packed_array_rev0(
     data: &[u8],
@@ -2373,7 +2373,7 @@ pub fn encode_packed_array_rev0(
     crate::rev0_encode::encode_packed_array_rev0_verified(data, dt, shape, config)
 }
 
-/// Concatenate `K >= 1` pre-encoded single-subchunk `[1, D_1, ..., D_{m-1}]` `"LPCodecD"` frames
+/// Concatenate `K >= 1` pre-encoded single-subchunk `[1, D_1, ..., D_{m-1}]` `"LPCodec2"` frames
 /// (including `LPCodec-Micro` sensor frames or dithered streaming frames produced via
 /// [`encode_subchunk_frame_at_index`]) into a single `[K, D_1, ..., D_{m-1}]` chunk **without
 /// decompressing or re-encoding payload bits**.

@@ -1,4 +1,4 @@
-# LPCodec (`v2.0.0` — `LPCodec2`)
+# LPCodec (`v2.0.1` — `LPCodec2`)
 
 **LPCodec** is a compressor and decompressor (codec) for multi-dimensional numerical arrays — from 1D sensor time series and 2D images up to 3D, 4D, and 5D scientific data cubes stored in chunked formats such as [Zarr v3](https://zarr.dev/) or NumPy. It is designed for multidisciplinary scientific and engineering data across Earth observation, weather and climate modeling, oceanography, astronomy, medical and biological imaging, audio/telemetry streams, and machine-learning representations.
 
@@ -210,12 +210,12 @@ lpcodec verify temperature.lpc --expected temperature.npy
 
 ## Repository Structure & Development Commands
 
-**[crates/lpcodec](crates/lpcodec)** implements the formally verified **`"LPCodec2"` (`b"LPCodec2"`) Revision-0** core (`4,105 verified, 0 errors` in Verus, zero dependencies, `0` `unsafe`), **[crates/lpcodec-lab](crates/lpcodec-lab)** hosts research ablations and algorithm experiments, and **[crates/lpcodec-bench](crates/lpcodec-bench)** pins historical `lpcodec = 0.5.0` from crates.io alongside external codecs (`OpenZL`, `GeoZL`, `Pcodec`, `Falcons`, `LERC`, `JPEG-LS`, `SPERR`, `Quant+Pcodec`, `Compression Safeguards`, `SZ3`, `ZFP`, `MGARD`; see [docs/experiments/error_bounded_codecs.md](docs/experiments/error_bounded_codecs.md), the post-freeze 600-array unseen holdout evaluation in [docs/experiments/heldout_v2_evaluation.md](docs/experiments/heldout_v2_evaluation.md), and the holistic geospatial foundation-model case study in [docs/experiments/tessera_v2_case_study.md](docs/experiments/tessera_v2_case_study.md)).
+**[crates/lpcodec](crates/lpcodec)** implements the formally verified **`"LPCodec2"` (`b"LPCodec2"`)** core (`4,105 verified, 0 errors` in Verus, zero dependencies, `0` `unsafe`), **[crates/lpcodec-lab](crates/lpcodec-lab)** hosts research ablations and algorithm experiments, and **[crates/lpcodec-bench](crates/lpcodec-bench)** pins historical `lpcodec = 0.5.0` from crates.io alongside external codecs (`OpenZL`, `GeoZL`, `Pcodec`, `Falcons`, `LERC`, `JPEG-LS`, `SPERR`, `Quant+Pcodec`, `Compression Safeguards`, `SZ3`, `ZFP`, `MGARD`; see [docs/experiments/error_bounded_codecs.md](docs/experiments/error_bounded_codecs.md), the post-freeze 600-array unseen holdout evaluation in [docs/experiments/heldout_v2_evaluation.md](docs/experiments/heldout_v2_evaluation.md), and the holistic geospatial foundation-model case study in [docs/experiments/tessera_v2_case_study.md](docs/experiments/tessera_v2_case_study.md)).
 
 | Path | Purpose |
 | :--- | :--- |
-| [crates/lpcodec](crates/lpcodec) | Formally verified **`LPCodec2`** (`b"LPCodec2"`) Revision-0 core Rust crate (`4,105 verified, 0 errors` in Verus, zero runtime dependencies, `1`–`64`-bit integers + floats + partial reads + zero-transcode muxing). |
-| [crates/lpcodec-lab](crates/lpcodec-lab) | Experimental research & ablation crate matching `LPCodec2` Revision-0 ([docs/format_spec.md](docs/format_spec.md)). |
+| [crates/lpcodec](crates/lpcodec) | Formally verified **`LPCodec2`** (`b"LPCodec2"`) core Rust crate (`4,105 verified, 0 errors` in Verus, zero runtime dependencies, `1`–`64`-bit integers + floats + partial reads + zero-transcode muxing). |
+| [crates/lpcodec-lab](crates/lpcodec-lab) | Experimental research & ablation crate matching `LPCodec2` ([docs/format_spec.md](docs/format_spec.md)). |
 | [crates/lpcodec-bench](crates/lpcodec-bench) | Command-line benchmark runner comparing verified `LPCodec2`, pinned `LPCodec1 v0.5.0`, and external codecs across the 77-array corpus (`Lossless`, `±0.25σ`/`±0.50σ`/`±1.00σ`, Matryoshka-weighted tiers, `VQ-Xovr`, and 13-stratum `GLOBAL-VOL` worldwide scientific archive weighting). |
 | [crates/lpcodec-zarrs](crates/lpcodec-zarrs) | Plugin (`"lpcodec"`) for the Rust `zarrs` Zarr v3 library, including HTTP byte-range partial tile reads. |
 | [crates/lpcodec-py](crates/lpcodec-py) | Python bindings (`"lpcodec"`) for NumPy, Zarr v3, and `numcodecs`. |
@@ -253,9 +253,9 @@ python3 scripts/check-paper
 
 ### Proof-Gated Speed Optimization Protocol
 
-Because `LPCodec2` (`b"LPCodec2"`) Revision-0 is defined strictly by its verified decoder specification (`spec_decode_array`), encoder heuristics, SIMD kernels, and parallel paths can keep advancing in speed without breaking wire compatibility—provided every optimization cycle obeys four hard invariants:
+Because `LPCodec2` (`b"LPCodec2"`) is defined strictly by its verified decoder specification (`spec_decode_array`), encoder heuristics, SIMD kernels, and parallel paths can keep advancing in speed without breaking wire compatibility—provided every optimization cycle obeys four hard invariants:
 
-1. **Frozen `LPCodec2` wire contract & golden fixtures:** Never alter `b"LPCodec2"` framing or `spec_decode_array` semantics ([docs/format_spec.md](docs/format_spec.md)); pinned Revision-0 golden wire fixtures must decode byte-for-byte.
+1. **Frozen `LPCodec2` wire contract & golden fixtures:** Never alter `b"LPCodec2"` framing or `spec_decode_array` semantics ([docs/format_spec.md](docs/format_spec.md)); pinned golden wire fixtures must decode byte-for-byte.
 2. **Zero-loophole Verus verification:** Every change in `crates/lpcodec` must pass `cargo verus verify` + `scripts/verify_verus_report.py` (`0` errors, zero `unsafe`/`assume`/`admit`, zero decoder-logic `external_body`).
 3. **Cross-thread determinism & bounded memory:** Outputs must remain byte-for-byte identical across `num_threads` (`1`, `2`, `0`), keeping live tile scratch bounded by $O(\text{threads} \cdot n_{\text{tile}})$.
 4. **Unseen-holdout isolation & dev-corpus profiling loop:** Benchmark and profile exclusively on the fast 77-array development corpus (never tuning against `lpcodec_heldout_v2`):

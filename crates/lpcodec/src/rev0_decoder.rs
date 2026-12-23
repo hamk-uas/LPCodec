@@ -1,8 +1,8 @@
-//! Formally verified `"LPCodecD"` Revision-0 top-level chunk & sub-chunk decoder
+//! Formally verified `"LPCodec2"` Revision-0 top-level chunk & sub-chunk decoder
 //! (`0` `unsafe`, `0` `assume`, `0` `admit`, `0` `external_body`, `0` FPU instructions).
 //!
 //! Covers:
-//! - `"LPCodecD"` 8-byte magic + Revision-0 chunk header (`has_ext == 0` 1-bit gate ->
+//! - `"LPCodec2"` 8-byte magic + Revision-0 chunk header (`has_ext == 0` 1-bit gate ->
 //!   `LpcodecError::UnsupportedExtension`), `CHUNK_MODE_RAW`, `u8`/`u16`/`u32` tile directory,
 //!   and 2-level non-recursive `SmoothKnot` `U8` knot-packet decoding (`allow_lossy_spec = false`).
 //! - All 5 sub-chunk modes (`ScMode::{Lp, Constant, AllNodata, Palette, Raw}`), both lossless
@@ -103,7 +103,7 @@ pub(crate) fn bad_magic_header_error(magic: &[u8]) -> (err: LpcodecError)
     }
 }
 
-/// Decoded `"LPCodecD"` Revision-0 N-D array supporting all `1..=64`-bit dtypes.
+/// Decoded `"LPCodec2"` N-D array supporting all `1..=64`-bit integer and standard float dtypes.
 pub struct Rev0DecodedArray {
     pub dtype: Rev0Dtype,
     pub shape: Vec<usize>,
@@ -3142,7 +3142,7 @@ fn decode_lossless_u8_knot_packet_rev0(
     let klen = hb.1;
     if !matches!(hdr.tile.dtype, Rev0Dtype::U8) || hdr.lossy_enabled || klen.is_some() {
         return Err(LpcodecError::InvalidHeader(
-            "SmoothKnot packet must be lossless U8 LPCodecD chunk",
+            "SmoothKnot packet must be lossless U8 LPCodec2 chunk",
         ));
     }
     let dec = decode_from_ready_header_rev0(knot_pkt, &hdr)?;
@@ -3342,9 +3342,10 @@ pub open spec fn spec_decode_array_rev0(
     }
 }
 
-/// Public zero-precondition `"LPCodecD"` Revision-0 chunk decoder.
+/// Public zero-precondition `"LPCodec2"` chunk decoder supporting all `1..=64`-bit integer
+/// and standard float dtypes.
 ///
-/// Formally verified total, panic-free, overflow-free, 100% FPU-free, **sound, AND complete**
+/// Formally verified total, panic-free, overflow-free, 100% integer-only, **sound, AND complete**
 /// (`Ok <=> Some`, `Err <=> None`) against `spec_decode_array_rev0`!
 pub fn decode_array_rev0(
     encoded: &[u8],

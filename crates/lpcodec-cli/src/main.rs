@@ -68,7 +68,7 @@ Arguments:
   <INPUT>                        Input .npy or raw binary path ('-' for stdin)
 
 Options:
-  -o, --output <PATH>            Output LPCodecD file path ('-' for stdout)
+  -o, --output <PATH>            Output LPCodec2 file path ('-' for stdout)
       --format <auto|npy|raw>    Input format [default: auto]
       --dtype <DTYPE>            Element dtype for raw input (i8..u64, f16, bf16, f32, f64, or packed int1..int63 / uint1..uint63)
       --shape <D0,D1,...>        Comma-separated shape for raw input (e.g. 32,64,64; use 'scalar' for 0D)
@@ -126,7 +126,7 @@ fn print_decode_help() {
 Usage: lpcodec decode <INPUT> -o <OUTPUT> [OPTIONS]
 
 Arguments:
-  <INPUT>                        Input LPCodecD chunk path ('-' for stdin)
+  <INPUT>                        Input LPCodec2 chunk path ('-' for stdin)
 
 Options:
   -o, --output <PATH>            Output file path ('-' for stdout)
@@ -149,7 +149,7 @@ fn print_inspect_help() {
 Usage: lpcodec inspect <INPUT> [OPTIONS]
 
 Arguments:
-  <INPUT>                        Input LPCodecD chunk path ('-' for stdin)
+  <INPUT>                        Input LPCodec2 chunk path ('-' for stdin)
 
 Options:
       --json                     Emit machine-readable JSON metadata to stdout
@@ -164,7 +164,7 @@ fn print_verify_help() {
 Usage: lpcodec verify <INPUT> [OPTIONS]
 
 Arguments:
-  <INPUT>                        Input LPCodecD chunk path ('-' for stdin)
+  <INPUT>                        Input LPCodec2 chunk path ('-' for stdin)
 
 Options:
       --expected <PATH>          Verify bit-exact equality against reference .npy or raw binary file
@@ -206,10 +206,10 @@ fn print_reencode_help() {
 Usage: lpcodec reencode <INPUT> -o <OUTPUT> [OPTIONS]
 
 Arguments:
-  <INPUT>                        Input LPCodecD chunk path ('-' for stdin)
+  <INPUT>                        Input LPCodec2 chunk path ('-' for stdin)
 
 Options:
-  -o, --output <PATH>            Output re-encoded LPCodecD path ('-' for stdout)
+  -o, --output <PATH>            Output re-encoded LPCodec2 path ('-' for stdout)
       --effort <fast|default|best>
                                  Axis-ordering effort preset [default: best]
       --subchunk-elems <N>       Target elements per ND sub-chunk [default: 16384]
@@ -334,10 +334,10 @@ fn print_mux_help() {
 Usage: lpcodec mux <FRAME1> [<FRAME2> ...] -o <OUTPUT>
 
 Arguments:
-  <FRAME...>                     One or more single-frame [1, D1, ...] LPCodecD packets
+  <FRAME...>                     One or more single-frame [1, D1, ...] LPCodec2 packets
 
 Options:
-  -o, --output <PATH>            Output concatenated [K, D1, ...] LPCodecD chunk ('-' for stdout)
+  -o, --output <PATH>            Output concatenated [K, D1, ...] LPCodec2 chunk ('-' for stdout)
   -h, --help                     Print help"
     );
 }
@@ -1329,7 +1329,7 @@ fn read_prefix_directory_from_file(
             Err(lpcodec::LpcodecError::TruncatedInput) => {
                 let full_usize = usize::try_from(file_len).unwrap_or(MAX_PREFIX_BYTES);
                 if window >= full_usize || window >= MAX_PREFIX_BYTES {
-                    return Err("truncated LPCodecD header/directory".into());
+                    return Err("truncated LPCodec2 header/directory".into());
                 }
                 window = window.saturating_mul(4).min(full_usize).min(MAX_PREFIX_BYTES);
             }
@@ -1459,12 +1459,12 @@ fn cmd_decode(args: &[String]) -> Result<(), String> {
             let mut tile_bufs: Vec<Vec<u8>> = Vec::with_capacity(plan.tile_byte_ranges().len());
             for &(offset, maybe_len) in plan.tile_byte_ranges() {
                 if offset > file_len {
-                    return Err("truncated LPCodecD file: tile offset past EOF".into());
+                    return Err("truncated LPCodec2 file: tile offset past EOF".into());
                 }
                 let read_len_u64 = match maybe_len {
                     Some(l) => {
                         if offset.saturating_add(l) > file_len {
-                            return Err("truncated LPCodecD file: tile extends past EOF".into());
+                            return Err("truncated LPCodec2 file: tile extends past EOF".into());
                         }
                         l
                     }
@@ -1515,7 +1515,7 @@ fn cmd_decode(args: &[String]) -> Result<(), String> {
                     None => encoded.len(),
                 };
                 if end > encoded.len() {
-                    return Err("truncated LPCodecD input".into());
+                    return Err("truncated LPCodec2 input".into());
                 }
                 tile_refs.push(&encoded[start..end]);
             }

@@ -424,7 +424,7 @@ def test_dither_key_inspection_and_zero_degradation_reencode() -> None:
         assert st_re.dither_chunk_key == stats_fast.dither_chunk_key
         assert np.array_equal(decode(cur), dec_g1)
 
-    # Arbitrary `subchunk_shape` re-tiling (`(64,) -> (32,)`) on a dithered `LPCodecD` chunk
+    # Arbitrary `subchunk_shape` re-tiling (`(64,) -> (32,)`) on a dithered `LPCodec2` chunk
     # succeeds unconditionally with ZERO bit drift!
     re_retiled, st_retiled = lpcodec.reencode_with_stats(
         enc_fast,

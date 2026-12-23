@@ -97,7 +97,7 @@ pub fn parse_npy_bytes(bytes: &[u8], dtype_override: Option<Dtype>) -> Result<Np
         lp_shape.push(2);
     } else if lp_shape.len() > 15 {
         return Err(format!(
-            ".npy array has {} dimensions, exceeding LPCodecD's 15D limit",
+            ".npy array has {} dimensions, exceeding LPCodec2's 15D limit",
             lp_shape.len()
         ));
     }

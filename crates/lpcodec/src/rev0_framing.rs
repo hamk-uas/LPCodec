@@ -1,4 +1,4 @@
-//! Formally verified `"LPCodecD"` Revision-0 chunk & sub-chunk raw framing (`CHUNK_MODE_RAW` &
+//! Formally verified `"LPCodec2"` Revision-0 chunk & sub-chunk raw framing (`CHUNK_MODE_RAW` &
 //! `SC_MODE_RAW`), pure `#[verifier::opaque]` header/raw-chunk specifications, sub-chunk-count-
 //! independent worst-case size bound (`encoded.len() <= 11 + 7 * ndim + data.len()`), and exact
 //! bit-for-bit lossless round-trip proofs (`0` `unsafe`, `0` `assume`, `0` `admit`).
@@ -328,7 +328,7 @@ pub(crate) fn read_rev0_dims_verified(
     Ok(out)
 }
 
-/// Pure mathematical specification of a `"LPCodecD"` Revision-0 `CHUNK_MODE_RAW` chunk.
+/// Pure mathematical specification of a `"LPCodec2"` Revision-0 `CHUNK_MODE_RAW` chunk.
 #[verifier::opaque]
 pub open spec fn parse_raw_chunk_rev0_spec(
     encoded: Seq<u8>,
@@ -402,7 +402,7 @@ pub open spec fn valid_raw_chunk_input_rev0(
         && packed_padding_zero_spec(data, dt, n_nat)
 }
 
-/// Verified `"LPCodecD"` Revision-0 `CHUNK_MODE_RAW` encoder.
+/// Verified `"LPCodec2"` Revision-0 `CHUNK_MODE_RAW` encoder.
 ///
 /// Deductively proves:
 /// 1. Totality on all `valid_raw_chunk_input_rev0`.
@@ -605,7 +605,7 @@ pub(crate) fn encode_chunk_raw_rev0(
     Ok(out)
 }
 
-/// Verified `"LPCodecD"` Revision-0 `CHUNK_MODE_RAW` decoder proved **sound AND complete**
+/// Verified `"LPCodec2"` Revision-0 `CHUNK_MODE_RAW` decoder proved **sound AND complete**
 /// against `parse_raw_chunk_rev0_spec` (`Ok <=> Some`, `Err <=> None`).
 #[cfg_attr(verus_only, verifier::rlimit(60))]
 pub(crate) fn decode_raw_chunk_rev0(

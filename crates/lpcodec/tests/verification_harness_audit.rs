@@ -1,8 +1,8 @@
-//! Regression and TCB audit suite for `"LPCodecD"` Revision-0 verification and wire compatibility.
+//! Regression and TCB audit suite for `"LPCodec2"` verification and wire compatibility.
 //!
 //! When held fixed alongside `crates/lpcodec/src/theorem_audit.rs` and `scripts/verify_verus_report.py`,
 //! this test suite checks three specific regression classes:
-//! 1. **Wire-format drift against pinned `"LPCodecD"` Revision-0 fixtures (`lpcodecd_rev0_golden_wire_compatibility`)**:
+//! 1. **Wire-format drift against pinned `"LPCodec2"` fixtures (`lpcodecd_rev0_golden_wire_compatibility`)**:
 //!    Relational round-trip proofs (`decode(encode(x))`) cannot detect simultaneous changes to
 //!    `spec_decode` and `encode`. Pinned byte streams verify exact backward decoding across
 //!    `U8` `ChunkIntMult`, multi-subchunk `ALL_NODATA`/`CONSTANT`/`LP` directory framing,

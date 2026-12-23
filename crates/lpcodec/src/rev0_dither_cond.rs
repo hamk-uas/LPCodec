@@ -1,4 +1,4 @@
-//! Deductively verified Revision-0 (`b"LPCodecD"`) closed-loop `Q8` N-D dither-conditioned
+//! Deductively verified Revision-0 (`b"LPCodec2"`) closed-loop `Q8` N-D dither-conditioned
 //! predictor, `EMA(1..=3)` smoother, and `PIPE` 3-band dither-distance conditional residual
 //! decoder in Verus.
 //!

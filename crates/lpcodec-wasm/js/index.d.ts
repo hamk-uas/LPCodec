@@ -1,4 +1,4 @@
-/** Supported scalar element types in `LPCodecD`. */
+/** Supported scalar element types in `LPCodec2`. */
 export type LpcodecDtype =
   | "int8"
   | "uint8"
@@ -26,7 +26,7 @@ export type LpcodecTypedArray =
   | Float32Array
   | Float64Array;
 
-/** Parsed `LPCodecD` chunk header and sub-chunk directory metadata. */
+/** Parsed `LPCodec2` chunk header and sub-chunk directory metadata. */
 export interface ChunkMetadata {
   dtype: LpcodecDtype;
   byteWidth: number;
@@ -141,7 +141,7 @@ export type DitherSpec =
   | { mode: "none" | "auto" | "auto_with_relative" }
   | { mode: "seeded" | "seeded_with_relative"; key: Uint32Array | number[] | bigint };
 
-/** Options controlling `LPCodecD` chunk compression (`effort`, `tolerance`, `nodata`, sub-chunking, and `dither`). */
+/** Options controlling `LPCodec2` chunk compression (`effort`, `tolerance`, `nodata`, sub-chunking, and `dither`). */
 export interface EncodeOptions {
   effort?: "fast" | "default" | "best";
   tolerance?: ToleranceSpec;
@@ -178,7 +178,7 @@ export interface ReencodeOptions {
   wasmInput?: WasmInitInput;
 }
 
-/** Decoded arbitrary `1..=64`-bit `LPCodecD` chunk returned by `decodePacked` / `decodePackedSync`. */
+/** Decoded arbitrary `1..=64`-bit `LPCodec2` chunk returned by `decodePacked` / `decodePackedSync`. */
 export interface DecodedPackedChunk {
   packedBytes: Uint8Array;
   bitWidth: number;
@@ -214,13 +214,13 @@ export declare function getCStrides(shape: readonly number[]): number[];
 /** Convert little-endian bytes into the native JavaScript TypedArray corresponding to `dtype`. */
 export declare function leBytesToTypedArray(leBytes: Uint8Array, dtype: LpcodecDtype): LpcodecTypedArray;
 
-/** Asynchronously decode a full `LPCodecD` chunk (initializes WASM automatically if needed). */
+/** Asynchronously decode a full `LPCodec2` chunk (initializes WASM automatically if needed). */
 export declare function decode(
   encoded: ArrayBufferView | ArrayBuffer,
   options?: DecodeOptions
 ): Promise<DecodedChunk>;
 
-/** Synchronously decode a full `LPCodecD` chunk (requires prior `await initLpcodec()`). */
+/** Synchronously decode a full `LPCodec2` chunk (requires prior `await initLpcodec()`). */
 export declare function decodeSync(
   encoded: ArrayBufferView | ArrayBuffer,
   options?: DecodeOptions
@@ -240,13 +240,13 @@ export declare function decodeSubchunksSync(
   options?: DecodeOptions & { copySubchunkData?: boolean }
 ): ChunkMetadata & { tilesVisited?: number };
 
-/** Inspect chunk metadata and sub-chunk directory from a complete `LPCodecD` chunk without decoding payload bytes. */
+/** Inspect chunk metadata and sub-chunk directory from a complete `LPCodec2` chunk without decoding payload bytes. */
 export declare function inspectChunk(
   encoded: ArrayBufferView | ArrayBuffer,
   options?: { maxElements?: number; wasmInput?: WasmInitInput }
 ): Promise<ChunkMetadata>;
 
-/** Synchronously inspect chunk metadata from a complete `LPCodecD` chunk. */
+/** Synchronously inspect chunk metadata from a complete `LPCodec2` chunk. */
 export declare function inspectChunkSync(
   encoded: ArrayBufferView | ArrayBuffer,
   options?: { maxElements?: number }
@@ -290,7 +290,7 @@ export declare function iterSubchunkBoxByRange(
   }
 ): Promise<{ dtype: LpcodecDtype; tilesFetched: number; tilesVisited: number } | undefined>;
 
-/** Asynchronously encode a C-contiguous TypedArray or little-endian buffer into an `LPCodecD` chunk. */
+/** Asynchronously encode a C-contiguous TypedArray or little-endian buffer into an `LPCodec2` chunk. */
 export declare function encode(
   data: ArrayBufferView | ArrayBuffer,
   dtype: LpcodecDtype,
@@ -307,7 +307,7 @@ export declare function encode(
   options?: EncodeOptions
 ): Promise<Uint8Array>;
 
-/** Synchronously encode a C-contiguous TypedArray or little-endian buffer into an `LPCodecD` chunk. */
+/** Synchronously encode a C-contiguous TypedArray or little-endian buffer into an `LPCodec2` chunk. */
 export declare function encodeSync(
   data: ArrayBufferView | ArrayBuffer,
   dtype: LpcodecDtype,
@@ -324,25 +324,25 @@ export declare function encodeSync(
   options?: EncodeOptions
 ): Uint8Array;
 
-/** Asynchronously re-encode an `LPCodecD` chunk while preserving chunk-global subtractive dither keys. */
+/** Asynchronously re-encode an `LPCodec2` chunk while preserving chunk-global subtractive dither keys. */
 export declare function reencode(
   encoded: ArrayBufferView | ArrayBuffer,
   options?: ReencodeOptions
 ): Promise<Uint8Array>;
 
-/** Synchronously re-encode an `LPCodecD` chunk while preserving chunk-global subtractive dither keys. */
+/** Synchronously re-encode an `LPCodec2` chunk while preserving chunk-global subtractive dither keys. */
 export declare function reencodeSync(
   encoded: ArrayBufferView | ArrayBuffer,
   options?: ReencodeOptions
 ): Uint8Array;
 
-/** Asynchronously concatenate `K >= 1` `[1, D_1, ...]` `LPCodecD` frames into `[K, D_1, ...]` without re-encoding. */
+/** Asynchronously concatenate `K >= 1` `[1, D_1, ...]` `LPCodec2` frames into `[K, D_1, ...]` without re-encoding. */
 export declare function muxSubchunkFrames(
   frames: readonly (ArrayBufferView | ArrayBuffer)[],
   options?: { wasmInput?: WasmInitInput }
 ): Promise<Uint8Array>;
 
-/** Synchronously concatenate `K >= 1` `[1, D_1, ...]` `LPCodecD` frames into `[K, D_1, ...]` without re-encoding. */
+/** Synchronously concatenate `K >= 1` `[1, D_1, ...]` `LPCodec2` frames into `[K, D_1, ...]` without re-encoding. */
 export declare function muxSubchunkFramesSync(
   frames: readonly (ArrayBufferView | ArrayBuffer)[]
 ): Uint8Array;
@@ -365,7 +365,7 @@ export declare function encodeSubchunkFrameAtIndexSync(
   options?: EncodeOptions
 ): Uint8Array;
 
-/** Asynchronously encode an arbitrary `1..=64`-bit integer buffer or TypedArray/Array into an `LPCodecD` chunk. */
+/** Asynchronously encode an arbitrary `1..=64`-bit integer buffer or TypedArray/Array into an `LPCodec2` chunk. */
 export declare function encodePacked(
   data: ArrayBufferView | ArrayBuffer | readonly (number | bigint)[],
   bitWidth: number,
@@ -374,7 +374,7 @@ export declare function encodePacked(
   options?: EncodeOptions
 ): Promise<Uint8Array>;
 
-/** Synchronously encode an arbitrary `1..=64`-bit integer buffer or TypedArray/Array into an `LPCodecD` chunk. */
+/** Synchronously encode an arbitrary `1..=64`-bit integer buffer or TypedArray/Array into an `LPCodec2` chunk. */
 export declare function encodePackedSync(
   data: ArrayBufferView | ArrayBuffer | readonly (number | bigint)[],
   bitWidth: number,
@@ -411,13 +411,13 @@ export declare function unpackIntBitsSync(
   signed?: boolean
 ): LpcodecTypedArray;
 
-/** Asynchronously decode any `1..=64`-bit integer or float `LPCodecD` chunk into LSB-packed bytes + `.toTypedArray()`. */
+/** Asynchronously decode any `1..=64`-bit integer or float `LPCodec2` chunk into LSB-packed bytes + `.toTypedArray()`. */
 export declare function decodePacked(
   encoded: ArrayBufferView | ArrayBuffer,
   options?: { maxElements?: number; wasmInput?: WasmInitInput }
 ): Promise<DecodedPackedChunk>;
 
-/** Synchronously decode any `1..=64`-bit integer or float `LPCodecD` chunk into LSB-packed bytes + `.toTypedArray()`. */
+/** Synchronously decode any `1..=64`-bit integer or float `LPCodec2` chunk into LSB-packed bytes + `.toTypedArray()`. */
 export declare function decodePackedSync(
   encoded: ArrayBufferView | ArrayBuffer,
   options?: { maxElements?: number }

@@ -1,4 +1,4 @@
-//! Deductively verified Revision-0 (`b"LPCodecD"`) foundation primitives in Verus:
+//! Deductively verified Revision-0 (`b"LPCodec2"`) foundation primitives in Verus:
 //! 1. 3-tier tile directory width (`DirWidth { U8, U16, U32 }`) prefix coding & round-trip proof;
 //! 2. Schur-Cohn `c2`-first `Q4` `(c1, c2)` predictor coding (lossless & dither-conditioned) + round-trip proofs;
 //! 3. Division-free 1-lag `StepDownLut31B`, `EMA(1..=3)` smoothing step, and shared `DeltaAr2Rev0State` /
@@ -3079,7 +3079,7 @@ pub(crate) fn compand_dither_recon_raw(
 }
 
 /// Optional physical or domain range constraint `[min, max]` enforced on every valid finite
-/// reconstructed element in `"LPCodecD"` Revision-0 bounded-error lossy modes.
+/// reconstructed element in `"LPCodec2"` bounded-error lossy modes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValidRange {
     /// No additional clamp beyond the native `dtype` representable range.

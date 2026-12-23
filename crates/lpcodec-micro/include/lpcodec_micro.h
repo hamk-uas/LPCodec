@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Properties:
- *   - 100% wire-compatible with LPCodec2 Revision-0 (`b"LPCodec2"`).
+ *   - 100% wire-compatible with LPCodec2 (`b"LPCodec2"`).
  *   - Zero heap (`malloc`/`free`), zero floating-point (`float`/`double`), zero 64-bit divisions.
  *   - Supports I8, U8, I16, U16, I32, U32 (1D `[steps]` and 2D `[steps, channels]`),
  *     lossless (`int_step == 1`) and odd `int_step` bounded-error (`|x_hat - x| <= int_step / 2`),
@@ -780,7 +780,7 @@ static inline int lpc_micro_write_single_chunk_hdr(
 }
 
 /**
- * Encode a standalone single-subchunk LPCodecD chunk from LSB-packed bytes.
+ * Encode a standalone single-subchunk LPCodec2 chunk from LSB-packed bytes.
  */
 static inline int lpc_micro_encode_chunk(
     const uint8_t *raw_le,
@@ -804,7 +804,7 @@ static inline int lpc_micro_encode_chunk(
 }
 
 /**
- * Encode a standalone single-subchunk LPCodecD chunk directly from unpacked `int32_t` ADC samples
+ * Encode a standalone single-subchunk LPCodec2 chunk directly from unpacked `int32_t` ADC samples
  * (e.g., `LPC_MICRO_UINT_BITS(6)`, `LPC_MICRO_INT_BITS(6)`, `LPC_MICRO_UINT_BITS(12)`).
  */
 static inline int lpc_micro_encode_chunk_i32(

@@ -1,4 +1,4 @@
-//! Formally verified `"LPCodecD"` Revision-0 single-tile (`sub-chunk`) decoder & raw fallback
+//! Formally verified `"LPCodec2"` Revision-0 single-tile (`sub-chunk`) decoder & raw fallback
 //! (`0` `unsafe`, `0` `assume`, `0` `admit`, `0` `external_body`, `0` FPU), proved both sound
 //! and complete (`Ok <=> Some`, `Err <=> None`) against pure mathematical specifications.
 

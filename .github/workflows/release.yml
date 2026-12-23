@@ -352,7 +352,7 @@ jobs:
           {
             echo "## LPCodec v${VER} (\`${MAGIC_ID}\`)"
             echo ""
-            echo "- **Formal Verification Gate:** \`cargo verus verify\` passed (\`${VERIFIED_CNT} verified, 0 errors\`), TCB loophole audit passed, and pinned \`${MAGIC_ID}\` Revision-0 golden wire fixtures verified."
+            echo "- **Formal Verification Gate:** \`cargo verus verify\` passed (\`${VERIFIED_CNT} verified, 0 errors\`), TCB loophole audit passed, and pinned \`${MAGIC_ID}\` golden wire fixtures verified."
             echo "- **Artifacts Attached:** Cross-platform \`lpcodec\` CLI + \`liblpcodec\` (\`lpcodec.h\`) archives for Linux/macOS/Windows, \`cp311-abi3\` Python wheels + \`sdist\`, \`lpcodec-wasm-${VER}.tgz\` (\`zarrita\` Zarr v3 browser/WASM package), and \`SHA256SUMS.txt\`."
             echo ""
             cat BENCH_SUMMARY.md

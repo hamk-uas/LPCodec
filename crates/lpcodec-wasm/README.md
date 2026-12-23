@@ -23,7 +23,7 @@ const arr = await zarr.open(store, { kind: "array" });
 // 2. Drop-in array-level `get(arr, selection, options)` — automatically splits selections across
 //    chunks / `sharding_indexed` outer shards, uses sub-chunk HTTP Range reads (plus a 64 KiB
 //    single-RTT fast path on small sharded inner chunks), squeezes integer-indexed axes, and
-//    delegates non-"lpcodec-dev" coordinate arrays transparently to `zarrita.get`:
+//    delegates non-"lpcodec" coordinate arrays transparently to `zarrita.get`:
 const dayPatch = await get(arr, [120, slice(64, 128), slice(128, 256)]);
 
 // 3. Lower-level single-chunk / single-shard sub-chunk box read (e.g. on `[16, 600, 900]` outer shards,
@@ -41,7 +41,7 @@ await iterSubchunkBox(arr, [0, 0, 0], [0, 0, 0], [4, 128, 128], (sc) => {
 }, { outDtype: "float32", nodataToNan: true });
 ```
 
-Custom CSP / explicit WASM asset URLs are exported cleanly via `"lpcodec-wasm/lpcodec_wasm.wasm"` (e.g. `import wasmUrl from "lpcodec-wasm/lpcodec_wasm.wasm?url"; registerLpcodec(zarr.registry, { wasmInput: wasmUrl });`, or pass `{ wasmInput: wasmUrl }` directly to `get`, `getSubchunkBox`, or `readSubchunkBox`), with zero Node.js built-ins imported in browser or Web Worker bundles. Use `inspectZarrCodec(arr)` to read back the full `"lpcodec-dev"` compression options stored in `zarr.json` (unsharded or `sharding_indexed`).
+Custom CSP / explicit WASM asset URLs are exported cleanly via `"lpcodec-wasm/lpcodec_wasm.wasm"` (e.g. `import wasmUrl from "lpcodec-wasm/lpcodec_wasm.wasm?url"; registerLpcodec(zarr.registry, { wasmInput: wasmUrl });`, or pass `{ wasmInput: wasmUrl }` directly to `get`, `getSubchunkBox`, or `readSubchunkBox`), with zero Node.js built-ins imported in browser or Web Worker bundles. Use `inspectZarrCodec(arr)` to read back the full `"lpcodec"` compression options stored in `zarr.json` (unsharded or `sharding_indexed`).
 
 ## Direct Buffer API
 

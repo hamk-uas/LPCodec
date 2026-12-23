@@ -1,5 +1,5 @@
 /**
- * Zero-dependency WebAssembly bindings for the Verus-verified `LPCodecD` N-D array codec.
+ * Zero-dependency WebAssembly bindings for the Verus-verified `LPCodec2` N-D array codec.
  * Works in modern browsers, Web Workers, Vite/Rollup/Webpack, Node.js (>=20), Deno, and Bun.
  */
 
@@ -118,7 +118,7 @@ export function leBytesToTypedArray(leBytes, dtype) {
 }
 
 export class TruncatedInputError extends Error {
-  constructor(message = "truncated LPCodecD bitstream") {
+  constructor(message = "truncated LPCodec2 bitstream") {
     super(message);
     this.name = "TruncatedInputError";
   }
@@ -183,7 +183,7 @@ export function configureLpcodec(options = {}) {
 }
 
 /**
- * Initialize the `LPCodecD` WebAssembly module (idempotent, concurrency-safe, and retryable on failure).
+ * Initialize the `LPCodec2` WebAssembly module (idempotent, concurrency-safe, and retryable on failure).
  */
 export async function initLpcodec(wasmInput) {
   const targetInput = wasmInput !== undefined ? wasmInput : defaultWasmInput;
@@ -514,7 +514,7 @@ export function castScalarSync(srcDtype, fillValue, nodataSpec = null, options =
 }
 
 /**
- * Synchronously decode an `LPCodecD` chunk (requires `await initLpcodec()` beforehand).
+ * Synchronously decode an `LPCodec2` chunk (requires `await initLpcodec()` beforehand).
  */
 export function decodeSync(encoded, options = {}) {
   const w = requireWasm();
@@ -553,7 +553,7 @@ export function decodeSync(encoded, options = {}) {
 }
 
 /**
- * Decode an `LPCodecD` chunk (auto-initializes WASM if needed).
+ * Decode an `LPCodec2` chunk (auto-initializes WASM if needed).
  */
 export async function decode(encoded, options = {}) {
   await initLpcodec(options?.wasmInput);
@@ -695,7 +695,7 @@ export async function readSubchunkBox(getRange, boxStart, boxShape, options = {}
             }
             const part = await getRange(offset, length);
             if (part === undefined) {
-              throw new TruncatedInputError("unexpected missing byte range in LPCodecD chunk");
+              throw new TruncatedInputError("unexpected missing byte range in LPCodec2 chunk");
             }
             tileSlices[slot] = ensureUint8Array(part);
           })()
@@ -795,7 +795,7 @@ export function decodeSubchunksSync(encoded, onSubchunk, options = {}) {
       }
       const end = lenOrNeg < 0 ? u8.byteLength : off + lenOrNeg;
       if (end > u8.byteLength) {
-        throw new TruncatedInputError("LPCodecD sub-chunk extends past buffer end");
+        throw new TruncatedInputError("LPCodec2 sub-chunk extends past buffer end");
       }
       const scSlice = u8.subarray(off, end);
       const rc = withWasmBytes(w, scSlice, (scPtr, scLen) =>
@@ -852,7 +852,7 @@ export async function decodeSubchunks(encoded, onSubchunk, options = {}) {
       const lenOrNeg = w.lpw_dir_tile_byte_len_f64(dirHandle, tileId);
       const end = lenOrNeg < 0 ? u8.byteLength : off + lenOrNeg;
       if (off < 0 || lenOrNeg < -1 || end > u8.byteLength) {
-        throw new TruncatedInputError("LPCodecD sub-chunk extends past buffer end");
+        throw new TruncatedInputError("LPCodec2 sub-chunk extends past buffer end");
       }
       const scSlice = u8.subarray(off, end);
       const rc = withWasmBytes(w, scSlice, (scPtr, scLen) =>
@@ -962,7 +962,7 @@ export async function iterSubchunkBoxByRange(getRange, boxStart, boxShape, onSub
           }
           const part = await getRange(offset, length);
           if (part === undefined) {
-            throw new TruncatedInputError("unexpected missing byte range in LPCodecD chunk");
+            throw new TruncatedInputError("unexpected missing byte range in LPCodec2 chunk");
           }
           return ensureUint8Array(part);
         })
@@ -1313,7 +1313,7 @@ function resolveEncodeArgs(data, dtypeOrShapeOrOpts, shapeOrOpts, maybeOpts) {
 }
 
 /**
- * Synchronously encode a TypedArray or little-endian byte buffer into an `LPCodecD` `Uint8Array`.
+ * Synchronously encode a TypedArray or little-endian byte buffer into an `LPCodec2` `Uint8Array`.
  * Supports both explicit `encodeSync(data, dtype, shape, options)` and shorthand
  * `encodeSync(typedArray, options)` / `encodeSync(typedArray, shape, options)`.
  */
@@ -1641,7 +1641,7 @@ function applyPendingValidRangeAndCategorical(w, dtypeOrNull, options, packedSpe
 }
 
 /**
- * Encode a TypedArray or little-endian byte buffer into an `LPCodecD` `Uint8Array`.
+ * Encode a TypedArray or little-endian byte buffer into an `LPCodec2` `Uint8Array`.
  * Supports both explicit `encode(data, dtype, shape, options)` and shorthand
  * `encode(typedArray, options)` / `encode(typedArray, shape, options)`.
  */
@@ -1652,7 +1652,7 @@ export async function encode(data, dtype, shape, options = {}) {
 }
 
 /**
- * Synchronously re-encode an `LPCodecD` chunk while preserving chunk-global subtractive dither keys.
+ * Synchronously re-encode an `LPCodec2` chunk while preserving chunk-global subtractive dither keys.
  */
 export function reencodeSync(encoded, options = {}) {
   const w = requireWasm();
@@ -1694,7 +1694,7 @@ export function reencodeSync(encoded, options = {}) {
 }
 
 /**
- * Asynchronously re-encode an `LPCodecD` chunk while preserving chunk-global subtractive dither keys.
+ * Asynchronously re-encode an `LPCodec2` chunk while preserving chunk-global subtractive dither keys.
  */
 export async function reencode(encoded, options = {}) {
   await initLpcodec(options?.wasmInput);
@@ -1702,7 +1702,7 @@ export async function reencode(encoded, options = {}) {
 }
 
 /**
- * Synchronously concatenate `frames` (`[1, D_1, ...]` `LPCodecD` packets) into `[K, D_1, ...]` without re-encoding.
+ * Synchronously concatenate `frames` (`[1, D_1, ...]` `LPCodec2` packets) into `[K, D_1, ...]` without re-encoding.
  */
 export function muxSubchunkFramesSync(frames) {
   const w = requireWasm();
@@ -1722,7 +1722,7 @@ export function muxSubchunkFramesSync(frames) {
 }
 
 /**
- * Asynchronously concatenate `frames` (`[1, D_1, ...]` `LPCodecD` packets) into `[K, D_1, ...]` without re-encoding.
+ * Asynchronously concatenate `frames` (`[1, D_1, ...]` `LPCodec2` packets) into `[K, D_1, ...]` without re-encoding.
  */
 export async function muxSubchunkFrames(frames, options = {}) {
   await initLpcodec(options?.wasmInput);
@@ -1910,7 +1910,7 @@ function isUnpackedIntInput(data, options) {
 }
 
 /**
- * Synchronously encode an arbitrary `1..=64`-bit integer array into an `LPCodecD` `Uint8Array`.
+ * Synchronously encode an arbitrary `1..=64`-bit integer array into an `LPCodec2` `Uint8Array`.
  * `data` may be pre-packed LSB-first `Uint8Array`/`ArrayBuffer` bytes OR an unpacked integer
  * TypedArray (`Int8Array`..`BigUint64Array`) / JS `Array` (or `Uint8Array` with `{ unpacked: true }`),
  * inferring 1D `[data.length]` when `shape` is omitted/null.
@@ -2008,7 +2008,7 @@ export function encodePackedSync(data, bitWidth, signed, shape, options = {}) {
 
 /**
  * Asynchronously encode an arbitrary `1..=64`-bit integer array (pre-packed bytes or unpacked integer
- * TypedArray / Array) into an `LPCodecD` `Uint8Array`.
+ * TypedArray / Array) into an `LPCodec2` `Uint8Array`.
  */
 export async function encodePacked(data, bitWidth, signed, shape, options = {}) {
   const opts =
@@ -2024,7 +2024,7 @@ export async function encodePacked(data, bitWidth, signed, shape, options = {}) 
 }
 
 /**
- * Synchronously decode any `1..=64`-bit integer or float `LPCodecD` chunk into
+ * Synchronously decode any `1..=64`-bit integer or float `LPCodec2` chunk into
  * `{ packedBytes, bitWidth, signed, isFloat, shape, toTypedArray() }`.
  */
 export function decodePackedSync(encoded, options = {}) {
@@ -2058,7 +2058,7 @@ export function decodePackedSync(encoded, options = {}) {
 }
 
 /**
- * Asynchronously decode any `1..=64`-bit integer or float `LPCodecD` chunk into
+ * Asynchronously decode any `1..=64`-bit integer or float `LPCodec2` chunk into
  * `{ packedBytes, bitWidth, signed, isFloat, shape, toTypedArray() }`.
  */
 export async function decodePacked(encoded, options = {}) {

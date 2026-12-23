@@ -1,5 +1,5 @@
 //! Formally verified strip-mined sub-chunk `out_dtype` decoding, partial decoding, and
-//! single-tile inspection/decode helpers (`"LPCodecD"`).
+//! single-tile inspection/decode helpers (`"LPCodec2"`).
 //!
 //! Peak transient memory for `decode_array_as_with_threads` is bounded to
 //! `num_elems * out_dtype.byte_width() + O(threads * tile_bytes)` — never allocating a

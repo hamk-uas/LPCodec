@@ -1,6 +1,6 @@
 /**
  * `zarrita` Zarr v3 `array_to_bytes` codec plugin and HTTP range-request sub-chunk box reader
- * for the Verus-verified `LPCodecD` codec (`"lpcodec-dev"`).
+ * for the Verus-verified `LPCodec2` codec (`"lpcodec"`).
  */
 
 import {
@@ -249,7 +249,7 @@ export class LpcodecZarritaCodec {
 }
 
 /**
- * Register `"lpcodec-dev"` (plus its Zarr v3 URI alias and `"numcodecs.lpcodec-dev"`) in `zarrita.registry`.
+ * Register `"lpcodec"` (plus its Zarr v3 URI alias and `"numcodecs.lpcodec"`) in `zarrita.registry`.
  *
  * ```ts
  * import * as zarr from "zarrita";
@@ -332,7 +332,7 @@ function normalizeZarrCodecConfig(rawCfg = {}) {
 }
 
 /**
- * Construct a complete, self-describing Zarr v3 `"lpcodec-dev"` codec metadata entry `{ name, configuration }`
+ * Construct a complete, self-describing Zarr v3 `"lpcodec"` codec metadata entry `{ name, configuration }`
  * for `zarrita.create(store, { codecs: [lpcodecCodecConfig(...)] })`.
  */
 export function lpcodecCodecConfig(configuration = {}) {
@@ -362,7 +362,7 @@ export function registerLpcodec(registry, options = {}) {
  * Read an axis-aligned box `[boxStart..+boxShape)` from a single Zarr chunk key inside any
  * `@zarrita/storage` `Readable` store (`FetchStore`, `FileSystemStore`, or custom store) using
  * HTTP / byte-range requests (`store.getRange`) so only the header prefix and intersecting
- * `LPCodecD` sub-chunks are downloaded and decoded.
+ * `LPCodec2` sub-chunks are downloaded and decoded.
  */
 export async function readSubchunkBoxFromStore(
   store,
@@ -519,8 +519,8 @@ async function inspectZarrV3ArrayMeta(arr, storeOptions) {
 }
 
 /**
- * Read back the complete normalized `"lpcodec-dev"` compression configuration stored in `zarr.json`
- * (automatically unwrapping `sharding_indexed` when sharded), or `null` if `arr` does not use `"lpcodec-dev"`.
+ * Read back the complete normalized `"lpcodec"` compression configuration stored in `zarr.json`
+ * (automatically unwrapping `sharding_indexed` when sharded), or `null` if `arr` does not use `"lpcodec"`.
  */
 export async function inspectZarrCodec(arr, options = {}) {
   const parsedMeta = await inspectZarrV3ArrayMeta(arr, options.storeOptions);
@@ -1214,11 +1214,11 @@ function copyStridedSubBoxIntoOut(outData, outStride, axesMeta, chunkGlobalStart
 }
 
 /**
- * Drop-in replacement for `zarrita.get(arr, selection, options)` with automatic `LPCodecD`
+ * Drop-in replacement for `zarrita.get(arr, selection, options)` with automatic `LPCodec2`
  * sub-chunk HTTP `Range` partial reads across unsharded and `sharding_indexed` Zarr v3 arrays.
  *
- * - When `arr` is backed by `"lpcodec-dev"` (directly or inside `sharding_indexed`), splits `selection`
- *   across intersecting chunks / outer shards, fetches only intersecting `LPCodecD` sub-chunks
+ * - When `arr` is backed by `"lpcodec"` (directly or inside `sharding_indexed`), splits `selection`
+ *   across intersecting chunks / outer shards, fetches only intersecting `LPCodec2` sub-chunks
  *   (using the 64 KiB single-RTT inner-chunk fast path on sharded stores), squeezes integer-indexed
  *   axes, and returns `{ data, shape, stride }` (or a scalar when all axes are integer-indexed).
  * - When `arr` uses any other Zarr codec (e.g. `zstd` or `bytes` coordinate arrays in the same store),

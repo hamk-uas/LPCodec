@@ -2588,7 +2588,7 @@ fn multigen_seed_replay_and_reencode_preserving_dither() {
         cur_enc = next_enc;
     }
 
-    // Arbitrary `subchunk_shape` re-tiling (`[64] -> [32]`) on a dithered `"LPCodecD"` chunk
+    // Arbitrary `subchunk_shape` re-tiling (`[64] -> [32]`) on a dithered `"LPCodec2"` chunk
     // succeeds unconditionally with ZERO bit drift!
     let mut retile_re = EncodeConfig::with_effort(Effort::Best);
     retile_re.tolerance = Tolerance::Absolute { max_error: 0.05 };

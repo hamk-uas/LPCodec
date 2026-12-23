@@ -1,11 +1,11 @@
 //! Verified FPU-free integer (`int_step`) and floating-point (`bitround_raw`, dyadic `Absolute`,
-//! and `$C^0$` read-plus-shot-noise `AbsAndRel`) accuracy bounds and quantizers for `LPCodecD`.
+//! and continuous `AbsAndRel`) accuracy bounds and quantizers for `LPCodec2`.
 
 use crate::dtype::{Dtype, NodataValue, read_raw_element, write_raw_element};
 use crate::error::LpcodecError;
 use vstd::prelude::*;
 
-/// Accuracy / bounded-error tolerance for `LPCodecD` encoding.
+/// Accuracy / bounded-error tolerance for `LPCodec2` encoding.
 ///
 /// `Tolerance::Lossless` (the default) guarantees exact bit-for-bit identity (`decode(encode(x)) == x`).
 /// `Absolute`, `Relative`, and `AbsAndRel` enable noise-floor-calibrated bounded-error compression

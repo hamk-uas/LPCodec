@@ -708,7 +708,7 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
         expected_dtype: str,
         expected_shape: tuple[int, ...],
     ) -> tuple[ChunkDirectory, bytes, int] | None:
-        """Fetch and parse only the LPCodecD header + sub-chunk directory via bounded prefix reads."""
+        """Fetch and parse only the LPCodec2 header + sub-chunk directory via bounded prefix reads."""
         prefix_len = _INITIAL_PREFIX_BYTES
         while True:
             buf = await byte_getter.get(
@@ -1743,7 +1743,7 @@ def iter_zarr_subchunks(
 ) -> Iterator[DecodedSubchunk]:
     """Stream decoded `DecodedSubchunk` tiles intersecting `selection` from a Zarr v3 `zarr.Array`.
 
-    Fetches only the intersecting shard indices and `LPCodecD` sub-chunk byte ranges and decodes +
+    Fetches only the intersecting shard indices and `LPCodec2` sub-chunk byte ranges and decodes +
     casts each batch without holding the GIL, keeping peak memory bounded to `batch_tiles` sub-chunks.
     Each yielded `sc` exposes `sc.slices` (`sc.selection_slices`) relative to `selection`, plus
     `sc.array_slices` and `sc.chunk_slices`.

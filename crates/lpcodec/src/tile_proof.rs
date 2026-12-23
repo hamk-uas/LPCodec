@@ -1,5 +1,5 @@
 //! Formally verified ND sub-chunk tile extraction, scattering, and global-to-tile partition
-//! bijection for `"LPCodecD"` Revision-0.
+//! bijection for `"LPCodec2"` Revision-0.
 
 use crate::dtype::{Dtype, read_raw_element, write_raw_element};
 #[cfg(verus_only)]

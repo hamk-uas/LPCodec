@@ -491,7 +491,7 @@ fn cli_lpcodecd_mux_and_valid_range() {
     let dir = temp_dir("mux_vr");
     let bin = env!("CARGO_BIN_EXE_lpcodec");
 
-    // 1. `--valid-range 0.0:1.0` on dithered float32 + `"format":"LPCodecD"` inspection:
+    // 1. `--valid-range 0.0:1.0` on dithered float32 + `"format":"LPCodec2"` inspection:
     let refl: Vec<u8> = (0..64)
         .flat_map(|i| ((i as f32) / 63.0).to_bits().to_le_bytes())
         .collect();

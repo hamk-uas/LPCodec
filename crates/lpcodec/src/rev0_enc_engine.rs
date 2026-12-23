@@ -1,4 +1,4 @@
-//! Internal self-contained `"LPCodecD"` Revision-0 heuristic encoder engine.
+//! Internal self-contained `"LPCodec2"` Revision-0 heuristic encoder engine.
 //! All items sit behind postcondition-free hints whose outputs are deductively
 //! validated against `spec_decode_array` and elementwise accuracy/dither specs
 //! in `rev0_encode.rs`.
@@ -385,7 +385,7 @@ pub(crate) mod bitstream {
 }
 
 pub(crate) mod cast {
-    // 100% FPU-free reader-side `out_dtype` conversion and rounding for `LPCodecD`
+    // 100% FPU-free reader-side `out_dtype` conversion and rounding for `LPCodec2`
     // (covering all 12 standard scalar dtypes plus arbitrary `1..=64`-bit `IntBits(W)` / `UintBits(W)`).
     // 
     // Supports deterministic `NearestEven` (IEEE-754 `roundTiesToEven`), `Truncate` (`roundTowardZero`,
@@ -1121,7 +1121,7 @@ pub(crate) mod cast {
 pub(crate) mod categorical {
     // Unified categorical-value dictionary, 3D causal neighbor-match + `Dual(Subexp | Rice)` rank
     // coding, pure classification/segmentation sub-chunks (`2 <= K <= 256`), and mixed
-    // categorical-plus-continuous sub-chunk overlays for `LPCodecD`.
+    // categorical-plus-continuous sub-chunk overlays for `LPCodec2`.
     // 
     // Design invariants:
     // 1. **Zero new probability tables or state machines:** Reuses `encode_mask`/`decode_mask` (`mask.rs`)
@@ -2738,7 +2738,7 @@ pub(crate) mod dither {
     // Chunk-global `Threefry-4x32-12` counter-based RNG (Salmon et al., SC 2011),
     // data-independent CSPRNG chunk keying, unclipped 16-bit FPU-free subtractive dithering,
     // decoupled finite-outlier passthrough (`pt_words`), and closed-loop `Q8` N-D product
-    // dither-conditioned prediction for `LPCodecD`.
+    // dither-conditioned prediction for `LPCodec2`.
 
     use super::bitstream::{BitReader, BitWriter};
     use super::dtype::{
@@ -2865,7 +2865,7 @@ pub(crate) mod dither {
         f()
     }
 
-    /// Accumulated diagnostic comparison of `LPCodecD` (`PIPE`/dense/sparse) residual coding against
+    /// Accumulated diagnostic comparison of `LPCodec2` (`PIPE`/dense/sparse) residual coding against
     /// causal 16-bucket Krichevsky–Trofimov (`KT`) adaptive range coding and oracle conditional entropy.
     #[derive(Debug, Clone, Copy, Default)]
     pub(crate) struct PipeEntropyAudit {
@@ -2875,9 +2875,9 @@ pub(crate) mod dither {
         pub(crate) kt_won_tiles: u64,
         pub(crate) actual_payload_bits: u64,
         pub(crate) actual_res_bits: u64,
-        /// Exact 1-bit-gated hybrid (`min(LPCodecD_res, KT_Rng16) + 1` bit per coarse tile).
+        /// Exact 1-bit-gated hybrid (`min(LPCodec2_res, KT_Rng16) + 1` bit per coarse tile).
         pub(crate) gated_kt_res_bits: f64,
-        /// Unreachable 1-bit-gated oracle 16-bucket conditional Shannon entropy `min(LPCodecD_res, Oracle_Cond16)`.
+        /// Unreachable 1-bit-gated oracle 16-bucket conditional Shannon entropy `min(LPCodec2_res, Oracle_Cond16)`.
         pub(crate) gated_oracle_res_bits: f64,
         /// Unconditioned per-tile scalar Shannon entropy `H(R)`.
         pub(crate) uncond_shannon_res_bits: f64,
@@ -7595,7 +7595,7 @@ pub(crate) mod dtype {
             }
         }
 
-        /// Write canonical `LPCodecD` chunk-header dtype tag (`4` bits for the 12 byte/word types;
+        /// Write canonical `LPCodec2` chunk-header dtype tag (`4` bits for the 12 byte/word types;
         /// `4 + 6 = 10` bits for non-power-of-two / sub-byte `IntBits(w)` & `UintBits(w)`).
         #[inline]
         pub(crate) fn write_header(self, writer: &mut BitWriter) -> Result<(), LpcodecError> {
@@ -7609,7 +7609,7 @@ pub(crate) mod dtype {
             Ok(())
         }
 
-        /// Read canonical `LPCodecD` chunk-header dtype tag, rejecting duplicate encodings of `8/16/32/64`.
+        /// Read canonical `LPCodec2` chunk-header dtype tag, rejecting duplicate encodings of `8/16/32/64`.
         #[inline]
         pub(crate) fn read_header(reader: &mut BitReader<'_>) -> Result<Self, LpcodecError> {
             let id = reader.read_bits(4)? as u8;
@@ -14849,7 +14849,7 @@ pub(crate) mod nd {
         /// Number of representative sub-chunks sampled by `GreedyCorr` / `GreedyForward` / `Exhaustive`.
         /// Set to `0` to evaluate on ALL sub-chunks.
         pub(crate) order_sample_subchunks: usize,
-        /// `LPCodecD` 1-lag predictor startup / gap-reentry coefficient rule.
+        /// `LPCodec2` 1-lag predictor startup / gap-reentry coefficient rule.
         pub(crate) startup_mode: StartupMode,
         /// Fit 1-tap AR(1) `(c1, 0)` on short axes (`axis_len == 2` body / `axis_len == 3` delta) or sparse triples.
         pub(crate) short_axis_ar1: bool,
@@ -14933,7 +14933,7 @@ pub(crate) mod nd {
     }
 
     impl EncodeConfig {
-        /// Recommended `LPCodecD` preset (`Effort::Default`) enabling all verified framing, startup, short-gap,
+        /// Recommended `LPCodec2` preset (`Effort::Default`) enabling all verified framing, startup, short-gap,
         /// `DualEntropyHist` Rice/Subexp hybrid, `AdaptiveSignMagFast`, `IntMult` binary-GCD, sub-50%
         /// `+0.0f` exponent-squeeze, neighbor-match `Palette`, and closed-loop dither-conditioned defaults.
         pub(crate) fn lpcodecd_default() -> Self {
@@ -20779,7 +20779,7 @@ pub(crate) mod nd {
         best_plan
     }
 
-    /// Encode an arbitrary ND C-contiguous little-endian byte buffer into a self-describing `LPCodecD` chunk.
+    /// Encode an arbitrary ND C-contiguous little-endian byte buffer into a self-describing `LPCodec2` chunk.
     pub(crate) fn encode_array(
         data: &[u8],
         dtype: Dtype,
@@ -22499,7 +22499,7 @@ pub(crate) mod nd {
         let hdr = parse_chunk_header_ext(knot_pkt, expected_knots, None, false)?;
         if hdr.dtype != Dtype::U8 || hdr.lossy_enabled {
             return Err(LpcodecError::InvalidHeader(
-                "SmoothKnot packet must be lossless U8 LPCodecD chunk",
+                "SmoothKnot packet must be lossless U8 LPCodec2 chunk",
             ));
         }
         let dec = decode_array_from_parsed_header(knot_pkt, hdr, 1)?;
@@ -22851,12 +22851,12 @@ pub(crate) mod nd {
         Ok((out_orig, wide_orig))
     }
 
-    /// Decode an `LPCodecD` chunk buffer (`1` thread), enforcing `max_elements` before allocating output memory.
+    /// Decode an `LPCodec2` chunk buffer (`1` thread), enforcing `max_elements` before allocating output memory.
     pub(crate) fn decode_array(encoded: &[u8], max_elements: usize) -> Result<DecodedArray, LpcodecError> {
         decode_array_with_threads(encoded, max_elements, 1)
     }
 
-    /// Decode an `LPCodecD` chunk buffer across `num_threads` worker threads (`100%` byte-identical to `1` thread).
+    /// Decode an `LPCodec2` chunk buffer across `num_threads` worker threads (`100%` byte-identical to `1` thread).
     pub(crate) fn decode_array_with_threads(
         encoded: &[u8],
         max_elements: usize,
@@ -22973,7 +22973,7 @@ pub(crate) mod nd {
                 let mut all = Vec::with_capacity(num_tiles);
                 for h in handles {
                     let part = h.join().map_err(|_| {
-                        LpcodecError::InvalidHeader("LPCodecD decode worker panicked")
+                        LpcodecError::InvalidHeader("LPCodec2 decode worker panicked")
                     })??;
                     all.extend(part);
                 }
@@ -23023,7 +23023,7 @@ pub(crate) mod nd {
         pub(crate) byte_len: usize,
     }
 
-    /// Parsed `LPCodecD` chunk header and byte-offset directory (usable from an HTTP `Range` prefix).
+    /// Parsed `LPCodec2` chunk header and byte-offset directory (usable from an HTTP `Range` prefix).
     #[derive(Debug, Clone)]
     pub(crate) struct ChunkDirectory {
         hdr: ParsedChunkHeader,
@@ -23256,7 +23256,7 @@ pub(crate) mod nd {
         }
     }
 
-    /// Parse an `LPCodecD` chunk directory from an initial prefix window `prefix_bytes`
+    /// Parse an `LPCodec2` chunk directory from an initial prefix window `prefix_bytes`
     /// (such as the first `16 KiB` fetched via HTTP `Range`).
     ///
     /// If `prefix_bytes` ends inside the header or sub-chunk directory, returns
@@ -23395,7 +23395,7 @@ pub(crate) mod nd {
         })
     }
 
-    /// Parse an `LPCodecD` chunk directory from a complete encoded chunk buffer.
+    /// Parse an `LPCodec2` chunk directory from a complete encoded chunk buffer.
     pub(crate) fn parse_chunk_directory(
         encoded: &[u8],
         max_elements: usize,
@@ -23695,7 +23695,7 @@ pub(crate) mod nd {
                 let mut merged = Vec::with_capacity(n_tiles);
                 for h in handles {
                     let part = h.join().map_err(|_| {
-                        LpcodecError::InvalidHeader("LPCodecD partial decode worker panicked")
+                        LpcodecError::InvalidHeader("LPCodec2 partial decode worker panicked")
                     })??;
                     merged.extend(part);
                 }
@@ -23778,7 +23778,7 @@ pub(crate) mod nd {
         )
     }
 
-    /// Decode an `LPCodecD` chunk directly into `dst_spec.out_dtype` (`1` thread), converting per tile
+    /// Decode an `LPCodec2` chunk directly into `dst_spec.out_dtype` (`1` thread), converting per tile
     /// in L1 scratch without allocating an intermediate source-dtype chunk buffer.
     pub(crate) fn decode_array_as(
         encoded: &[u8],
@@ -23912,7 +23912,7 @@ pub(crate) mod nd {
                 let mut all = Vec::with_capacity(dir.num_tiles);
                 for h in handles {
                     let part = h.join().map_err(|_| {
-                        LpcodecError::InvalidHeader("LPCodecD decode_as worker panicked")
+                        LpcodecError::InvalidHeader("LPCodec2 decode_as worker panicked")
                     })??;
                     all.extend(part);
                 }
@@ -24216,8 +24216,8 @@ pub(crate) mod nd {
         }
     }
 
-    /// Concatenate `K >= 1` pre-encoded single-subchunk `[1, D_1, ..., D_{m-1}]` `LPCodecD` frames
-    /// into a single `[K, D_1, ..., D_{m-1}]` `LPCodecD` Zarr v3 chunk **without decompressing or
+    /// Concatenate `K >= 1` pre-encoded single-subchunk `[1, D_1, ..., D_{m-1}]` `LPCodec2` frames
+    /// into a single `[K, D_1, ..., D_{m-1}]` `LPCodec2` Zarr v3 chunk **without decompressing or
     /// re-encoding a single payload bit**.
     pub(crate) fn mux_subchunk_frames(frames: &[&[u8]]) -> Result<Vec<u8>, LpcodecError> {
         if frames.is_empty() {
@@ -24360,19 +24360,19 @@ pub(crate) mod nd {
         Ok(out)
     }
 
-    /// Read the 128-bit `chunk_key` stored in an `LPCodecD` chunk header (`None` for lossless/undithered chunks).
+    /// Read the 128-bit `chunk_key` stored in an `LPCodec2` chunk header (`None` for lossless/undithered chunks).
     pub(crate) fn inspect_chunk_dither_key(encoded: &[u8]) -> Result<Option<[u32; 4]>, LpcodecError> {
         let hdr = parse_chunk_header(encoded, usize::MAX)?;
         Ok(hdr.chunk_key)
     }
 
-    /// Read the `ValidRange` stored in an `LPCodecD` chunk header (`ValidRange::None` when unbounded).
+    /// Read the `ValidRange` stored in an `LPCodec2` chunk header (`ValidRange::None` when unbounded).
     pub(crate) fn inspect_chunk_valid_range(encoded: &[u8]) -> Result<ValidRange, LpcodecError> {
         let hdr = parse_chunk_header(encoded, usize::MAX)?;
         Ok(hdr.valid_range.to_valid_range())
     }
 
-    /// Inspect any chunk-header `ChunkCategoricalDict` stored in an `LPCodecD` packet.
+    /// Inspect any chunk-header `ChunkCategoricalDict` stored in an `LPCodec2` packet.
     pub(crate) fn inspect_chunk_categorical_dict(
         encoded: &[u8],
     ) -> Result<Option<ChunkCategoricalDict>, LpcodecError> {
@@ -24380,7 +24380,7 @@ pub(crate) mod nd {
         Ok(hdr.cat_dict)
     }
 
-    /// Re-encode an existing `LPCodecD` chunk under `new_config` (including **arbitrary changes in
+    /// Re-encode an existing `LPCodec2` chunk under `new_config` (including **arbitrary changes in
     /// `subchunk_shape`, `order_strategy`, and `effort`**, and even without re-supplying `tolerance`,
     /// `sigma_map`, or `categorical_values`!), replaying the original chunk's 128-bit `chunk_key`,
     /// `valid_range`, semantic `ChunkCategoricalDict`, and `ChunkLossySpec` with self-detecting
@@ -26583,7 +26583,7 @@ pub(crate) mod predictor {
 }
 
 pub(crate) mod pretransform {
-    // Pillar-5 pre-transforms for `LPCodecD`:
+    // Pillar-5 pre-transforms for `LPCodec2`:
     // 1. Shift-only Stein binary `GCD` integer factor scaling (`IntMult`: `x = base + q * mult`).
     // 2. Sub-50% exact-`+0.0` float & discontinuous-`0` integer background pre-masking.
     // (Categorical / `Palette` coding lives in `super::categorical`.)
@@ -27224,7 +27224,7 @@ pub(crate) mod quant {
         Ok(r)
     }
 
-    /// Canonical validated raw bit bounds `(min_raw, max_raw)` stored in `LPCodecD` lossy chunk headers.
+    /// Canonical validated raw bit bounds `(min_raw, max_raw)` stored in `LPCodec2` lossy chunk headers.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     pub(crate) struct ResolvedValidRange {
         pub(crate) min_raw: Option<u64>,
@@ -27449,7 +27449,7 @@ pub(crate) mod quant {
         #[default]
         Error,
         /// Preserve valid finite pixels whose map entry is `NaN`, `±Inf`, or `<= 0.0` losslessly
-        /// via `LPCodecD`'s decoupled finite-outlier passthrough (`pt_words`) without forcing the
+        /// via `LPCodec2`'s decoupled finite-outlier passthrough (`pt_words`) without forcing the
         /// surrounding sub-chunk lossless.
         Lossless,
     }
@@ -27873,7 +27873,7 @@ pub(crate) mod quant {
 
 pub(crate) mod step_map {
     // Chunk-global lossy lattice & spatially varying step-map specifications (`ChunkLossySpec`)
-    // for `LPCodecD`:
+    // for `LPCodec2`:
     // - Uniform chunk lattices (`IntUniform`, `FloatAbsUniform`, `FloatRel`),
     // - Exact FPU-free $C^0$ piecewise-dyadic read-plus-shot-noise companding (`FloatShotCompand`),
     // - Chunk-global exact 1D per-slice step tables (`ExactSlicesInt`, `ExactSlicesFloat`),
@@ -27964,7 +27964,7 @@ pub(crate) mod step_map {
         }
     }
 
-    /// Chunk-global lossy quantization lattice specification stored once in `LPCodecD` chunk headers.
+    /// Chunk-global lossy quantization lattice specification stored once in `LPCodec2` chunk headers.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub(crate) enum ChunkLossySpec {
         IntUniform {

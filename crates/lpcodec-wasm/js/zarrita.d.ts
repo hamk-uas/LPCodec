@@ -20,7 +20,7 @@ export interface ZarritaLikeChunk {
   stride: number[];
 }
 
-/** Zarr v3 `array_to_bytes` codec adapter for `zarrita.js` backed by the Verus-verified `LPCodecD` WASM engine. */
+/** Zarr v3 `array_to_bytes` codec adapter for `zarrita.js` backed by the Verus-verified `LPCodec2` WASM engine. */
 export declare class LpcodecZarritaCodec {
   readonly kind = "array_to_bytes";
   constructor(configuration?: Record<string, unknown>, meta?: ZarritaLikeChunkMeta);
@@ -177,7 +177,7 @@ export interface LpcodecZarritaGetOptions extends DecodeOptions {
   v3DefaultChunkKey?: boolean;
   nodataMode?: "fill_value" | "nan_only" | "nan" | "none";
   storeOptions?: { signal?: AbortSignal };
-  /** Optional explicit fallback `get(arr, selection, options)` for non-`"lpcodec-dev"` arrays. */
+  /** Optional explicit fallback `get(arr, selection, options)` for non-`"lpcodec"` arrays. */
   fallbackGet?: (arr: unknown, selection: unknown, options?: unknown) => Promise<unknown>;
 }
 
@@ -230,9 +230,9 @@ export type LpcodecGetResult<
     : ZarritaLikeChunk | number | bigint;
 
 /**
- * Drop-in replacement for `zarrita.get(arr, selection, options)` that performs `LPCodecD`
+ * Drop-in replacement for `zarrita.get(arr, selection, options)` that performs `LPCodec2`
  * sub-chunk HTTP `Range` partial reads across intersecting chunks / `sharding_indexed` shards
- * when `arr` uses `"lpcodec-dev"`, and delegates to `zarrita.get` otherwise.
+ * when `arr` uses `"lpcodec"`, and delegates to `zarrita.get` otherwise.
  */
 export declare function get<
   Arr extends {

@@ -1,4 +1,4 @@
-//! Deductively verified Revision-0 (`b"LPCodecD"`) chunk-global lossy lattice & step-map module
+//! Deductively verified Revision-0 (`b"LPCodec2"`) chunk-global lossy lattice & step-map module
 //! (`ChunkLossySpec`) in Verus:
 //! - `AxisKnotMode` (`Broadcast`, `ExactSlice`, `SmoothM8`, `SmoothM16`) & knot grid geometry;
 //! - Strictly monotonic FPU-free `float_q4_sbits` and `int_q4_step` evaluators;

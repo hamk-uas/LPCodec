@@ -35,8 +35,8 @@ array.store_metadata()?;
 
 Standard `zarrs::Array::retrieve_array_subset` enforces the array's declared `zarr.json` `data_type`. When one canonical `float32`/`float64`/`int16` archive serves memory-constrained ML (`BF16`/`F16`) or custom streaming pipelines:
 
-- **`retrieve_subset_as(&array, &subset, out_spec, &CodecOptions::default())`:** Fetches only intersecting shards, chunks, and `"LPCodecD"` sub-chunks via byte-range requests and converts each sub-chunk in L1 scratch (`NearestEven` for minimum MSE, `Stochastic` via `Threefry-4x32-12` before spatial/temporal averaging, `Truncate`, `with_saturate_overflow(true)` to protect `±Inf` sentinels on `F16`, and `with_nodata_to_nan(true)` for integer sentinels).
-- **`decode_chunk_subchunks_with` / `decode_chunk_subchunks_as_with`:** Streams decoded `(tile_idx, origin, shape, tile_le_bytes)` sub-chunks across worker threads in $O(\text{threads} \cdot n_{\text{tile}})$ RAM for custom reductions, pooling, or block quantization without materializing the full chunk.
+- **`retrieve_subset_as(&array, &subset, out_spec, &CodecOptions::default())`:** Fetches only intersecting shards, chunks, and `"LPCodec2"` sub-chunks via byte-range requests and converts each sub-chunk in L1 scratch (`NearestEven` for minimum MSE, `Stochastic` via `Threefry-4x32-12` before spatial/temporal averaging, `Truncate`, `with_saturate_overflow(true)` to protect `±Inf` sentinels on `F16`, and `with_nodata_to_nan(true)` for integer sentinels).
+- **`decode_chunk_subchunks_with` / `decode_chunk_subchunks_as_with`:** Streams decoded `(tile_idx, origin, shape, tile_le_bytes)` sub-chunks across worker threads in `O(threads * n_tile)` RAM for custom reductions, pooling, or block quantization without materializing the full chunk.
 
 ## Links
 

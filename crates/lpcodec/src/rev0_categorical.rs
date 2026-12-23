@@ -1,4 +1,4 @@
-//! Deductively verified Revision-0 (`b"LPCodecD"`) unified categorical dictionary,
+//! Deductively verified Revision-0 (`b"LPCodec2"`) unified categorical dictionary,
 //! truncated-binary + Lehmer active subset coding, 3D `(left, above, prev_slice)` causal
 //! neighbor-match + `Dual(Subexp | Rice+Esc16)` rank decoding, pure `Palette` sub-chunk
 //! decoding, and mixed continuous+categorical semantic overlay decoding in Verus.

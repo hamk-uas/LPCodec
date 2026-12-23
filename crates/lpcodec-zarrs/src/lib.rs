@@ -136,7 +136,7 @@ impl From<InvalidMapEntryPolicy> for LpcodecNanSigmaPolicy {
 /// Accuracy / bounded-error tolerance in Zarr v3 JSON metadata.
 ///
 /// Unknown future encoder-only `tolerance` modes deserialize cleanly into `UnknownEncoderMode`
-/// so read-only `Array::open` and full/partial decoding of future `"LPCodecD"` stores always succeed
+/// so read-only `Array::open` and full/partial decoding of future `"LPCodec2"` stores always succeed
 /// (failing only if encoding is attempted with an unrecognized mode).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum LpcodecToleranceConfig {
@@ -147,7 +147,7 @@ pub enum LpcodecToleranceConfig {
     Absolute { max_error: f64 },
     /// Per-axis absolute maximum error `|x_hat[..., c, ...] - x[..., c, ...]| <= max_errors[c]`
     /// along logical chunk dimension `axis` (e.g., Matryoshka-graded embedding channels or
-    /// multi-band instrument noise floors). Decoded chunks remain 100% self-describing `"LPCodecD"`.
+    /// multi-band instrument noise floors). Decoded chunks remain 100% self-describing `"LPCodec2"`.
     PerAxisAbsolute {
         axis: usize,
         max_errors: Vec<f64>,
@@ -938,7 +938,7 @@ impl Default for LpcodecCodecConfiguration {
 
 type HeteroChunkOverride<'a> = (&'a [u8], &'a [usize], bool, f64, InvalidMapEntryPolicy);
 
-/// Zarr v3 `ArrayToBytes` codec wrapping the formally verified `"LPCodecD"` engine.
+/// Zarr v3 `ArrayToBytes` codec wrapping the formally verified `"LPCodec2"` engine.
 #[derive(Debug, Clone)]
 pub struct LpcodecCodec {
     config: LpcodecCodecConfiguration,
@@ -1691,7 +1691,7 @@ fn is_prefix_past_eof_error(err: &CodecError) -> bool {
     }
 }
 
-/// Fetch and parse only the `"LPCodecD"` header + sub-chunk byte-length directory using bounded prefix reads.
+/// Fetch and parse only the `"LPCodec2"` header + sub-chunk byte-length directory using bounded prefix reads.
 ///
 /// If a chunk is smaller than the speculative prefix window on a strict `ByteRange` store (such as
 /// `FilesystemStore` or `MemoryStore`), falls back cleanly to a single full-chunk read and returns
@@ -1762,7 +1762,7 @@ fn fetch_chunk_directory(
     Ok(Some(FetchedDirectory { dir, cached_full }))
 }
 
-/// True sub-chunk partial decoder for `"LPCodecD"` chunks in `zarrs`.
+/// True sub-chunk partial decoder for `"LPCodec2"` chunks in `zarrs`.
 ///
 /// After the initial header-window prefix read in `fetch_chunk_directory`, delegates tile
 /// planning, intersecting sub-chunk decoding, and element gathering to `lpcodec`'s Verus-verified
@@ -2335,7 +2335,7 @@ pub fn extract_array_lpcodec_config<TStorage: ?Sized>(
 
 /// Read an axis-aligned `subset` from a Zarr v3 `Array` (unsharded or `sharding_indexed`) directly
 /// into `out_spec.out_dtype` native-endian bytes (`Vec<u8>`), fetching ONLY intersecting shards,
-/// chunks, and `"LPCodecD"` ND sub-chunks via byte-range requests and converting inside L1 scratch
+/// chunks, and `"LPCodec2"` ND sub-chunks via byte-range requests and converting inside L1 scratch
 /// without allocating full-chunk source-dtype buffers.
 pub fn retrieve_subset_as<TStorage: ?Sized + ReadableStorageTraits + 'static>(
     array: &Array<TStorage>,
@@ -2427,7 +2427,7 @@ pub fn retrieve_subset_as<TStorage: ?Sized + ReadableStorageTraits + 'static>(
 
     // Fast path for `sharding_indexed` Zarr v3 arrays backed by inner `LpcodecCodec`:
     // uses `ArrayShardedReadableExtCache` to read each shard index once and byte-range-slices
-    // only intersecting inner `"LPCodecD"` chunks and sub-chunks!
+    // only intersecting inner `"LPCodec2"` chunks and sub-chunks!
     if let Some((inner_lp_codec, inner_chunk_shape)) = sharded_lp {
         let subchunk_grid = array.subchunk_grid();
         let Some(inner_chunks) = subchunk_grid
@@ -2583,7 +2583,7 @@ pub fn retrieve_subset_as<TStorage: ?Sized + ReadableStorageTraits + 'static>(
 /// Error returned by [`decode_chunk_subchunks_with`] and [`decode_chunk_subchunks_as_with`].
 #[derive(Debug, PartialEq, Eq)]
 pub enum SubchunkVisitError<E> {
-    /// Failed to parse or decode the `"LPCodecD"` chunk or sub-chunk.
+    /// Failed to parse or decode the `"LPCodec2"` chunk or sub-chunk.
     Codec(lpcodec::LpcodecError),
     /// User visitor callback returned `Err(E)`.
     Callback(E),
@@ -2607,7 +2607,7 @@ impl<E: std::error::Error + 'static> std::error::Error for SubchunkVisitError<E>
     }
 }
 
-/// Stream every decoded ND sub-chunk of an `"LPCodecD"` chunk (in stored wire `dtype`) to visitor `f`
+/// Stream every decoded ND sub-chunk of an `"LPCodec2"` chunk (in stored wire `dtype`) to visitor `f`
 /// `(tile_index, origin, shape, tile_le_bytes)` using up to `num_threads` worker threads
 /// (`0` = automatic `available_parallelism()`, `1` = single-threaded).
 pub fn decode_chunk_subchunks_with<E, F>(
@@ -2629,7 +2629,7 @@ where
     )
 }
 
-/// Stream every decoded ND sub-chunk of an `"LPCodecD"` chunk converted into `out_spec.out_dtype`
+/// Stream every decoded ND sub-chunk of an `"LPCodec2"` chunk converted into `out_spec.out_dtype`
 /// to visitor `f` `(tile_index, origin, shape, tile_le_bytes)` using up to `num_threads` threads.
 pub fn decode_chunk_subchunks_as_with<E, F>(
     encoded: &[u8],

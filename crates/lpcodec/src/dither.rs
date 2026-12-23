@@ -1,6 +1,6 @@
 //! Formally verified `Threefry-4x32-12` Counter-Based RNG (Salmon et al., SC 2011),
 //! chunk-global 128-bit key/counter addressing, and FPU-free subtractive dithering operators
-//! and integrity theorems for `"LPCodecD"` Revision-0.
+//! and integrity theorems for `"LPCodec2"` Revision-0.
 
 use crate::dtype::{
     Dtype, NodataValue, int_raw_to_signed, int_signed_to_raw, read_raw_element, write_raw_element,
@@ -1645,7 +1645,7 @@ pub(crate) fn check_valid_float_scale_sub_bits(dtype: Dtype, sbits: u64) -> (ok:
 }
 
 /// Coset-dither integrity predicate for integer `Tolerance::Absolute` / heteroscedastic maps in
-/// `"LPCodecD"` Revision-0: element `global_idx` is either zero-error exact passthrough (`recon == raw`)
+/// `"LPCodec2"` Revision-0: element `global_idx` is either zero-error exact passthrough (`recon == raw`)
 /// or reconstructed by Revision-0's unclipped-boundary `int_dither_recon_rev0_spec` on an odd step `>= 3`
 /// at `(chunk_key, global_idx)`.
 pub open spec fn int_elem_dither_or_exact_spec(
@@ -1698,7 +1698,7 @@ pub open spec fn compand_dither_recon_opaque_spec(
 }
 
 /// Coset-dither integrity predicate for float `Tolerance::Absolute` / `from_noise_sigma` / heteroscedastic
-/// maps in `"LPCodecD"` Revision-0: element `global_idx` is either zero-error exact passthrough
+/// maps in `"LPCodec2"` Revision-0: element `global_idx` is either zero-error exact passthrough
 /// (`recon == raw`, or `-0.0 -> +0.0` when `!keep_signed_zero`), reconstructed by `float_abs_dither_recon_rev0_spec`
 /// (`1 <= b_bits <= 16`), or reconstructed by `compand_dither_recon_opaque_spec` (`FloatShotCompand`) at
 /// `(chunk_key, global_idx)`.
@@ -1986,7 +1986,7 @@ pub open spec fn float_rel_elem_dither_or_exact_spec(
 }
 
 /// Chunk-level coset-dither integrity predicate across all `num_elems` elements for `Absolute` /
-/// `from_noise_sigma` / heteroscedastic maps when `dither != DitherMode::None` in `"LPCodecD"` Revision-0
+/// `from_noise_sigma` / heteroscedastic maps when `dither != DitherMode::None` in `"LPCodec2"` Revision-0
 /// (indexed by chunk-global flat index `i`, independent of `sc_shape` and `perm`!).
 pub open spec fn chunk_abs_dither_integrity_spec(
     data: Seq<u8>,
@@ -2029,7 +2029,7 @@ pub open spec fn chunk_abs_dither_integrity_spec(
 }
 
 /// Chunk-level coset-dither + active-octave non-degeneracy predicate for `Relative` / `RelativeUnsignedZero`
-/// when `dither` is `AutoWithRelative` or `SeededWithRelative` in `"LPCodecD"` Revision-0
+/// when `dither` is `AutoWithRelative` or `SeededWithRelative` in `"LPCodec2"` Revision-0
 /// (indexed by chunk-global flat index `i`, independent of `sc_shape` and `perm`!).
 pub open spec fn chunk_rel_dither_integrity_spec(
     data: Seq<u8>,

@@ -1,4 +1,4 @@
-//! Formally verified `"LPCodecD"` Revision-0 chunk encoder, translation validator, and
+//! Formally verified `"LPCodec2"` Revision-0 chunk encoder, translation validator, and
 //! constructive `CHUNK_MODE_RAW` / dither fallback proofs (`0` `unsafe`, `0` `assume`, `0` `admit`).
 
 use crate::decoder::{
@@ -4942,7 +4942,7 @@ pub(crate) fn reencode_preserving_dither_rev0(
     }
 }
 
-/// Encode a packed arbitrary-width (`1..=64`-bit integer or standard float) array into `"LPCodecD"` Revision-0,
+/// Encode a packed arbitrary-width (`1..=64`-bit integer or standard float) array into `"LPCodec2"` Revision-0,
 /// deductively verified against `rev0_decoder::spec_decode_array_rev0` across both lossless and bounded-error modes.
 #[cfg_attr(verus_only, verifier::spinoff_prover)]
 #[cfg_attr(verus_only, verifier::rlimit(80))]

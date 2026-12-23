@@ -1,3 +1,14 @@
+//! Formally verified, integer-only decoding, zero-dependency Rust core implementing the
+//! **`"LPCodec2"`** multi-dimensional linear-predictive array chunk codec.
+//!
+//! - **Multi-dimensional (`0D`–`15D`)** lossless and bounded-error lossy array compression with
+//!   chunk-global `Threefry-4x32-12` subtractive dithering and optional `[min, max]` domain bounds.
+//! - **All 12 standard scalar dtypes** (`I8`..`U64`, `F16`, `BF16`, `F32`, `F64`) plus arbitrary
+//!   `1`–`63`-bit packed integers ([`Rev0Dtype`]) and unordered categorical dictionaries.
+//! - **Sub-chunk partial decoding & reader-side `out_dtype` conversion** via [`ChunkDirectory`],
+//!   [`plan_box_partial_decode`], [`gather_box_partial_decode_as`], and [`DecodeOutputSpec`].
+//! - **Deductively verified in Verus** with zero `unsafe` code and integer-only decoding.
+
 #![cfg_attr(not(verus_only), allow(unused_variables, unused_imports, unused_assignments, dead_code))]
 
 #[cfg(verus_only)]

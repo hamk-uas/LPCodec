@@ -1,12 +1,12 @@
-//! `LPCodec-Micro`: A zero-FPU, zero-heap, `#![no_std]` wire-compatible `LPCodecD` encoder
+//! `LPCodec-Micro`: A zero-FPU, zero-heap, `#![no_std]` wire-compatible `LPCodec2` encoder
 //! targeting constrained 32-bit microcontrollers such as the **Espressif ESP32-C6** (`RV32IMAC`)
 //! and autonomous passive acoustic / telemetry field nodes (e.g., AudioMoth-class recorders).
 //!
 //! # Architectural Highlights
-//! - **100% `LPCodecD` Revision-0 wire-compatible**: Every packet emitted by [`encode_subchunk`],
-//!   [`encode_chunk`], or [`mux_subchunks_to_chunk`] is a standard `b"LPCodecD"` stream decoded
-//!   directly by `lpcodec_lab::decode_array` (`parse_chunk_directory`, `decode_subchunks_box`, and
-//!   zero-generation-loss `reencode_preserving_dither`).
+//! - **100% `LPCodec2` wire-compatible**: Every packet emitted by [`encode_subchunk`],
+//!   [`encode_chunk`], or [`mux_subchunks_to_chunk`] is a standard `b"LPCodec2"` stream decoded
+//!   directly by `lpcodec::decode_array` / `lpcodec::decode_array_rev0` (`parse_chunk_directory`,
+//!   partial decoding, and zero-generation-loss `reencode_preserving_dither`).
 //! - **Zero hardware FPU & zero 64-bit software division**: All bit-packing, wrapping arithmetic,
 //!   integer `IntUniform` quantization, Yule–Walker Q4 `AR(2)` + 31-byte `STEPDOWN_RECIP_31B`
 //!   1-lag startup, cross-channel gain fitting, and `O(W)` subexponential `k` optimization reduce
@@ -18,7 +18,7 @@
 //! - **Strict MTU safety**: [`encode_subchunk`] never writes more than `1 + N * elem_bytes` bytes,
 //!   falling back deterministically to `ScMode::Raw` (`0x07`) whenever prediction does not help.
 //! - **Zero-transcode Cloud Zarr v3 ingest (`u8`/`u16`/`u32` directory)**: [`mux_subchunks_to_chunk`]
-//!   concatenates `K` compressed sensor packets into a multi-subchunk `LPCodecD` Zarr v3 chunk
+//!   concatenates `K` compressed sensor packets into a multi-subchunk `LPCodec2` Zarr v3 chunk
 //!   (using 1-byte `u8` directory entries whenever all packets fit in `<= 256` bytes) without
 //!   decompressing or re-encoding a single bit.
 
@@ -498,7 +498,7 @@ fn round_div_u32(n: u32, step: u32) -> u32 {
 }
 
 /// Sanitize `int_step` into `1` (lossless) or an odd integer `>= 3` (`|x_hat - x| <= step / 2`)
-/// for `LPCodecD`'s `ChunkLossySpec::IntUniform`.
+/// for `LPCodec2`'s `ChunkLossySpec::IntUniform`.
 #[inline]
 pub fn sanitize_int_step_32(dtype: MicroDtype, raw_step: u32) -> u32 {
     let max_step = dtype.width_mask();
@@ -531,7 +531,7 @@ pub fn sanitize_int_step_32(dtype: MicroDtype, raw_step: u32) -> u32 {
     step
 }
 
-/// Deterministic effective bit width `eff_width in 1..=W` matching `LPCodec1`'s `int_quant_eff_width`.
+/// Deterministic effective bit width `eff_width in 1..=W` matching `lpcodec`'s `int_quant_eff_width`.
 #[inline]
 pub fn int_quant_eff_width_32(dtype: MicroDtype, int_step: u32) -> u32 {
     let w = dtype.bit_width();
@@ -1384,7 +1384,7 @@ fn write_residual_layer(
         }
     }
 
-    // Emit `slice_mode` BEFORE `use_rice` (`LPCodecD` Revision-0 grammar):
+    // Emit `slice_mode` BEFORE `use_rice` (`LPCodec2` grammar):
     if can_last && can_first {
         let code = if use_last_axis { 1u32 } else { 0u32 };
         w.write_bits(code, 2);
@@ -1433,7 +1433,7 @@ fn write_residual_layer(
     }
 }
 
-/// Write a complete `LPCodecD` Revision-0 chunk header + optional `u8`/`u16`/`u32` sub-chunk directory into `out`.
+/// Write a complete `LPCodec2` chunk header + optional `u8`/`u16`/`u32` sub-chunk directory into `out`.
 /// Returns the byte offset where sub-chunk payloads begin (`data_offset`).
 pub fn write_chunk_header(
     dtype: MicroDtype,
@@ -1573,7 +1573,7 @@ pub fn write_chunk_header(
     Ok(data_off)
 }
 
-/// Encode a standalone single-subchunk `LPCodecD` chunk (`1D` `[steps]` when `channels == 1` or
+/// Encode a standalone single-subchunk `LPCodec2` chunk (`1D` `[steps]` when `channels == 1` or
 /// `2D` `[steps, channels]` when `channels >= 2`).
 pub fn encode_chunk(
     raw_le: &[u8],
@@ -1601,7 +1601,7 @@ pub fn encode_chunk(
     Ok(data_off + sc_written)
 }
 
-/// Encode a standalone single-subchunk `LPCodecD` chunk directly from unpacked `i32` ADC samples
+/// Encode a standalone single-subchunk `LPCodec2` chunk directly from unpacked `i32` ADC samples
 /// (e.g., `6`-bit `MicroDtype::U6` / `MicroDtype::I6`, `12`-bit `MicroDtype::U12`, or `24`-bit
 /// `MicroDtype::I24`) with range checking and zero intermediate bit-packing buffer.
 pub fn encode_chunk_i32(
@@ -1634,7 +1634,7 @@ pub fn encode_chunk_i32(
 
 /// Zero-transcode Zarr v3 chunk muxer: concatenate `packets` (each produced by [`encode_subchunk`]
 /// with `int_step` on a batch of `pkt_steps` time steps across `channels`, with the last packet
-/// optionally shorter) into a single random-access multi-subchunk `LPCodecD` chunk **without
+/// optionally shorter) into a single random-access multi-subchunk `LPCodec2` chunk **without
 /// decompressing or re-encoding**.
 #[allow(clippy::too_many_arguments)]
 pub fn mux_subchunks_to_chunk(

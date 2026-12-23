@@ -1,4 +1,4 @@
-//! Formally verified, 100% FPU-free `"LPCodecD"` Revision-0 core decoder, chunk directory,
+//! Formally verified, 100% FPU-free `"LPCodec2"` Revision-0 core decoder, chunk directory,
 //! parallel multi-tile decoding, and point/box partial decoding.
 //!
 //! Every function in this module lives inside `verus! { ... }` and is statically proved
@@ -60,7 +60,7 @@ pub struct DecodedArray {
     pub data: Vec<u8>,
 }
 
-/// Parsed `"LPCodecD"` Revision-0 chunk header and validated byte-aligned sub-chunk directory.
+/// Parsed `"LPCodec2"` chunk header and validated byte-aligned sub-chunk directory.
 /// Fields are crate-private (exposed via read-only getters) so external callers cannot
 /// mutate parsed header/directory invariants.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -775,7 +775,7 @@ pub(crate) fn reverse_layers(mut src: Vec<Layer>) -> (dst: Vec<Layer>)
     dst
 }
 
-/// Pure specification of `decode_one_subchunk` for an isolated lossless `"LPCodecD"` Revision-0 tile.
+/// Pure specification of `decode_one_subchunk` for an isolated lossless `"LPCodec2"` Revision-0 tile.
 pub open spec fn spec_decode_isolated_subchunk_rev0(
     sc_bytes: Seq<u8>,
     clipped: Seq<usize>,
@@ -823,7 +823,7 @@ pub open spec fn spec_decode_isolated_subchunk_rev0(
     }
 }
 
-/// Decode one isolated, byte-aligned `"LPCodecD"` Revision-0 lossless sub-chunk slice into
+/// Decode one isolated, byte-aligned `"LPCodec2"` lossless sub-chunk slice into
 /// original-order raw element bits.
 ///
 /// Formally verified (with empty `requires` — safe for arbitrary untrusted Rust callers):
@@ -990,7 +990,7 @@ pub open spec fn grid_tile_count_spec(shape: Seq<usize>, sc_shape: Seq<usize>, k
     }
 }
 
-/// Pure ghost representation of a parsed `"LPCodecD"` Revision-0 chunk header & directory.
+/// Pure ghost representation of a parsed `"LPCodec2"` Revision-0 chunk header & directory.
 #[cfg(verus_only)]
 pub struct ChunkHeaderSpec {
     pub dtype: Dtype,
@@ -1835,7 +1835,7 @@ impl ChunkDirectory {
         self.sc_lens.as_slice()
     }
 
-    /// Return the 128-bit chunk-global `Threefry-4x32-12` dither key stored in the `"LPCodecD"`
+    /// Return the 128-bit chunk-global `Threefry-4x32-12` dither key stored in the `"LPCodec2"`
     /// chunk header (`Some(key)` when subtractive dithering is active, `None` otherwise).
     #[inline]
     pub fn chunk_dither_key(&self) -> (res: Option<[u32; 4]>)
@@ -1845,7 +1845,7 @@ impl ChunkDirectory {
         self.tile_hdr.chunk_key
     }
 
-    /// Whether this chunk uses `"LPCodecD"` `CHUNK_MODE_RAW` uncompressed fallback.
+    /// Whether this chunk uses `"LPCodec2"` `CHUNK_MODE_RAW` uncompressed fallback.
     #[inline]
     pub fn is_chunk_raw(&self) -> (res: bool)
         ensures
@@ -1918,7 +1918,7 @@ impl ChunkDirectory {
     ///   (`SubchunkDither::Key(k)`);
     /// - Raw-fallback (`CHUNK_MODE_RAW`) or lossless chunks use `SubchunkDither::LosslessPassthrough`
     ///   so raw fallback chunks or lossless streams never shift;
-    /// - Undithered lossy `"LPCodecD"` streams emit `SubchunkDither::Undithered` across all sub-chunks.
+    /// - Undithered lossy `"LPCodec2"` streams emit `SubchunkDither::Undithered` across all sub-chunks.
     pub fn extract_subchunk_dither(
         &self,
         encoded: &[u8],
@@ -2172,7 +2172,7 @@ pub open spec fn dir_tile_slice_spec(encoded: Seq<u8>, hdr: ChunkHeaderSpec, tid
 }
 
 /// **THEOREM (Prefix-Directory Agreement with Full Chunk Header)**:
-/// For ANY leading byte prefix `prefix` of a valid `"LPCodecD"` Revision-0 chunk `encoded`:
+/// For ANY leading byte prefix `prefix` of a valid `"LPCodec2"` Revision-0 chunk `encoded`:
 /// if `parse_chunk_header_prefix_spec(prefix, max_elements) == Some(pdir)` and
 /// `parse_chunk_header_spec(encoded, max_elements) == Some(fdir)`, then every metadata field
 /// (including `tile_hdr` — `lossy_spec`, `SmoothKnot` knots, `ExactSlices`, `chunk_key`,
@@ -2355,7 +2355,7 @@ proof fn lemma_shape_prod_nonzero_all_pos(shape: Seq<usize>, k: int)
     }
 }
 
-/// Parse and validate an `"LPCodecD"` Revision-0 chunk header and byte-aligned sub-chunk length
+/// Parse and validate an `"LPCodec2"` chunk header and byte-aligned sub-chunk length
 /// directory without allocating element output buffers.
 pub fn parse_chunk_directory(
     encoded: &[u8],
@@ -2377,7 +2377,7 @@ pub fn parse_chunk_directory(
     parse_chunk_directory_inner(encoded, max_elements, true)
 }
 
-/// Parse an `"LPCodecD"` Revision-0 chunk header and sub-chunk directory from a leading prefix
+/// Parse an `"LPCodec2"` chunk header and sub-chunk directory from a leading prefix
 /// slice (without requiring the sub-chunk payload bytes to be present in `prefix`).
 pub fn parse_chunk_directory_prefix(
     prefix: &[u8],
@@ -3050,7 +3050,7 @@ pub proof fn lemma_spec_decode_array_max_elems_monotone(
     crate::rev0_decoder::lemma_parse_ready_header_rev0_max_elems_monotone(encoded, m1, m2);
 }
 
-/// Decode an `"LPCodecD"` chunk buffer, enforcing `max_elements` and Rust's `isize::MAX`
+/// Decode an `"LPCodec2"` chunk buffer, enforcing `max_elements` and Rust's `isize::MAX`
 /// allocation layout bound before allocating output memory (automatically using multiple
 /// threads when `num_subchunks > 1`).
 ///
@@ -3982,7 +3982,7 @@ fn decode_subchunks_parallel_direct_assemble(
     Ok(out)
 }
 
-/// Decode an `"LPCodecD"` chunk buffer with explicit thread-count control (`0` = automatic
+/// Decode an `"LPCodec2"` chunk buffer with explicit thread-count control (`0` = automatic
 /// `std::thread::available_parallelism()`, `1` = single-threaded, `N >= 2` = up to `N` threads).
 ///
 /// Output is 100% bit-for-bit identical across all thread counts and verified **sound AND
@@ -9889,7 +9889,7 @@ pub struct BoxTileOverlap {
     pub overlap_shape: Vec<usize>,
 }
 
-/// Decode an `"LPCodecD"` chunk directly into `out_spec.out_dtype` sub-chunk by sub-chunk inside
+/// Decode an `"LPCodec2"` chunk directly into `out_spec.out_dtype` sub-chunk by sub-chunk inside
 /// L1/L3 scratch (`O(threads * sc_bytes)`), never allocating a full-chunk intermediate buffer in
 /// the stored wire `dtype`.
 pub fn decode_array_as(
@@ -9914,7 +9914,7 @@ pub fn decode_array_as(
     crate::decode_as::decode_array_as_exec(encoded, max_elements, 0, out_spec)
 }
 
-/// Decode an `"LPCodecD"` chunk directly into `out_spec.out_dtype` with explicit thread-count control
+/// Decode an `"LPCodec2"` chunk directly into `out_spec.out_dtype` with explicit thread-count control
 /// (`0` = automatic `available_parallelism()`, `1` = single-threaded, `N >= 2` = up to `N` threads).
 /// Output is 100% byte-for-bit identical across all thread counts, including `RoundingMode::Stochastic`.
 pub fn decode_array_as_with_threads(

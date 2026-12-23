@@ -585,17 +585,17 @@ dependencies = [
 
 [[package]]
 name = "lpcodec"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "vstd",
 ]
 
 [[package]]
 name = "lpcodec-bench"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "lpcodec 0.5.0",
- "lpcodec 2.0.0",
+ "lpcodec 2.0.1",
  "lpcodec-lab",
  "lpcodec-micro",
  "pco",
@@ -606,46 +606,46 @@ dependencies = [
 
 [[package]]
 name = "lpcodec-capi"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
- "lpcodec 2.0.0",
+ "lpcodec 2.0.1",
 ]
 
 [[package]]
 name = "lpcodec-cli"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
- "lpcodec 2.0.0",
+ "lpcodec 2.0.1",
 ]
 
 [[package]]
 name = "lpcodec-lab"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
- "lpcodec 2.0.0",
+ "lpcodec 2.0.1",
  "lpcodec-micro",
 ]
 
 [[package]]
 name = "lpcodec-micro"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "lpcodec-lab",
 ]
 
 [[package]]
 name = "lpcodec-wasm"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
- "lpcodec 2.0.0",
+ "lpcodec 2.0.1",
 ]
 
 [[package]]
 name = "lpcodec-zarrs"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "inventory",
- "lpcodec 2.0.0",
+ "lpcodec 2.0.1",
  "serde",
  "serde_json",
  "zarrs",

@@ -1,7 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 //! Zero-external-dependency WebAssembly (`wasm32-unknown-unknown`) exports wrapping the
-//! Verus-verified `lpcodec` (`LPCodecD`) Rust core for browsers, Web Workers, `zarrita`, and Node.js.
+//! Verus-verified `lpcodec` (`LPCodec2`) Rust core for browsers, Web Workers, `zarrita`, and Node.js.
 //!
 //! Design notes:
 //! - Uses handle-based slot storage for partial-decode plans (`u32` handle IDs) rather than raw
@@ -1680,7 +1680,7 @@ pub unsafe extern "C" fn lpw_encode(
     })
 }
 
-/// Re-encode an existing `LPCodecD` chunk into `LAST_OUT` while preserving chunk-global dither keys.
+/// Re-encode an existing `LPCodec2` chunk into `LAST_OUT` while preserving chunk-global dither keys.
 ///
 /// # Safety
 /// All non-empty pointer/length pairs must reference valid initialized WASM linear-memory slices.
@@ -1764,7 +1764,7 @@ pub unsafe extern "C" fn lpw_reencode(
     })
 }
 
-/// Concatenate `num_frames >= 1` contiguous `[1, ...]` `LPCodecD` frames in `concat_ptr[..concat_len]`
+/// Concatenate `num_frames >= 1` contiguous `[1, ...]` `LPCodec2` frames in `concat_ptr[..concat_len]`
 /// with frame byte lengths `lens_ptr[0..num_frames]` into `LAST_OUT` without re-encoding payloads.
 ///
 /// # Safety
@@ -2108,7 +2108,7 @@ pub unsafe extern "C" fn lpw_encode_packed(
     })
 }
 
-/// Decode any `1..=64`-bit integer or standard float `LPCodecD` chunk into `LAST_OUT`.
+/// Decode any `1..=64`-bit integer or standard float `LPCodec2` chunk into `LAST_OUT`.
 ///
 /// # Safety
 /// `enc_ptr` must point to `enc_len` readable bytes when `enc_len > 0`.

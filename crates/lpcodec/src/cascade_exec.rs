@@ -5517,7 +5517,7 @@ pub(crate) fn peel_undiff_inverse(
 }
 
 // =========================================================================
-// 4. `"LPCodecD"` Revision-0 Exec Cascade Passes
+// 4. `"LPCodec2"` Revision-0 Exec Cascade Passes
 // =========================================================================
 
 proof fn lemma_ar2_rev0_decode_all_valid_ind(

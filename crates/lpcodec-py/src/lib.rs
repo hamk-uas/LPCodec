@@ -532,7 +532,7 @@ impl PyEncodeStats {
     }
 }
 
-/// Parsed `LPCodecD` chunk header and byte-aligned sub-chunk directory metadata.
+/// Parsed `LPCodec2` chunk header and byte-aligned sub-chunk directory metadata.
 #[pyclass(name = "ChunkDirectory", frozen)]
 struct PyChunkDirectory {
     inner: ChunkDirectory,

@@ -1,4 +1,4 @@
-//! Formally verified per-layer residual entropy encoder & decoder (`"LPCodecD"` Revision 0).
+//! Formally verified per-layer residual entropy encoder & decoder (`"LPCodec2"` Revision 0).
 //!
 //! Covers all layer entropy modes:
 //! - Empty layer (`no valid elements`) -> 0 bits

@@ -26,13 +26,13 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Pure spec of `read_ar2_coefs` on bit sequence `bb` at bit offset `pos` (`"LPCodecD"` Revision 0).
+/// Pure spec of `read_ar2_coefs` on bit sequence `bb` at bit offset `pos` (`"LPCodec2"` Revision 0).
 #[verifier::opaque]
 pub open spec fn read_ar2_coefs_spec(bb: Seq<nat>, pos: int) -> Option<(Ar2Coefs, int)> {
     decode_lossless_ar2_q4_spec(bb, pos)
 }
 
-/// Pure spec of the bit sequence emitted by `write_ar2_coefs` (`"LPCodecD"` Revision 0).
+/// Pure spec of the bit sequence emitted by `write_ar2_coefs` (`"LPCodec2"` Revision 0).
 pub open spec fn write_ar2_coefs_bits(coefs: Option<Ar2Coefs>) -> Seq<nat> {
     let c_san = match coefs {
         None => Ar2Coefs { c1: 0, c2: 0 },
@@ -1700,7 +1700,7 @@ pub proof fn lemma_ar2_exec_inverse_len(
 }
 
 // =========================================================================
-// `"LPCodecD"` Revision-0 Cascade Specs & Exact Round-Trip Proofs
+// `"LPCodec2"` Revision-0 Cascade Specs & Exact Round-Trip Proofs
 // (`StepDownLut31B` + `ShortGapKalman` + 32-Band `ChannelRef`)
 // =========================================================================
 
