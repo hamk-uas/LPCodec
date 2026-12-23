@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! PyO3 bindings exposing the Verus-verified `lpcodec` core (`LPCodecD`) to Python.
+//! PyO3 bindings exposing the Verus-verified `lpcodec` core (`LPCodec2`) to Python.
 
 use std::borrow::Cow;
 
@@ -33,7 +33,7 @@ create_exception!(
     _lpcodec,
     TruncatedInputError,
     PyValueError,
-    "Raised when an LPCodecD byte slice or HTTP Range prefix ends before the header/directory completes."
+    "Raised when an LPCodec2 byte slice or HTTP Range prefix ends before the header/directory completes."
 );
 
 fn map_lpcodec_err(err: LpcodecError) -> PyErr {

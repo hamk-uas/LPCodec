@@ -1,6 +1,6 @@
-# Comparison Against Earth-Observation & HPC Scientific Compressors (`OpenZL`, `GeoZL`, `Pcodec`, `LERC`, `JPEG-LS`, `Quant+Pcodec`, `Safeguards`, `SPERR`, `SZ3`, `SZ2`, `ZFP` & `MGARD`)
+# Comparison Against Earth-Observation & HPC Scientific Compressors (`OpenZL`, `GeoZL`, `Pcodec`, `Falcons`, `LERC`, `JPEG-LS`, `Quant+Pcodec`, `Safeguards`, `SPERR`, `SZ3`, `SZ2`, `ZFP` & `MGARD`)
 
-Reproducible head-to-head evaluation of formally verified **`LPCodecD`** (`crates/lpcodec` `0.6.0`, `4,105` verified Verus items, `0` errors) on the **77-array development corpus** (`tmp/sample_data/`, strictly without touching unseen post-freeze holdout data) against both the codecs catalogued in [`earth-compress/benchmark`](https://github.com/earth-compress/benchmark) and canonical high-performance-computing (*HPC*) error-bounded compressors:
+Reproducible head-to-head evaluation of formally verified **`LPCodec2`** (`crates/lpcodec` `2.0.0`, `4,105` verified Verus items, `0` errors) on the **77-array development corpus** (`tmp/sample_data/`; for post-freeze unseen holdout evaluation across 600 external arrays, see [`heldout_v2_evaluation.md`](./heldout_v2_evaluation.md)) against both the codecs catalogued in [`earth-compress/benchmark`](https://github.com/earth-compress/benchmark) and canonical high-performance-computing (*HPC*) error-bounded compressors:
 
 - **Structured & General-Purpose Lossless Codecs:**
   - **Meta `OpenZL 0.3.0`** (`openzl-generic` level 7, `openzl-delta-fieldlz`, and `openzl-delta-pivco`),
@@ -11,12 +11,23 @@ Reproducible head-to-head evaluation of formally verified **`LPCodecD`** (`crate
   - **`LERC 4.0`** (`imagecodecs`, Esri Limited Error Raster Compression with explicit `masks = valid`),
   - **`JPEG-LS Near`** (`CharLS 2.4`, `NEAR = ⌊τ⌋` on `uint8`/`uint16` planes) and **`Safeguarded JPEG-LS`** (`sg-jpegls-near` wrapped in **Compression Safeguards `1.0.0rc5`**, Tyree et al. 2026, to preserve `nodata` and exact zeros),
   - **`Quant + Pcodec-8`** (`quant-pco`, Reichelt et al. 2026 / `earth-compress` uniform `2τ` or `2k+1` pre-quantization followed by `Pcodec-8`),
+  - **OpenSDC `Falcons 1.1.0`** (`opensdc-org/Falcons`, Lu et al. PPoPP '27 / `arXiv:2610.41209`, AVX2-vectorized adaptive spline interpolation + Lorenzo prediction + FSE/Zstd on `1D–4D` arrays),
   - **`SPERR 0.8`** (`imagecodecs.sperr_encode`, NCAR 2D/3D biorthogonal wavelet + SPECK pointwise error bound `mode='pwe'`),
   - **`SZ3 3.4.0`** (cubic-spline / Lorenzo prediction + uniform quantization + Huffman + Zstd), **`SZ2 2.1.6.2`**, **`ZFP 1.0.1`** ($4^d$ orthogonal block transform), and **`MGARD 1.7.0`** ($L^2$-projected multigrid hierarchical finite-element decomposition).
 
-Host specifications: `Intel(R) Core(TM) Ultra 5 125H (18 logical CPUs, x86_64) | Ubuntu 26.04.1 LTS (kernel 7.0.0-43-generic) | 61 GiB RAM` (`OMP_NUM_THREADS=1` and `nthreads=1` for all single-threaded columns). Raw measurements are saved in [earthcompress_and_hpc_codecs.json](./earthcompress_and_hpc_codecs.json) and [error_bounded_codecs.json](./error_bounded_codecs.json) and reproduced by [scripts/exp_earthcompress_and_hpc_codecs.py](../../scripts/exp_earthcompress_and_hpc_codecs.py) and [scripts/plot_competitors.py](../../scripts/plot_competitors.py).
+Host specifications: `Intel(R) Core(TM) Ultra 5 125H (18 logical CPUs, x86_64) | Ubuntu 26.04.1 LTS (kernel 7.0.0-43-generic) | 61 GiB RAM` (`OMP_NUM_THREADS=1` and `nthreads=1` for all single-threaded columns). Raw measurements are saved in [earthcompress_and_hpc_codecs.json](./earthcompress_and_hpc_codecs.json) and [error_bounded_codecs.json](./error_bounded_codecs.json) and reproduced by [scripts/exp_earthcompress_and_hpc_codecs.py](../../scripts/exp_earthcompress_and_hpc_codecs.py), [scripts/augment_dev_falcons_and_preproc.py](../../scripts/augment_dev_falcons_and_preproc.py), and [scripts/render_global_vol_summary.py](../../scripts/render_global_vol_summary.py).
 
-![LPCodecD vs. Earth-Observation & HPC Compressors](../images/error_bounded_vs_competitors.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/global_vol_summary-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../images/global_vol_summary.svg">
+  <img alt="Worldwide scientific archive storage compression (GLOBAL-VOL across 13 modality strata)" src="../images/global_vol_summary.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/error_bounded_vs_competitors-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../images/error_bounded_vs_competitors.svg">
+  <img alt="LPCodec2 vs. Earth-Observation & HPC Compressors" src="../images/error_bounded_vs_competitors.svg">
+</picture>
 
 ---
 
@@ -41,6 +52,7 @@ Because several competitor codecs restrict dimensionality (e.g., `GeoZL` require
 | `OpenZL-Delta-FieldLZ` (`integers`) | 41 / 73 (`365.1 MB`) | `2.40x` | **`3.14x`** (`+30.8%`) | `58.3%` vs. **`68.2%`** | `39.9 / 732.7` (`1T`) |
 | `OpenZL-Delta-Pivco` (`>=16-bit ints`) | 33 / 73 (`320.2 MB`) | `2.05x` | **`2.74x`** (`+33.7%`) | `51.2%` vs. **`63.5%`** | `691.0 / 1614.1` (`1T`) |
 | `HDiff + Zstd-9` (`>= 2D integers`) | 31 / 73 (`321.2 MB`) | `2.27x` | **`3.15x`** (`+38.8%`) | `55.9%` vs. **`68.3%`** | `68.9 / 500.8` (`1T`) |
+| `Falcons 1.1.0` Lossless (`1D–4D i8..f64`) | 72 / 73 (`589.6 MB`) | `1.65x` | **`2.47x`** (`+49.7%`) | `39.4%` vs. **`59.6%`** | `230.2 / 890.8` (`1T`; `232.7 / 902.7` `MT`) |
 | `LERC 4.0` lossless (`2D/3D`) | 42 / 73 (`389.4 MB`) | `1.64x` | **`2.74x`** (`+67.1%`) | `39.0%` vs. **`63.5%`** | `208.9 / 795.9` (`1T`) |
 | `JPEG-LS / CharLS` lossless (`2D/3D u8/u16`) | 12 / 73 (`112.4 MB`) | `3.54x` | **`4.34x`** (`+22.6%`) | `71.8%` vs. **`77.0%`** | `115.6 / 122.1` (`1T`) |
 | `ZFP 1.0.1` Reversible (`1D–4D i32..f64`) | 37 / 73 (`248.0 MB`) | `1.20x` | **`2.16x`** (`+80.0%`) | `16.7%` vs. **`53.7%`** | `142.5 / 104.7` (`1T`) |
@@ -54,7 +66,7 @@ Across all 77 datasets (`73` scalar + `4` complex), `LPCodecD` is #1 or within `
 1. **Non-linear lookup tables & stretched detector ladders (`goes18_abi_rrqpe_3d`: `LPCodecD` `3.76` vs. `OpenZL` `2.69` b/el; `cells3d_confocal_4d`: `11.29` vs. `10.28` b/el):** `goes18_abi_rrqpe_3d` uses only `1,720` discrete `uint16` Z–R rainfall lookup codes (`33 -> 596 ...`), and `cells3d_confocal_4d` stretches 13-bit photomultiplier counts (`8,563` levels) across `0..65535`. Monotone rank compaction (`x -> rank(x)`) ahead of `LPCodecD` reaches `2.49` and `10.22` b/el (#1 on both), but embedding a `1.5–2.5 KB` lookup table in every `32 KB` Zarr chunk header would cost `0.4–1.2` b/el of framing overhead; storing raw retrieval/detector integers with a dataset-wide Zarr or Climate-and-Forecast (`CF`) lookup/scale table achieves the full gain at `0 B/chunk`.
 2. **Per-gate fractional calibration multipliers (`jason3_waveforms_2d`: `14.25` vs. `OpenZL` `10.01` b/el):** Ground SGDR processing multiplies `~8`-bit (`174–229` levels) Poseidon-3B radar counts by `104` distinct gate gains (`1001.8..1044.7`) and rounds to `int32` (`gcd = 1`). `OpenZL`'s `FieldLZ` matches repeated `int32` gate tokens (`10.01` b/el), whereas archiving uncalibrated gate counts + a `104`-float gate-gain attribute compresses to `~5.4` b/el.
 3. **Discrete polar-to-Cartesian float expansion (`openneuro_mri_t2star_complex_3d`: `48.6` vs. `OpenZL` `31.3` b/complex):** Converting `11–13`-bit discrete NIfTI magnitude and phase images to `mag * exp(i * phase)` produces repeated 8-byte `complex64` pairs matched by `OpenZL`; at physical scanner noise (`±0.25σ`), `LPCodecD` compresses the complex volume `5.88×` (`10.9` b/complex) without phase-wrap cliffs.
-4. **Interleaved multi-station clocks & sub-bit orbital curvature (`pco_airq_kafkats_1d` `8.54` vs. `OpenZL` `3.80`, `pco_airq_timestamp_1d` `18.86` vs. `Pcodec` `14.99`, and `jason3_altitude_1d` `2.45` vs. `OpenZL` `1.56` b/el):** Multiplexing 3 stations onto one Kafka stream creates a 5-cluster arrival-interval mixture (`{847, 918, 1694, 1765, 2612} ms`) that disappears when logs are split per sensor, while `jason3_altitude_1d` is already compressed `13.1×` (`96.5%` of 2nd differences in `{-1, 0, +1, +2}`, where `OpenZL` packs multi-sample `(0, 0, +1)` curvature runs below single-symbol `H₀ = 1.99` b/el).
+4. **Redundant broker timestamps, variable sub-frame polling & sub-bit orbital curvature (`pco_airq_kafkats_1d` `8.54` vs. `OpenZL` `3.80`, `pco_airq_timestamp_1d` `18.86` vs. `Pcodec` `14.99`, and `jason3_altitude_1d` `2.45` vs. `OpenZL` `1.56` b/el):** In `pco_airq_*`, a single Plantower PMS5003 optical particle counter ticks every `~870.6 ms` while the host logger steps by `{1, 2, 3}` hardware sub-frames (`~871, 1741, 2612 ms`) and `KafkaTimestamp` duplicates the 64-bit sensor epoch plus `~15 ± 2 ms` network ingestion lag. Storing broker arrival lag as a millisecond integer offset (`kafkats_ms - timestamp_ms`) drops `LPCodec2` from `8.54 → 3.29 b/el` (`Pcodec` `4.29 → 2.95`, `OpenZL` `3.80 → 2.95`), separating the integer `870.6 ms` tick index from microsecond jitter drops `pco_airq_timestamp_1d` from `18.86 → 16.68 b/el` in `LPCodec2`, and across all 8 calibration-curve and clock-normalized datasets (marked by black vertical lines `|` on the lossless bars in Panel (a) above and Appendix A), 77-array `LPCodec2` lossless `GLOBAL-VOL` rises from **`2.25×` to `2.31×`**. Meanwhile, `jason3_altitude_1d` is already compressed `13.1×` (`96.5%` of 2nd differences in `{-1, 0, +1, +2}`, where `OpenZL` packs multi-sample `(0, 0, +1)` curvature runs below single-symbol `H₀ = 1.99` b/el).
 
 ---
 

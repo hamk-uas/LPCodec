@@ -94,6 +94,10 @@
         "zfp": {
           "bytes": 93912,
           "bpe": 21.363664799385788
+        },
+        "falcons": {
+          "bytes": 130883,
+          "bpe": 29.7740495350755
         }
       },
       "rd_curves": {
@@ -431,6 +435,10 @@
         "zfp": {
           "bytes": 113728,
           "bpe": 25.87152728410157
+        },
+        "falcons": {
+          "bytes": 102218,
+          "bpe": 23.25316347712344
         }
       },
       "rd_curves": {
@@ -1507,6 +1515,10 @@
         "zfp": {
           "bytes": 3827704,
           "bpe": 58.4061279296875
+        },
+        "falcons": {
+          "bytes": 4049783,
+          "bpe": 61.79478454589844
         }
       },
       "rd_curves": {
@@ -2059,6 +2071,134 @@
             "z_rmse": null,
             "z_max_err": null
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.50044e-31,
+            "bytes": 4049783,
+            "bpe": 61.79478454589844,
+            "rmse": 0.0,
+            "max_err": 0.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 1.50044e-29,
+            "bytes": 4049785,
+            "bpe": 61.79481506347656,
+            "rmse": 3.8320272548395016e-32,
+            "max_err": 1.466590837826019e-29,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 1.50044e-27,
+            "bytes": 4049808,
+            "bpe": 61.795166015625,
+            "rmse": 3.971612208253764e-29,
+            "max_err": 1.5003664731138457e-27,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.00088e-26,
+            "bytes": 3959060,
+            "bpe": 60.41046142578125,
+            "rmse": 5.21439871712783e-27,
+            "max_err": 3.00082000066859e-26,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.00088e-25,
+            "bytes": 2098248,
+            "bpe": 32.0167236328125,
+            "rmse": 1.4823304944493383e-25,
+            "max_err": 3.0008749292739397e-25,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 2.3444375e-24,
+            "bytes": 920044,
+            "bpe": 14.03875732421875,
+            "rmse": 1.3519479747758413e-24,
+            "max_err": 2.344435520378741e-24,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 7.5022e-24,
+            "bytes": 807173,
+            "bpe": 12.316482543945312,
+            "rmse": 4.33258501229679e-24,
+            "max_err": 7.502193085892243e-24,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 1.87555e-23,
+            "bytes": 720052,
+            "bpe": 10.98712158203125,
+            "rmse": 1.0822792200042909e-23,
+            "max_err": 1.8755447996906318e-23,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.7511e-23,
+            "bytes": 655094,
+            "bpe": 9.995941162109375,
+            "rmse": 2.1657256311172536e-23,
+            "max_err": 3.7510928651596054e-23,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 7.5022e-23,
+            "bytes": 598115,
+            "bpe": 9.126510620117188,
+            "rmse": 4.326080006885057e-23,
+            "max_err": 7.502183014723082e-23,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 1.50044e-22,
+            "bytes": 531030,
+            "bpe": 8.102874755859375,
+            "rmse": 8.665869378139695e-23,
+            "max_err": 1.5004332558232992e-22,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.00088e-22,
+            "bytes": 463859,
+            "bpe": 7.0779266357421875,
+            "rmse": 1.7340776793381493e-22,
+            "max_err": 3.000876782188028e-22,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 6.00176e-22,
+            "bytes": 396711,
+            "bpe": 6.0533294677734375,
+            "rmse": 3.4654920062699587e-22,
+            "max_err": 6.001735831357255e-22,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 2.92338e-20,
+            "bytes": 56661,
+            "bpe": 0.8645782470703125,
+            "rmse": 1.601563456809389e-20,
+            "max_err": 2.923373356636979e-20,
+            "z_rmse": null,
+            "z_max_err": null
+          }
         ]
       }
     },
@@ -2137,6 +2277,10 @@
         "zfp": {
           "bytes": 4788416,
           "bpe": 18.266357421875
+        },
+        "falcons": {
+          "bytes": 3682218,
+          "bpe": 14.046546936035156
         }
       },
       "rd_curves": {
@@ -2525,6 +2669,125 @@
             "z_rmse": null,
             "z_max_err": null
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0,
+            "bytes": 2181349,
+            "bpe": 8.321186065673828,
+            "rmse": 0.7070319244212944,
+            "max_err": 1.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 2.0,
+            "bytes": 1920082,
+            "bpe": 7.324531555175781,
+            "rmse": 1.2249471146981705,
+            "max_err": 2.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.0,
+            "bytes": 1762696,
+            "bpe": 6.724151611328125,
+            "rmse": 1.7793476587411816,
+            "max_err": 3.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 5.0,
+            "bytes": 1563669,
+            "bpe": 5.964923858642578,
+            "rmse": 2.914951792166223,
+            "max_err": 5.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 7.0,
+            "bytes": 1433021,
+            "bpe": 5.466541290283203,
+            "rmse": 4.062200799341101,
+            "max_err": 7.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 14.0,
+            "bytes": 1168718,
+            "bpe": 4.458305358886719,
+            "rmse": 8.089493387059374,
+            "max_err": 14.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 24.0,
+            "bytes": 967780,
+            "bpe": 3.6917877197265625,
+            "rmse": 13.864566127538096,
+            "max_err": 24.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 30.0,
+            "bytes": 885893,
+            "bpe": 3.379413604736328,
+            "rmse": 17.331711723816138,
+            "max_err": 30.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 42.0,
+            "bytes": 764678,
+            "bpe": 2.9170150756835938,
+            "rmse": 24.253288970184578,
+            "max_err": 42.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 60.0,
+            "bytes": 641472,
+            "bpe": 2.447021484375,
+            "rmse": 34.645343753355185,
+            "max_err": 60.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 121.0,
+            "bytes": 423008,
+            "bpe": 1.6136474609375,
+            "rmse": 69.2829247058469,
+            "max_err": 121.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 195.0,
+            "bytes": 289958,
+            "bpe": 1.1061019897460938,
+            "rmse": 106.87371152580748,
+            "max_err": 195.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 242.0,
+            "bytes": 209589,
+            "bpe": 0.7995185852050781,
+            "rmse": 128.7876226935348,
+            "max_err": 242.0,
+            "z_rmse": null,
+            "z_max_err": null
+          }
         ]
       }
     },
@@ -2599,6 +2862,10 @@
         "flac": {
           "bytes": 3239429,
           "bpe": 8.998413888888889
+        },
+        "falcons": {
+          "bytes": 4758100,
+          "bpe": 13.216944444444444
         }
       },
       "rd_curves": {
@@ -3041,6 +3308,143 @@
             "z_rmse": null,
             "z_max_err": null
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0,
+            "bytes": 3029938,
+            "bpe": 8.416494444444444,
+            "rmse": 0.7068248643680335,
+            "max_err": 1.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 2.0,
+            "bytes": 2657581,
+            "bpe": 7.382169444444444,
+            "rmse": 1.2243932737845666,
+            "max_err": 2.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.0,
+            "bytes": 2444782,
+            "bpe": 6.791061111111111,
+            "rmse": 1.7791054829448545,
+            "max_err": 3.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 5.0,
+            "bytes": 2180481,
+            "bpe": 6.056891666666667,
+            "rmse": 2.91615644346763,
+            "max_err": 5.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 8.0,
+            "bytes": 1938667,
+            "bpe": 5.3851861111111115,
+            "rmse": 4.636134719665606,
+            "max_err": 8.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 14.0,
+            "bytes": 1648989,
+            "bpe": 4.580525,
+            "rmse": 8.094568116095578,
+            "max_err": 14.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 24.0,
+            "bytes": 1370482,
+            "bpe": 3.8068944444444446,
+            "rmse": 13.855404393332508,
+            "max_err": 24.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 30.0,
+            "bytes": 1256553,
+            "bpe": 3.490425,
+            "rmse": 17.32722010586875,
+            "max_err": 30.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 42.0,
+            "bytes": 1086304,
+            "bpe": 3.0175111111111113,
+            "rmse": 24.246142469530646,
+            "max_err": 42.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 61.0,
+            "bytes": 902617,
+            "bpe": 2.5072694444444443,
+            "rmse": 35.21538452075235,
+            "max_err": 61.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 122.0,
+            "bytes": 591909,
+            "bpe": 1.6441916666666667,
+            "rmse": 70.41080936684682,
+            "max_err": 122.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 222.0,
+            "bytes": 344678,
+            "bpe": 0.9574388888888888,
+            "rmse": 122.95908475851948,
+            "max_err": 222.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 273.0,
+            "bytes": 246630,
+            "bpe": 0.6850833333333334,
+            "rmse": 142.73406907116154,
+            "max_err": 273.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 388.0,
+            "bytes": 106905,
+            "bpe": 0.2969583333333333,
+            "rmse": 174.33038093918907,
+            "max_err": 388.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 490.0,
+            "bytes": 52202,
+            "bpe": 0.14500555555555555,
+            "rmse": 194.4402423107447,
+            "max_err": 490.0,
+            "z_rmse": null,
+            "z_max_err": null
+          }
         ]
       }
     },
@@ -3115,6 +3519,10 @@
         "flac": {
           "bytes": 4185909,
           "bpe": 9.16547479330157
+        },
+        "falcons": {
+          "bytes": 6189912,
+          "bpe": 13.553443806053812
         }
       },
       "rd_curves": {
@@ -3503,6 +3911,125 @@
             "z_rmse": null,
             "z_max_err": null
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0,
+            "bytes": 3840295,
+            "bpe": 8.408717681474215,
+            "rmse": 0.7070231689916756,
+            "max_err": 1.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 2.0,
+            "bytes": 3369597,
+            "bpe": 7.378076390835202,
+            "rmse": 1.224908667848255,
+            "max_err": 2.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.0,
+            "bytes": 3089532,
+            "bpe": 6.764845501681615,
+            "rmse": 1.7799592036795655,
+            "max_err": 3.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 5.0,
+            "bytes": 2729866,
+            "bpe": 5.977320102298206,
+            "rmse": 2.9155493594165933,
+            "max_err": 5.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 7.0,
+            "bytes": 2491842,
+            "bpe": 5.456142271580718,
+            "rmse": 4.0606913903743225,
+            "max_err": 7.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 14.0,
+            "bytes": 2022107,
+            "bpe": 4.427609567684978,
+            "rmse": 8.091830970990099,
+            "max_err": 14.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 24.0,
+            "bytes": 1670111,
+            "bpe": 3.656878415779148,
+            "rmse": 13.862686516903201,
+            "max_err": 24.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 42.0,
+            "bytes": 1320035,
+            "bpe": 2.890351299747758,
+            "rmse": 24.253442577504043,
+            "max_err": 42.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 57.0,
+            "bytes": 1141143,
+            "bpe": 2.498649015554933,
+            "rmse": 32.88964822535975,
+            "max_err": 57.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 73.0,
+            "bytes": 1004988,
+            "bpe": 2.2005237528026904,
+            "rmse": 42.09524465074491,
+            "max_err": 73.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 114.0,
+            "bytes": 769198,
+            "bpe": 1.6842374929932735,
+            "rmse": 64.42743170367783,
+            "max_err": 114.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 171.0,
+            "bytes": 562389,
+            "bpe": 1.2314080892656951,
+            "rmse": 90.57099044191486,
+            "max_err": 171.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 222.0,
+            "bytes": 437891,
+            "bpe": 0.958807017236547,
+            "rmse": 110.55639829828202,
+            "max_err": 222.0,
+            "z_rmse": null,
+            "z_max_err": null
+          }
         ]
       }
     },
@@ -3577,6 +4104,10 @@
         "zfp": {
           "bytes": 4355760,
           "bpe": 42.302125784376926
+        },
+        "falcons": {
+          "bytes": 4493928,
+          "bpe": 43.6439811931634
         }
       },
       "rd_curves": {
@@ -3584,7 +4115,34 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      }
+      },
+      "lossless_preprocessed": {
+        "lpcodecd": {
+          "bytes": 339104,
+          "bpe": 3.293299
+        },
+        "falcons": {
+          "bytes": 590563,
+          "bpe": 5.73541
+        },
+        "bshuf_zstd3": {
+          "bytes": 512664,
+          "bpe": 4.978873
+        },
+        "openzl": {
+          "bytes": 303326,
+          "bpe": 2.945831
+        },
+        "pco8": {
+          "bytes": 303734,
+          "bpe": 2.949794
+        },
+        "zfp": {
+          "bytes": 1335264,
+          "bpe": 12.967773
+        }
+      },
+      "lossless_preprocessed_note": "Integer millisecond broker ingestion lag (KafkaTimestamp_ms - timestamp_ms) instead of duplicate 64-bit epoch"
     },
     {
       "name": "pco_airq_p03_1d",
@@ -3653,6 +4211,10 @@
         "pco8": {
           "bytes": 522892,
           "bpe": 5.078205216918383
+        },
+        "falcons": {
+          "bytes": 958800,
+          "bpe": 9.31164210196627
         }
       },
       "rd_curves": {
@@ -3942,8 +4504,123 @@
             "z_rmse": null,
             "z_max_err": null
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0,
+            "bytes": 623962,
+            "bpe": 6.059773497316518,
+            "rmse": 0.7066280572155932,
+            "max_err": 1.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 2.0,
+            "bytes": 518752,
+            "bpe": 5.037998501959956,
+            "rmse": 1.224211240091662,
+            "max_err": 2.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.0,
+            "bytes": 457829,
+            "bpe": 4.44632852722269,
+            "rmse": 1.7780257519685863,
+            "max_err": 3.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 5.0,
+            "bytes": 382292,
+            "bpe": 3.7127307910355536,
+            "rmse": 2.9145138269754143,
+            "max_err": 5.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 8.0,
+            "bytes": 314451,
+            "bpe": 3.053874812896741,
+            "rmse": 4.636594753560221,
+            "max_err": 8.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 11.0,
+            "bytes": 269971,
+            "bpe": 2.6218954212660988,
+            "rmse": 6.363347955462027,
+            "max_err": 11.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 14.0,
+            "bytes": 237311,
+            "bpe": 2.304709114371837,
+            "rmse": 8.080686060088722,
+            "max_err": 14.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 23.0,
+            "bytes": 174926,
+            "bpe": 1.6988405364294445,
+            "rmse": 13.102290209289768,
+            "max_err": 23.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 33.0,
+            "bytes": 133553,
+            "bpe": 1.2970356045514195,
+            "rmse": 18.378579978050738,
+            "max_err": 33.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 42.0,
+            "bytes": 108413,
+            "bpe": 1.052881784731403,
+            "rmse": 22.833214857887853,
+            "max_err": 42.0,
+            "z_rmse": null,
+            "z_max_err": null
+          }
         ]
-      }
+      },
+      "lossless_preprocessed": {
+        "lpcodecd": {
+          "bytes": 546096,
+          "bpe": 5.303557
+        },
+        "falcons": {
+          "bytes": 955643,
+          "bpe": 9.280982
+        },
+        "bshuf_zstd3": {
+          "bytes": 717670,
+          "bpe": 6.969844
+        },
+        "openzl": {
+          "bytes": 519325,
+          "bpe": 5.043563
+        },
+        "pco8": {
+          "bytes": 522866,
+          "bpe": 5.077953
+        }
+      },
+      "lossless_preprocessed_note": "Unmultiplied raw chamber particle counts (int16) + CF scale_factor = 3 (2 B)"
     },
     {
       "name": "pco_airq_pm25_1d",
@@ -4012,6 +4689,10 @@
         "pco8": {
           "bytes": 133571,
           "bpe": 1.2972104163555866
+        },
+        "falcons": {
+          "bytes": 316757,
+          "bpe": 3.076270147363923
         }
       },
       "rd_curves": {
@@ -4211,6 +4892,62 @@
             "z_rmse": null,
             "z_max_err": null
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0,
+            "bytes": 68787,
+            "bpe": 0.6680433096244824,
+            "rmse": 0.6667003535069923,
+            "max_err": 1.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 2.0,
+            "bytes": 17756,
+            "bpe": 0.17244213304392267,
+            "rmse": 0.9456202110094737,
+            "max_err": 2.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.0,
+            "bytes": 5101,
+            "bpe": 0.049539722947569816,
+            "rmse": 1.0921106787670178,
+            "max_err": 3.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 5.0,
+            "bytes": 842,
+            "bpe": 0.008177307728259905,
+            "rmse": 1.1906351441460397,
+            "max_err": 5.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 8.0,
+            "bytes": 504,
+            "bpe": 0.0048947305166781386,
+            "rmse": 1.254732598746772,
+            "max_err": 8.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 14.0,
+            "bytes": 450,
+            "bpe": 0.00437029510417691,
+            "rmse": 1.2353570538020888,
+            "max_err": 11.0,
+            "z_rmse": null,
+            "z_max_err": null
+          }
         ]
       }
     },
@@ -4285,6 +5022,10 @@
         "zfp": {
           "bytes": 4704680,
           "bpe": 45.690755490486715
+        },
+        "falcons": {
+          "bytes": 5521000,
+          "bpe": 53.618665044801595
         }
       },
       "rd_curves": {
@@ -4292,7 +5033,34 @@
         "lpcodecd_undith": [],
         "lpcodecd_sigmap": [],
         "lpcodecd_sigmap_undith": []
-      }
+      },
+      "lossless_preprocessed": {
+        "lpcodecd": {
+          "bytes": 1717318,
+          "bpe": 16.678192
+        },
+        "falcons": {
+          "bytes": 5203340,
+          "bpe": 50.533625
+        },
+        "bshuf_zstd3": {
+          "bytes": 2255829,
+          "bpe": 21.908085
+        },
+        "openzl": {
+          "bytes": 1623076,
+          "bpe": 15.762936
+        },
+        "pco8": {
+          "bytes": 1632552,
+          "bpe": 15.854964
+        },
+        "zfp": {
+          "bytes": 4179576,
+          "bpe": 40.591068
+        }
+      },
+      "lossless_preprocessed_note": "Microsecond CF units factored into integer 870.6 ms frame-tick counter + sub-tick jitter (int32 + int32 + 16 B)"
     },
     {
       "name": "tess_wasp18b_lc_1d",
@@ -4375,6 +5143,10 @@
         "zfp": {
           "bytes": 61408,
           "bpe": 24.47021318987846
+        },
+        "falcons": {
+          "bytes": 52073,
+          "bpe": 20.750348675034868
         }
       },
       "rd_curves": {
@@ -5011,6 +5783,10 @@
         "zfp": {
           "bytes": 4127360,
           "bpe": 31.4892578125
+        },
+        "falcons": {
+          "bytes": 3883132,
+          "bpe": 29.625946044921875
         }
       },
       "rd_curves": {
@@ -5855,6 +6631,10 @@
         "flac": {
           "bytes": 3167137,
           "bpe": 8.797602777777778
+        },
+        "falcons": {
+          "bytes": 5688247,
+          "bpe": 15.80068611111111
         }
       },
       "rd_curves": {
@@ -6216,6 +6996,116 @@
             "z_rmse": null,
             "z_max_err": null
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0,
+            "bytes": 3183150,
+            "bpe": 8.842083333333333,
+            "rmse": 0.7071568661431022,
+            "max_err": 1.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 2.0,
+            "bytes": 2800104,
+            "bpe": 7.778066666666667,
+            "rmse": 1.2246677553978105,
+            "max_err": 2.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.0,
+            "bytes": 2574489,
+            "bpe": 7.1513583333333335,
+            "rmse": 1.778359301591092,
+            "max_err": 3.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 5.0,
+            "bytes": 2292503,
+            "bpe": 6.368063888888889,
+            "rmse": 2.913196745463268,
+            "max_err": 5.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 8.0,
+            "bytes": 2039506,
+            "bpe": 5.665294444444444,
+            "rmse": 4.626445870091737,
+            "max_err": 8.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 10.0,
+            "bytes": 1921671,
+            "bpe": 5.337975,
+            "rmse": 5.769817931125153,
+            "max_err": 10.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 14.0,
+            "bytes": 1747858,
+            "bpe": 4.855161111111111,
+            "rmse": 8.04842740419242,
+            "max_err": 14.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 20.0,
+            "bytes": 1569441,
+            "bpe": 4.359558333333333,
+            "rmse": 11.42985284730784,
+            "max_err": 20.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 40.0,
+            "bytes": 1244290,
+            "bpe": 3.456361111111111,
+            "rmse": 22.50406831275181,
+            "max_err": 40.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 73.0,
+            "bytes": 990114,
+            "bpe": 2.7503166666666665,
+            "rmse": 40.31897141855184,
+            "max_err": 73.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 127.0,
+            "bytes": 779798,
+            "bpe": 2.1661055555555557,
+            "rmse": 68.19275471401717,
+            "max_err": 127.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 222.0,
+            "bytes": 599117,
+            "bpe": 1.6642138888888889,
+            "rmse": 115.02701881424062,
+            "max_err": 222.0,
+            "z_rmse": null,
+            "z_max_err": null
+          }
         ]
       }
     },
@@ -6311,6 +7201,10 @@
         "zfp": {
           "bytes": 254640,
           "bpe": 16.921850079744818
+        },
+        "falcons": {
+          "bytes": 197227,
+          "bpe": 13.106525784157363
         }
       },
       "rd_curves": {
@@ -7106,6 +8000,10 @@
         "zfp": {
           "bytes": 298216,
           "bpe": 19.817650186071237
+        },
+        "falcons": {
+          "bytes": 169446,
+          "bpe": 11.2603668261563
         }
       },
       "rd_curves": {
@@ -7647,6 +8545,10 @@
         "zfp": {
           "bytes": 2952800,
           "bpe": 30.037434895833332
+        },
+        "falcons": {
+          "bytes": 2598870,
+          "bpe": 26.43707275390625
         }
       },
       "rd_curves": {
@@ -8448,6 +9350,10 @@
         "zfp": {
           "bytes": 1239024,
           "bpe": 9.301981981981982
+        },
+        "falcons": {
+          "bytes": 1012610,
+          "bpe": 7.602177177177177
         }
       },
       "rd_curves": {
@@ -9151,6 +10057,10 @@
         "zfp": {
           "bytes": 1161432,
           "bpe": 8.71945945945946
+        },
+        "falcons": {
+          "bytes": 894903,
+          "bpe": 6.718490990990991
         }
       },
       "rd_curves": {
@@ -10117,6 +11027,10 @@
         "zfp": {
           "bytes": 8388904,
           "bpe": 32.52695116927178
+        },
+        "falcons": {
+          "bytes": 6188457,
+          "bpe": 23.994986550345327
         }
       },
       "rd_curves": {
@@ -11144,6 +12058,10 @@
         "png": {
           "bytes": 690492,
           "bpe": 0.3292522430419922
+        },
+        "falcons": {
+          "bytes": 1205886,
+          "bpe": 0.5750112533569336
         }
       },
       "rd_curves": {
@@ -11234,6 +12152,10 @@
         "zfp": {
           "bytes": 951968,
           "bpe": 17.878004807692307
+        },
+        "falcons": {
+          "bytes": 776331,
+          "bpe": 14.57953350360577
         }
       },
       "rd_curves": {
@@ -12239,7 +13161,46 @@
             "z_max_err": null
           }
         ]
-      }
+      },
+      "lossless_preprocessed": {
+        "lpcodecd": {
+          "bytes": 275858,
+          "bpe": 5.180627
+        },
+        "falcons": {
+          "bytes": 432186,
+          "bpe": 8.116474
+        },
+        "bshuf_zstd3": {
+          "bytes": 310559,
+          "bpe": 5.832313
+        },
+        "openzl": {
+          "bytes": 309653,
+          "bpe": 5.815298
+        },
+        "geozl": {
+          "bytes": 295829,
+          "bpe": 5.555683
+        },
+        "pco8": {
+          "bytes": 289313,
+          "bpe": 5.433312
+        },
+        "lerc": {
+          "bytes": 344935,
+          "bpe": 6.477896
+        },
+        "jpeg2k": {
+          "bytes": 274488,
+          "bpe": 5.154898
+        },
+        "png": {
+          "bytes": 353963,
+          "bpe": 6.647442
+        }
+      },
+      "lossless_preprocessed_note": "Unmultiplied raw uint16 echo gate counts + 104-gate float64 passband gains (832 B)"
     },
     {
       "name": "porotomo_das_2d",
@@ -12322,6 +13283,10 @@
         "zfp": {
           "bytes": 5495016,
           "bpe": 27.9490966796875
+        },
+        "falcons": {
+          "bytes": 5802964,
+          "bpe": 29.515401204427082
         }
       },
       "rd_curves": {
@@ -13195,6 +14160,125 @@
             "z_rmse": null,
             "z_max_err": null
           }
+        ],
+        "falcons": [
+          {
+            "tau": 5.67285e-09,
+            "bytes": 5802909,
+            "bpe": 29.515121459960938,
+            "rmse": 8.532071439369418e-10,
+            "max_err": 5.660695023834705e-09,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.7819e-08,
+            "bytes": 4144512,
+            "bpe": 21.080078125,
+            "rmse": 1.9602390042369608e-08,
+            "max_err": 3.7813151720911264e-08,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 2.2691399999999996e-07,
+            "bytes": 2941717,
+            "bpe": 14.962346394856771,
+            "rmse": 1.29927713019584e-07,
+            "max_err": 2.2689346224069595e-07,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 1.13457e-06,
+            "bytes": 2362238,
+            "bpe": 12.014963785807291,
+            "rmse": 6.544307880036022e-07,
+            "max_err": 1.1345255188643932e-06,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 5.672849999999999e-06,
+            "bytes": 1915520,
+            "bpe": 9.742838541666666,
+            "rmse": 3.274285713704867e-06,
+            "max_err": 5.67268580198288e-06,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 1.89095e-05,
+            "bytes": 1572356,
+            "bpe": 7.997416178385417,
+            "rmse": 1.0916485567498876e-05,
+            "max_err": 1.8909340724349022e-05,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 4.727375e-05,
+            "bytes": 1303197,
+            "bpe": 6.6284027099609375,
+            "rmse": 2.7273486632214212e-05,
+            "max_err": 4.7273701056838036e-05,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 9.45475e-05,
+            "bytes": 1098254,
+            "bpe": 5.586008707682292,
+            "rmse": 5.4582156175890864e-05,
+            "max_err": 9.454740211367607e-05,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.000189095,
+            "bytes": 897562,
+            "bpe": 4.565236409505208,
+            "rmse": 0.00010921521150110151,
+            "max_err": 0.00018909480422735214,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.00037819,
+            "bytes": 703101,
+            "bpe": 3.5761566162109375,
+            "rmse": 0.0002183049743349315,
+            "max_err": 0.0003781896084547043,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.00075638,
+            "bytes": 519030,
+            "bpe": 2.639923095703125,
+            "rmse": 0.0004366549636250029,
+            "max_err": 0.0007563792169094086,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.00151276,
+            "bytes": 356550,
+            "bpe": 1.813507080078125,
+            "rmse": 0.0008648670908491412,
+            "max_err": 0.001512759132310748,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.00267516,
+            "bytes": 241984,
+            "bpe": 1.2307942708333333,
+            "rmse": 0.0014707693608462182,
+            "max_err": 0.0026751570403575897,
+            "z_rmse": null,
+            "z_max_err": null
+          }
         ]
       }
     },
@@ -13283,6 +14367,10 @@
         "png": {
           "bytes": 5090779,
           "bpe": 9.612044371017229
+        },
+        "falcons": {
+          "bytes": 6431810,
+          "bpe": 12.144083077649281
         }
       },
       "rd_curves": {
@@ -13839,6 +14927,89 @@
             "z_rmse": null,
             "z_max_err": null
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0,
+            "bytes": 3079299,
+            "bpe": 5.8141118716072695,
+            "rmse": 0.7071323146735065,
+            "max_err": 1.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 2.0,
+            "bytes": 2552022,
+            "bpe": 4.818545197073401,
+            "rmse": 1.2243524585053522,
+            "max_err": 2.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.0,
+            "bytes": 2244788,
+            "bpe": 4.238447958461175,
+            "rmse": 1.7794610062432237,
+            "max_err": 3.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 4.0,
+            "bytes": 2027895,
+            "bpe": 3.8289261269766346,
+            "rmse": 2.345648429864511,
+            "max_err": 4.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 5.0,
+            "bytes": 1861234,
+            "bpe": 3.5142487609157422,
+            "rmse": 2.915983801289712,
+            "max_err": 5.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 8.0,
+            "bytes": 1517284,
+            "bpe": 2.864827000236016,
+            "rmse": 4.633703326071163,
+            "max_err": 8.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 14.0,
+            "bytes": 1127774,
+            "bpe": 2.129382109983479,
+            "rmse": 8.05161242183553,
+            "max_err": 14.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 24.0,
+            "bytes": 785389,
+            "bpe": 1.482915270238376,
+            "rmse": 13.459014156773183,
+            "max_err": 24.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 34.0,
+            "bytes": 588616,
+            "bpe": 1.1113825820155772,
+            "rmse": 18.427792629200074,
+            "max_err": 34.0,
+            "z_rmse": null,
+            "z_max_err": null
+          }
         ]
       }
     },
@@ -13934,6 +15105,10 @@
         "zfp": {
           "bytes": 229424,
           "bpe": 22.948137034258565
+        },
+        "falcons": {
+          "bytes": 185819,
+          "bpe": 18.586546636659165
         }
       },
       "rd_curves": {
@@ -14864,6 +16039,10 @@
         "zfp": {
           "bytes": 228160,
           "bpe": 22.82170542635659
+        },
+        "falcons": {
+          "bytes": 150733,
+          "bpe": 15.07706926731683
         }
       },
       "rd_curves": {
@@ -15783,6 +16962,10 @@
         "zfp": {
           "bytes": 7870400,
           "bpe": 120.0927734375
+        },
+        "falcons": {
+          "bytes": 3904969,
+          "bpe": 59.58509826660156
         }
       },
       "rd_curves": {
@@ -16731,6 +17914,10 @@
         "flac": {
           "bytes": 6046163,
           "bpe": 8.39744861111111
+        },
+        "falcons": {
+          "bytes": 11649999,
+          "bpe": 16.180554166666667
         }
       },
       "rd_curves": {
@@ -17330,6 +18517,116 @@
             "z_rmse": null,
             "z_max_err": null
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0,
+            "bytes": 7280223,
+            "bpe": 10.111420833333334,
+            "rmse": 0.6607379607512934,
+            "max_err": 1.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 2.0,
+            "bytes": 6519166,
+            "bpe": 9.054397222222223,
+            "rmse": 1.1408969424682203,
+            "max_err": 2.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.0,
+            "bytes": 6067361,
+            "bpe": 8.426890277777778,
+            "rmse": 1.6562295072107474,
+            "max_err": 3.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 5.0,
+            "bytes": 4940233,
+            "bpe": 6.8614347222222225,
+            "rmse": 2.720678594374736,
+            "max_err": 5.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 8.0,
+            "bytes": 4427481,
+            "bpe": 6.149279166666667,
+            "rmse": 4.323678446936127,
+            "max_err": 8.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 10.0,
+            "bytes": 4184257,
+            "bpe": 5.811468055555555,
+            "rmse": 5.390338225061165,
+            "max_err": 10.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 14.0,
+            "bytes": 3822340,
+            "bpe": 5.308805555555556,
+            "rmse": 7.507164194029001,
+            "max_err": 14.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 20.0,
+            "bytes": 3444275,
+            "bpe": 4.783715277777778,
+            "rmse": 10.625768730360694,
+            "max_err": 20.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 41.0,
+            "bytes": 2714411,
+            "bpe": 3.7700152777777776,
+            "rmse": 21.260384562281818,
+            "max_err": 41.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 73.0,
+            "bytes": 2196319,
+            "bpe": 3.0504430555555557,
+            "rmse": 36.95290558368028,
+            "max_err": 73.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 127.0,
+            "bytes": 1756365,
+            "bpe": 2.439395833333333,
+            "rmse": 62.243332036340334,
+            "max_err": 127.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 222.0,
+            "bytes": 1370966,
+            "bpe": 1.9041194444444445,
+            "rmse": 104.3821450332197,
+            "max_err": 222.0,
+            "z_rmse": null,
+            "z_max_err": null
+          }
         ]
       }
     },
@@ -17412,6 +18709,10 @@
         "lerc": {
           "bytes": 1059194,
           "bpe": 1.5672259706439393
+        },
+        "falcons": {
+          "bytes": 731166,
+          "bpe": 1.0818625710227272
         }
       },
       "rd_curves": {
@@ -17516,6 +18817,10 @@
         "jpeg2k": {
           "bytes": 3509783,
           "bpe": 7.650719778878348
+        },
+        "falcons": {
+          "bytes": 5809337,
+          "bpe": 12.66334969656808
         }
       },
       "rd_curves": {
@@ -18676,6 +19981,10 @@
         "zfp": {
           "bytes": 8043904,
           "bpe": 30.68505859375
+        },
+        "falcons": {
+          "bytes": 7735773,
+          "bpe": 29.509632110595703
         }
       },
       "rd_curves": {
@@ -19803,6 +21112,125 @@
             "z_rmse": 0.1336224783587702,
             "z_max_err": 1.1600848188896316
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0349719999999998e-08,
+            "bytes": 7737715,
+            "bpe": 29.517040252685547,
+            "rmse": 1.3538890481412012e-09,
+            "max_err": 1.0346411727368832e-08,
+            "z_rmse": 2.754365491093797e-07,
+            "z_max_err": 3.512672598680809e-06
+          },
+          {
+            "tau": 7.76229e-08,
+            "bytes": 6379561,
+            "bpe": 24.33609390258789,
+            "rmse": 3.6028428718188556e-08,
+            "max_err": 7.76226443122141e-08,
+            "z_rmse": 7.287192251262648e-06,
+            "z_max_err": 2.95581754772814e-05
+          },
+          {
+            "tau": 5.174860000000001e-07,
+            "bytes": 3893917,
+            "bpe": 14.854114532470703,
+            "rmse": 2.897317817905632e-07,
+            "max_err": 5.174661055207253e-07,
+            "z_rmse": 5.71236769115078e-05,
+            "z_max_err": 0.00019787441123742764
+          },
+          {
+            "tau": 3.1049159999999997e-06,
+            "bytes": 3156502,
+            "bpe": 12.041099548339844,
+            "rmse": 1.7488644587540719e-06,
+            "max_err": 3.1049130484461784e-06,
+            "z_rmse": 0.0003431215224546449,
+            "z_max_err": 0.0012667289667359475
+          },
+          {
+            "tau": 1.552458e-05,
+            "bytes": 2568912,
+            "bpe": 9.79962158203125,
+            "rmse": 8.740796808538856e-06,
+            "max_err": 1.5524565242230892e-05,
+            "z_rmse": 0.0017145037315790608,
+            "z_max_err": 0.006493599186070909
+          },
+          {
+            "tau": 7.762289999999999e-05,
+            "bytes": 1937487,
+            "bpe": 7.390926361083984,
+            "rmse": 4.371074143282722e-05,
+            "max_err": 7.762282621115446e-05,
+            "z_rmse": 0.0085714183416583,
+            "z_max_err": 0.031193665413717465
+          },
+          {
+            "tau": 0.000258743,
+            "bytes": 1462620,
+            "bpe": 5.5794525146484375,
+            "rmse": 0.00014573729121555688,
+            "max_err": 0.000258742889855057,
+            "z_rmse": 0.028583621499139455,
+            "z_max_err": 0.10309054760652044
+          },
+          {
+            "tau": 0.0006468575,
+            "bytes": 1107288,
+            "bpe": 4.223968505859375,
+            "rmse": 0.0003642391936538615,
+            "max_err": 0.0006468574865721166,
+            "z_rmse": 0.07143445442939876,
+            "z_max_err": 0.270246984772463
+          },
+          {
+            "tau": 0.001293715,
+            "bytes": 847877,
+            "bpe": 3.234394073486328,
+            "rmse": 0.0007287351207128023,
+            "max_err": 0.0012937141582369804,
+            "z_rmse": 0.14295273097850222,
+            "z_max_err": 0.4837896998273546
+          },
+          {
+            "tau": 0.00258743,
+            "bytes": 606030,
+            "bpe": 2.3118209838867188,
+            "rmse": 0.0014556229009860344,
+            "max_err": 0.002587425638921559,
+            "z_rmse": 0.28536749341057066,
+            "z_max_err": 1.0006907075826557
+          },
+          {
+            "tau": 0.00517486,
+            "bytes": 391451,
+            "bpe": 1.4932670593261719,
+            "rmse": 0.0028574443456183176,
+            "max_err": 0.0051748561672866344,
+            "z_rmse": 0.5586408367613717,
+            "z_max_err": 1.9697193271445324
+          },
+          {
+            "tau": 0.01034972,
+            "bytes": 195887,
+            "bpe": 0.7472496032714844,
+            "rmse": 0.005065243574527138,
+            "max_err": 0.010349712334573269,
+            "z_rmse": 0.9683383687520875,
+            "z_max_err": 3.981107841115282
+          },
+          {
+            "tau": 0.02069944,
+            "bytes": 52493,
+            "bpe": 0.20024490356445312,
+            "rmse": 0.007013568244429758,
+            "max_err": 0.02069934457540512,
+            "z_rmse": 1.2575378725355173,
+            "z_max_err": 6.84221253773795
+          }
         ]
       }
     },
@@ -19889,6 +21317,10 @@
         "zfp": {
           "bytes": 8690032,
           "bpe": 16.574920654296875
+        },
+        "falcons": {
+          "bytes": 12956699,
+          "bpe": 24.712942123413086
         }
       },
       "rd_curves": {
@@ -20510,6 +21942,89 @@
             "z_rmse": null,
             "z_max_err": null
           }
+        ],
+        "falcons": [
+          {
+            "tau": 0.008118115799999999,
+            "bytes": 7232389,
+            "bpe": 13.794687271118164,
+            "rmse": 0.005259626513577548,
+            "max_err": 0.0078125,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.027060386,
+            "bytes": 5730742,
+            "bpe": 10.930522918701172,
+            "rmse": 0.014979798395676824,
+            "max_err": 0.0234375,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.067650965,
+            "bytes": 5228440,
+            "bpe": 9.972457885742188,
+            "rmse": 0.0368084887239612,
+            "max_err": 0.0625,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.13530193,
+            "bytes": 4331270,
+            "bpe": 8.261241912841797,
+            "rmse": 0.07591385777810969,
+            "max_err": 0.1328125,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.27060386,
+            "bytes": 3807564,
+            "bpe": 7.262351989746094,
+            "rmse": 0.15097653494537935,
+            "max_err": 0.265625,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.54120772,
+            "bytes": 3153034,
+            "bpe": 6.013935089111328,
+            "rmse": 0.3034758267244584,
+            "max_err": 0.5390625,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 1.08241544,
+            "bytes": 2626754,
+            "bpe": 5.010135650634766,
+            "rmse": 0.6041216430279321,
+            "max_err": 1.078125,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 2.16483088,
+            "bytes": 2097686,
+            "bpe": 4.001018524169922,
+            "rmse": 1.1996551993309859,
+            "max_err": 2.1640625,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 10.96314844,
+            "bytes": 1071490,
+            "bpe": 2.0437049865722656,
+            "rmse": 5.642097075555509,
+            "max_err": 10.9609375,
+            "z_rmse": null,
+            "z_max_err": null
+          }
         ]
       }
     },
@@ -20596,6 +22111,10 @@
         "zfp": {
           "bytes": 15294624,
           "bpe": 29.17218017578125
+        },
+        "falcons": {
+          "bytes": 12365159,
+          "bpe": 23.58466911315918
         }
       },
       "rd_curves": {
@@ -21290,6 +22809,10 @@
         "zfp": {
           "bytes": 5900808,
           "bpe": 11.254898071289062
+        },
+        "falcons": {
+          "bytes": 2039231,
+          "bpe": 3.889524459838867
         }
       },
       "rd_curves": {
@@ -21705,6 +23228,10 @@
         "zfp": {
           "bytes": 15120416,
           "bpe": 28.83990478515625
+        },
+        "falcons": {
+          "bytes": 15552330,
+          "bpe": 29.663715362548828
         }
       },
       "rd_curves": {
@@ -22587,6 +24114,125 @@
             "z_rmse": null,
             "z_max_err": null
           }
+        ],
+        "falcons": [
+          {
+            "tau": 4.8379695e-07,
+            "bytes": 15552326,
+            "bpe": 29.663707733154297,
+            "rmse": 8.840330337585634e-08,
+            "max_err": 4.835892468690872e-07,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.225313e-06,
+            "bytes": 14145778,
+            "bpe": 26.98093032836914,
+            "rmse": 1.2748464023530675e-06,
+            "max_err": 3.225170075893402e-06,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 1.9351877999999997e-05,
+            "bytes": 9718100,
+            "bpe": 18.535804748535156,
+            "rmse": 1.0348447324336289e-05,
+            "max_err": 1.9350089132785797e-05,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 9.675939e-05,
+            "bytes": 7113003,
+            "bpe": 13.566976547241211,
+            "rmse": 5.433115226913953e-05,
+            "max_err": 9.67569649219513e-05,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.00048379694999999993,
+            "bytes": 5822271,
+            "bpe": 11.105100631713867,
+            "rmse": 0.00027239854497733786,
+            "max_err": 0.00048379600048065186,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.0016126565,
+            "bytes": 4930060,
+            "bpe": 9.403343200683594,
+            "rmse": 0.0009070559604101609,
+            "max_err": 0.001612633466720581,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.00403164125,
+            "bytes": 4215274,
+            "bpe": 8.039997100830078,
+            "rmse": 0.002264384365168783,
+            "max_err": 0.004031628370285034,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.0080632825,
+            "bytes": 3668923,
+            "bpe": 6.997915267944336,
+            "rmse": 0.004526775698295558,
+            "max_err": 0.008063256740570068,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.016126565,
+            "bytes": 3127845,
+            "bpe": 5.965890884399414,
+            "rmse": 0.009032685563324828,
+            "max_err": 0.016126543283462524,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.03225313,
+            "bytes": 2603062,
+            "bpe": 4.964946746826172,
+            "rmse": 0.01803941369759921,
+            "max_err": 0.03225302696228027,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.06450626,
+            "bytes": 2097439,
+            "bpe": 4.000547409057617,
+            "rmse": 0.03594361937077823,
+            "max_err": 0.0645061731338501,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.12901252,
+            "bytes": 1679194,
+            "bpe": 3.202808380126953,
+            "rmse": 0.07158792345475919,
+            "max_err": 0.12901246547698975,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.44199341,
+            "bytes": 891800,
+            "bpe": 1.7009735107421875,
+            "rmse": 0.23161679917450695,
+            "max_err": 0.44199323654174805,
+            "z_rmse": null,
+            "z_max_err": null
+          }
         ]
       }
     },
@@ -22681,6 +24327,10 @@
         "png": {
           "bytes": 3720303,
           "bpe": 12.614959716796875
+        },
+        "falcons": {
+          "bytes": 4524239,
+          "bpe": 15.340979682074654
         }
       },
       "rd_curves": {
@@ -23709,6 +25359,10 @@
         "png": {
           "bytes": 1350466,
           "bpe": 4.579216851128472
+        },
+        "falcons": {
+          "bytes": 1200326,
+          "bpe": 4.070115831163195
         }
       },
       "rd_curves": {
@@ -24428,7 +26082,50 @@
             "z_max_err": null
           }
         ]
-      }
+      },
+      "lossless_preprocessed": {
+        "lpcodecd": {
+          "bytes": 737303,
+          "bpe": 2.500078
+        },
+        "falcons": {
+          "bytes": 1136066,
+          "bpe": 3.85222
+        },
+        "bshuf_zstd3": {
+          "bytes": 1195192,
+          "bpe": 4.052707
+        },
+        "openzl": {
+          "bytes": 796313,
+          "bpe": 2.700172
+        },
+        "geozl": {
+          "bytes": 920487,
+          "bpe": 3.121226
+        },
+        "pco8": {
+          "bytes": 995499,
+          "bpe": 3.37558
+        },
+        "lerc": {
+          "bytes": 1138742,
+          "bpe": 3.861294
+        },
+        "jpegls": {
+          "bytes": 765686,
+          "bpe": 2.59632
+        },
+        "jpeg2k": {
+          "bytes": 1035207,
+          "bpe": 3.510223
+        },
+        "png": {
+          "bytes": 1033439,
+          "bpe": 3.504228
+        }
+      },
+      "lossless_preprocessed_note": "Unexpanded uint16 rainfall retrieval index + 1,720-entry lookup table (3.45 kB)"
     },
     {
       "name": "hls_s30_fmask_3d",
@@ -24517,6 +26214,10 @@
         "png": {
           "bytes": 28669,
           "bpe": 0.4374542236328125
+        },
+        "falcons": {
+          "bytes": 41976,
+          "bpe": 0.6405029296875
         }
       },
       "rd_curves": {
@@ -24629,6 +26330,10 @@
         "png": {
           "bytes": 5363774,
           "bpe": 10.204564090368608
+        },
+        "falcons": {
+          "bytes": 6221863,
+          "bpe": 11.837075862068966
         }
       },
       "rd_curves": {
@@ -25958,6 +27663,125 @@
             "z_rmse": 18.27038375701557,
             "z_max_err": 281.0374026407979
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0,
+            "bytes": 3457792,
+            "bpe": 6.578439001189061,
+            "rmse": 0.6936450105878629,
+            "max_err": 1.0,
+            "z_rmse": 0.12556057113966348,
+            "z_max_err": 0.33724487051467283
+          },
+          {
+            "tau": 2.0,
+            "bytes": 2881154,
+            "bpe": 5.481386920332937,
+            "rmse": 1.1897824019922165,
+            "max_err": 2.0,
+            "z_rmse": 0.21533615924716557,
+            "z_max_err": 0.6744897410293457
+          },
+          {
+            "tau": 3.0,
+            "bytes": 2571950,
+            "bpe": 4.893127229488704,
+            "rmse": 1.7312094292691707,
+            "max_err": 3.0,
+            "z_rmse": 0.31329151018314877,
+            "z_max_err": 1.0117346115440184
+          },
+          {
+            "tau": 5.0,
+            "bytes": 2195583,
+            "bpe": 4.177090130796671,
+            "rmse": 2.8432480045222888,
+            "max_err": 5.0,
+            "z_rmse": 0.5144178289584125,
+            "z_max_err": 1.6862243525733642
+          },
+          {
+            "tau": 8.0,
+            "bytes": 1874042,
+            "bpe": 3.5653593341260406,
+            "rmse": 4.51054887232226,
+            "max_err": 8.0,
+            "z_rmse": 0.813259529792465,
+            "z_max_err": 2.6979589641173827
+          },
+          {
+            "tau": 10.0,
+            "bytes": 1727328,
+            "bpe": 3.286236385255648,
+            "rmse": 5.610159630709735,
+            "max_err": 10.0,
+            "z_rmse": 1.0060464318863889,
+            "z_max_err": 3.3724487051467285
+          },
+          {
+            "tau": 14.0,
+            "bytes": 1513453,
+            "bpe": 2.87933983353151,
+            "rmse": 7.744608588422761,
+            "max_err": 14.0,
+            "z_rmse": 1.3638789463879664,
+            "z_max_err": 4.72142818720542
+          },
+          {
+            "tau": 20.0,
+            "bytes": 1297619,
+            "bpe": 2.468716290130797,
+            "rmse": 10.81055695771631,
+            "max_err": 20.0,
+            "z_rmse": 1.8457836446218163,
+            "z_max_err": 6.744897410293457
+          },
+          {
+            "tau": 41.0,
+            "bytes": 929857,
+            "bpe": 1.7690501783590964,
+            "rmse": 21.00855037980113,
+            "max_err": 41.0,
+            "z_rmse": 3.3365394528702215,
+            "z_max_err": 13.827039691101586
+          },
+          {
+            "tau": 55.0,
+            "bytes": 795554,
+            "bpe": 1.513539120095125,
+            "rmse": 27.385693544976323,
+            "max_err": 55.0,
+            "z_rmse": 4.214400098987559,
+            "z_max_err": 18.548467878307004
+          },
+          {
+            "tau": 111.0,
+            "bytes": 528956,
+            "bpe": 1.0063372175980976,
+            "rmse": 50.95696647508022,
+            "max_err": 111.0,
+            "z_rmse": 7.246084020675348,
+            "z_max_err": 37.43418062712868
+          },
+          {
+            "tau": 222.0,
+            "bytes": 306144,
+            "bpe": 0.5824380499405469,
+            "rmse": 90.74186170077574,
+            "max_err": 222.0,
+            "z_rmse": 12.044010196218872,
+            "z_max_err": 74.86836125425737
+          },
+          {
+            "tau": 444.0,
+            "bytes": 147687,
+            "bpe": 0.2809740784780024,
+            "rmse": 160.4256033707982,
+            "max_err": 444.0,
+            "z_rmse": 19.458218816958578,
+            "z_max_err": 145.68978406233867
+          }
         ]
       }
     },
@@ -26064,6 +27888,10 @@
         "png": {
           "bytes": 32939466,
           "bpe": 12.335608130248756
+        },
+        "falcons": {
+          "bytes": 38651522,
+          "bpe": 14.474734624710939
         }
       },
       "rd_curves": {
@@ -27204,6 +29032,116 @@
             "z_rmse": 35.17476819820159,
             "z_max_err": 833.1788001893709
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0,
+            "bytes": 17536904,
+            "bpe": 6.567452415949668,
+            "rmse": 0.6938278561230249,
+            "max_err": 1.0,
+            "z_rmse": 0.05529612655054924,
+            "z_max_err": 0.12263450105819412
+          },
+          {
+            "tau": 2.0,
+            "bytes": 14793867,
+            "bpe": 5.5402035370888765,
+            "rmse": 1.1901684624461026,
+            "max_err": 2.0,
+            "z_rmse": 0.09484746526415931,
+            "z_max_err": 0.24526900211638825
+          },
+          {
+            "tau": 3.0,
+            "bytes": 13207814,
+            "bpe": 4.946237372555261,
+            "rmse": 1.7320027128469706,
+            "max_err": 3.0,
+            "z_rmse": 0.13802616612084537,
+            "z_max_err": 0.36790350317458237
+          },
+          {
+            "tau": 5.0,
+            "bytes": 11265079,
+            "bpe": 4.2186962017020715,
+            "rmse": 2.8436301054218047,
+            "max_err": 5.0,
+            "z_rmse": 0.22663690411171838,
+            "z_max_err": 0.6131725052909707
+          },
+          {
+            "tau": 8.0,
+            "bytes": 9567811,
+            "bpe": 3.5830807688346704,
+            "rmse": 4.515489331591625,
+            "max_err": 8.0,
+            "z_rmse": 0.3596023515265601,
+            "z_max_err": 0.981076008465553
+          },
+          {
+            "tau": 13.0,
+            "bytes": 8022652,
+            "bpe": 3.004429131830991,
+            "rmse": 7.267160088451793,
+            "max_err": 13.0,
+            "z_rmse": 0.5764965115006021,
+            "z_max_err": 1.5942485137565237
+          },
+          {
+            "tau": 24.0,
+            "bytes": 6037687,
+            "bpe": 2.261073110447426,
+            "rmse": 12.898804823047232,
+            "max_err": 24.0,
+            "z_rmse": 1.0113228126104943,
+            "z_max_err": 2.943228025396659
+          },
+          {
+            "tau": 35.0,
+            "bytes": 4961678,
+            "bpe": 1.8581149881566505,
+            "rmse": 18.20019415803202,
+            "max_err": 35.0,
+            "z_rmse": 1.4213900156006487,
+            "z_max_err": 4.292207537036794
+          },
+          {
+            "tau": 53.0,
+            "bytes": 3933558,
+            "bpe": 1.473090973776109,
+            "rmse": 26.64274177259594,
+            "max_err": 53.0,
+            "z_rmse": 2.0824434123589266,
+            "z_max_err": 6.499628556084288
+          },
+          {
+            "tau": 71.0,
+            "bytes": 3293325,
+            "bpe": 1.2333280280120962,
+            "rmse": 34.87340305142626,
+            "max_err": 71.0,
+            "z_rmse": 2.730539651374384,
+            "z_max_err": 8.707049575131784
+          },
+          {
+            "tau": 142.0,
+            "bytes": 1901451,
+            "bpe": 0.7120805909503702,
+            "rmse": 65.04116955597212,
+            "max_err": 142.0,
+            "z_rmse": 5.11212929992983,
+            "z_max_err": 17.414099150263567
+          },
+          {
+            "tau": 284.0,
+            "bytes": 993478,
+            "bpe": 0.372050818735898,
+            "rmse": 117.54223315742132,
+            "max_err": 284.0,
+            "z_rmse": 9.28671651031948,
+            "z_max_err": 34.828198300527134
+          }
         ]
       }
     },
@@ -27302,6 +29240,10 @@
         "jpeg2k": {
           "bytes": 19121089,
           "bpe": 6.74905158636035
+        },
+        "falcons": {
+          "bytes": 25150164,
+          "bpe": 8.87709660477094
         }
       },
       "rd_curves": {
@@ -28332,6 +30274,98 @@
             "z_rmse": 36.36831608735995,
             "z_max_err": 1197.444088147091
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0,
+            "bytes": 14570730,
+            "bpe": 5.142939736378422,
+            "rmse": 0.6909962328008145,
+            "max_err": 1.0,
+            "z_rmse": 0.19707161377956636,
+            "z_max_err": 0.44965981530119825
+          },
+          {
+            "tau": 2.0,
+            "bytes": 11746027,
+            "bpe": 4.145921927238637,
+            "rmse": 1.1853452447472592,
+            "max_err": 2.0,
+            "z_rmse": 0.33884423292776567,
+            "z_max_err": 0.8993196306023965
+          },
+          {
+            "tau": 3.0,
+            "bytes": 10182481,
+            "bpe": 3.5940468425273333,
+            "rmse": 1.7278140950788472,
+            "max_err": 3.0,
+            "z_rmse": 0.49272161368257783,
+            "z_max_err": 1.3489794459035946
+          },
+          {
+            "tau": 5.0,
+            "bytes": 8342105,
+            "bpe": 2.944460798432276,
+            "rmse": 2.832481309008453,
+            "max_err": 5.0,
+            "z_rmse": 0.8056521124976506,
+            "z_max_err": 2.248299076505991
+          },
+          {
+            "tau": 7.0,
+            "bytes": 7218606,
+            "bpe": 2.547906360124695,
+            "rmse": 3.9209457908527,
+            "max_err": 7.0,
+            "z_rmse": 1.110427345757154,
+            "z_max_err": 3.147618707108388
+          },
+          {
+            "tau": 14.0,
+            "bytes": 5154112,
+            "bpe": 1.8192147826872684,
+            "rmse": 7.573187530197929,
+            "max_err": 14.0,
+            "z_rmse": 2.1040611075252045,
+            "z_max_err": 6.295237414216776
+          },
+          {
+            "tau": 20.0,
+            "bytes": 4279920,
+            "bpe": 1.5106566820276497,
+            "rmse": 10.552448607226637,
+            "max_err": 20.0,
+            "z_rmse": 2.8843386969655422,
+            "z_max_err": 8.993196306023965
+          },
+          {
+            "tau": 40.0,
+            "bytes": 2810409,
+            "bpe": 0.9919725450664136,
+            "rmse": 19.634567162061664,
+            "max_err": 40.0,
+            "z_rmse": 5.163822394549466,
+            "z_max_err": 17.98639261204793
+          },
+          {
+            "tau": 80.0,
+            "bytes": 1774267,
+            "bpe": 0.6262519624785398,
+            "rmse": 36.32793260250918,
+            "max_err": 80.0,
+            "z_rmse": 9.434438012236368,
+            "z_max_err": 35.97278522409586
+          },
+          {
+            "tau": 160.0,
+            "bytes": 773147,
+            "bpe": 0.2728928769088281,
+            "rmse": 62.871238795429406,
+            "max_err": 160.0,
+            "z_rmse": 15.758913770666664,
+            "z_max_err": 71.94557044819172
+          }
         ]
       }
     },
@@ -28426,6 +30460,10 @@
         "lerc": {
           "bytes": 554436,
           "bpe": 9.625625
+        },
+        "falcons": {
+          "bytes": 667393,
+          "bpe": 11.586684027777778
         }
       },
       "rd_curves": {
@@ -29405,6 +31443,10 @@
         "png": {
           "bytes": 1424002,
           "bpe": 5.432136535644531
+        },
+        "falcons": {
+          "bytes": 2055637,
+          "bpe": 7.841632843017578
         }
       },
       "rd_curves": {
@@ -29918,6 +31960,71 @@
             "z_rmse": null,
             "z_max_err": null
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0,
+            "bytes": 984267,
+            "bpe": 3.754680633544922,
+            "rmse": 0.6941607934429316,
+            "max_err": 1.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 2.0,
+            "bytes": 731580,
+            "bpe": 2.7907562255859375,
+            "rmse": 1.1901278281276912,
+            "max_err": 2.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.0,
+            "bytes": 592549,
+            "bpe": 2.260395050048828,
+            "rmse": 1.7312219500421133,
+            "max_err": 3.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 4.0,
+            "bytes": 499799,
+            "bpe": 1.9065818786621094,
+            "rmse": 2.282022841717863,
+            "max_err": 4.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 5.0,
+            "bytes": 431171,
+            "bpe": 1.6447868347167969,
+            "rmse": 2.820164219558989,
+            "max_err": 5.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 8.0,
+            "bytes": 301674,
+            "bpe": 1.1507949829101562,
+            "rmse": 4.294940471392067,
+            "max_err": 8.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 14.0,
+            "bytes": 134803,
+            "bpe": 0.5142326354980469,
+            "rmse": 6.519082192783045,
+            "max_err": 14.0,
+            "z_rmse": null,
+            "z_max_err": null
+          }
         ]
       }
     },
@@ -30008,6 +32115,10 @@
         "png": {
           "bytes": 220397,
           "bpe": 0.21018695831298828
+        },
+        "falcons": {
+          "bytes": 246445,
+          "bpe": 0.23502826690673828
         }
       },
       "rd_curves": {
@@ -30112,6 +32223,10 @@
         "zfp": {
           "bytes": 3352720,
           "bpe": 34.105631510416664
+        },
+        "falcons": {
+          "bytes": 2689946,
+          "bpe": 27.363545735677082
         }
       },
       "rd_curves": {
@@ -31000,6 +33115,10 @@
         "zfp": {
           "bytes": 5913080,
           "bpe": 22.291953535496337
+        },
+        "falcons": {
+          "bytes": 4477563,
+          "bpe": 16.880141372729202
         }
       },
       "rd_curves": {
@@ -31966,6 +34085,10 @@
         "jpeg2k": {
           "bytes": 5594696,
           "bpe": 3.8518230887860763
+        },
+        "falcons": {
+          "bytes": 9440609,
+          "bpe": 6.499648187926856
         }
       },
       "rd_curves": {
@@ -32608,6 +34731,10 @@
         "zfp": {
           "bytes": 9748016,
           "bpe": 44.071976273148145
+        },
+        "falcons": {
+          "bytes": 13363063,
+          "bpe": 60.4160472728588
         }
       },
       "rd_curves": {
@@ -33553,6 +35680,134 @@
             "z_rmse": null,
             "z_max_err": null
           }
+        ],
+        "falcons": [
+          {
+            "tau": 6.779490000000001e-14,
+            "bytes": 13363063,
+            "bpe": 60.4160472728588,
+            "rmse": 0.0,
+            "max_err": 0.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 6.77949e-12,
+            "bytes": 13363066,
+            "bpe": 60.416060836226855,
+            "rmse": 8.482194750167658e-14,
+            "max_err": 6.7772454315218056e-12,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 6.779490000000001e-10,
+            "bytes": 12365382,
+            "bpe": 55.90540907118056,
+            "rmse": 1.493291126720359e-10,
+            "max_err": 6.77948364113945e-10,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 1.3558980000000001e-08,
+            "bytes": 7197532,
+            "bpe": 32.5409252025463,
+            "rmse": 6.280596980835198e-09,
+            "max_err": 1.3558960842985357e-08,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 1.355898e-07,
+            "bytes": 3859525,
+            "bpe": 17.44938603153935,
+            "rmse": 7.352806895578846e-08,
+            "max_err": 1.3558977385308424e-07,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 1.0592953125e-06,
+            "bytes": 2374474,
+            "bpe": 10.735288266782407,
+            "rmse": 5.940812060676287e-07,
+            "max_err": 1.0592953103572e-06,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.3897450000000005e-06,
+            "bytes": 1754770,
+            "bpe": 7.933530454282407,
+            "rmse": 1.9073327828896424e-06,
+            "max_err": 3.389742083026448e-06,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 8.4743625e-06,
+            "bytes": 1412646,
+            "bpe": 6.386745876736111,
+            "rmse": 4.7679320508155976e-06,
+            "max_err": 8.474353363041587e-06,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 1.6948725e-05,
+            "bytes": 1183105,
+            "bpe": 5.348962854456018,
+            "rmse": 9.520985866844353e-06,
+            "max_err": 1.694872454227614e-05,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.389745e-05,
+            "bytes": 982699,
+            "bpe": 4.442902741608797,
+            "rmse": 1.8998219455336997e-05,
+            "max_err": 3.389744762594127e-05,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 6.77949e-05,
+            "bytes": 813347,
+            "bpe": 3.677241572627315,
+            "rmse": 3.78237959754876e-05,
+            "max_err": 6.779489133457162e-05,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.0001355898,
+            "bytes": 668694,
+            "bpe": 3.0232476128472223,
+            "rmse": 7.499278426162235e-05,
+            "max_err": 0.00013558977753391765,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.0002711796,
+            "bytes": 541474,
+            "bpe": 2.448070384837963,
+            "rmse": 0.00014795877108336747,
+            "max_err": 0.00027117920300789855,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 0.00722201,
+            "bytes": 111635,
+            "bpe": 0.5047155309606481,
+            "rmse": 0.0028601553338629634,
+            "max_err": 0.007222009315848599,
+            "z_rmse": null,
+            "z_max_err": null
+          }
         ]
       }
     },
@@ -33635,6 +35890,10 @@
         "zfp": {
           "bytes": 20534872,
           "bpe": 250.66982421875
+        },
+        "falcons": {
+          "bytes": 10046672,
+          "bpe": 122.6400390625
         }
       },
       "rd_curves": {
@@ -34595,6 +36854,10 @@
         "jpeg2k": {
           "bytes": 2538475,
           "bpe": 4.896749614197531
+        },
+        "falcons": {
+          "bytes": 3919817,
+          "bpe": 7.561375385802469
         }
       },
       "rd_curves": {
@@ -35473,6 +37736,10 @@
         "zfp": {
           "bytes": 3851544,
           "bpe": 60.240968943370774
+        },
+        "falcons": {
+          "bytes": 1158345,
+          "bpe": 18.117364145576115
         }
       },
       "rd_curves": {
@@ -35893,7 +38160,42 @@
             "z_max_err": null
           }
         ]
-      }
+      },
+      "lossless_preprocessed": {
+        "lpcodecd": {
+          "bytes": 547416,
+          "bpe": 8.561987
+        },
+        "falcons": {
+          "bytes": 959487,
+          "bpe": 15.007079
+        },
+        "bshuf_zstd3": {
+          "bytes": 777585,
+          "bpe": 12.161999
+        },
+        "openzl": {
+          "bytes": 657756,
+          "bpe": 10.287786
+        },
+        "geozl": {
+          "bytes": 631944,
+          "bpe": 9.884067
+        },
+        "pco8": {
+          "bytes": 641210,
+          "bpe": 10.028994
+        },
+        "lerc": {
+          "bytes": 747969,
+          "bpe": 11.698783
+        },
+        "jpeg2k": {
+          "bytes": 629485,
+          "bpe": 9.845606
+        }
+      },
+      "lossless_preprocessed_note": "Underlying int16 tenth-millimeter grid (-32768 fill) + CF scale_factor = 1e-4 (8 B)"
     },
     {
       "name": "nyx_baryon_density_3d",
@@ -35978,6 +38280,10 @@
         "zfp": {
           "bytes": 6266096,
           "bpe": 23.90325927734375
+        },
+        "falcons": {
+          "bytes": 7500502,
+          "bpe": 28.612144470214844
         }
       },
       "rd_curves": {
@@ -36748,6 +39054,10 @@
         "jpeg2k": {
           "bytes": 2370399,
           "bpe": 5.78710693359375
+        },
+        "falcons": {
+          "bytes": 3749663,
+          "bpe": 9.15445068359375
         }
       },
       "rd_curves": {
@@ -37440,6 +39750,10 @@
         "zfp": {
           "bytes": 27466800,
           "bpe": 119.74574497767857
+        },
+        "falcons": {
+          "bytes": 12070736,
+          "bpe": 52.624232700892854
         }
       },
       "rd_curves": {
@@ -38195,7 +40509,38 @@
             "z_max_err": null
           }
         ]
-      }
+      },
+      "lossless_preprocessed": {
+        "lpcodecd": {
+          "bytes": 3914045,
+          "bpe": 17.063882
+        },
+        "falcons": {
+          "bytes": 5294943,
+          "bpe": 23.08412
+        },
+        "bshuf_zstd3": {
+          "bytes": 4604728,
+          "bpe": 20.075021
+        },
+        "openzl": {
+          "bytes": 3747117,
+          "bpe": 16.336134
+        },
+        "geozl": {
+          "bytes": 3714599,
+          "bpe": 16.194366
+        },
+        "pco8": {
+          "bytes": 3745563,
+          "bpe": 16.329359
+        },
+        "jpeg2k": {
+          "bytes": 3884414,
+          "bpe": 16.934701
+        }
+      },
+      "lossless_preprocessed_note": "Scanner native int16 [magnitude, phase] volumes + NIfTI scale header (16 B) instead of Cartesian complex64"
     },
     {
       "name": "silesia_mr_3d",
@@ -38288,6 +40633,10 @@
         "png": {
           "bytes": 3074921,
           "bpe": 4.938902202405427
+        },
+        "falcons": {
+          "bytes": 4209684,
+          "bpe": 6.761545281661184
         }
       },
       "rd_curves": {
@@ -38810,6 +41159,71 @@
             "z_rmse": null,
             "z_max_err": null
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0,
+            "bytes": 1789742,
+            "bpe": 2.8746627004523027,
+            "rmse": 0.590756804913758,
+            "max_err": 1.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 2.0,
+            "bytes": 1345356,
+            "bpe": 2.1608950966282894,
+            "rmse": 1.007873857016379,
+            "max_err": 2.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.0,
+            "bytes": 1101451,
+            "bpe": 1.7691377338610197,
+            "rmse": 1.4479037631778036,
+            "max_err": 3.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 5.0,
+            "bytes": 818048,
+            "bpe": 1.313939144736842,
+            "rmse": 2.280924514620326,
+            "max_err": 5.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 8.0,
+            "bytes": 584765,
+            "bpe": 0.9392427143297697,
+            "rmse": 3.3775772159492257,
+            "max_err": 8.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 13.0,
+            "bytes": 387198,
+            "bpe": 0.6219129060444079,
+            "rmse": 4.964347800999767,
+            "max_err": 13.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 24.0,
+            "bytes": 236472,
+            "bpe": 0.37981856496710525,
+            "rmse": 7.649154544981215,
+            "max_err": 24.0,
+            "z_rmse": null,
+            "z_max_err": null
+          }
         ]
       }
     },
@@ -38896,6 +41310,10 @@
         "zfp": {
           "bytes": 311064,
           "bpe": 33.752604166666664
+        },
+        "falcons": {
+          "bytes": 247284,
+          "bpe": 26.83203125
         }
       },
       "rd_curves": {
@@ -39877,6 +42295,10 @@
         "png": {
           "bytes": 105790,
           "bpe": 0.6132469218818838
+        },
+        "falcons": {
+          "bytes": 100052,
+          "bpe": 0.5799846963619079
         }
       },
       "rd_curves": {
@@ -39969,6 +42391,10 @@
         "zfp": {
           "bytes": 3950952,
           "bpe": 22.9706511627907
+        },
+        "falcons": {
+          "bytes": 3349985,
+          "bpe": 19.476656976744184
         }
       },
       "rd_curves": {
@@ -40523,6 +42949,10 @@
         "png": {
           "bytes": 1168456,
           "bpe": 2.2286529541015625
+        },
+        "falcons": {
+          "bytes": 1601705,
+          "bpe": 3.0550098419189453
         }
       },
       "rd_curves": {
@@ -41253,6 +43683,10 @@
         "jpeg2k": {
           "bytes": 2853507,
           "bpe": 11.61094970703125
+        },
+        "falcons": {
+          "bytes": 3345987,
+          "bpe": 13.61485595703125
         }
       },
       "rd_curves": {
@@ -42659,8 +45093,189 @@
             "z_rmse": 10.13901289121382,
             "z_max_err": 193.99197452146558
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0,
+            "bytes": 2662977,
+            "bpe": 10.83568115234375,
+            "rmse": 0.6999392528514826,
+            "max_err": 1.0,
+            "z_rmse": 0.004688736207976465,
+            "z_max_err": 0.009459331700871152
+          },
+          {
+            "tau": 2.0,
+            "bytes": 2444446,
+            "bpe": 9.946476236979167,
+            "rmse": 1.2064696222373403,
+            "max_err": 2.0,
+            "z_rmse": 0.008051485068567859,
+            "z_max_err": 0.018918663401742305
+          },
+          {
+            "tau": 3.0,
+            "bytes": 2297337,
+            "bpe": 9.34788818359375,
+            "rmse": 1.755931429857293,
+            "max_err": 3.0,
+            "z_rmse": 0.011723163291452291,
+            "z_max_err": 0.028377995102613456
+          },
+          {
+            "tau": 5.0,
+            "bytes": 2113117,
+            "bpe": 8.598295084635417,
+            "rmse": 2.880452345892852,
+            "max_err": 5.0,
+            "z_rmse": 0.01924991093396673,
+            "z_max_err": 0.04729665850435576
+          },
+          {
+            "tau": 8.0,
+            "bytes": 1934816,
+            "bpe": 7.872786458333334,
+            "rmse": 4.58073858621947,
+            "max_err": 8.0,
+            "z_rmse": 0.030603094888429317,
+            "z_max_err": 0.07567465360696922
+          },
+          {
+            "tau": 14.0,
+            "bytes": 1721373,
+            "bpe": 7.00428466796875,
+            "rmse": 7.994001492065362,
+            "max_err": 14.0,
+            "z_rmse": 0.0534318556675499,
+            "z_max_err": 0.13243064381219613
+          },
+          {
+            "tau": 24.0,
+            "bytes": 1511066,
+            "bpe": 6.148543294270834,
+            "rmse": 13.68522484390813,
+            "max_err": 24.0,
+            "z_rmse": 0.09145402533472496,
+            "z_max_err": 0.22702396082090764
+          },
+          {
+            "tau": 42.0,
+            "bytes": 1302499,
+            "bpe": 5.299881998697916,
+            "rmse": 23.95447117024761,
+            "max_err": 42.0,
+            "z_rmse": 0.16008964350579952,
+            "z_max_err": 0.39729193143658836
+          },
+          {
+            "tau": 73.0,
+            "bytes": 1096271,
+            "bpe": 4.460738118489584,
+            "rmse": 41.61828933707588,
+            "max_err": 73.0,
+            "z_rmse": 0.278051599346839,
+            "z_max_err": 0.6905312141635941
+          },
+          {
+            "tau": 101.0,
+            "bytes": 979236,
+            "bpe": 3.984521484375,
+            "rmse": 57.5807360418971,
+            "max_err": 101.0,
+            "z_rmse": 0.3846589104750691,
+            "z_max_err": 0.9553925017879863
+          },
+          {
+            "tau": 127.0,
+            "bytes": 900374,
+            "bpe": 3.6636311848958334,
+            "rmse": 72.41433737827455,
+            "max_err": 127.0,
+            "z_rmse": 0.48369130632456125,
+            "z_max_err": 1.2013351260106362
+          },
+          {
+            "tau": 202.0,
+            "bytes": 744045,
+            "bpe": 3.02752685546875,
+            "rmse": 114.3550554984705,
+            "max_err": 202.0,
+            "z_rmse": 0.7583911341546121,
+            "z_max_err": 1.9107850035759726
+          },
+          {
+            "tau": 388.0,
+            "bytes": 531595,
+            "bpe": 2.1630655924479165,
+            "rmse": 207.12004980550074,
+            "max_err": 388.0,
+            "z_rmse": 1.2827847627067144,
+            "z_max_err": 3.6702206999380067
+          },
+          {
+            "tau": 679.0,
+            "bytes": 379755,
+            "bpe": 1.54522705078125,
+            "rmse": 339.6418725787281,
+            "max_err": 679.0,
+            "z_rmse": 1.8967712355841877,
+            "z_max_err": 6.422886224891512
+          },
+          {
+            "tau": 1188.0,
+            "bytes": 264294,
+            "bpe": 1.0754150390625,
+            "rmse": 568.0974996074724,
+            "max_err": 1188.0,
+            "z_rmse": 2.9059556662505073,
+            "z_max_err": 11.237686060634928
+          },
+          {
+            "tau": 1616.0,
+            "bytes": 206279,
+            "bpe": 0.8393513997395833,
+            "rmse": 748.5677494680903,
+            "max_err": 1616.0,
+            "z_rmse": 3.7173821433529106,
+            "z_max_err": 15.28628002860778
+          }
         ]
-      }
+      },
+      "lossless_preprocessed": {
+        "lpcodecd": {
+          "bytes": 1996752,
+          "bpe": 8.124805
+        },
+        "falcons": {
+          "bytes": 3114547,
+          "bpe": 12.673124
+        },
+        "bshuf_zstd3": {
+          "bytes": 2335948,
+          "bpe": 9.504997
+        },
+        "openzl": {
+          "bytes": 2161595,
+          "bpe": 8.795553
+        },
+        "geozl": {
+          "bytes": 2096935,
+          "bpe": 8.53245
+        },
+        "pco8": {
+          "bytes": 2125938,
+          "bpe": 8.650464
+        },
+        "jpegls": {
+          "bytes": 2011382,
+          "bpe": 8.184334
+        },
+        "jpeg2k": {
+          "bytes": 2016541,
+          "bpe": 8.205326
+        }
+      },
+      "lossless_preprocessed_note": "Unstretched raw uint16 PMT detector counts + 2 channel scale integers (4 B)"
     },
     {
       "name": "cmip6_ocean_thetao_4d",
@@ -42743,6 +45358,10 @@
         "zfp": {
           "bytes": 5279560,
           "bpe": 19.095630787037038
+        },
+        "falcons": {
+          "bytes": 5341236,
+          "bpe": 19.31870659722222
         }
       },
       "rd_curves": {
@@ -43318,6 +45937,10 @@
         "zfp": {
           "bytes": 2831264,
           "bpe": 10.240393518518518
+        },
+        "falcons": {
+          "bytes": 2776817,
+          "bpe": 10.043464265046296
         }
       },
       "rd_curves": {
@@ -43735,6 +46358,10 @@
         "zfp": {
           "bytes": 13699784,
           "bpe": 35.383501213905674
+        },
+        "falcons": {
+          "bytes": 10873923,
+          "bpe": 28.084929490159617
         }
       },
       "rd_curves": {
@@ -44626,6 +47253,107 @@
             "z_rmse": 0.1430527001933969,
             "z_max_err": 1.5849682370333587
           }
+        ],
+        "falcons": [
+          {
+            "tau": 4.3128216e-05,
+            "bytes": 6668220,
+            "bpe": 17.22253215558655,
+            "rmse": 2.2313954028484835e-05,
+            "max_err": 4.291534423828125e-05,
+            "z_rmse": 0.000301661017371287,
+            "z_max_err": 0.00088528292586007
+          },
+          {
+            "tau": 0.00021564108,
+            "bytes": 5476708,
+            "bpe": 14.14512113228989,
+            "rmse": 0.00012253365422967694,
+            "max_err": 0.0002155303955078125,
+            "z_rmse": 0.0016705988647789354,
+            "z_max_err": 0.004506894895287629
+          },
+          {
+            "tau": 0.0010782054,
+            "bytes": 4544285,
+            "bpe": 11.736879487576838,
+            "rmse": 0.0006138445905288832,
+            "max_err": 0.0010776519775390625,
+            "z_rmse": 0.008369615149196348,
+            "z_max_err": 0.022094486068639875
+          },
+          {
+            "tau": 0.0035940180000000005,
+            "bytes": 2857237,
+            "bpe": 7.379608967405341,
+            "rmse": 0.002046745556746422,
+            "max_err": 0.00359344482421875,
+            "z_rmse": 0.027913842001277844,
+            "z_max_err": 0.07498882873178664
+          },
+          {
+            "tau": 0.008985045,
+            "bytes": 2296956,
+            "bpe": 5.932527506586084,
+            "rmse": 0.005119883957043581,
+            "max_err": 0.008984565734863281,
+            "z_rmse": 0.06982745415569495,
+            "z_max_err": 0.18768867687633511
+          },
+          {
+            "tau": 0.01797009,
+            "bytes": 1879109,
+            "bpe": 4.8533214525543675,
+            "rmse": 0.010236400273702454,
+            "max_err": 0.01797008514404297,
+            "z_rmse": 0.1396219542607317,
+            "z_max_err": 0.37155177263860767
+          },
+          {
+            "tau": 0.03594018,
+            "bytes": 1483533,
+            "bpe": 3.831636448163645,
+            "rmse": 0.02048394787332752,
+            "max_err": 0.03594017028808594,
+            "z_rmse": 0.27929967758988533,
+            "z_max_err": 0.736886545769173
+          },
+          {
+            "tau": 0.07188036,
+            "bytes": 1119724,
+            "bpe": 2.8919985536443,
+            "rmse": 0.040931578429964616,
+            "max_err": 0.07188034057617188,
+            "z_rmse": 0.5582395628622734,
+            "z_max_err": 1.4865075196933302
+          },
+          {
+            "tau": 0.14376072,
+            "bytes": 817814,
+            "bpe": 2.1122320367787593,
+            "rmse": 0.08183503784888098,
+            "max_err": 0.14376068115234375,
+            "z_rmse": 1.1162055501695782,
+            "z_max_err": 3.0194161371180472
+          },
+          {
+            "tau": 0.28752144,
+            "bytes": 590918,
+            "bpe": 1.526210031509892,
+            "rmse": 0.16159633791371114,
+            "max_err": 0.2875213623046875,
+            "z_rmse": 2.2092024034503184,
+            "z_max_err": 5.94226949049325
+          },
+          {
+            "tau": 0.94843186,
+            "bytes": 334909,
+            "bpe": 0.8649956092773387,
+            "rmse": 0.5080653025346693,
+            "max_err": 0.9484310150146484,
+            "z_rmse": 7.031758110927841,
+            "z_max_err": 19.748612148744982
+          }
         ]
       }
     },
@@ -44723,6 +47451,10 @@
         "zfp": {
           "bytes": 13813424,
           "bpe": 40.157637071922785
+        },
+        "falcons": {
+          "bytes": 9865154,
+          "bpe": 28.67944066515495
         }
       },
       "rd_curves": {
@@ -45731,6 +48463,125 @@
             "z_rmse": 0.08161931352050318,
             "z_max_err": 0.9469799684880638
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.68212e-08,
+            "bytes": 9865148,
+            "bpe": 28.679423222280366,
+            "rmse": 2.4500637549767992e-09,
+            "max_err": 1.6763806343078613e-08,
+            "z_rmse": 3.1031791765476187e-07,
+            "z_max_err": 3.2085475707284206e-06
+          },
+          {
+            "tau": 1.26159e-07,
+            "bytes": 9656168,
+            "bpe": 28.07188790045933,
+            "rmse": 4.834888293146069e-08,
+            "max_err": 1.2613600119948387e-07,
+            "z_rmse": 6.068297790426692e-06,
+            "z_max_err": 2.4100725926454835e-05
+          },
+          {
+            "tau": 8.410600000000001e-07,
+            "bytes": 5542984,
+            "bpe": 16.1142624571196,
+            "rmse": 4.7288289781311527e-07,
+            "max_err": 8.410424925386906e-07,
+            "z_rmse": 5.7535587576824656e-05,
+            "z_max_err": 0.00016079141028545242
+          },
+          {
+            "tau": 5.04636e-06,
+            "bytes": 4424662,
+            "bpe": 12.86313739170882,
+            "rmse": 2.8743969246629767e-06,
+            "max_err": 5.045905709266663e-06,
+            "z_rmse": 0.00034963143343298356,
+            "z_max_err": 0.0009587373053573882
+          },
+          {
+            "tau": 2.52318e-05,
+            "bytes": 3618738,
+            "bpe": 10.520198848770278,
+            "rmse": 1.4372973982732925e-05,
+            "max_err": 2.5231391191482544e-05,
+            "z_rmse": 0.0017481513139775608,
+            "z_max_err": 0.004869066061798398
+          },
+          {
+            "tau": 0.000126159,
+            "bytes": 2815539,
+            "bpe": 8.18518227803942,
+            "rmse": 7.184740354651434e-05,
+            "max_err": 0.00012615881860256195,
+            "z_rmse": 0.008739494072926613,
+            "z_max_err": 0.024301445405066208
+          },
+          {
+            "tau": 0.00042053000000000007,
+            "bytes": 2190936,
+            "bpe": 6.369370312227455,
+            "rmse": 0.000239504417738392,
+            "max_err": 0.00042052939534187317,
+            "z_rmse": 0.02913531168430862,
+            "z_max_err": 0.0807554801076227
+          },
+          {
+            "tau": 0.001051325,
+            "bytes": 1721399,
+            "bpe": 5.004357811500669,
+            "rmse": 0.0005987304536139167,
+            "max_err": 0.0010513216257095337,
+            "z_rmse": 0.07283029645376782,
+            "z_max_err": 0.2013011334445504
+          },
+          {
+            "tau": 0.00210265,
+            "bytes": 1333885,
+            "bpe": 3.877798127798128,
+            "rmse": 0.0011978710562800957,
+            "max_err": 0.002102647442370653,
+            "z_rmse": 0.14570626563108216,
+            "z_max_err": 0.4001753851360388
+          },
+          {
+            "tau": 0.0042053,
+            "bytes": 995938,
+            "bpe": 2.895336938194081,
+            "rmse": 0.002395119868197017,
+            "max_err": 0.00420529767870903,
+            "z_rmse": 0.2913508241747904,
+            "z_max_err": 0.8070859049159784
+          },
+          {
+            "tau": 0.0084106,
+            "bytes": 724207,
+            "bpe": 2.1053753125181696,
+            "rmse": 0.004787838515927831,
+            "max_err": 0.008410599315539002,
+            "z_rmse": 0.5822618531919331,
+            "z_max_err": 1.5973789262990752
+          },
+          {
+            "tau": 0.0168212,
+            "bytes": 415092,
+            "bpe": 1.2067329495900925,
+            "rmse": 0.00918824809009669,
+            "max_err": 0.016821179538965225,
+            "z_rmse": 1.104785956271618,
+            "z_max_err": 3.2253578444425464
+          },
+          {
+            "tau": 0.0336424,
+            "bytes": 156179,
+            "bpe": 0.4540351183208326,
+            "rmse": 0.014946176797595533,
+            "max_err": 0.03364239074289799,
+            "z_rmse": 1.785488863242427,
+            "z_max_err": 6.416175708016043
+          }
         ]
       }
     },
@@ -45831,6 +48682,10 @@
         "jpeg2k": {
           "bytes": 9380882,
           "bpe": 8.168084772917247
+        },
+        "falcons": {
+          "bytes": 12760199,
+          "bpe": 11.11051041376428
         }
       },
       "rd_curves": {
@@ -46652,6 +49507,89 @@
             "z_rmse": 10.032760022422117,
             "z_max_err": 162.66530220227645
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0,
+            "bytes": 8131602,
+            "bpe": 7.080316592365562,
+            "rmse": 0.701140051757764,
+            "max_err": 1.0,
+            "z_rmse": 0.2403652437108735,
+            "z_max_err": 3.1622776814245577
+          },
+          {
+            "tau": 2.0,
+            "bytes": 6990453,
+            "bpe": 6.086699811925327,
+            "rmse": 1.2081979694342078,
+            "max_err": 2.0,
+            "z_rmse": 0.41425120957193995,
+            "z_max_err": 6.324555362849115
+          },
+          {
+            "tau": 3.0,
+            "bytes": 6324445,
+            "bpe": 5.5067959389802175,
+            "rmse": 1.7558895950164848,
+            "max_err": 3.0,
+            "z_rmse": 0.601914337051829,
+            "z_max_err": 9.486833044273673
+          },
+          {
+            "tau": 5.0,
+            "bytes": 5482761,
+            "bpe": 4.773928148509334,
+            "rmse": 2.8815833101004724,
+            "max_err": 5.0,
+            "z_rmse": 0.9879124672263658,
+            "z_max_err": 15.81138840712279
+          },
+          {
+            "tau": 8.0,
+            "bytes": 4709926,
+            "bpe": 4.101008289217052,
+            "rmse": 4.581159897224243,
+            "max_err": 8.0,
+            "z_rmse": 1.5706497859831876,
+            "z_max_err": 25.29822145139646
+          },
+          {
+            "tau": 12.0,
+            "bytes": 4047692,
+            "bpe": 3.5243904987461687,
+            "rmse": 6.854626552531191,
+            "max_err": 12.0,
+            "z_rmse": 2.3501722868502153,
+            "z_max_err": 34.78505449567014
+          },
+          {
+            "tau": 24.0,
+            "bytes": 2946031,
+            "bpe": 2.5651565547506268,
+            "rmse": 13.691564173602925,
+            "max_err": 24.0,
+            "z_rmse": 4.693793438437344,
+            "z_max_err": 50.59644290279292
+          },
+          {
+            "tau": 42.0,
+            "bytes": 2128809,
+            "bpe": 1.8535882209529118,
+            "rmse": 23.913528070559774,
+            "max_err": 42.0,
+            "z_rmse": 8.198111247665944,
+            "z_max_err": 129.65338493840687
+          },
+          {
+            "tau": 53.0,
+            "bytes": 1825298,
+            "bpe": 1.5893163137364168,
+            "rmse": 30.11810356379878,
+            "max_err": 53.0,
+            "z_rmse": 10.324247111254543,
+            "z_max_err": 161.27616175265246
+          }
         ]
       }
     },
@@ -46749,6 +49687,10 @@
         "jpeg2k": {
           "bytes": 2805245,
           "bpe": 7.134106953938802
+        },
+        "falcons": {
+          "bytes": 4832692,
+          "bpe": 12.290171305338541
         }
       },
       "rd_curves": {
@@ -47593,6 +50535,10 @@
         "jpeg2k": {
           "bytes": 2408402,
           "bpe": 6.1248830159505205
+        },
+        "falcons": {
+          "bytes": 3624613,
+          "bpe": 9.217867533365885
         }
       },
       "rd_curves": {
@@ -48671,6 +51617,10 @@
         "jpeg2k": {
           "bytes": 4897160,
           "bpe": 9.340591430664062
+        },
+        "falcons": {
+          "bytes": 7530366,
+          "bpe": 14.363033294677734
         }
       },
       "rd_curves": {
@@ -49731,6 +52681,10 @@
         "jpeg2k": {
           "bytes": 2956060,
           "bpe": 5.638236999511719
+        },
+        "falcons": {
+          "bytes": 4288951,
+          "bpe": 8.180524826049805
         }
       },
       "rd_curves": {
@@ -50792,6 +53746,10 @@
         "pco8": {
           "bytes": 8645809,
           "bpe": 9.303771737258954
+        },
+        "falcons": {
+          "bytes": 12396236,
+          "bpe": 13.339613464187329
         }
       },
       "rd_curves": {
@@ -51344,6 +54302,10 @@
         "zfp": {
           "bytes": 14745840,
           "bpe": 40.000651041666664
+        },
+        "falcons": {
+          "bytes": 9429861,
+          "bpe": 25.580135091145834
         }
       },
       "rd_curves": {
@@ -52436,6 +55398,10 @@
         "zfp": {
           "bytes": 7984032,
           "bpe": 60.913330078125
+        },
+        "falcons": {
+          "bytes": 3815323,
+          "bpe": 29.108604431152344
         }
       },
       "rd_curves": {
@@ -53246,6 +56212,10 @@
         "jpeg2k": {
           "bytes": 2181110,
           "bpe": 8.320274353027344
+        },
+        "falcons": {
+          "bytes": 3357212,
+          "bpe": 12.806747436523438
         }
       },
       "rd_curves": {
@@ -54195,6 +57165,10 @@
         "geozl": {
           "bytes": 7655794,
           "bpe": 6.489896986219618
+        },
+        "falcons": {
+          "bytes": 12281575,
+          "bpe": 10.411220126681858
         }
       },
       "rd_curves": {
@@ -54953,6 +57927,107 @@
             "z_rmse": null,
             "z_max_err": null
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0,
+            "bytes": 6777431,
+            "bpe": 5.745299445258246,
+            "rmse": 0.6992708798847991,
+            "max_err": 1.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 2.0,
+            "bytes": 6218643,
+            "bpe": 5.271608988444011,
+            "rmse": 1.204174338275623,
+            "max_err": 2.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 3.0,
+            "bytes": 5536827,
+            "bpe": 4.693626403808594,
+            "rmse": 1.7508257476918292,
+            "max_err": 3.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 4.0,
+            "bytes": 5055393,
+            "bpe": 4.285509745279948,
+            "rmse": 2.3093453044757273,
+            "max_err": 4.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 5.0,
+            "bytes": 4685094,
+            "bpe": 3.9716033935546875,
+            "rmse": 2.8713446521191996,
+            "max_err": 5.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 8.0,
+            "bytes": 3925621,
+            "bpe": 3.3277901543511286,
+            "rmse": 4.5587711744621835,
+            "max_err": 8.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 14.0,
+            "bytes": 3054951,
+            "bpe": 2.5897140502929688,
+            "rmse": 7.88281112887645,
+            "max_err": 14.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 24.0,
+            "bytes": 2167492,
+            "bpe": 1.8374057345920138,
+            "rmse": 12.965854379729322,
+            "max_err": 24.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 35.0,
+            "bytes": 1646111,
+            "bpe": 1.3954255845811632,
+            "rmse": 18.29963236626531,
+            "max_err": 35.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 71.0,
+            "bytes": 437389,
+            "bpe": 0.37077924940321183,
+            "rmse": 32.254310975275324,
+            "max_err": 71.0,
+            "z_rmse": null,
+            "z_max_err": null
+          },
+          {
+            "tau": 142.0,
+            "bytes": 47633,
+            "bpe": 0.04037899441189236,
+            "rmse": 47.58454669222657,
+            "max_err": 142.0,
+            "z_rmse": null,
+            "z_max_err": null
+          }
         ]
       }
     },
@@ -55087,6 +58162,10 @@
         "zfp": {
           "bytes": 8273904,
           "bpe": 31.56243896484375
+        },
+        "falcons": {
+          "bytes": 7054192,
+          "bpe": 26.90960693359375
         }
       },
       "rd_curves": {
@@ -56551,6 +59630,10 @@
         "geozl": {
           "bytes": 958015,
           "bpe": 3.6545372009277344
+        },
+        "falcons": {
+          "bytes": 1858732,
+          "bpe": 7.0904998779296875
         }
       },
       "rd_curves": {
@@ -57383,6 +60466,89 @@
             "z_rmse": 4.858413933876097,
             "z_max_err": 74.86701154810969
           }
+        ],
+        "falcons": [
+          {
+            "tau": 1.0,
+            "bytes": 723981,
+            "bpe": 2.761768341064453,
+            "rmse": 0.6979952715738154,
+            "max_err": 1.0,
+            "z_rmse": 0.3449629604579876,
+            "z_max_err": 1.1883652626684078
+          },
+          {
+            "tau": 2.0,
+            "bytes": 492716,
+            "bpe": 1.8795623779296875,
+            "rmse": 1.177486564413794,
+            "max_err": 2.0,
+            "z_rmse": 0.5854920282377256,
+            "z_max_err": 2.3767305253368156
+          },
+          {
+            "tau": 3.0,
+            "bytes": 378240,
+            "bpe": 1.44287109375,
+            "rmse": 1.6570634104095607,
+            "max_err": 3.0,
+            "z_rmse": 0.8267563403880318,
+            "z_max_err": 3.565095788005223
+          },
+          {
+            "tau": 5.0,
+            "bytes": 264081,
+            "bpe": 1.0073890686035156,
+            "rmse": 2.583624874604628,
+            "max_err": 5.0,
+            "z_rmse": 1.2920842402354527,
+            "z_max_err": 5.941826313342038
+          },
+          {
+            "tau": 8.0,
+            "bytes": 183914,
+            "bpe": 0.7015762329101562,
+            "rmse": 3.944511468225365,
+            "max_err": 8.0,
+            "z_rmse": 1.9755529505665457,
+            "z_max_err": 9.506922101347262
+          },
+          {
+            "tau": 11.0,
+            "bytes": 143950,
+            "bpe": 0.5491256713867188,
+            "rmse": 5.312753020600332,
+            "max_err": 11.0,
+            "z_rmse": 2.6467598101276057,
+            "z_max_err": 13.072017889352486
+          },
+          {
+            "tau": 14.0,
+            "bytes": 123602,
+            "bpe": 0.47150421142578125,
+            "rmse": 6.695628885385366,
+            "max_err": 14.0,
+            "z_rmse": 3.347735015585845,
+            "z_max_err": 16.637113677357707
+          },
+          {
+            "tau": 23.0,
+            "bytes": 78560,
+            "bpe": 0.2996826171875,
+            "rmse": 10.589176867575123,
+            "max_err": 23.0,
+            "z_rmse": 5.3642635079452425,
+            "z_max_err": 27.332401041373377
+          },
+          {
+            "tau": 46.0,
+            "bytes": 37683,
+            "bpe": 0.14374923706054688,
+            "rmse": 18.7026986158778,
+            "max_err": 46.0,
+            "z_rmse": 9.387846850462003,
+            "z_max_err": 54.66480208274675
+          }
         ]
       }
     },
@@ -57984,5 +61150,19 @@
         ]
       }
     }
-  ]
+  ],
+  "global_vol_lossless_with_preproc": {
+    "lpcodecd": {
+      "as_published_global_vol_cr": 2.2517,
+      "preprocessed_global_vol_cr": 2.3065
+    },
+    "openzl": {
+      "as_published_global_vol_cr": 2.0246,
+      "preprocessed_global_vol_cr": 2.0433
+    },
+    "bshuf_zstd3": {
+      "as_published_global_vol_cr": 1.7061,
+      "preprocessed_global_vol_cr": 1.7957
+    }
+  }
 }

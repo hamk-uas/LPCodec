@@ -347,7 +347,7 @@ def _selection_to_coords_and_shape(
 
 @dataclass(frozen=True)
 class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
-    """Zarr v3 `ArrayBytesCodec` wrapping the Verus-verified `LPCodecD` engine.
+    """Zarr v3 `ArrayBytesCodec` wrapping the Verus-verified `LPCodec2` engine.
 
     Cross-chunk dithering in Zarr v3:
         - With `dither="auto"` (the default), the Rust encoder generates each Zarr chunk's 128-bit

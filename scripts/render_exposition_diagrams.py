@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render pedagogical signal-flow and 2D-cascade diagrams into docs/images/ using Tectonic + pdftoppm."""
+"""Render pedagogical signal-flow and 2D-cascade diagrams into docs/images/ (light + dark SVGs & PNG) and paper/."""
 
 from __future__ import annotations
 
@@ -11,28 +11,53 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 OUT_DIR = REPO / "docs" / "images"
 SCRATCH = REPO / "tmp" / "checks" / "exposition_diagrams"
 
-SIGNAL_FLOW_TEX = r"""\documentclass[tikz,border=10pt]{standalone}
-\usepackage{amsmath,mathtools}
-\usepackage{unicode-math}
-\usetikzlibrary{arrows.meta,positioning,calc,backgrounds}
-
+LIGHT_PALETTE = r"""
+\definecolor{lpbg}{HTML}{FFFFFF}
+\definecolor{lpcard}{HTML}{F7FAFC}
+\definecolor{lpbox}{HTML}{FFFFFF}
+\definecolor{lpborder}{HTML}{CBD5E1}
 \definecolor{lpink}{HTML}{18324A}
 \definecolor{lpblue}{HTML}{1F5AA6}
 \definecolor{lpteal}{HTML}{0B7A6B}
 \definecolor{lpamber}{HTML}{B35900}
 \definecolor{lpgray}{HTML}{52606D}
-\definecolor{lpcard}{HTML}{F7FAFC}
-\definecolor{lpbox}{HTML}{FFFFFF}
+\definecolor{lpbluefill}{HTML}{EDF4FC}
+\definecolor{lptealfill}{HTML}{E9F7F5}
 \definecolor{lpdith}{HTML}{FBF5EC}
+\definecolor{lpamberfill}{HTML}{FDF0D5}
+\definecolor{lpcorner}{HTML}{243E56}
+"""
 
+DARK_PALETTE = r"""
+\definecolor{lpbg}{HTML}{0D1117}
+\definecolor{lpcard}{HTML}{161B22}
+\definecolor{lpbox}{HTML}{1F2937}
+\definecolor{lpborder}{HTML}{30363D}
+\definecolor{lpink}{HTML}{E6EDF3}
+\definecolor{lpblue}{HTML}{58A6FF}
+\definecolor{lpteal}{HTML}{2DD4BF}
+\definecolor{lpamber}{HTML}{F59E0B}
+\definecolor{lpgray}{HTML}{9CA3AF}
+\definecolor{lpbluefill}{HTML}{172A45}
+\definecolor{lptealfill}{HTML}{123534}
+\definecolor{lpdith}{HTML}{2D2212}
+\definecolor{lpamberfill}{HTML}{3A2A10}
+\definecolor{lpcorner}{HTML}{2563EB}
+"""
+
+SIGNAL_FLOW_BODY = r"""\documentclass[tikz,border=10pt]{standalone}
+\usepackage{amsmath,mathtools}
+\usepackage{unicode-math}
+\usetikzlibrary{arrows.meta,positioning,calc,backgrounds}
+__PALETTE__
 \tikzset{
   >=Stealth,
   flowarrow/.style={-{Stealth[length=5.5pt,width=4.2pt]}, line width=0.85pt, draw=lpink},
   ditharrow/.style={-{Stealth[length=5pt,width=4pt]}, line width=0.8pt, draw=lpamber, densely dashed},
   blk/.style={draw=lpink, line width=0.75pt, rounded corners=3pt, fill=lpbox, inner sep=5pt, align=center, font=\footnotesize\sffamily, text=lpink},
-  predblk/.style={draw=lpblue, line width=0.8pt, rounded corners=3pt, fill=lpblue!7, inner sep=5pt, align=center, font=\footnotesize\sffamily, text=lpink},
+  predblk/.style={draw=lpblue, line width=0.8pt, rounded corners=3pt, fill=lpbluefill, inner sep=5pt, align=center, font=\footnotesize\sffamily, text=lpink},
   dithblk/.style={draw=lpamber, line width=0.85pt, rounded corners=3pt, fill=lpdith, inner sep=5pt, align=center, font=\footnotesize\sffamily, text=lpink},
-  codeblk/.style={draw=lpteal, line width=0.8pt, rounded corners=3pt, fill=lpteal!8, inner sep=5pt, align=center, font=\footnotesize\sffamily, text=lpink},
+  codeblk/.style={draw=lpteal, line width=0.8pt, rounded corners=3pt, fill=lptealfill, inner sep=5pt, align=center, font=\footnotesize\sffamily, text=lpink},
   sumj/.style={circle, draw=lpink, line width=0.85pt, fill=lpbox, minimum size=16pt, inner sep=0pt, font=\footnotesize\bfseries, text=lpink},
   dotj/.style={circle, fill=lpink, inner sep=1.3pt},
   lbl/.style={font=\scriptsize\sffamily, text=lpgray, align=center},
@@ -41,15 +66,15 @@ SIGNAL_FLOW_TEX = r"""\documentclass[tikz,border=10pt]{standalone}
 }
 
 \begin{document}
-\begin{tikzpicture}[background rectangle/.style={fill=white}, show background rectangle]
+\begin{tikzpicture}[background rectangle/.style={fill=lpbg}, show background rectangle]
 
 % =========================================================================
 % PANEL (A): 1D LOSSLESS PREDICTION & RECONSTRUCTION SIGNAL FLOW
 % =========================================================================
 \node[panelhdr] at (0, 6.85) {(a) 1D Lossless Integer Prediction and Exact Mirror Reconstruction ($W$-bit wrapping arithmetic $\oplus_W, \ominus_W$)};
 
-\fill[lpcard, rounded corners=5pt, draw=lpink!22, line width=0.6pt] (0, 2.85) rectangle (9.80, 6.45);
-\fill[lpcard, rounded corners=5pt, draw=lpink!22, line width=0.6pt] (11.40, 2.85) rectangle (21.20, 6.45);
+\fill[lpcard, rounded corners=5pt, draw=lpborder, line width=0.6pt] (0, 2.85) rectangle (9.80, 6.45);
+\fill[lpcard, rounded corners=5pt, draw=lpborder, line width=0.6pt] (11.40, 2.85) rectangle (21.20, 6.45);
 
 \node[font=\footnotesize\sffamily\bfseries, text=lpblue, anchor=west] at (0.28, 6.12) {ENCODER};
 \node[font=\footnotesize\sffamily\bfseries, text=lpteal, anchor=west] at (11.68, 6.12) {DECODER (100\% integer-only, zero drift)};
@@ -93,8 +118,8 @@ SIGNAL_FLOW_TEX = r"""\documentclass[tikz,border=10pt]{standalone}
 % =========================================================================
 \node[panelhdr] at (0, 2.20) {(b) Closed-Loop Subtractively Dithered Lossy Mode (Step $\Delta = 2 e_{\max}$: strict $|\hat{x}[i]-x[i]| \le \Delta/2$, unbiased white error)};
 
-\fill[lpcard, rounded corners=5pt, draw=lpink!22, line width=0.6pt] (0, -3.15) rectangle (9.80, 1.80);
-\fill[lpcard, rounded corners=5pt, draw=lpink!22, line width=0.6pt] (11.40, -3.15) rectangle (21.20, 1.80);
+\fill[lpcard, rounded corners=5pt, draw=lpborder, line width=0.6pt] (0, -3.15) rectangle (9.80, 1.80);
+\fill[lpcard, rounded corners=5pt, draw=lpborder, line width=0.6pt] (11.40, -3.15) rectangle (21.20, 1.80);
 
 \node[font=\footnotesize\sffamily\bfseries, text=lpblue, anchor=west] at (0.28, 1.48) {ENCODER};
 \node[font=\footnotesize\sffamily\bfseries, text=lpteal, anchor=west] at (11.68, 1.48) {DECODER};
@@ -151,18 +176,11 @@ SIGNAL_FLOW_TEX = r"""\documentclass[tikz,border=10pt]{standalone}
 \end{document}
 """
 
-CASCADE_2D_TEX = r"""\documentclass[tikz,border=10pt]{standalone}
+CASCADE_2D_BODY = r"""\documentclass[tikz,border=10pt]{standalone}
 \usepackage{amsmath,mathtools}
 \usepackage{unicode-math}
 \usetikzlibrary{arrows.meta,positioning,calc,backgrounds}
-
-\definecolor{lpink}{HTML}{18324A}
-\definecolor{lpblue}{HTML}{1F5AA6}
-\definecolor{lpteal}{HTML}{0B7A6B}
-\definecolor{lpamber}{HTML}{C26200}
-\definecolor{lpgray}{HTML}{52606D}
-\definecolor{lpcard}{HTML}{F7FAFC}
-
+__PALETTE__
 \tikzset{
   >=Stealth,
   flowarrow/.style={-{Stealth[length=5.5pt,width=4.2pt]}, line width=0.9pt, draw=lpink},
@@ -171,13 +189,13 @@ CASCADE_2D_TEX = r"""\documentclass[tikz,border=10pt]{standalone}
 }
 
 \begin{document}
-\begin{tikzpicture}[background rectangle/.style={fill=white}, show background rectangle]
+\begin{tikzpicture}[background rectangle/.style={fill=lpbg}, show background rectangle]
 
 % =========================================================================
 % PANEL (A): 2D CASCADE ON A 4x4 TILE
 % =========================================================================
 \node[panelhdr] at (0, 5.55) {(a) Two-Pass Prediction on a $4\times 4$ Tile (Differences Taken at Most Once)};
-\fill[lpcard, rounded corners=5pt, draw=lpink!22, line width=0.6pt] (0, 0.0) rectangle (12.15, 5.15);
+\fill[lpcard, rounded corners=5pt, draw=lpborder, line width=0.6pt] (0, 0.0) rectangle (12.15, 5.15);
 
 % Stage 1: Raw 4x4 grid X[y, x]
 \node[font=\footnotesize\sffamily\bfseries, text=lpink] at (1.75, 4.65) {1. Raw $4\times 4$ Tile $X[y,x]$};
@@ -185,7 +203,7 @@ CASCADE_2D_TEX = r"""\documentclass[tikz,border=10pt]{standalone}
   \foreach \c in {0,1,2,3} {
     \pgfmathsetmacro{\xx}{0.65 + \c*0.56}
     \pgfmathsetmacro{\yy}{3.72 - \r*0.56}
-    \fill[lpblue!10, draw=lpink!60, line width=0.5pt] (\xx,\yy) rectangle ++(0.56,0.56);
+    \fill[lpbluefill, draw=lpborder, line width=0.5pt] (\xx,\yy) rectangle ++(0.56,0.56);
     \node[font=\tiny, text=lpink] at (\xx+0.28, \yy+0.28) {$X_{\r,\c}$};
   }
 }
@@ -199,34 +217,34 @@ CASCADE_2D_TEX = r"""\documentclass[tikz,border=10pt]{standalone}
 \node[font=\footnotesize\sffamily\bfseries, text=lpink] at (5.72, 4.65) {2. After Pass 0 (Rows)};
 \foreach \r in {0,1,2,3} {
   \pgfmathsetmacro{\yy}{3.72 - \r*0.56}
-  \fill[lpamber!24, draw=lpamber!90!black, line width=0.6pt] (4.42,\yy) rectangle ++(0.56,0.56);
+  \fill[lpamberfill, draw=lpamber, line width=0.6pt] (4.42,\yy) rectangle ++(0.56,0.56);
   \node[font=\tiny\bfseries, text=lpink] at (4.70, \yy+0.28) {$A_{\r}$};
   \foreach \c in {1,2,3} {
     \pgfmathsetmacro{\xx}{4.58 + \c*0.56}
-    \fill[lpblue!20, draw=lpblue!80!black, line width=0.5pt] (\xx,\yy) rectangle ++(0.56,0.56);
+    \fill[lpbluefill, draw=lpblue, line width=0.5pt] (\xx,\yy) rectangle ++(0.56,0.56);
     \node[font=\tiny, text=lpink] at (\xx+0.28, \yy+0.28) {$R^{(0)}_{\r,\c}$};
   }
 }
-\node[lbl, text=lpamber!90!black] at (4.65, 1.56) {anchor\\levels};
-\node[lbl, text=lpblue!90!black] at (6.02, 1.56) {zero-centered\\row errors};
+\node[lbl, text=lpamber] at (4.65, 1.56) {anchor\\levels};
+\node[lbl, text=lpblue] at (6.02, 1.56) {zero-centered\\row errors};
 
 % Arrow Pass 1
 \draw[flowarrow] (7.02, 3.16) -- node[above, font=\scriptsize\sffamily\bfseries, text=lpteal] {Pass 1} node[below, lbl] {along\\columns $y$} (8.16, 3.16);
 
 % Stage 3: Final coded symbols
 \node[font=\footnotesize\sffamily\bfseries, text=lpink] at (9.85, 4.65) {3. Final Coded Tile};
-\fill[lpink!85, draw=lpink, line width=0.6pt] (8.36, 3.72) rectangle ++(0.56,0.56);
+\fill[lpcorner, draw=lpink, line width=0.6pt] (8.36, 3.72) rectangle ++(0.56,0.56);
 \node[font=\tiny\bfseries, text=white] at (8.64, 4.00) {$X_{0,0}$};
 \foreach \r in {1,2,3} {
   \pgfmathsetmacro{\yy}{3.72 - \r*0.56}
-  \fill[lpamber!42, draw=lpamber!90!black, line width=0.6pt] (8.36,\yy) rectangle ++(0.56,0.56);
+  \fill[lpamberfill, draw=lpamber, line width=0.6pt] (8.36,\yy) rectangle ++(0.56,0.56);
   \node[font=\tiny, text=lpink] at (8.64, \yy+0.28) {$r^A_{\r}$};
 }
 \foreach \r in {0,1,2,3} {
   \foreach \c in {1,2,3} {
     \pgfmathsetmacro{\xx}{8.52 + \c*0.56}
     \pgfmathsetmacro{\yy}{3.72 - \r*0.56}
-    \fill[lpteal!22, draw=lpteal!85!black, line width=0.5pt] (\xx,\yy) rectangle ++(0.56,0.56);
+    \fill[lptealfill, draw=lpteal, line width=0.5pt] (\xx,\yy) rectangle ++(0.56,0.56);
     \node[font=\tiny, text=lpink] at (\xx+0.28, \yy+0.28) {$R^{(1)}_{\r,\c}$};
   }
 }
@@ -239,23 +257,23 @@ CASCADE_2D_TEX = r"""\documentclass[tikz,border=10pt]{standalone}
 % PANEL (B): CHUNK DIRECTORY & SUB-CHUNK PARTIAL READS
 % =========================================================================
 \node[panelhdr] at (12.65, 5.55) {(b) Sub-Chunk Directory \& Partial Byte-Range Reads};
-\fill[lpcard, rounded corners=5pt, draw=lpink!22, line width=0.6pt] (12.65, 0.0) rectangle (20.45, 5.15);
+\fill[lpcard, rounded corners=5pt, draw=lpborder, line width=0.6pt] (12.65, 0.0) rectangle (20.45, 5.15);
 
 \node[font=\scriptsize\sffamily\bfseries, text=lpink, anchor=west] at (12.90, 4.70) {Compressed Chunk Byte Stream};
-\fill[lpink!15, draw=lpink, line width=0.6pt] (12.90, 3.92) rectangle (14.28, 4.48);
+\fill[lpbox, draw=lpink, line width=0.6pt] (12.90, 3.92) rectangle (14.28, 4.48);
 \node[font=\tiny\sffamily, align=center, text=lpink] at (13.59, 4.20) {Header +\\[-1pt]\texttt{chunk\_key}};
-\fill[lpamber!22, draw=lpamber!90!black, line width=0.6pt] (14.28, 3.92) rectangle (15.66, 4.48);
+\fill[lpamberfill, draw=lpamber, line width=0.6pt] (14.28, 3.92) rectangle (15.66, 4.48);
 \node[font=\tiny\sffamily, align=center, text=lpink] at (14.97, 4.20) {Lengths\\[-1pt]$\ell_0 \dots \ell_8$};
 
-\fill[white, draw=lpink!55] (15.66, 3.92) rectangle (16.12, 4.48); \node[font=\tiny, text=lpgray] at (15.89,4.20) {$T_0$};
-\fill[white, draw=lpink!55] (16.12, 3.92) rectangle (16.58, 4.48); \node[font=\tiny, text=lpgray] at (16.35,4.20) {$T_1$};
-\fill[white, draw=lpink!55] (16.58, 3.92) rectangle (17.04, 4.48); \node[font=\tiny, text=lpgray] at (16.81,4.20) {$T_2$};
-\fill[white, draw=lpink!55] (17.04, 3.92) rectangle (17.50, 4.48); \node[font=\tiny, text=lpgray] at (17.27,4.20) {$T_3$};
-\fill[lpteal!28, draw=lpteal!90!black, line width=0.8pt] (17.50, 3.92) rectangle (18.08, 4.48); \node[font=\tiny\bfseries, text=lpink] at (17.79,4.20) {$T_4$};
-\fill[lpteal!28, draw=lpteal!90!black, line width=0.8pt] (18.08, 3.92) rectangle (18.66, 4.48); \node[font=\tiny\bfseries, text=lpink] at (18.37,4.20) {$T_5$};
-\fill[white, draw=lpink!55] (18.66, 3.92) rectangle (19.12, 4.48); \node[font=\tiny, text=lpgray] at (18.89,4.20) {$T_6$};
-\fill[white, draw=lpink!55] (19.12, 3.92) rectangle (19.58, 4.48); \node[font=\tiny, text=lpgray] at (19.35,4.20) {$T_7$};
-\fill[white, draw=lpink!55] (19.58, 3.92) rectangle (20.04, 4.48); \node[font=\tiny, text=lpgray] at (19.81,4.20) {$T_8$};
+\fill[lpbox, draw=lpborder] (15.66, 3.92) rectangle (16.12, 4.48); \node[font=\tiny, text=lpgray] at (15.89,4.20) {$T_0$};
+\fill[lpbox, draw=lpborder] (16.12, 3.92) rectangle (16.58, 4.48); \node[font=\tiny, text=lpgray] at (16.35,4.20) {$T_1$};
+\fill[lpbox, draw=lpborder] (16.58, 3.92) rectangle (17.04, 4.48); \node[font=\tiny, text=lpgray] at (16.81,4.20) {$T_2$};
+\fill[lpbox, draw=lpborder] (17.04, 3.92) rectangle (17.50, 4.48); \node[font=\tiny, text=lpgray] at (17.27,4.20) {$T_3$};
+\fill[lptealfill, draw=lpteal, line width=0.8pt] (17.50, 3.92) rectangle (18.08, 4.48); \node[font=\tiny\bfseries, text=lpink] at (17.79,4.20) {$T_4$};
+\fill[lptealfill, draw=lpteal, line width=0.8pt] (18.08, 3.92) rectangle (18.66, 4.48); \node[font=\tiny\bfseries, text=lpink] at (18.37,4.20) {$T_5$};
+\fill[lpbox, draw=lpborder] (18.66, 3.92) rectangle (19.12, 4.48); \node[font=\tiny, text=lpgray] at (18.89,4.20) {$T_6$};
+\fill[lpbox, draw=lpborder] (19.12, 3.92) rectangle (19.58, 4.48); \node[font=\tiny, text=lpgray] at (19.35,4.20) {$T_7$};
+\fill[lpbox, draw=lpborder] (19.58, 3.92) rectangle (20.04, 4.48); \node[font=\tiny, text=lpgray] at (19.81,4.20) {$T_8$};
 
 % 3x3 subchunk grid below
 \node[font=\scriptsize\sffamily\bfseries, text=lpink, anchor=west] at (12.90, 3.30) {3$\times$3 Sub-Chunk Grid};
@@ -265,11 +283,11 @@ CASCADE_2D_TEX = r"""\documentclass[tikz,border=10pt]{standalone}
     \pgfmathsetmacro{\gx}{13.00 + \tc*0.82}
     \pgfmathsetmacro{\gy}{2.28 - \tr*0.72}
     \ifnum\tid=4
-      \fill[lpteal!24, draw=lpteal!90!black, line width=0.75pt] (\gx,\gy) rectangle ++(0.82,0.72);
+      \fill[lptealfill, draw=lpteal, line width=0.75pt] (\gx,\gy) rectangle ++(0.82,0.72);
     \else\ifnum\tid=5
-      \fill[lpteal!24, draw=lpteal!90!black, line width=0.75pt] (\gx,\gy) rectangle ++(0.82,0.72);
+      \fill[lptealfill, draw=lpteal, line width=0.75pt] (\gx,\gy) rectangle ++(0.82,0.72);
     \else
-      \fill[white, draw=lpink!50, line width=0.5pt] (\gx,\gy) rectangle ++(0.82,0.72);
+      \fill[lpbox, draw=lpborder, line width=0.5pt] (\gx,\gy) rectangle ++(0.82,0.72);
     \fi\fi
     \node[font=\scriptsize\sffamily, text=lpink] at (\gx+0.41, \gy+0.36) {$T_{\tid}$};
   }
@@ -278,7 +296,7 @@ CASCADE_2D_TEX = r"""\documentclass[tikz,border=10pt]{standalone}
 \draw[lpamber, line width=1.15pt, densely dashed, rounded corners=1.5pt] (14.08, 1.70) rectangle (15.26, 2.15);
 \node[font=\scriptsize\sffamily\bfseries, text=lpamber, anchor=west] at (15.75, 2.42) {Query window};
 \node[lbl, align=left, anchor=west] at (15.75, 1.58) {Fetches \& decodes\\only \textbf{$T_4, T_5$} via\\HTTP \texttt{Range} read\\(skips 7 of 9 tiles)};
-\draw[-{Stealth[length=4.5pt]}, lpteal!85!black, line width=0.85pt] (18.08, 3.88) to[out=-120,in=45] (15.48, 2.30);
+\draw[-{Stealth[length=4.5pt]}, lpteal, line width=0.85pt] (18.08, 3.88) to[out=-120,in=45] (15.48, 2.30);
 
 \node[lbl, align=left, anchor=west] at (12.90, 0.48) {Global \texttt{chunk\_key} index keeps tile\\borders 100\% seam-free in lossy mode.};
 
@@ -287,42 +305,53 @@ CASCADE_2D_TEX = r"""\documentclass[tikz,border=10pt]{standalone}
 """
 
 
-def render_one(name: str, tex_src: str) -> pathlib.Path:
+def render_one(name: str, body_tpl: str) -> pathlib.Path:
     SCRATCH.mkdir(parents=True, exist_ok=True)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    tex_path = SCRATCH / f"{name}.tex"
-    pdf_path = SCRATCH / f"{name}.pdf"
-    png_prefix = SCRATCH / name
-    tex_path.write_text(tex_src, encoding="utf-8")
 
     tectonic = REPO / "tmp" / "bin" / "tectonic"
     if not tectonic.exists():
         subprocess.run([str(REPO / "scripts" / "build-paper")], cwd=REPO, check=True)
 
-    subprocess.run(
-        [str(tectonic), "-X", "compile", str(tex_path), "--outdir", str(SCRATCH)],
-        cwd=REPO,
-        check=True,
-    )
-    subprocess.run(
-        ["pdftoppm", "-png", "-r", "220", "-singlefile", str(pdf_path), str(png_prefix)],
-        cwd=REPO,
-        check=True,
-    )
     out_png = OUT_DIR / f"{name}.png"
-    shutil.copy2(SCRATCH / f"{name}.png", out_png)
-    out_pdf = REPO / "paper" / f"fig_{name.removeprefix('lpcodec_')}.pdf"
-    shutil.copy2(pdf_path, out_pdf)
+    for suffix, palette in [("", LIGHT_PALETTE), ("-dark", DARK_PALETTE)]:
+        stem = f"{name}{suffix}"
+        tex_path = SCRATCH / f"{stem}.tex"
+        pdf_path = SCRATCH / f"{stem}.pdf"
+        svg_path = OUT_DIR / f"{stem}.svg"
+        tex_path.write_text(body_tpl.replace("__PALETTE__", palette), encoding="utf-8")
+        subprocess.run(
+            [str(tectonic), "-X", "compile", str(tex_path), "--outdir", str(SCRATCH)],
+            cwd=REPO,
+            check=True,
+        )
+        subprocess.run(
+            ["pdftocairo", "-svg", str(pdf_path), str(svg_path)],
+            cwd=REPO,
+            check=True,
+        )
+        if suffix == "":
+            subprocess.run(
+                ["pdftoppm", "-png", "-r", "220", "-singlefile", str(pdf_path), str(SCRATCH / stem)],
+                cwd=REPO,
+                check=True,
+            )
+            shutil.copy2(SCRATCH / f"{stem}.png", out_png)
+            out_pdf = REPO / "paper" / f"fig_{name.removeprefix('lpcodec_')}.pdf"
+            shutil.copy2(pdf_path, out_pdf)
+
+    out_svg = OUT_DIR / f"{name}.svg"
+    out_svg_dark = OUT_DIR / f"{name}-dark.svg"
     print(
-        f"Rendered {out_png.relative_to(REPO)} ({out_png.stat().st_size:,} B) "
-        f"& {out_pdf.relative_to(REPO)} ({out_pdf.stat().st_size:,} B)"
+        f"Rendered {out_svg.relative_to(REPO)} ({out_svg.stat().st_size:,} B), "
+        f"{out_svg_dark.relative_to(REPO)} ({out_svg_dark.stat().st_size:,} B)"
     )
-    return out_png
+    return out_svg
 
 
 def main() -> None:
-    render_one("lpcodec_signal_flow", SIGNAL_FLOW_TEX)
-    render_one("lpcodec_2d_cascade", CASCADE_2D_TEX)
+    render_one("lpcodec_signal_flow", SIGNAL_FLOW_BODY)
+    render_one("lpcodec_2d_cascade", CASCADE_2D_BODY)
 
 
 if __name__ == "__main__":

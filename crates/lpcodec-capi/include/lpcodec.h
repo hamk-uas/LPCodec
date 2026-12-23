@@ -46,7 +46,7 @@ typedef enum lpcodec_status_t {
     LPCODEC_ERR_UNSUPPORTED_EXTENSION = 11
 } lpcodec_status_t;
 
-/** Scalar element dtypes matching LPCodecD wire dtype IDs 1-to-1. */
+/** Scalar element dtypes matching LPCodec2 wire dtype IDs 1-to-1. */
 typedef enum lpcodec_dtype_t {
     LPCODEC_DTYPE_I8 = 0,
     LPCODEC_DTYPE_U8 = 1,
@@ -278,10 +278,10 @@ LPCODEC_API const char *lpcodec_status_message(lpcodec_status_t status);
 /** Return the byte width (1, 2, 4, or 8) for a valid dtype, or 0 if invalid. */
 LPCODEC_API size_t lpcodec_dtype_byte_width(lpcodec_dtype_t dtype);
 
-/** Populate cfg with default lossless LPCodecD encoder settings. */
+/** Populate cfg with default lossless LPCodec2 encoder settings. */
 LPCODEC_API void lpcodec_encode_config_init(lpcodec_encode_config_t *cfg);
 
-/** Populate opts with default LPCodecD decode settings (stored dtype, NearestEven, max_elements = SIZE_MAX). */
+/** Populate opts with default LPCodec2 decode settings (stored dtype, NearestEven, max_elements = SIZE_MAX). */
 LPCODEC_API void lpcodec_decode_options_init(lpcodec_decode_options_t *opts);
 
 /** Release memory held by a buffer returned from liblpcodec (safe to call on zeroed buffers). */
@@ -312,12 +312,12 @@ LPCODEC_API lpcodec_status_t lpcodec_derive_chunk_key(
 );
 
 /**
- * Encode a little-endian C-contiguous ND array into a self-describing LPCodecD chunk.
+ * Encode a little-endian C-contiguous ND array into a self-describing LPCodec2 chunk.
  *
  * - data: pointer to little-endian raw element bytes (may be NULL only when data_len == 0).
  * - shape: pointer to ndim dimension lengths (may be NULL when ndim == 0 for a 0D scalar).
  * - cfg: encoder configuration (pass NULL to use default lossless settings).
- * - out_encoded: receives the allocated LPCodecD chunk; free with lpcodec_buffer_free().
+ * - out_encoded: receives the allocated LPCodec2 chunk; free with lpcodec_buffer_free().
  * - out_stats: optional (may be NULL).
  */
 LPCODEC_API lpcodec_status_t lpcodec_encode(
@@ -370,7 +370,7 @@ LPCODEC_API lpcodec_status_t lpcodec_encode_noise_sigma_map(
     lpcodec_encode_stats_t *out_stats
 );
 
-/** Inspect a full LPCodecD chunk's header and directory without decoding payload bytes. */
+/** Inspect a full LPCodec2 chunk's header and directory without decoding payload bytes. */
 LPCODEC_API lpcodec_status_t lpcodec_inspect_chunk(
     const uint8_t *encoded,
     size_t encoded_len,
@@ -378,7 +378,7 @@ LPCODEC_API lpcodec_status_t lpcodec_inspect_chunk(
     lpcodec_chunk_info_t *out_info
 );
 
-/** Inspect an LPCodecD chunk's header and directory from a byte prefix (returns LPCODEC_ERR_TRUNCATED_INPUT if prefix is too short). */
+/** Inspect an LPCodec2 chunk's header and directory from a byte prefix (returns LPCODEC_ERR_TRUNCATED_INPUT if prefix is too short). */
 LPCODEC_API lpcodec_status_t lpcodec_inspect_chunk_prefix(
     const uint8_t *prefix,
     size_t prefix_len,
@@ -386,7 +386,7 @@ LPCODEC_API lpcodec_status_t lpcodec_inspect_chunk_prefix(
     lpcodec_chunk_info_t *out_info
 );
 
-/** Decode an LPCodecD chunk into a newly allocated buffer; free out_data with lpcodec_buffer_free(). */
+/** Decode an LPCodec2 chunk into a newly allocated buffer; free out_data with lpcodec_buffer_free(). */
 LPCODEC_API lpcodec_status_t lpcodec_decode(
     const uint8_t *encoded,
     size_t encoded_len,
@@ -396,7 +396,7 @@ LPCODEC_API lpcodec_status_t lpcodec_decode(
     lpcodec_chunk_info_t *out_info
 );
 
-/** Decode an LPCodecD chunk directly into a caller-allocated buffer of length out_buf_len bytes. */
+/** Decode an LPCodec2 chunk directly into a caller-allocated buffer of length out_buf_len bytes. */
 LPCODEC_API lpcodec_status_t lpcodec_decode_into(
     const uint8_t *encoded,
     size_t encoded_len,
@@ -462,7 +462,7 @@ LPCODEC_API lpcodec_status_t lpcodec_box_plan_gather(
 LPCODEC_API void lpcodec_box_plan_free(lpcodec_box_plan_t *plan);
 
 /**
- * Decode an LPCodecD chunk with extended reader-side options (including out_dtype rounding);
+ * Decode an LPCodec2 chunk with extended reader-side options (including out_dtype rounding);
  * pass opts == NULL for default settings. Free out_data with lpcodec_buffer_free().
  */
 LPCODEC_API lpcodec_status_t lpcodec_decode_ex(
@@ -473,7 +473,7 @@ LPCODEC_API lpcodec_status_t lpcodec_decode_ex(
     lpcodec_chunk_info_t *out_info
 );
 
-/** Decode an LPCodecD chunk directly into caller-allocated out_buf with extended reader-side options. */
+/** Decode an LPCodec2 chunk directly into caller-allocated out_buf with extended reader-side options. */
 LPCODEC_API lpcodec_status_t lpcodec_decode_into_ex(
     const uint8_t *encoded,
     size_t encoded_len,
@@ -484,8 +484,8 @@ LPCODEC_API lpcodec_status_t lpcodec_decode_into_ex(
 );
 
 /**
- * Concatenate `num_frames >= 1` pre-encoded single-subchunk `[1, D_1, ..., D_{m-1}]` LPCodecD
- * frames into one `[num_frames, D_1, ..., D_{m-1}]` LPCodecD chunk without re-encoding payloads.
+ * Concatenate `num_frames >= 1` pre-encoded single-subchunk `[1, D_1, ..., D_{m-1}]` LPCodec2
+ * frames into one `[num_frames, D_1, ..., D_{m-1}]` LPCodec2 chunk without re-encoding payloads.
  */
 LPCODEC_API lpcodec_status_t lpcodec_mux_subchunk_frames(
     const uint8_t *const *frame_ptrs,
@@ -528,7 +528,7 @@ LPCODEC_API lpcodec_status_t lpcodec_decode_subchunks_ex_cb(
 );
 
 /**
- * Re-encode an existing LPCodecD chunk (including arbitrary subchunk_shape or dim_order changes)
+ * Re-encode an existing LPCodec2 chunk (including arbitrary subchunk_shape or dim_order changes)
  * while preserving chunk-global subtractive dither keys so zero additional error is introduced.
  */
 LPCODEC_API lpcodec_status_t lpcodec_reencode(
@@ -558,7 +558,7 @@ LPCODEC_API lpcodec_status_t lpcodec_encode_subchunk_frame_at_index(
 
 /**
  * Encode an LSB-packed arbitrary-width (`1..=64`-bit signed or unsigned integer, e.g. int4/uint12/int24)
- * C-contiguous ND array into a self-describing LPCodecD chunk.
+ * C-contiguous ND array into a self-describing LPCodec2 chunk.
  */
 LPCODEC_API lpcodec_status_t lpcodec_encode_packed(
     const void *data,
@@ -573,7 +573,7 @@ LPCODEC_API lpcodec_status_t lpcodec_encode_packed(
 );
 
 /**
- * Decode any `1..=64`-bit integer or standard floating-point LPCodecD chunk into LSB-packed
+ * Decode any `1..=64`-bit integer or standard floating-point LPCodec2 chunk into LSB-packed
  * little-endian bytes (`ceil(num_elems * bit_width / 8)` bytes) plus bit-width/sign/shape metadata.
  */
 LPCODEC_API lpcodec_status_t lpcodec_decode_packed(

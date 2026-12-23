@@ -3169,8 +3169,8 @@ fn is_all_fill_value_le(
         return Err(CodecError::Other("fill_value byte width mismatch".into()));
     }
     let mut fv_le = [0u64; 2];
-    for c in 0..comps {
-        fv_le[c] = native_bytes_to_le_u64(&fv_ne[c * bw..(c + 1) * bw]);
+    for (c, slot) in fv_le.iter_mut().take(comps).enumerate() {
+        *slot = native_bytes_to_le_u64(&fv_ne[c * bw..(c + 1) * bw]);
     }
     for (idx, word) in le_bytes.chunks_exact(bw).enumerate() {
         let c = idx % comps;

@@ -100,7 +100,7 @@ def encode_with_stats(
     categorical_bits: Sequence[int] | None = None,
     num_threads: int = 0,
 ) -> tuple[bytes, EncodeStats]:
-    """Encode an ND NumPy array into a self-describing `LPCodecD` chunk plus `EncodeStats`.
+    """Encode an ND NumPy array into a self-describing `LPCodec2` chunk plus `EncodeStats`.
 
     Heteroscedastic per-subchunk bounded-error options (zero wire-format change; decoded by
     standard `lpcodec.decode` and Zarr v3 decoders):
@@ -271,7 +271,7 @@ def encode(
     categorical_bits: Sequence[int] | None = None,
     num_threads: int = 0,
 ) -> bytes:
-    """Encode an ND NumPy array into a self-describing `LPCodecD` chunk."""
+    """Encode an ND NumPy array into a self-describing `LPCodec2` chunk."""
     encoded, _stats = encode_with_stats(
         array,
         effort=effort,
@@ -309,7 +309,7 @@ def decode(
     num_threads: int = 0,
     as_complex: bool = False,
 ) -> np.ndarray[Any, Any]:
-    """Decode an `LPCodecD` chunk buffer into a NumPy ndarray (with optional reader-side `out_dtype`).
+    """Decode an `LPCodec2` chunk buffer into a NumPy ndarray (with optional reader-side `out_dtype`).
 
     When `out_dtype` (or `out`) differs from the stored dtype, conversion + rounding
     (`Rounding.nearest_even()`, `Rounding.truncate()`, or `Rounding.stochastic(seed=...)`) run per
@@ -374,7 +374,7 @@ def parse_chunk_directory(
     *,
     max_elements: int | None = None,
 ) -> ChunkDirectory:
-    """Parse and validate a full `LPCodecD` chunk header and sub-chunk directory."""
+    """Parse and validate a full `LPCodec2` chunk header and sub-chunk directory."""
     if max_elements is None:
         return py_parse_chunk_directory(encoded)
     return py_parse_chunk_directory(encoded, max_elements)
@@ -385,7 +385,7 @@ def parse_chunk_directory_prefix(
     *,
     max_elements: int | None = None,
 ) -> ChunkDirectory:
-    """Parse an `LPCodecD` chunk header and sub-chunk directory from a byte prefix."""
+    """Parse an `LPCodec2` chunk header and sub-chunk directory from a byte prefix."""
     if max_elements is None:
         return py_parse_chunk_directory_prefix(prefix)
     return py_parse_chunk_directory_prefix(prefix, max_elements)
@@ -512,7 +512,7 @@ def iter_subchunks(
     max_elements: int | None = None,
     num_threads: int = 0,
 ) -> Iterator[DecodedSubchunk]:
-    """Stream decoded `DecodedSubchunk` tiles from an `LPCodecD` chunk in GIL-released batches.
+    """Stream decoded `DecodedSubchunk` tiles from an `LPCodec2` chunk in GIL-released batches.
 
     When `box=(box_start, box_shape)` is provided, only intersecting sub-chunks are decoded and each
     yielded `DecodedSubchunk` is clipped to its exact overlap `[chunk_offset .. chunk_offset + shape)`
@@ -640,7 +640,7 @@ def reencode_with_stats(
     preserve_zero_in_lossy: bool = False,
     num_threads: int = 0,
 ) -> tuple[bytes, EncodeStats]:
-    """Re-encode an `LPCodecD` chunk (including arbitrary `subchunk_shape` re-tiling, `1..=64`-bit packed integers, or `LPCodec-Micro` gateway streams)
+    """Re-encode an `LPCodec2` chunk (including arbitrary `subchunk_shape` re-tiling, `1..=64`-bit packed integers, or `LPCodec-Micro` gateway streams)
     while preserving chunk-global dither keys and avoiding multi-generation error accumulation."""
     eff = validate_effort(effort)
     tol = Tolerance.from_dict(tolerance)
@@ -688,7 +688,7 @@ def reencode(
     preserve_zero_in_lossy: bool = False,
     num_threads: int = 0,
 ) -> bytes:
-    """Re-encode an `LPCodecD` chunk preserving dither keys (`decode(reencoded) == decode(encoded)`)."""
+    """Re-encode an `LPCodec2` chunk preserving dither keys (`decode(reencoded) == decode(encoded)`)."""
     reencoded, _ = reencode_with_stats(
         encoded,
         effort=effort,
@@ -706,7 +706,7 @@ def reencode(
 
 
 def mux_subchunk_frames(frames: Sequence[bytes | bytearray | memoryview]) -> bytes:
-    """Concatenate `K >= 1` pre-encoded `[1, D_1, ...]` `LPCodecD` frames into `[K, D_1, ...]` without re-encoding."""
+    """Concatenate `K >= 1` pre-encoded `[1, D_1, ...]` `LPCodec2` frames into `[K, D_1, ...]` without re-encoding."""
     return py_mux_subchunk_frames(frames if isinstance(frames, (list, tuple)) else list(frames))
 
 
@@ -912,7 +912,7 @@ def _unpack_bits_lsb_to_numpy(
 
 @dataclass(frozen=True)
 class DecodedPackedArray:
-    """Decoded arbitrary-bit-depth (`1..=64`-bit) `LPCodecD` chunk."""
+    """Decoded arbitrary-bit-depth (`1..=64`-bit) `LPCodec2` chunk."""
 
     dtype: str
     bit_width: int
@@ -949,7 +949,7 @@ def encode_packed_with_stats(
     categorical_bits: Sequence[int] | None = None,
     num_threads: int = 0,
 ) -> tuple[bytes, EncodeStats]:
-    """Encode an arbitrary `1..=64`-bit integer array into an `LPCodecD` chunk plus `EncodeStats`."""
+    """Encode an arbitrary `1..=64`-bit integer array into an `LPCodec2` chunk plus `EncodeStats`."""
     if isinstance(bit_width, bool) or not isinstance(bit_width, int) or not (1 <= bit_width <= 64):
         raise ValueError(f"bit_width must be an integer in 1..=64, got {bit_width!r}")
     if nodata is not None and nodata_bits is not None:
@@ -1040,7 +1040,7 @@ def encode_packed(
     num_threads: int = 0,
 ) -> bytes:
     """Encode an arbitrary `1..=64`-bit integer array (such as ML `int4`/`uint4`/`int2` or sensor
-    `uint10`/`uint12`/`int24`) into an `LPCodecD` chunk.
+    `uint10`/`uint12`/`int24`) into an `LPCodec2` chunk.
 
     `data` may be either an integer NumPy ndarray (packed automatically in Rust, inferring `shape` if omitted)
     or pre-packed LSB-first bytes (requiring `shape`).
@@ -1073,7 +1073,7 @@ def decode_packed(
     *,
     max_elements: int | None = None,
 ) -> DecodedPackedArray:
-    """Decode any `1..=64`-bit `LPCodecD` chunk into a `DecodedPackedArray` (`.packed_bytes` + `.to_numpy()`)."""
+    """Decode any `1..=64`-bit `LPCodec2` chunk into a `DecodedPackedArray` (`.packed_bytes` + `.to_numpy()`)."""
     dt_name, bw, is_signed, is_flt, shp, raw_ba = (
         py_decode_packed_bytes(encoded)
         if max_elements is None

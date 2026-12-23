@@ -21,6 +21,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+from svg_theme import save_light_and_dark_svg
+
 EXP_DIR = pathlib.Path("docs/experiments")
 IMG_DIR = pathlib.Path("docs/images")
 
@@ -308,8 +310,9 @@ def plot_error_bounded_vs_competitors() -> pathlib.Path:
     fig.tight_layout(rect=[0, 0, 1, 0.968])
     out = IMG_DIR / "error_bounded_vs_competitors.png"
     fig.savefig(out, dpi=180)
+    save_light_and_dark_svg(fig, out)
     plt.close(fig)
-    print(f"Wrote {out}")
+    print(f"Wrote {out} (+ light/dark SVGs)")
     return out
 
 
@@ -421,8 +424,9 @@ def plot_heteroscedastic_seams_and_v2() -> pathlib.Path:
     fig.tight_layout(rect=[0, 0, 1, 0.95])
     out = IMG_DIR / "heteroscedastic_seams_and_v2.png"
     fig.savefig(out, dpi=180)
+    save_light_and_dark_svg(fig, out)
     plt.close(fig)
-    print(f"Wrote {out}")
+    print(f"Wrote {out} (+ light/dark SVGs)")
     return out
 
 

@@ -1507,8 +1507,8 @@ fn declarative_heteroscedastic_dataset_seeded_max_subchunk_and_forward_compat_me
         .unwrap();
     // Element 3 was in the NaN-sigma tile -> 100% bit-exact lossless!
     assert_eq!(dec[3].to_bits(), vals[3].to_bits());
-    for i in 0..vals.len() {
-        let err = (dec[i] as f64 - vals[i] as f64).abs();
+    for (i, (&d, &v)) in dec.iter().zip(vals.iter()).enumerate() {
+        let err = (d as f64 - v as f64).abs();
         assert!(err <= 0.2, "idx {i}: err {err} > 0.2");
     }
 
@@ -1594,14 +1594,14 @@ fn zarrs_v3_lpcodecd_valid_range_and_categorical_values() {
     let got: Vec<f32> = reopened
         .retrieve_array_subset(&reopened.subset_all())
         .unwrap();
-    for i in 0..256usize {
-        if data[i].is_nan() {
-            assert!(got[i].is_nan());
-        } else if data[i] == -1.0 {
-            assert_eq!(got[i].to_bits(), (-1.0f32).to_bits());
+    for (&d, &g) in data.iter().zip(got.iter()) {
+        if d.is_nan() {
+            assert!(g.is_nan());
+        } else if d == -1.0 {
+            assert_eq!(g.to_bits(), (-1.0f32).to_bits());
         } else {
-            assert!(got[i] >= 0.0 && got[i] <= 1.0 && !got[i].is_sign_negative());
-            assert!((got[i] - data[i]).abs() <= 0.030001);
+            assert!((0.0..=1.0).contains(&g) && !g.is_sign_negative());
+            assert!((g - d).abs() <= 0.030001);
         }
     }
 }

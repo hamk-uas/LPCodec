@@ -687,7 +687,7 @@ pub extern "C" fn lpcodec_dtype_byte_width(dtype: lpcodec_dtype_t) -> usize {
     }
 }
 
-/// Populate `cfg` with default lossless `LPCodecD` encoder settings.
+/// Populate `cfg` with default lossless `LPCodec2` encoder settings.
 ///
 /// # Safety
 /// If non-null, `cfg` must point to a valid, aligned, writable `lpcodec_encode_config_t`.
@@ -749,7 +749,7 @@ fn resolve_c_decode_options(
     Ok((o.max_elements, o.num_threads, spec))
 }
 
-/// Populate `opts` with default `LPCodecD` decode settings.
+/// Populate `opts` with default `LPCodec2` decode settings.
 ///
 /// # Safety
 /// If non-null, `opts` must point to a valid, aligned, writable `lpcodec_decode_options_t`.
@@ -902,7 +902,7 @@ pub unsafe extern "C" fn lpcodec_derive_chunk_key(
     })
 }
 
-/// Encode a little-endian C-contiguous ND array into a self-describing `LPCodecD` chunk.
+/// Encode a little-endian C-contiguous ND array into a self-describing `LPCodec2` chunk.
 ///
 /// # Safety
 /// `data` must point to `data_len` readable bytes (when `data_len > 0`), `shape` to `ndim`
@@ -1222,7 +1222,7 @@ pub unsafe extern "C" fn lpcodec_encode_noise_sigma_map(
     })
 }
 
-/// Inspect a full `LPCodecD` chunk header and sub-chunk directory.
+/// Inspect a full `LPCodec2` chunk header and sub-chunk directory.
 ///
 /// # Safety
 /// `encoded` must point to `encoded_len` readable bytes (when `encoded_len > 0`), and `out_info`
@@ -1254,7 +1254,7 @@ pub unsafe extern "C" fn lpcodec_inspect_chunk(
     })
 }
 
-/// Inspect an `LPCodecD` chunk header and sub-chunk directory from a byte prefix.
+/// Inspect an `LPCodec2` chunk header and sub-chunk directory from a byte prefix.
 ///
 /// # Safety
 /// `prefix` must point to `prefix_len` readable bytes (when `prefix_len > 0`), and `out_info`
@@ -1286,7 +1286,7 @@ pub unsafe extern "C" fn lpcodec_inspect_chunk_prefix(
     })
 }
 
-/// Decode an `LPCodecD` chunk into a newly allocated `lpcodec_buffer_t`.
+/// Decode an `LPCodec2` chunk into a newly allocated `lpcodec_buffer_t`.
 ///
 /// # Safety
 /// `encoded` must point to `encoded_len` readable bytes (when `encoded_len > 0`), `out_data`
@@ -1344,7 +1344,7 @@ pub unsafe extern "C" fn lpcodec_decode(
     })
 }
 
-/// Decode an `LPCodecD` chunk directly into a caller-allocated byte buffer.
+/// Decode an `LPCodec2` chunk directly into a caller-allocated byte buffer.
 ///
 /// # Safety
 /// `encoded` must point to `encoded_len` readable bytes (when `encoded_len > 0`), `out_buf` must
@@ -1635,7 +1635,7 @@ pub unsafe extern "C" fn lpcodec_box_plan_free(plan: *mut lpcodec_box_plan_t) {
     }));
 }
 
-/// Decode an `LPCodecD` chunk with extended reader-side options (`out_dtype`, `rounding`,
+/// Decode an `LPCodec2` chunk with extended reader-side options (`out_dtype`, `rounding`,
 /// `saturate_overflow`, `nodata_to_nan`).
 ///
 /// # Safety
@@ -1708,7 +1708,7 @@ pub unsafe extern "C" fn lpcodec_decode_ex(
     })
 }
 
-/// Decode an `LPCodecD` chunk directly into a caller-allocated byte buffer with extended options.
+/// Decode an `LPCodec2` chunk directly into a caller-allocated byte buffer with extended options.
 ///
 /// # Safety
 /// `encoded` must point to `encoded_len` readable bytes (when `encoded_len > 0`), `opts` must be
@@ -2109,7 +2109,7 @@ pub unsafe extern "C" fn lpcodec_decode_subchunks_ex_cb(
     })
 }
 
-/// Concatenate `num_frames >= 1` pre-encoded single-subchunk `[1, D_1, ..., D_{m-1}]` `LPCodecD`
+/// Concatenate `num_frames >= 1` pre-encoded single-subchunk `[1, D_1, ..., D_{m-1}]` `LPCodec2`
 /// frames into one `[num_frames, D_1, ..., D_{m-1}]` chunk without re-encoding payloads.
 ///
 /// # Safety
@@ -2169,7 +2169,7 @@ pub unsafe extern "C" fn lpcodec_mux_subchunk_frames(
     })
 }
 
-/// Re-encode an existing `LPCodecD` chunk while preserving chunk-global subtractive dither keys.
+/// Re-encode an existing `LPCodec2` chunk while preserving chunk-global subtractive dither keys.
 ///
 /// # Safety
 /// `encoded` must point to `encoded_len` readable bytes (when `encoded_len > 0`), `cfg` must be
@@ -2334,7 +2334,7 @@ pub unsafe extern "C" fn lpcodec_encode_subchunk_frame_at_index(
     })
 }
 
-/// Encode an LSB-packed arbitrary-width (`1..=64`-bit integer) ND array into an `LPCodecD` chunk.
+/// Encode an LSB-packed arbitrary-width (`1..=64`-bit integer) ND array into an `LPCodec2` chunk.
 ///
 /// # Safety
 /// `data` must point to `data_len` readable bytes (when `data_len > 0`), `shape` to `ndim` readable
@@ -2435,7 +2435,7 @@ pub unsafe extern "C" fn lpcodec_encode_packed(
     })
 }
 
-/// Decode any `1..=64`-bit integer or standard floating-point `LPCodecD` chunk into LSB-packed bytes.
+/// Decode any `1..=64`-bit integer or standard floating-point `LPCodec2` chunk into LSB-packed bytes.
 ///
 /// # Safety
 /// `encoded` must point to `encoded_len` readable bytes (when `encoded_len > 0`), `out_data` must
@@ -2513,7 +2513,7 @@ pub unsafe extern "C" fn lpcodec_decode_packed(
         }
         if !out_shape.is_null() {
             for i in 0..LPCODEC_MAX_NDIM {
-                let v = if i < ndim { dec.shape[i] } else { 0 };
+                let v = dec.shape.get(i).copied().unwrap_or(0);
                 unsafe {
                     ptr::write_unaligned(out_shape.add(i), v);
                 }

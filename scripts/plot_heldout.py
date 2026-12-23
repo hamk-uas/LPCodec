@@ -11,6 +11,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+from svg_theme import save_light_and_dark_svg
+
 IN_JSON = pathlib.Path("docs/experiments/heldout_results.json")
 OUT_DIR = pathlib.Path("docs/images/heldout")
 
@@ -178,8 +180,9 @@ def plot_domain_bars(ds: list[dict]) -> None:
     fig.subplots_adjust(left=0.055, right=0.99, top=0.91, bottom=0.11, hspace=0.07)
     out = OUT_DIR / "heldout_ratios_by_domain.png"
     fig.savefig(out, dpi=180)
+    save_light_and_dark_svg(fig, out)
     plt.close(fig)
-    print(f"Wrote {out}")
+    print(f"Wrote {out} (+ light/dark SVGs)")
 
 
 def plot_pareto(ds: list[dict]) -> None:
@@ -266,8 +269,9 @@ def plot_pareto(ds: list[dict]) -> None:
     fig.tight_layout()
     out = OUT_DIR / "heldout_pareto.png"
     fig.savefig(out, dpi=180)
+    save_light_and_dark_svg(fig, out)
     plt.close(fig)
-    print(f"Wrote {out}")
+    print(f"Wrote {out} (+ light/dark SVGs)")
 
 
 def main() -> None:

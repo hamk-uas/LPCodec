@@ -13,7 +13,11 @@ LPCodec supports both **exact lossless compression** (recovering every bit of th
 
 ## Core Design Principles
 
-![LPCodec 1D lossless and closed-loop subtractively dithered lossy signal flow](docs/images/lpcodec_signal_flow.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/lpcodec_signal_flow-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/lpcodec_signal_flow.svg">
+  <img alt="LPCodec 1D lossless and closed-loop subtractively dithered lossy signal flow" src="docs/images/lpcodec_signal_flow.svg">
+</picture>
 
 1. **Multi-dimensional prediction with fast partial reads (`0D`–`15D`):**
    Cloud storage chunks are often megabytes in size, which is convenient for object storage but too coarse when a user only needs a small geographic region, time window, or subset of wavelengths. LPCodec divides each chunk into small, independently addressable multi-dimensional tiles (*sub-chunks*, typically a few kilobytes each) listed in a compact byte-length directory. Within each tile, values are predicted from nearby neighbors along space, time, and spectral bands—taking differences at most once along each path so random measurement noise is not amplified—and only the small remaining prediction errors are stored using compact variable-length bit codes. Missing values (`NaN` or fill values), constant backgrounds, unordered categorical labels (such as land-cover class maps), and integer columns scaled by a constant factor (such as millisecond timestamps stored as nanoseconds) are handled directly without external lookup tables.
@@ -36,7 +40,13 @@ LPCodec supports both **exact lossless compression** (recovering every bit of th
 
 ## Development Dataset Corpus (`77` Arrays, `636.6 MB`, 10 Domains + Global Scientific Volume Weighting)
 
-All algorithm design, tuning, and speed benchmarking on `main` use an open, checksum-verified **77-array development corpus** (`636.6 MB` / `607.1 MiB` across 1D–5D integer, real floating-point, and complex floating-point arrays, paired with `30` per-sample, per-band, or Matryoshka-weighted standard-error arrays under `sigma/`) managed by [scripts/download_samples.py](scripts/download_samples.py) and documented in [docs/sample_datasets.md](docs/sample_datasets.md). Eighteen datasets carry official instrument or dark-calibration standard errors ($\sigma$), two **TESSERA v2 Matryoshka** embedding cubes (`float32` and `int8`) carry nested-prefix-weighted channel tolerances across $K \in \{4, 16, 32, 64, 128\}$, forty-seven datasets missing archive error arrays have $\sigma$ estimated via outlier-resistant statistical noise estimators ([scripts/noise_estimation.py](scripts/noise_estimation.py)), and ten discrete/categorical/segmentation/clock arrays stay strictly lossless at sensor-noise tiers. To prevent arbitrary local crop sizes from skewing aggregate metrics, [scripts/volume_weights.py](scripts/volume_weights.py) weights all 77 datasets across **13 modality strata calibrated to published worldwide archive volumes** (`GLOBAL-VOL`: weather/climate grids `27.5%`, SAR `15.5%`, optical/geostationary EO `15.0%`, medical CT/MRI/segmentation `11.0%`, radio interferometry `9.0%`, HPC simulations `7.0%`, bioimaging/XFEL/segmentation `5.0%`, hyperspectral/sounders `3.0%`, optical/IR/solar astronomy `3.0%`, geophysics/DAS `2.0%`, biodiversity passive acoustic monitoring & ecoacoustics `1.0%`, geospatial embeddings `0.5%`, environmental telemetry `0.5%`). A brand-new, unseen held-out dataset suite will be kept strictly separate for final evaluation after the format is frozen.
+All algorithm design, tuning, and speed benchmarking on `main` use an open, checksum-verified **77-array development corpus** (`636.6 MB` / `607.1 MiB` across 1D–5D integer, real floating-point, and complex floating-point arrays, paired with `30` per-sample, per-band, or Matryoshka-weighted standard-error arrays under `sigma/`) managed by [scripts/download_samples.py](scripts/download_samples.py) and documented in [docs/sample_datasets.md](docs/sample_datasets.md). Eighteen datasets carry official instrument or dark-calibration standard errors ($\sigma$), two **TESSERA v2 Matryoshka** embedding cubes (`float32` and `int8`) carry nested-prefix-weighted channel tolerances across $K \in \{4, 16, 32, 64, 128\}$, forty-seven datasets missing archive error arrays have $\sigma$ estimated via outlier-resistant statistical noise estimators ([scripts/noise_estimation.py](scripts/noise_estimation.py)), and ten discrete/categorical/segmentation/clock arrays stay strictly lossless at sensor-noise tiers. To prevent arbitrary local crop sizes from skewing aggregate metrics, [scripts/volume_weights.py](scripts/volume_weights.py) weights all 77 datasets across **13 modality strata calibrated to published worldwide archive volumes** (`GLOBAL-VOL`: weather/climate grids `27.5%`, SAR `15.5%`, optical/geostationary EO `15.0%`, medical CT/MRI/segmentation `11.0%`, radio interferometry `9.0%`, HPC simulations `7.0%`, bioimaging/XFEL/segmentation `5.0%`, hyperspectral/sounders `3.0%`, optical/IR/solar astronomy `3.0%`, geophysics/DAS `2.0%`, biodiversity passive acoustic monitoring & ecoacoustics `1.0%`, geospatial embeddings `0.5%`, environmental telemetry `0.5%`). Single-pass post-freeze generalization across **600 unseen scientific arrays (`4.70 GB`)**—combining all 27 corpora of [`earth-compress/benchmark`](https://github.com/earth-compress/benchmark) (`585` samples) with 15 unseen non-Earth scientific datasets across all 8 non-Earth strata—is documented in [docs/experiments/heldout_v2_evaluation.md](docs/experiments/heldout_v2_evaluation.md).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/global_vol_summary-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/global_vol_summary.svg">
+  <img alt="Worldwide scientific archive storage compression (GLOBAL-VOL across 13 modality strata)" src="docs/images/global_vol_summary.svg">
+</picture>
 
 | Domain (`--domain` flag) | Arrays (`native σ`) | Uncompressed Size | Plain-Language Overview of Included Data |
 | :--- | ---: | ---: | :--- |
@@ -203,7 +213,7 @@ lpcodec verify temperature.lpc --expected temperature.npy
 
 ## Repository Structure & Development Commands
 
-**[crates/lpcodec](crates/lpcodec)** implements the formally verified **`"LPCodec2"` (`b"LPCodec2"`) Revision-0** core (`4,105 verified, 0 errors` in Verus, zero dependencies, `0` `unsafe`), **[crates/lpcodec-lab](crates/lpcodec-lab)** hosts research ablations and algorithm experiments, and **[crates/lpcodec-bench](crates/lpcodec-bench)** pins historical `lpcodec = 0.5.0` from crates.io alongside external codecs (`OpenZL`, `GeoZL`, `Pcodec`, `LERC`, `JPEG-LS`, `SPERR`, `Quant+Pcodec`, `Compression Safeguards`, `SZ3`, `ZFP`, `MGARD`; see [docs/experiments/error_bounded_codecs.md](docs/experiments/error_bounded_codecs.md) and the holistic geospatial foundation-model case study in [docs/experiments/tessera_v2_case_study.md](docs/experiments/tessera_v2_case_study.md)).
+**[crates/lpcodec](crates/lpcodec)** implements the formally verified **`"LPCodec2"` (`b"LPCodec2"`) Revision-0** core (`4,105 verified, 0 errors` in Verus, zero dependencies, `0` `unsafe`), **[crates/lpcodec-lab](crates/lpcodec-lab)** hosts research ablations and algorithm experiments, and **[crates/lpcodec-bench](crates/lpcodec-bench)** pins historical `lpcodec = 0.5.0` from crates.io alongside external codecs (`OpenZL`, `GeoZL`, `Pcodec`, `Falcons`, `LERC`, `JPEG-LS`, `SPERR`, `Quant+Pcodec`, `Compression Safeguards`, `SZ3`, `ZFP`, `MGARD`; see [docs/experiments/error_bounded_codecs.md](docs/experiments/error_bounded_codecs.md), the post-freeze 600-array unseen holdout evaluation in [docs/experiments/heldout_v2_evaluation.md](docs/experiments/heldout_v2_evaluation.md), and the holistic geospatial foundation-model case study in [docs/experiments/tessera_v2_case_study.md](docs/experiments/tessera_v2_case_study.md)).
 
 | Path | Purpose |
 | :--- | :--- |
@@ -252,6 +262,7 @@ python3 scripts/check-paper
 - **`LPCodec2` Bitstream Format, Compatibility & Extendability Specification:** [docs/format_spec.md](docs/format_spec.md)
 - **Research Roadmap & Design Trade-Offs:** [docs/lpcodec2_guidance.md](docs/lpcodec2_guidance.md)
 - **77-Dataset Corpus Guide & Global Volume Weighting:** [docs/sample_datasets.md](docs/sample_datasets.md)
+- **Post-Freeze 600-Array Unseen Holdout Evaluation (`lpcodec_heldout_v2`):** [docs/experiments/heldout_v2_evaluation.md](docs/experiments/heldout_v2_evaluation.md)
 - **Standalone Technical Paper Draft:** [paper/main.tex](paper/main.tex) ([paper/CHANGELOG.md](paper/CHANGELOG.md)) — written from scratch for a broad scientific and engineering readership, with zero exposition dependencies on the earlier `LPCodec1` report (`aixiv.261209.000004 v1.7`).
 
 ---

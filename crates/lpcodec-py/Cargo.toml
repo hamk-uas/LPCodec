@@ -18,3 +18,8 @@ crate-type = ["cdylib"]
 [dependencies]
 lpcodec = { version = "2.0.0", path = "../lpcodec" }
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py311"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

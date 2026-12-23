@@ -92,10 +92,10 @@ DATASET_GUIDANCE: dict[str, dict[str, str]] = {
     "jason3_waveforms_2d": {
         "summary": "Along-track radar altimeter return power waveforms across delay gates.",
         "guidance": (
-            "Store the two-dimensional pass-by-gate matrix as a single chunked array (preserving raw unsigned converter counts with "
-            "radiometric scale metadata when available) rather than packing individual echoes into opaque byte blobs. Combining a "
-            "non-negative physical clamp with subtractive dithering prevents negative thermal baseline excursions ahead of the leading "
-            "edge while keeping multi-waveform coastal retracking averages free of step bias."
+            "Multiplying raw unsigned converter counts by a fractional passband gain curve per delay gate scatters discrete levels across "
+            "wide integers with irregular step gaps: archive the unmultiplied sixteen-bit gate counts alongside the one-dimensional "
+            "per-gate calibration vector in Zarr metadata. For lossy archival of calibrated waveforms, combine a non-negative clamp with "
+            "subtractive dithering so coastal multi-waveform retracking averages stay free of step bias."
         ),
     },
     "argo_socean_psal_2d": {
@@ -148,11 +148,12 @@ DATASET_GUIDANCE: dict[str, dict[str, str]] = {
         ),
     },
     "tropomi_co_qa_2d": {
-        "summary": "Continuous retrieval quality-assurance score swath accompanying atmospheric trace-gas columns.",
+        "summary": "Quality-screened atmospheric carbon-monoxide column swath with heavy speckled cloud and retrieval gaps.",
         "guidance": (
-            "Quality scores often originate as fixed hundredths or byte steps multiplied into floating point: store the underlying "
-            "unmultiplied byte or integer levels with Zarr scale metadata in lossless mode so downstream assimilation threshold cuts "
-            "remain exact without paying floating-point mantissa rounding overhead."
+            "Burning a hard quality-assurance threshold directly into a continuous retrieval swath fragments smooth trace-gas plumes "
+            "into short valid runs peppered with missing-data holes and prevents downstream analysts from choosing stricter or looser "
+            "screening cuts. Archive the unscreened retrieval swath alongside a separate compact quality-score array, and when reading "
+            "already-screened swaths, rely on LPCodec's adaptive short-gap predictor bridging with cloud holes declared as missing data."
         ),
     },
     "tropomi_co_ak_3d": {
@@ -200,10 +201,10 @@ DATASET_GUIDANCE: dict[str, dict[str, str]] = {
     "era5_sst_3d": {
         "summary": "Global reanalysis sea-surface temperature fields masked over continents with ensemble uncertainty.",
         "guidance": (
-            "Upstream archives that convert centi-degree integers plus a Kelvin offset into single-precision floats scatter binary "
-            "rounding dust across mantissa bits: when the underlying grid has fixed centi-degree resolution, prefer storing integer "
-            "values with Climate-and-Forecast or Zarr scale-and-offset metadata (and integer missing-value codes over land), calibrating "
-            "physical tolerances from the ensemble-spread map."
+            "Reanalysis sea-surface temperature grids re-interpolated from binary-scaled forecast archives carry continental missing-data "
+            "masks (often with non-canonical negative not-a-number sign bits): declare not-a-number as missing data so coastal predictor "
+            "histories reset cleanly without spending passthrough bits on arbitrary sign/payload bits, and drive lossy archival from the "
+            "ensemble-spread uncertainty map."
         ),
     },
     "era5_u10_wind_3d": {
@@ -215,12 +216,12 @@ DATASET_GUIDANCE: dict[str, dict[str, str]] = {
         ),
     },
     "goes18_abi_limb_3d": {
-        "summary": "Geostationary thermal-infrared full-disk limb brightness radiance loop crossing deep space.",
+        "summary": "Geostationary cloud-top height retrieval loop crossing clear sky and Earth's circular outer-space limb.",
         "guidance": (
-            "Satellite imagers acquire discrete twelve- to fourteen-bit detector counts before linear radiometric calibration: storing "
-            "the raw binary sensor stream (using LPCodec's native arbitrary-bit-width or sixteen-bit integers) paired with Zarr or "
-            "Climate-and-Forecast radiance scale-and-offset metadata compresses far better than pre-multiplied floats while preserving "
-            "exact space-limb fill masks."
+            "Derived cloud-top height products combine smooth cloudy-deck altitudes in integer meters with abrupt clear-sky and off-disk "
+            "space fill regions: keep the unsigned sixteen-bit height integers with Climate-and-Forecast or Zarr scale-and-offset metadata "
+            "rather than expanding to floats, declare the space-and-clear-sky fill integer as missing data so spatial prediction resets "
+            "cleanly at cloud boundaries, and cap temporal sub-chunk extent for fast single-scan reads."
         ),
     },
     "goes18_abi_rrqpe_3d": {
@@ -651,27 +652,29 @@ DATASET_GUIDANCE: dict[str, dict[str, str]] = {
 
     # --- 9. Environmental Station & Sensor Telemetry Columns (tabular) ---
     "pco_airq_kafkats_1d": {
-        "summary": "Sixty-four-bit message-broker ingestion timestamps from environmental sensor telemetry.",
+        "summary": "Sixty-four-bit message-broker ingestion timestamps from stationary environmental sensor telemetry.",
         "guidance": (
-            "Split multiplexed multi-sensor logs into per-sensor channels with separate time and value arrays, store timestamps in "
-            "native millisecond Climate-and-Forecast units rather than padding milliseconds by a million into nanosecond integers, and "
-            "record broker ingestion lag as a small integer offset from the sensor clock instead of a duplicate sixty-four-bit timestamp."
+            "Message-broker arrival timestamps largely duplicate the primary sensor clock plus a narrow network ingestion delay and "
+            "pad millisecond precision by a million into nanosecond integers: record broker arrival lag as a compact integer millisecond "
+            "offset relative to the sensor timestamp column rather than storing a second sixty-four-bit epoch column."
         ),
     },
     "pco_airq_timestamp_1d": {
-        "summary": "Sixty-four-bit sensor-originating measurement clock column with periodic sampling cadence.",
+        "summary": "Sixty-four-bit sensor-originating measurement clock column with variable sub-frame polling skips.",
         "guidance": (
-            "Partition telemetry tables by sensor with separate lossless time and physical-value arrays, and express clocks in native "
-            "microsecond or millisecond Climate-and-Forecast time units rather than nanosecond multiples: per-sensor isolation exposes "
-            "regular sampling intervals that vanish when asynchronous sensors are interleaved."
+            "Host read loops polling a periodic hardware sub-frame register often step by variable small integer multiples of the "
+            "sub-frame period (one, two, or three ticks) and pad microseconds by a thousand into nanoseconds: store native microsecond "
+            "Climate-and-Forecast units and, when polling skips occur, separate the integer hardware tick counter from sub-tick clock "
+            "jitter (and partition multi-station tables by sensor so independent clocks are never interleaved)."
         ),
     },
     "pco_airq_p03_1d": {
         "summary": "Optical particle-counter ultra-fine count column from stationary air-quality monitoring.",
         "guidance": (
-            "Separate per-sensor measurement channels from timestamps, strip fixed air-volume integer multipliers (declaring the factor "
-            "via Climate-and-Forecast scale-factor or Zarr scale-offset metadata on raw chamber counts), and stack co-sampled particle "
-            "size bins into a two-dimensional time-by-channel array so cross-bin correlation compresses all bins jointly."
+            "Keep each station's continuous particle stream in dedicated arrays rather than row-oriented message logs, strip fixed "
+            "air-volume integer multipliers via Climate-and-Forecast or Zarr scale metadata on raw chamber counts (which LPCodec also "
+            "detects automatically in lossless integer mode), and stack co-sampled particle size bins into a two-dimensional "
+            "time-by-channel array so cross-bin correlation compresses all bins jointly."
         ),
     },
     "pco_airq_pm25_1d": {

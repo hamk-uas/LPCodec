@@ -517,8 +517,10 @@ def render_rgb_comparison_figure(
 
     IMG_RGB_CMP.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(IMG_RGB_CMP, dpi=180)
+    from svg_theme import save_light_and_dark_svg
+    save_light_and_dark_svg(fig, IMG_RGB_CMP)
     plt.close(fig)
-    print(f"Wrote {IMG_RGB_CMP}")
+    print(f"Wrote {IMG_RGB_CMP} (+ light/dark SVGs)")
 
 
 def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
@@ -709,8 +711,10 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
     ax_d.legend(h1 + h2, l1 + l2, loc="upper left", fontsize=6.7, framealpha=0.92)
 
     fig.savefig(IMG_OVERVIEW, dpi=180)
+    from svg_theme import save_light_and_dark_svg
+    save_light_and_dark_svg(fig, IMG_OVERVIEW)
     plt.close(fig)
-    print(f"Wrote {IMG_OVERVIEW}")
+    print(f"Wrote {IMG_OVERVIEW} (+ light/dark SVGs)")
 
     # 2. Crossover figure (`docs/images/tessera_vq_crossover.png`)
     xo_wi = data["vq_crossover"]["wi_driftless"]
@@ -776,8 +780,9 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
         framealpha=0.93,
     )
     fig.savefig(IMG_CROSSOVER, dpi=180)
+    save_light_and_dark_svg(fig, IMG_CROSSOVER)
     plt.close(fig)
-    print(f"Wrote {IMG_CROSSOVER}")
+    print(f"Wrote {IMG_CROSSOVER} (+ light/dark SVGs)")
 
 
 def main() -> None:

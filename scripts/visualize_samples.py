@@ -1847,11 +1847,13 @@ def plot_overview(all_stats: List[Dict[str, Any]], out_path: Path) -> None:
     ax1.set_title("Directional predictability (each dot = one axis)")
 
     fig.suptitle(
-        f"LPCodecD {len(all_stats)}-Dataset Development Corpus — Sparsity & Directional Correlation Overview",
+        f"LPCodec2 {len(all_stats)}-Dataset Development Corpus — Sparsity & Directional Correlation Overview",
         fontweight="bold",
         y=0.982,
     )
     fig.savefig(out_path)
+    from svg_theme import save_light_and_dark_svg
+    save_light_and_dark_svg(fig, out_path)
     plt.close(fig)
 
 

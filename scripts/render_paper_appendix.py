@@ -42,8 +42,8 @@ CURVE_STYLES: list[tuple[str, str, str, str, str, float, int]] = [
     # (key, label, color, linestyle, marker, lw, zorder)
     ("lpcodecd", "LPCodec2 (dithered)", "#1f77b4", "-", "o", 1.90, 8),
     ("lpcodecd_undith", "LPCodec2 (undithered)", "#0369a1", ":", "o", 1.45, 8),
-    ("lpcodecd_sigmap", "LPCodec2 (σ-map, dithered)", "#009e73", "--", "P", 1.70, 9),
-    ("lpcodecd_sigmap_undith", "LPCodec2 (σ-map, undithered)", "#047857", ":", "P", 1.40, 9),
+    ("lpcodecd_sigmap", "LPCodec2 (dithered)", "#1f77b4", "-", "o", 1.90, 9),
+    ("lpcodecd_sigmap_undith", "LPCodec2 (undithered)", "#0369a1", ":", "o", 1.45, 9),
     ("tessera_vq", "Tessera-VQ", "#7c2d12", "-", "p", 1.55, 7),
     ("faiss_rq", "FAISS Residual Quantizer", "#e11d48", "--", "H", 1.50, 7),
     ("faiss_pq", "FAISS Product Quantizer", "#db2777", "-.", "d", 1.35, 7),
@@ -53,6 +53,7 @@ CURVE_STYLES: list[tuple[str, str, str, str, str, float, int]] = [
     ("jpegls", "JPEG-LS", "#e377c2", ":", "v", 1.25, 4),
     ("lerc", "LERC 4.0", "#b45309", ":", "D", 1.20, 4),
     ("sperr", "SPERR (wavelet)", "#8c564b", "-", "*", 1.40, 6),
+    ("falcons", "Falcons 1.1", "#059669", "-.", "<", 1.35, 5),
     ("zfp", "ZFP 1.0", "#2ca02c", "-.", "X", 1.20, 4),
 ]
 
@@ -62,6 +63,7 @@ LL_DISPLAY_NAMES: list[tuple[str, str]] = [
     ("openzl", "OpenZL"),
     ("geozl", "GeoZL"),
     ("pco8", "Pcodec"),
+    ("falcons", "Falcons 1.1"),
     ("jpeg2k", "JPEG 2000"),
     ("jpegls", "JPEG-LS"),
     ("png", "PNG"),
@@ -76,6 +78,7 @@ LL_BAR_COLORS: dict[str, str] = {
     "openzl": "#d97706",
     "geozl": "#ff7f0e",
     "pco8": "#9467bd",
+    "falcons": "#059669",
     "jpeg2k": "#0f766e",
     "jpegls": "#e377c2",
     "png": "#4d7c0f",
@@ -461,36 +464,64 @@ def _attach_top_legend(
 
 def render_lossless_bar_pdf(ds: dict[str, Any], out_pdf: Path, *, discrete_only: bool) -> None:
     ll_map = ds["lossless"]
+    pre_map = ds.get("lossless_preprocessed") or {}
     raw_bpe = dataset_raw_bpe(ds)
-    bars: list[tuple[str, float, str, bool]] = []
+    bars: list[tuple[str, str, float, str, bool]] = []
     for k, disp in LL_DISPLAY_NAMES:
         if k in ll_map and ll_map[k].get("bpe", 0.0) > 0.0:
-            bars.append((disp, float(ll_map[k]["bpe"]), LL_BAR_COLORS.get(k, "#6b7280"), k == "lpcodecd"))
-    bars.sort(key=lambda t: t[1], reverse=True)
+            bars.append((k, disp, float(ll_map[k]["bpe"]), LL_BAR_COLORS.get(k, "#6b7280"), k == "lpcodecd"))
+    bars.sort(key=lambda t: t[2], reverse=True)
 
-    fig_h = max(1.75, min(2.65, 0.22 * len(bars) + 0.66))
+    fig_h = max(1.75, min(2.75, 0.22 * len(bars) + 0.66))
     fig, ax = plt.subplots(figsize=(4.55, fig_h))
     top_y = max(0.84, 1.0 - (0.28 / fig_h))
     bot_y = min(0.24, 0.38 / fig_h)
     fig.subplots_adjust(left=0.225, right=0.978, top=top_y, bottom=bot_y)
 
     y_pos = list(range(len(bars)))
-    vals = [b[1] for b in bars]
-    cols = [b[2] for b in bars]
+    vals = [b[2] for b in bars]
+    cols = [b[3] for b in bars]
     ax.barh(y_pos, vals, color=cols, height=0.66, alpha=0.92)
     ax.set_yticks(y_pos)
-    ax.set_yticklabels([b[0] for b in bars], fontsize=6.9)
+    ax.set_yticklabels([b[1] for b in bars], fontsize=6.9)
     for tick_lbl, b_item in zip(ax.get_yticklabels(), bars):
-        if b_item[3]:
+        if b_item[4]:
             tick_lbl.set_fontweight("bold")
 
-    xmax = max(vals) * 1.48 if vals else 1.0
+    has_pre_markers = False
+    max_x_val = max(vals) if vals else 1.0
+    for yp, (k, _, _v, _, _) in zip(y_pos, bars):
+        if k in pre_map and pre_map[k].get("bpe", 0.0) > 0.0:
+            pv = float(pre_map[k]["bpe"])
+            max_x_val = max(max_x_val, pv)
+            if pv > _v:
+                ax.plot([_v, pv], [yp, yp], color="#111827", linestyle=":", linewidth=0.85, zorder=8)
+            ax.plot(
+                [pv, pv],
+                [yp - 0.36, yp + 0.36],
+                color="#ffffff",
+                linewidth=2.8,
+                zorder=9,
+                solid_capstyle="butt",
+            )
+            ax.plot(
+                [pv, pv],
+                [yp - 0.36, yp + 0.36],
+                color="#000000",
+                linewidth=1.55,
+                zorder=10,
+                solid_capstyle="butt",
+            )
+            has_pre_markers = True
+
+    xmax = max_x_val * 1.48
     ax.set_xlim(0.0, xmax)
-    for yp, (_, v, _, is_lpc) in zip(y_pos, bars):
+    for yp, (k, _, v, _, is_lpc) in zip(y_pos, bars):
         cr = raw_bpe / v if v > 0.0 else 0.0
         txt = f"{fmt_bpe(v)} b/el ({fmt_ratio_plain(cr)})"
+        txt_x = max(v, float(pre_map[k]["bpe"]) if k in pre_map else 0.0) + xmax * 0.016
         ax.text(
-            v + xmax * 0.016,
+            txt_x,
             yp,
             txt,
             va="center",
@@ -505,7 +536,9 @@ def render_lossless_bar_pdf(ds: dict[str, Any], out_pdf: Path, *, discrete_only:
         if discrete_only
         else "Lossless Codec Comparison"
     )
-    ax.set_title(title_s, fontsize=7.9, fontweight="bold", pad=3.2)
+    if has_pre_markers:
+        title_s += "  [ | = raw-sensor / clock pre-proc ]"
+    ax.set_title(title_s, fontsize=7.3 if has_pre_markers else 7.9, fontweight="bold", pad=3.2)
     ax.tick_params(axis="x", labelsize=6.8)
     ax.grid(True, which="major", linestyle=":", linewidth=0.55, alpha=0.55)
 
@@ -533,39 +566,34 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path, out_ll_pdf: Path
     if sig_var:
         keys_a = {k for k, *_ in CURVE_STYLES if k not in ("lpcodecd_sigmap", "lpcodecd_sigmap_undith")}
         keys_b = {k for k, *_ in CURVE_STYLES if k not in ("lpcodecd", "lpcodecd_undith")}
-        lbl_ovr = {
-            "lpcodecd": "LPCodec2 (no σ-map, dithered)",
-            "lpcodecd_undith": "LPCodec2 (no σ-map, undithered)",
-            "lpcodecd_sigmap": "LPCodec2 (with σ-map, dithered)",
-            "lpcodecd_sigmap_undith": "LPCodec2 (with σ-map, undithered)",
-        }
+        lbl_ovr = {}
         panel_specs = [
             (
                 keys_a,
                 lambda p: (p["rmse"] / sigma_norm) if p.get("rmse") is not None else None,
                 "RMSE / σ",
-                "(a) Without σ-Map: Uniform Rate vs. Empirical RMSE / σ",
+                "(a) Uniform median σ — RMSE / σ",
                 "rms",
             ),
             (
                 keys_b,
                 lambda p: p.get("z_rmse"),
                 "RMS(E / σ)",
-                "(b) With σ-Map: Elementwise Rate vs. Empirical RMS(E / σ)",
+                "(b) Elementwise σ-map — RMS(E / σ)",
                 "rms",
             ),
             (
                 keys_a,
                 lambda p: (p["max_err"] / sigma_norm) if p.get("max_err") is not None else None,
                 "max |E| / σ",
-                "(c) Without σ-Map: Uniform Rate vs. Empirical max |E| / σ",
+                "(c) Uniform median σ — max |E| / σ",
                 "max",
             ),
             (
                 keys_b,
                 lambda p: p.get("z_max_err"),
                 "max |E / σ|",
-                "(d) With σ-Map: Elementwise Rate vs. Empirical max |E / σ|",
+                "(d) Elementwise σ-map — max |E / σ|",
                 "max",
             ),
         ]
@@ -577,14 +605,14 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path, out_ll_pdf: Path
                 keys_single,
                 lambda p: (p["rmse"] / sigma_norm) if p.get("rmse") is not None else None,
                 f"{rel_tag}RMSE / σ",
-                f"(a) Rate vs. Empirical {rel_tag}RMSE / σ",
+                f"(a) {rel_tag}RMSE / σ",
                 "rms",
             ),
             (
                 keys_single,
                 lambda p: (p["max_err"] / sigma_norm) if p.get("max_err") is not None else None,
                 f"{rel_tag}max |E| / σ",
-                f"(b) Rate vs. Empirical {rel_tag}max |E| / σ",
+                f"(b) {rel_tag}max |E| / σ",
                 "max",
             ),
         ]
@@ -596,14 +624,14 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path, out_ll_pdf: Path
                 keys_single,
                 lambda p: p.get("rmse"),
                 f"{rel_tag}RMSE (stored units)",
-                f"(a) Rate vs. Empirical {rel_tag}RMSE (Stored Units)",
+                f"(a) {rel_tag}RMSE (stored units)",
                 "rms",
             ),
             (
                 keys_single,
                 lambda p: p.get("max_err"),
                 f"{rel_tag}max |E| (stored units)",
-                f"(b) Rate vs. Empirical {rel_tag}max |E| (Stored Units)",
+                f"(b) {rel_tag}max |E| (stored units)",
                 "max",
             ),
         ]
@@ -770,10 +798,10 @@ def main() -> None:
         "\\appendix",
         "\\section{Per-Dataset Visual Profiles, Rate--Distortion Curves, and Producer Guidance}\\label{sec:appendix-corpus}",
         "",
-        f"This appendix documents all {data['num_datasets']} arrays in the ten-domain open development corpus (Sections~\\ref{{sec:app-dom-eo}}--\\allowbreak\\ref{{sec:app-dom-embeddings}}). All codecs are benchmarked at their neutral out-of-the-box default effort presets (\\texttt{{LPCodec2}} \\codeid{{Effort::Default}}, \\texttt{{Pcodec}} level~8, \\texttt{{Zstd}}/\\texttt{{Blosc+Zstd}} level~3, and library-default \\texttt{{OpenZL}}, \\texttt{{GeoZL}}, \\texttt{{LERC}}, \\texttt{{ZFP}}, and \\texttt{{SPERR}}). Each domain section opens with an autogenerated numerical summary table and then interleaves a dedicated, self-contained profile for every dataset combining: (1)~its three-panel visual diagnostic banner (representative spatial/spectral/waveform views, uncertainty or zoom slice, value histogram, and per-axis lag-1 neighbor correlations); (2)~for all $69$ continuous datasets, logarithmic rate--distortion and worst-case error charts ($\\mathrm{{RMSE}}/\\sigma$ and $\\max |E|/\\sigma$ on the $65$ $\\sigma$-calibrated arrays---clipped from below at $10^{{-3}}\\sigma$ and tightly bounded to the active error range so both the near-$\\sigma$ noise band and near-zero bitrates are zoomed without empty decades---and stored-unit $\\mathrm{{RMSE}}$ and $\\max |E|$ on the four pre-quantized or noiseless arrays without a resolved $\\sigma$ floor: \\codeid{{jason3\\_altitude\\_1d}}, \\codeid{{pco\\_airq\\_pm25\\_1d}}, \\codeid{{cmip6\\_ocean\\_thetao\\_bitround\\_4d}}, and \\codeid{{tessera\\_embeddings\\_4d}}) comparing subtractively dithered and undithered \\texttt{{LPCodec2}} against general scientific array codecs, domain-specific codecs (\\texttt{{JPEG~2000}}, \\texttt{{JPEG-LS}}, \\texttt{{PNG}}), and self-contained per-chunk vector quantizers extended into the sub-$0.1$-bit regime (\\texttt{{FAISS}} \\texttt{{ResidualQuantizer}} and \\texttt{{ProductQuantizer}}~\\cite{{douze2025faiss,jegou2011pq,babenko2014aq}}, plus \\texttt{{Tessera-VQ}}~\\cite{{samar2026tesseravq}} on geospatial foundation-model embeddings, counting exact codebook bytes inside each chunk on a logarithmic rate axis)---with four-panel comparisons adding elementwise $\\mathrm{{RMS}}(E/\\sigma)$ and $\\max |E/\\sigma|$ on all $29$ datasets carrying a spatially, spectrally, or channel-varying companion uncertainty map $\\sigma_i$ (the $30$th companion file, \\codeid{{argo\\_socean\\_temp\\_2d}}, carries a uniform $0.002\\,^\\circ\\text{{C}}$ quality-controlled error across all valid samples); (3)~a dedicated horizontal lossless codec comparison bar chart (showing both lossless bits per element and lossless compression ratio across \\texttt{{LPCodec2}}, \\texttt{{FLAC}}, \\texttt{{OpenZL}}, \\texttt{{GeoZL}}, \\texttt{{Pcodec}}, \\texttt{{JPEG~2000}}, \\texttt{{JPEG-LS}}, \\texttt{{PNG}}, \\texttt{{LERC}}, \\texttt{{ZFP}}, and \\texttt{{Blosc+Zstd}}); and (4)~source and license attribution plus holistic archive design guidance for data producers. Across all $77$ arrays weighted by thirteen worldwide scientific archive strata, formally verified \\texttt{{LPCodec2}} achieves ${gv_d[0]:.2f}\\times$ lossless storage compression, ${gv_d[1]:.2f}\\times$ dithered (${gv_u[1]:.2f}\\times$ undithered) at $\\pm 0.25\\sigma$, ${gv_d[2]:.2f}\\times$ (${gv_u[2]:.2f}\\times$) at $\\pm 0.50\\sigma$, ${gv_d[3]:.2f}\\times$ (${gv_u[3]:.2f}\\times$) at $\\pm 1.00\\sigma$, and ${gv_d[4]:.2f}\\times$ (${gv_u[4]:.2f}\\times$) at the vector-quantization cross-over (\\texttt{{VQ-Xovr}}).",
+        f"This appendix documents all {data['num_datasets']} arrays in the ten-domain open development corpus (Sections~\\ref{{sec:app-dom-eo}}--\\allowbreak\\ref{{sec:app-dom-embeddings}}). All codecs are benchmarked at their neutral out-of-the-box default effort presets (\\texttt{{LPCodec2}} \\codeid{{Effort::Default}}, \\texttt{{Pcodec}} level~8, \\texttt{{Zstd}}/\\texttt{{Blosc+Zstd}} level~3, and library-default \\texttt{{OpenZL}}, \\texttt{{GeoZL}}, \\texttt{{Falcons~1.1}}~\\cite{{falcons2027}}, \\texttt{{LERC}}, \\texttt{{ZFP}}, and \\texttt{{SPERR}}). Each domain section opens with an autogenerated numerical summary table and then interleaves a dedicated, self-contained profile for every dataset combining: (1)~its three-panel visual diagnostic banner (representative spatial/spectral/waveform views, uncertainty or zoom slice, value histogram, and per-axis lag-1 neighbor correlations); (2)~for all $69$ continuous datasets, logarithmic rate--distortion and worst-case error charts ($\\mathrm{{RMSE}}/\\sigma$ and $\\max |E|/\\sigma$ on the $65$ $\\sigma$-calibrated arrays---clipped from below at $10^{{-3}}\\sigma$ and tightly bounded to the active error range so both the near-$\\sigma$ noise band and near-zero bitrates are zoomed without empty decades---and stored-unit $\\mathrm{{RMSE}}$ and $\\max |E|$ on the four pre-quantized or noiseless arrays without a resolved $\\sigma$ floor: \\codeid{{jason3\\_altitude\\_1d}}, \\codeid{{pco\\_airq\\_pm25\\_1d}}, \\codeid{{cmip6\\_ocean\\_thetao\\_bitround\\_4d}}, and \\codeid{{tessera\\_embeddings\\_4d}}) comparing subtractively dithered and undithered \\texttt{{LPCodec2}} against general scientific array codecs, domain-specific codecs (\\texttt{{JPEG~2000}}, \\texttt{{JPEG-LS}}, \\texttt{{PNG}}), and self-contained per-chunk vector quantizers extended into the sub-$0.1$-bit regime (\\texttt{{FAISS}} \\texttt{{ResidualQuantizer}} and \\texttt{{ProductQuantizer}}~\\cite{{douze2025faiss,jegou2011pq,babenko2014aq}}, plus \\texttt{{Tessera-VQ}}~\\cite{{samar2026tesseravq}} on geospatial foundation-model embeddings, counting exact codebook bytes inside each chunk on a logarithmic rate axis)---with four-panel comparisons adding elementwise $\\mathrm{{RMS}}(E/\\sigma)$ and $\\max |E/\\sigma|$ on all $29$ datasets carrying a spatially, spectrally, or channel-varying companion uncertainty map $\\sigma_i$ (the $30$th companion file, \\codeid{{argo\\_socean\\_temp\\_2d}}, carries a uniform $0.002\\,^\\circ\\text{{C}}$ quality-controlled error across all valid samples); (3)~a dedicated horizontal lossless codec comparison bar chart (showing both lossless bits per element and lossless compression ratio across \\texttt{{LPCodec2}}, \\texttt{{FLAC}}, \\texttt{{OpenZL}}, \\texttt{{GeoZL}}, \\texttt{{Pcodec}}, \\texttt{{Falcons~1.1}}, \\texttt{{JPEG~2000}}, \\texttt{{JPEG-LS}}, \\texttt{{PNG}}, \\texttt{{LERC}}, \\texttt{{ZFP}}, and \\texttt{{Blosc+Zstd}}, with black vertical marker lines \\texttt{{|}} on every codec bar for the eight calibration-discretized and timestamp-structured datasets showing exact lossless bits per element---including sidecar calibration metadata---when archived in the recommended raw-sensor or normalized-clock representation); and (4)~source and license attribution plus holistic archive design guidance for data producers. Across all $77$ arrays weighted by thirteen worldwide scientific archive strata, formally verified \\texttt{{LPCodec2}} achieves ${gv_d[0]:.2f}\\times$ lossless storage compression, ${gv_d[1]:.2f}\\times$ dithered (${gv_u[1]:.2f}\\times$ undithered) at $\\pm 0.25\\sigma$, ${gv_d[2]:.2f}\\times$ (${gv_u[2]:.2f}\\times$) at $\\pm 0.50\\sigma$, ${gv_d[3]:.2f}\\times$ (${gv_u[3]:.2f}\\times$) at $\\pm 1.00\\sigma$, and ${gv_d[4]:.2f}\\times$ (${gv_u[4]:.2f}\\times$) at the vector-quantization cross-over (\\texttt{{VQ-Xovr}}).",
         "",
         "\\paragraph{Reading $\\sigma$-normalized error curves, lossless bars, and upstream archive structure.}",
-        "Six recurring physical and archive-design effects shape individual $\\mathrm{RMSE}/\\sigma$ curves, $\\max |E|/\\sigma$ curves, and lossless bar charts across the profiles below: (i)~\\emph{bounded pointwise error vs.\\ unbounded transform and vector-quantization spikes}: subtractively dithered and undithered \\texttt{LPCodec2} hold $\\max |E| \\approx \\sqrt{3}\\,\\mathrm{RMSE}$ ($\\max |E/\\sigma| \\le \\tau_i/\\sigma_i$) strictly across every sample, whereas vector quantizers (\\texttt{FAISS RQ}, \\texttt{FAISS PQ}, \\texttt{Tessera-VQ}) and block/wavelet codecs without pointwise clipping (\\texttt{JPEG~2000} irreversible, \\texttt{ZFP} at coarse tolerances) can achieve low average $\\mathrm{RMSE}/\\sigma$ near $0$ bits per element while suffering $5\\times\\text{--}30\\times$ larger $\\max |E|/\\sigma$ on rare anomalies or sharp edges; (ii)~\\emph{native-grid lossless capping} (\\codeid{lossy\\_is\\_exact}): whenever a requested tolerance lies below IEEE~754 rounding spacing or finer than an archive's pre-existing quantization grid (such as bit-rounded \\texttt{cmip6\\_ocean\\_thetao\\_bitround\\_4d} or $0.01\\,\\text{K}$-scaled \\texttt{era5\\_sst\\_3d}), \\texttt{LPCodec2} automatically emits its smaller lossless payload; (iii)~\\emph{pre-existing archive quantization knees}: variables packed upstream onto binary or decimal grids---such as \\texttt{era5\\_mslp\\_3d} on a $1/128\\,\\text{Pa}$ grid---show a step-alignment inflection near $4\\text{--}8\\times$ the archive grid spacing; (iv)~\\emph{steep 1D slopes and sub-bit dither scaling}: on noiseless orbital trajectories such as \\texttt{jason3\\_altitude\\_1d}, lossless second-order differencing already reaches $2.45$ bits per sample so lossy steps activate only above $\\pm 16\\,\\text{mm}$, while below $\\approx 1$ bit per element undithered rounding shrinks quiet regions to $0$ ($100\\%$ attenuation bias) whereas unbiased subtractive dithering preserves $\\mathbb{E}[\\hat{X}_i \\mid X_i] = X_i$ with variance $\\Delta^2/12$; (v)~\\emph{partial $\\sigma$-maps across mixed surfaces}: on \\texttt{jason3\\_range\\_ocean\\_1d}, $24.3\\%$ of valid returns cross land or sea ice ($\\sigma_i = \\mathrm{NaN}$), which \\texttt{nan\\_sigma\\_policy = \"lossless\"} preserves bit-for-bit in the $\\sigma$-map panels while scoring $\\mathrm{RMS}(E/\\sigma)$ and $\\max |E/\\sigma|$ over valid ocean returns; and (vi)~\\emph{upstream lookup tables, per-gate gains, and multiplexed clocks in lossless mode}: on the few arrays where dictionary/token matching (\\texttt{OpenZL}) or multi-bin quantile coding (\\texttt{Pcodec}) leads losslessly by $\\ge 10\\%$, upstream processing expanded low-bit-depth discrete values onto irregular grids that leave empty gap bits between rungs---including non-linear rainfall lookup codes (\\texttt{goes18\\_abi\\_rrqpe\\_3d}, $1{,}720$ active \\texttt{uint16} values), rescaled thirteen-bit photomultiplier counts (\\texttt{cells3d\\_confocal\\_4d}, $8{,}563$ \\texttt{uint16} levels), per-range-gate fractional passband multipliers (\\texttt{jason3\\_waveforms\\_2d}, $\\approx 1002\\text{--}1045\\times$ across $104$ gates), discrete polar magnitude/phase converted to Cartesian \\texttt{complex64} (\\texttt{openneuro\\_mri\\_t2star\\_complex\\_3d}), and three sensor stations interleaved into one timestamp column (\\texttt{pco\\_airq\\_kafkats\\_1d}, \\texttt{pco\\_airq\\_timestamp\\_1d})---all of which vanish at zero per-chunk header cost when producers store raw detector/retrieval counts with Zarr or Climate-and-Forecast metadata and split multiplexed event streams by sensor.",
+        "Six recurring physical and archive-design effects shape individual $\\mathrm{RMSE}/\\sigma$ curves, $\\max |E|/\\sigma$ curves, and lossless bar charts across the profiles below: (i)~\\emph{bounded pointwise error vs.\\ unbounded transform and vector-quantization spikes}: subtractively dithered and undithered \\texttt{LPCodec2} hold $\\max |E| \\approx \\sqrt{3}\\,\\mathrm{RMSE}$ ($\\max |E/\\sigma| \\le \\tau_i/\\sigma_i$) strictly across every sample, whereas vector quantizers (\\texttt{FAISS RQ}, \\texttt{FAISS PQ}, \\texttt{Tessera-VQ}) and block/wavelet codecs without pointwise clipping (\\texttt{JPEG~2000} irreversible, \\texttt{ZFP} at coarse tolerances) can achieve low average $\\mathrm{RMSE}/\\sigma$ near $0$ bits per element while suffering $5\\times\\text{--}30\\times$ larger $\\max |E|/\\sigma$ on rare anomalies or sharp edges; (ii)~\\emph{native-grid lossless capping} (\\codeid{lossy\\_is\\_exact}): whenever a requested tolerance lies below IEEE~754 rounding spacing or finer than an archive's pre-existing quantization grid (such as bit-rounded \\texttt{cmip6\\_ocean\\_thetao\\_bitround\\_4d}), \\texttt{LPCodec2} automatically emits its smaller lossless payload; (iii)~\\emph{pre-existing archive quantization knees}: variables packed upstream onto binary or decimal grids---such as \\texttt{era5\\_mslp\\_3d} on a $1/128\\,\\text{Pa}$ grid---show a step-alignment inflection near $4\\text{--}8\\times$ the archive grid spacing; (iv)~\\emph{steep 1D slopes and sub-bit dither scaling}: on noiseless orbital trajectories such as \\texttt{jason3\\_altitude\\_1d}, lossless second-order differencing already reaches $2.45$ bits per sample so lossy steps activate only above $\\pm 16\\,\\text{mm}$, while below $\\approx 1$ bit per element undithered rounding shrinks quiet regions to $0$ ($100\\%$ attenuation bias) whereas unbiased subtractive dithering preserves $\\mathbb{E}[\\hat{X}_i \\mid X_i] = X_i$ with variance $\\Delta^2/12$; (v)~\\emph{partial $\\sigma$-maps across mixed surfaces}: on \\texttt{jason3\\_range\\_ocean\\_1d}, $24.3\\%$ of valid returns cross land or sea ice ($\\sigma_i = \\mathrm{NaN}$), which \\texttt{nan\\_sigma\\_policy = \"lossless\"} preserves bit-for-bit in the $\\sigma$-map panels while scoring $\\mathrm{RMS}(E/\\sigma)$ and $\\max |E/\\sigma|$ over valid ocean returns; and (vi)~\\emph{upstream calibration curves, per-gate gains, float expansion, and redundant clocks in lossless mode (black vertical lines \\texttt{|} on bars)}: where upstream processing expanded raw discrete readings through non-binary calibration curves or redundant timestamp representations---including non-linear rainfall lookup codes (\\texttt{goes18\\_abi\\_rrqpe\\_3d}, $1{,}720$ \\texttt{uint16} levels), stretched photomultiplier counts (\\texttt{cells3d\\_confocal\\_4d}, $\\mathrm{round}(k\\cdot 65535/M_c)$), per-range-gate fractional passband multipliers (\\texttt{jason3\\_waveforms\\_2d}, $104$ float gains), discrete scanner magnitude/phase expanded to Cartesian \\texttt{complex64} (\\texttt{openneuro\\_mri\\_t2star\\_complex\\_3d}), tenth-millimeter integers cast to \\texttt{float64} (\\texttt{noaa\\_ssh\\_sla\\_3d}), duplicate 64-bit broker ingestion epochs (\\texttt{pco\\_airq\\_kafkats\\_1d}), variable $\\{1,2,3\\}$-tick sub-frame polling in nanosecond units (\\texttt{pco\\_airq\\_timestamp\\_1d}), and fixed integer chamber multipliers (\\texttt{pco\\_airq\\_p03\\_1d})---black vertical marker lines on every codec's bar show the exact lossless bits per element (including sidecar calibration metadata) achieved when archived in the recommended producer representation.",
         "",
     ]
 
