@@ -1,4 +1,4 @@
-# LPCodec (`v2.0.1` — `LPCodec2`)
+# LPCodec (`v2.0.2` — `LPCodec2`)
 
 **LPCodec** is a compressor and decompressor (codec) for multi-dimensional numerical arrays — from 1D sensor time series and 2D images up to 3D, 4D, and 5D scientific data cubes stored in chunked formats such as [Zarr v3](https://zarr.dev/) or NumPy. It is designed for multidisciplinary scientific and engineering data across Earth observation, weather and climate modeling, oceanography, astronomy, medical and biological imaging, audio/telemetry streams, and machine-learning representations.
 
