@@ -165,7 +165,19 @@ Whenever `chunk_has_nodata` is `false`, per-tile `has_nodata` flags inside `Cons
         - `10` (`2` bits): sign-split median-centered magnitude (`SignSplitCenteredMag`) for speckle/bipolar fields.
         - `110` (`3` bits): integer-emulated decimal scaling (`DecimalScale`, `soft_ieee_mul_i64` + exact ULP residual stream).
     - **Integer types (`IntMult`):** `has_gcd` (`1` bit): if `1`, reads `base = vals[first_valid]` (`eff_width` bits), `q_width - 2 = unsigned_subexp(k = 3, W = 6)`, and either `1`-bit `use_chunk_mult = 1` (when `chunk_int_mult` is present and matches) or `mult - 2 = unsigned_subexp(k = 4, W = 64)`. When `eff_valid[0]` is `true`, `q[0] == 0` identically so the `0D` corner anchor is omitted (`0` bits).
-4. Optional `1`-bit `ShortGapKalman` flag (present iff the tile contains missing/categorical holes: `0` resets predictor state to `0` at coastlines/swaths; `1` bridges 1–2 pixel detector dropouts).
+4. Optional `1`-bit `ShortGapKalman` flag (present iff the tile contains missing/categorical holes; `0` = `ZeroReset` resets predictor lag history to `0` at physical boundaries such as coastlines and swaths, `1` = `ShortGapKalman` bridges isolated `1`–`2`-sample detector dropouts without running an online covariance matrix):
+    - **During a short gap ($`G \in \{1, 2\}`$ missing samples):** Both differenced (`DeltaAr2Rev0State`) and non-differenced (`Ar2Rev0State`) passes coast forward open-loop using a truncating-toward-zero `Q4` prediction (damping the unit root `(16, 0)` to $`c_{1,\text{eff}} = 15`$):
+
+      $`\displaystyle \hat{v}_{\text{trunc}} = \mathrm{sat}_W\!\left(\mathrm{trunc}\!\left(\frac{c_{1,\text{eff}} v_1 + c_2 v_2}{16}\right)\right)`$
+
+      (skipped when $`v_1 = v_2 = 0`$). Differenced passes save `pre_gap_level` on entering a gap, advance $`\text{level} \leftarrow \mathrm{sat}_W(\text{level} + \hat{d}_{\text{trunc}})`$, and shift $`(d_1, d_2) \leftarrow (\hat{d}_{\text{trunc}}, d_1)`$; non-differenced passes shift $`(x_1, x_2) \leftarrow (\hat{x}_{\text{trunc}}, x_1)`$. As soon as $`G \ge 3`$, state snaps back to `ZeroReset` ($`\text{level} = \text{pre\_gap\_level}`$, lags = `(0, 0)`, lag count = `0`).
+    - **Re-entry at the first valid sample after $`G \in \{1, 2\}`$:**
+        - **Non-differenced (`Ar2Rev0State`):** Sets $`(x_1, x_2) \leftarrow (\text{sample},\, \tilde{x}_1)`$ where for $`G = 1`$, $`\tilde{x}_1`$ applies the exact closed-form 1-step Kalman back-smoothing update from the re-entry innovation $`v_t = \text{residual}`$ (for an `AR(2)` process with one missing sample, the unknown noise variance cancels out):
+
+          $`\displaystyle \tilde{x}_1 = \mathrm{sat}_W\!\left(x_1 + \mathrm{trunc}\!\left(\frac{16 c_1\, v_t}{256 + c_1^2}\right)\right)`$
+
+          and for $`G = 2`$, $`\tilde{x}_1`$ uses the stationary lag-1 conditional expectation $`\tilde{x}_1 = \mathrm{sat}_W(\mathrm{trunc}(c_1 \cdot \text{sample} / \max(16 - c_2, 1)))`$.
+        - **Differenced (`DeltaAr2Rev0State`):** Distributes the accumulated innovation evenly across the $`G + 1`$ steps: $`d_1 \leftarrow \mathrm{sat}_W(\hat{d} + \mathrm{trunc}(v_t / (G + 1)))`$, $`d_2 \leftarrow \text{old } d_1`$, $`\text{level} \leftarrow \text{sample}`$.
 5. **Multi-dimensional single-difference cascade (`Pass 0 .. m-1`):**
     - **Single-difference rule:** First-order wrapping differences ($1 - z^{-1}$) are taken **at most once** along each axis path (`undiff` anchor peel), while already-differentiated interior layers use pure non-differenced `Q4` 2-step linear prediction (`AR(2)`) or trailing-axis cross-channel reference scaling (`ChannelRef`, `slice[c] - ((g * slice[ref_c] + 8) >> 4)` for `0 <= ref_c < c`).
     - **Schur–Cohn `c2`-first `Q4` `(c1, c2)` coding:** `0` (`1` bit) if `(c1, c2) == (0, 0)`, else `1` + `signed_subexp(c2, k = 3, W = 5)` (`c2 in -15..=15`); if `c2 == 15`, `c1 = 0` (`0` bits), else `w1 = clamp(33 - clz32(15 - c2), 2, 6)` and `signed_subexp(c1 - 1, k = min(w1 - 1, 4), W = w1)`, bijectively covering the discrete stability triangle (`|c1| <= 15 - c2` plus `(16, 0)`).
@@ -181,7 +193,7 @@ Whether an `Lp` tile inside a lossy chunk uses the lossy lattice decoder is **10
     - `0`: `6`-bit `q_width - 2` + integer LP cascade (§4.2.5) on quantized indices $q$.
     - `1`: **Closed-loop `Q8` N-D dither-conditioned predictor (`decode_dither_cond_payload`):**
         - **DC offset:** `dc_is_perslice` (`1` bit, omitted on `1D`/tiny tiles) + `scalar_dc` (`0` = `1` bit when `dc == 0`, else `1` + `signed_subexp(shifted_dc, k = 4, W = 64)`).
-        - **Per-axis product predictor (`Q8` = $1/256$-step precision, single final rounding):** `1`-bit `has_any_ext` + per-axis `Zero` (`0`), `Q4 AR(2)` (`c2`-first Schur–Cohn including `(32, -16)`), or `EMA(m)` (`m in 1..=3`) evaluated on dither-subtracted reconstructions $`\tilde{y}_{<i} = 256 q_{<i} - u_{Q8,<i}`$.
+        - **Per-axis product predictor (`Q8` = $1/256$-step precision, single final rounding):** `1`-bit `has_any_ext` + per-axis `Zero` (`0`), `Q4 AR(2)` (`c2`-first Schur–Cohn including `(32, -16)`), or `EMA(m)` ($`m \in \{1, 2, 3\}`$: fixed-gain steady-state 1D local-level Kalman smoother $`s_t = s_{t-1} + \lfloor(\tilde{y}_t - s_{t-1} + 2^{m-1}) / 2^m\rfloor`$, saturating in 64-bit integers) evaluated on dither-subtracted reconstructions $`\tilde{y}_{<i} = 256 q_{<i} - u_{Q8,<i}`$.
         - **Conditional `r_mode` prefix (before `eff_w`):**
             - `0` (`1` bit): `Dense` (`1`-bit `use_rice` + `unsigned_subexp(eff_w - 2, k = 2, W = 6)` + `k_dense` + residuals).
             - `10` (`2` bits): **`PIPE` 3-band dither-distance conditional coder** (`unsigned_subexp(pipe_eff_w - 2, 2, 6)`, `1`-bit `tau == 128` or `1 + 7`-bit `tau`, three `1`-bit-empty-gated band bit lengths with adaptive `k_len`, and three boundary-distance bands `d_bound in [0..8]`, `[9..32]`, `[33..128]` with nearest-boundary sign orientation).
