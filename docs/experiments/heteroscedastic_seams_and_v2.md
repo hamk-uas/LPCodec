@@ -16,7 +16,7 @@ tmp/heldout_venv/bin/python scripts/plot_error_bounded_and_seams.py
 
 ## 1. Do Per-(Sub-)Chunk Allowed Error Settings Create Seams in `LPCodec1`?
 
-When a single scalar tolerance (`Tolerance::Absolute` or `Tolerance::Relative`) is used across a chunk, `LPCodec1` has **zero predictor seams** (the N-D cascade is lossless on quantized integers $q$) and **zero quantizer seams** (`scale_bits` is purely a function of `(dtype, max_error)`, `SC_TAG_DITHERED` still subtracts dither on constant-$q$ tiles, and `preserve_zero_in_lossy` is chunk-wide; [subtractive_dithering.md §6](./subtractive_dithering.md)).
+When a single scalar tolerance (`Tolerance::Absolute` or `Tolerance::Relative`) is used across a chunk, `LPCodec1` has **zero predictor seams** (the N-D cascade is lossless on quantized integers $q$) and **zero quantizer seams** (`scale_bits` is purely a function of `(dtype, max_error)`, `SC_TAG_DITHERED` still subtracts dither on constant-$`q`$ tiles, and `preserve_zero_in_lossy` is chunk-wide; [subtractive_dithering.md §6](./subtractive_dithering.md)).
 
 When the **allowed error itself varies across sub-chunks** (`Δ_A != Δ_B` across adjacent tiles $A, B$, as in `encode_array_heteroscedastic` / `encode_array_noise_sigma_map` where $\Delta_{\text{tile}} \propto \min_{i \in \text{tile}} \sigma_i$), two distinct orders of boundary effects arise:
 
@@ -26,16 +26,16 @@ When the **allowed error itself varies across sub-chunks** (`Δ_A != Δ_B` acros
 | **Smooth prior ($\eta = 0$) — `LP1` Per-Subchunk Undithered** | `34.03x` | **`1.153`** | **`2.002×`** | **`2.002×`** | **`+0.1717`** | **`66.96%`** |
 | **Smooth prior ($\eta = 0$) — `LP1` Per-Subchunk SubDith** | `20.26x` | `0.921` | **`2.013×`** | **`2.013×`** | **`+0.0016`** | **`0.38%`** |
 | **Smooth prior ($\eta = 0$) — `LP2` Smooth-Knot SubDith** | **`22.63x`** | `0.741` | **`1.034×`** | **`1.034×`** | **`-0.0006`** | **`0.34%`** |
-| **Noisy sensor ($\eta \sim \mathcal{N}(0,\sigma^2)$) — Flat-Min SubDith** | `7.10x` | `0.990` | `1.009×` | `1.054×` | `+0.0028` | `0.14%` |
-| **Noisy sensor ($\eta \sim \mathcal{N}(0,\sigma^2)$) — `LP1` Per-Subchunk SubDith** | `10.44x` | `0.905` | `1.991×` | **`1.079×`** | `-0.0007` | `0.14%` |
-| **Noisy sensor ($\eta \sim \mathcal{N}(0,\sigma^2)$) — `LP2` Smooth-Knot SubDith** | **`10.99x`** | `0.723` | **`1.034×`** | **`1.062×`** | `+0.0017` | `0.14%` |
+| **Noisy sensor ($`\eta \sim \mathcal{N}(0,\sigma^2)`$) — Flat-Min SubDith** | `7.10x` | `0.990` | `1.009×` | `1.054×` | `+0.0028` | `0.14%` |
+| **Noisy sensor ($`\eta \sim \mathcal{N}(0,\sigma^2)`$) — `LP1` Per-Subchunk SubDith** | `10.44x` | `0.905` | `1.991×` | **`1.079×`** | `-0.0007` | `0.14%` |
+| **Noisy sensor ($`\eta \sim \mathcal{N}(0,\sigma^2)`$) — `LP2` Smooth-Knot SubDith** | **`10.99x`** | `0.723` | **`1.034×`** | **`1.062×`** | `+0.0017` | `0.14%` |
 
 1. **Without subtractive dithering (`dither="none"`): First-order *value & gradient* seams.**
    Tile $A$ rounds deterministically onto $\Delta_A \mathbb{Z}$ while tile $B$ rounds onto an incommensurate lattice $\Delta_B \mathbb{Z}$, creating a coherent rectangular step discontinuity up to $\frac{1}{2}(\Delta_A + \Delta_B)$ at the sub-chunk boundary (`Seam BGER = 1.153` on the smooth prior, `1.206` on Cloudnet, `1.120` on TROPOMI CO) alongside `67.0%` zero-gradient terracing.
 2. **With subtractive dithering (`dither="auto"`): Eliminates value/gradient-bias seams, leaving only a second-order *variance* step.**
    Because $\mathbb{E}[\hat{x}_i \mid \mathbf{x}] = x_i$ and $\mathrm{Cov}(e_i, e_j) = 0$ on both sides, all coherent step edges and gradient biases vanish (`AC1 = +0.0016`, terracing `0.38%`). However, conditional quantization error RMS still steps from $\Delta_A/\sqrt{12}$ to $\Delta_B/\sqrt{12}$ (`2.013×` across $x=256$):
    - **When $\sigma_i$ reflects true additive instrument noise already present in $x_i$** and `step_over_sigma <= 0.5..1.0`, total pixel variance is $\sigma_i^2 + \Delta_{\text{tile}}^2/12 \in [1.02\sigma_i^2, 1.08\sigma_i^2]$ (`+1%` to `+4%` RMS), so the quantization variance step is submerged beneath the physical noise (`Total RMS Jump = 1.079×` vs. true physical `1.054×`).
-   - **When the field is smooth/denoised** (or `step_over_sigma > 1`), rectangular sub-chunk tiles show visible grain steps (`2.013×` RMS jump), and a single low-$\sigma$ pixel inside a $128\times 128$ tile forces $\min_{i \in \text{tile}}\sigma_i$ down across the entire tile.
+   - **When the field is smooth/denoised** (or `step_over_sigma > 1`), rectangular sub-chunk tiles show visible grain steps (`2.013×` RMS jump), and a single low-$`\sigma`$ pixel inside a $128\times 128$ tile forces $\min_{i \in \text{tile}}\sigma_i$ down across the entire tile.
 3. **Resulting `LPCodec1` practitioner recommendations:**
    - Use **`Tolerance::Relative` (+ `AutoWithRelative`)** whenever uncertainty scales multiplicatively with $|x_i|$ (lidar, SAR speckle, high-count photon noise): precision adapts continuously at *every sample* with **zero** tile variance steps.
    - Use **`noise_sigma_map` / `max_error_map` with `DitherMode::Auto` and `step_over_sigma <= 1.0`** when additive detector/retrieval noise $\sigma_i$ varies across swaths or seasons (`-5.6%` to `-13.2%` smaller than flat-minimum tolerance in Table 2 with physical noise masking the `≤4%` RMS tile step). Avoid `dither="none"` or aggressive `step_over_sigma > 1.5` on smooth fields.

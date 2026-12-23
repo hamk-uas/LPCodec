@@ -40,13 +40,13 @@ Let $H_2(z) = \frac{1}{A_2(z)} = \frac{1}{1 - \phi_1 z^{-1} - \phi_2 z^{-2}}$ ($
 - **Why `x2 = 0` ($a_1 = \phi_1 = c_1 / 16$) overshoots:** By Parseval's theorem on $`\{1, e^{-i\omega}, e^{-2i\omega}\}`$, setting $a_1 = \phi_1$ minimizes unweighted *inverse-filter* error $\frac{1}{2\pi}\int_{-\pi}^{\pi} |A_1(e^{i\omega}) - A_2(e^{i\omega})|^2 d\omega = (a_1 - \phi_1)^2 + \phi_2^2$. On smooth 2nd-order fields where $\phi_1 > 1$ and $\phi_2 < 0$ — **240 of 962 (`25.0%`)** valid Q4 pairs satisfy $|c_1| \ge 16$ (up to $(30, -15) \implies \phi_1 = 1.875$) — dropping the negative braking tap $c_2 x_{t-2}$ leaves an **unstable / overshooting** 1-tap predictor ($|c_1 / 16| \ge 1$, losing up to **`1.90 bits`** on the 1-lag sample).
 - **Exact closed-form coincidence across frequency- and time-domain criteria:**
   1. **Power-spectrum-weighted / Itakura–Saito match** (since $\int_{-\pi}^\pi \log|1 - a_1 e^{-i\omega}|^2 d\omega = 0$ for $|a_1| < 1$, minimizing 1-tap residual variance $\frac{1}{2\pi}\int_{-\pi}^{\pi} |A_1(e^{i\omega}) / A_2(e^{i\omega})|^2 d\omega$ is identically the global minimizer of Itakura–Saito spectral divergence):
-     ```math
-     a_1^* = \rho_1 = \frac{\phi_1}{1 - \phi_2} = \frac{c_1}{16 - c_2}.
-     ```
+
+     $`\displaystyle a_1^* = \rho_1 = \frac{\phi_1}{1 - \phi_2} = \frac{c_1}{16 - c_2}.`$
+
   2. **Unweighted $L^2$ log-magnitude (dB / cepstral) frequency-response match:** Writing $A_2(z) = (1 - r_1 z^{-1})(1 - r_2 z^{-1})$ with $r_1 + r_2 = \phi_1$ and $r_1 r_2 = -\phi_2$,
-     ```math
-     J_{\log}(a_1) = \frac{1}{2\pi}\int_{-\pi}^{\pi} \bigl(\log|H_1(e^{i\omega})| - \log|H_2(e^{i\omega})|\bigr)^2 d\omega = \frac{1}{2}\sum_{k=1}^{\infty} \frac{(a_1^k - r_1^k - r_2^k)^2}{k^2}.
-     ```
+
+     $`\displaystyle J_{\log}(a_1) = \frac{1}{2\pi}\int_{-\pi}^{\pi} \bigl(\log|H_1(e^{i\omega})| - \log|H_2(e^{i\omega})|\bigr)^2 d\omega = \frac{1}{2}\sum_{k=1}^{\infty} \frac{(a_1^k - r_1^k - r_2^k)^2}{k^2}.`$
+
      Setting $J'_{\log}(a_1) = \frac{1}{a_1}[-\log(1 - a_1^2) + \log((1 - a_1 r_1)(1 - a_1 r_2))] = 0$ gives $1 - a_1^2 = 1 - \phi_1 a_1 - \phi_2 a_1^2$, whose unique solution on $(-1, 1)$ is **identically** $`a_1^* = \frac{\phi_1}{1 - \phi_2} = \frac{c_1}{16 - c_2}`$.
   3. **Model-free wide-sense-stationary identity:** For *any* stationary process (not necessarily AR(2)) with lag-1/lag-2 correlations $(\rho_1, \rho_2)$, the 2-tap Yule–Walker filter satisfies $\phi_1 = \frac{\rho_1(1-\rho_2)}{1-\rho_1^2}$ and $1 - \phi_2 = \frac{1-\rho_2}{1-\rho_1^2}$, so $\frac{\phi_1}{1 - \phi_2} \equiv \rho_1$ holds algebraically without assuming an AR(2) data-generating process.
 

@@ -38,9 +38,9 @@ Before considering 2D images or 4D climate cubes, Figure 1(a) traces how LPCodec
 ### Step-by-Step 1D Signal Flow (Figure 1a)
 1. **Anchor & first difference:** Store the initial value (*anchor*) $a = x[0]$, and form first differences $d[t] = x[t] \ominus_W x[t-1]$ for $t = 1, \dots, L - 1$. Taking one difference removes any large constant offset (such as `1000` or `101325 Pa`).
 2. **2-step integer linear prediction:** Predict each difference $d[t]$ from the two preceding differences $d[t-1]$ and $d[t-2]$ (with $d[0] = d[-1] = 0$) using two integer weights $(c_1, c_2)$ expressed in sixteenths (fixed-point denominator $16 = 2^4$, written `Q4`):
-   ```math
-   \hat{d}[t] = \left\lfloor \frac{c_1\, d[t-1] + c_2\, d[t-2] + 8}{16} \right\rfloor.
-   ```
+
+   $`\displaystyle \hat{d}[t] = \left\lfloor \frac{c_1\, d[t-1] + c_2\, d[t-2] + 8}{16} \right\rfloor.`$
+
    Adding $8$ rounds to the nearest sixteenth, and dividing by $16$ is a single 4-bit arithmetic right shift (`>> 4`) — requiring zero floating-point operations. The encoder emits the small **prediction residual** $r[t] = d[t] \ominus_W \hat{d}[t]$.
 3. **Exact mirror decoding:** The decoder reads $(a, c_1, c_2)$ and the residuals $r[t]$. Because $d[t-1]$ and $d[t-2]$ have already been reconstructed, the decoder evaluates the **exact same integer formula** $\hat{d}[t]$, recovers $d[t] = \hat{d}[t] \oplus_W r[t]$ without any rounding loss, and accumulates $x[t] = x[t-1] \oplus_W d[t]$ starting from $x[0] = a$.
 
@@ -49,7 +49,7 @@ Suppose a 16-bit sensor records $L = 6$ smoothly rising readings $`x = [1000,\, 
 
 | Index $t$ | `0` | `1` | `2` | `3` | `4` | `5` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Input $x[t]$** | `1000` *(anchor $a$)* | `1012` | `1025` | `1037` | `1050` | `1062` |
+| **Input $x[t]$** | `1000` *(anchor $`a`$)* | `1012` | `1025` | `1037` | `1050` | `1062` |
 | **1st difference $d[t] = x[t] \ominus_{16} x[t-1]$** | — | `12` | `13` | `12` | `13` | `12` |
 | **Integer prediction $\hat{d}[t] = d[t-1]$** | — | `0` | `12` | `13` | `12` | `13` |
 | **Encoded residual $r[t] = d[t] \ominus_{16} \hat{d}[t]$** | — | **`12`** | **`+1`** | **`-1`** | **`+1`** | **`-1`** |
@@ -110,9 +110,9 @@ q[i] = \mathrm{round}\!\left(\frac{x[i] + U[i]}{\Delta}\right), \qquad \hat{x}[i
 
 **Why this guarantees bounded, unbiased, input-independent white error (Schuchman 1964; Zamir & Feder 1992):**
 1. **Strict deterministic bound:** Because $\mathrm{round}(z)$ differs from $z$ by at most $1/2$, we have
-   ```math
-   |\hat{x}[i] - x[i]| = \Delta \left| \mathrm{round}\!\left(\frac{x[i] + U[i]}{\Delta}\right) - \frac{x[i] + U[i]}{\Delta} \right| \le \frac{\Delta}{2} = e_{\max}
-   ```
+
+   $`\displaystyle |\hat{x}[i] - x[i]| = \Delta \left| \mathrm{round}\!\left(\frac{x[i] + U[i]}{\Delta}\right) - \frac{x[i] + U[i]}{\Delta} \right| \le \frac{\Delta}{2} = e_{\max}`$
+
    for **every** value of $U[i]$ — the worst-case bound never loosens!
 2. **Exact uniform error independent of $x$:** Fix *any* real number $x[i]$. As $U[i]$ sweeps uniformly across an interval $`[x[i] - \Delta/2,\, x[i] + \Delta/2)`$ of width $\Delta$, the rounding remainder $(x[i] + U[i]) - q[i]\Delta$ wrap once around $[-\Delta/2, +\Delta/2)$ with constant density $1/\Delta$. Thus $E[i] = \hat{x}[i] - x[i] \sim \mathrm{Uniform}[-\Delta/2, +\Delta/2)$ independently of $x[i]$, giving $\mathbb{E}[E[i] \mid X] = 0$, $\mathrm{Var}(E[i] \mid X) = \Delta^2 / 12$ (the exact same mean-square error as ordinary rounding!), and $\mathrm{Cov}(E[i], E[j] \mid X) = 0$ for $i \ne j$.
 3. **Closed-loop dither-conditioned prediction (Figure 1b):** If a linear predictor ran blindly on the dithered integers $q[i]$, random dither nudges would flip $q[i]$ back and forth by $\pm 1$. Because **both encoder and decoder know $U[i]$**, both subtract $`U[<i]`$ from past values to predict $\hat{y}[i]$ from clean history $`\hat{x}[<i]`$, then add the *current* known $+U[i]$ before rounding to form the integer guess $\hat{q}[i] = \mathrm{round}((\hat{y}[i] + U[i])/\Delta)$ and transmit $r[i] = q[i] - \hat{q}[i]$.
@@ -125,7 +125,7 @@ q[i] = \mathrm{round}\!\left(\frac{x[i] + U[i]}{\Delta}\right), \qquad \hat{x}[i
 | **Undithered $\mathrm{round}(x[t])$** *(terraced!)* | `10.00` | `10.00` | `10.00` | `11.00` | `11.00` |
 | **Shared dither $u[t] \in [-0.5, +0.5)$** | `+0.10` | `-0.35` | `+0.30` | `-0.20` | `+0.15` |
 | **Quantized integer $q[t] = \mathrm{round}(x[t] + u[t])$** | `10` | `10` | `11` | `11` | `11` |
-| **Reconstructed $\hat{x}[t] = q[t] - u[t]$** *(error $\le 0.5$)* | **`9.90`** | **`10.35`** | **`10.70`** | **`11.20`** | **`10.85`** |
+| **Reconstructed $\hat{x}[t] = q[t] - u[t]$** *(error $`\le 0.5`$)* | **`9.90`** | **`10.35`** | **`10.70`** | **`11.20`** | **`10.85`** |
 | **Dither-aware guess $\hat{q}[t] = \mathrm{round}(\hat{y}[t] + u[t])$** | — | — | `11` | `11` | `12` |
 | **Transmitted residual $r[t] = q[t] - \hat{q}[t]$** | — | — | **`0`** | **`0`** | **`-1`** |
 
@@ -163,8 +163,8 @@ After prediction, most residuals $r$ are small signed integers near `0`, with oc
 | :---: | :---: | :---: | :---: | :---: |
 | `0` | `00000000` | `0` ($\le 2$) | `0` + `00` | `3` bits |
 | `-1` | `11111111` | `1` ($\le 2$) | `0` + `11` | `3` bits |
-| `+2` | `00000010` | `3` ($> 2$) | `10` + `10` *(bit 1 = `1` $\implies$ sign bit 2 = `0`)* | `4` bits |
-| `-19` | `11101101` | `6` ($> 2$) | `11110` + `01101` *(bit 4 = `0` $\implies$ negative bit 5 = `1`)* | `10` bits |
+| `+2` | `00000010` | `3` ($> 2$) | `10` + `10` *(bit 1 = `1` $`\implies`$ sign bit 2 = `0`)* | `4` bits |
+| `-19` | `11101101` | `6` ($> 2$) | `11110` + `01101` *(bit 4 = `0` $`\implies`$ negative bit 5 = `1`)* | `10` bits |
 
 *Sign-recovery check:* For $b \ge 2$, minimal two's-complement width means bit $b - 1$ is always the exact opposite of bit $b - 2$: for `+2 = 0...010` ($b = 3$), bit $1 = 1 \implies$ sign bit $2 = 0$; for `-19 = 1...101101` ($b = 6$), bit $4 = 0 \implies$ sign bit $5 = 1$. Thus dropping bit $b - 1$ loses zero information!
 

@@ -61,9 +61,7 @@ All `LPCodecD` variants are **100% bit-exact round-trip verified** (`decode(enco
 3. **Why `TotalOrderTzSqueeze` + `Subexp/Rice` loses `~2.1` bits/component (and why tANS on bit-depths only recovers half of it):**
    Although $p(x)$ is unimodal around $x = 0$ in physical space, IEEE 754 ULP spacing shrinks exponentially near zero ($\mathrm{ULP}(x) \propto 2^e \approx |x|$). Under the integer `totalOrder` bijection $u = \pm((e - e_{\min})2^M + m)$, the probability **per representable float bit-pattern** is:
 
-   ```math
-   P(u) = p(x(u)) \cdot \mathrm{ULP}(x(u)) \propto |x| \thinspace e^{-x^2 / (2\sigma^2)}
-   ```
+   $`\displaystyle P(u) = p(x(u)) \cdot \mathrm{ULP}(x(u)) \propto |x| \thinspace e^{-x^2 / (2\sigma^2)}`$
 
    which **vanishes at $u = 0$** and peaks in **two detached lobes** at $|x| \approx \sigma$, i.e. $u \approx \pm(e_{\text{typ}} - e_{\min})2^M$ (`±14·2^M` on 16K sub-chunks of `umbra` and `mri_kspace`, leaving `[-10·2^M, +10·2^M]` >99% empty). Evaluating alternative entropy coders on the **exact** `LPCodecD` residuals isolates two distinct ~1.05 b/c penalties:
 

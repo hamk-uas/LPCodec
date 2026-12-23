@@ -509,7 +509,7 @@ def write_markdown(data: dict) -> None:
         "",
         "## 1. Summary of Findings",
         "",
-        "1. **Undithered quantization (`DitherMode::None`) is an exact mathematical projector ($Q(Q(x)) = Q(x)$):**",
+        "1. **Undithered quantization (`DitherMode::None`) is an exact mathematical projector ($`Q(Q(x)) = Q(x)`$):**",
         "   Across all 10 generations ($G = 1\\dots 10$), `0` bits drift (`hat_x^(G) == hat_x^(1)`) on `IntAbs`, `FloatAbs`, and `FloatRel`, even when `subchunk_shape`, `dim_order`, or `Effort` changes between generations.",
         "2. **Naive multi-generation subtractive dithering (`DitherMode::Auto` `decode -> encode`) causes a $\\sqrt{G}$ random walk:**",
         "   Fresh dither seeds inject independent uniform innovations $\\varepsilon^{(g)} \\sim \\mathrm{Uniform}[-\\Delta/2, +\\Delta/2)$ at every generation, inflating $`\\mathrm{RMSE}(G) \\approx \\sqrt{G}\\,\\mathrm{RMSE}(1)`$ (`3.16x` at $G=10$) and violating the pointwise ceiling $e_{\\max}$ already at $G = 2$.",
