@@ -5,7 +5,7 @@
 
 ## 1. Track B Closure — Multi-Dimensional Dither-Conditioned Prediction & Wiener/EMA
 
-| Tier | Tile (`sc`) | Candidate | `GLOBAL-VOL` CR | Storage Bytes vs Full | `W / T / L` vs Full | Max `|e|/e_max` | Mean `|AC₁|` | Mean `|Corr(X,E)|` | Seam `BGER` |
+| Tier | Tile (`sc`) | Candidate | `GLOBAL-VOL` CR | Storage Bytes vs Full | `W / T / L` vs Full | Max `\|e\|/e_max` | Mean `\|AC₁\|` | Mean `\|Corr(X,E)\|` | Seam `BGER` |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|
 | `+-0.25sigma` | `16384` | B0: Uncond-Cascade (dither_cond=false) | `6.72×` | `+0.80%` | `3/18/54` | `1.0000` | `0.0029` | `0.0047` | `0.994` |
 | `+-0.25sigma` | `16384` | B1: Pass0-1D-DithCond + OuterIntCascade | `6.77×` | `+0.15%` | `19/18/38` | `1.0000` | `0.0030` | `0.0044` | `1.002` |
@@ -110,7 +110,7 @@
 
 ### 2.3 Store-Wide Zarr v3 `ArrayToArray` Orthogonal Rotation `Q_global` (`0 B/chunk`) vs. Per-Chunk `KLT` & Statistical Trade-offs
 
-| Dataset | Test Shape | Tier | Chunk | Raw `LPCodecD` | `Q_global` ($L_2$-matched, `0 B`) | Per-Chunk `KLT` (`+2C² B`) | `Q_global` ($L_\infty$-safe shrunk $\Delta$) | Max `|e_c|/e_max` ($L_2$ `Q_global`) | Spatial `|AC₁|` | Chunk `BGER` | Same-Pixel Cross-Ch `|Corr|` (Equal $\Delta$ / Water-Fill $\Delta_k$) |
+| Dataset | Test Shape | Tier | Chunk | Raw `LPCodecD` | `Q_global` ($L_2$-matched, `0 B`) | Per-Chunk `KLT` (`+2C² B`) | `Q_global` ($L_\infty$-safe shrunk $\Delta$) | Max `\|e_c\|/e_max` ($L_2$ `Q_global`) | Spatial `\|AC₁\|` | Chunk `BGER` | Same-Pixel Cross-Ch `\|Corr\|` (Equal $\Delta$ / Water-Fill $\Delta_k$) |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `tessera_embeddings_4d` | `[192, 128, 128]` | `+-0.25sigma` | `64²×128` | `2.57×` | **`2.67×`** (`+4.0%`) | `2.57×` (`-0.1%`) | `2.10×` (`-22.1%`) | **`2.88×`** | `0.0085` | `1.006` | `0.019` / **`0.100`** |
 | `tessera_embeddings_4d` | `[192, 128, 128]` | `+-0.25sigma` | `16²×128` | `2.57×` | **`2.67×`** (`+3.8%`) | `1.59×` (`-61.3%`) | `2.10×` (`-22.4%`) | **`2.96×`** | `0.0022` | `0.994` | `0.017` / **`0.100`** |
@@ -202,7 +202,7 @@
 
 ## 5. Error Statistical Guarantees Audit Across Dither & Feature Regimes
 
-| Tier | Configuration | Arrays | `GLOBAL-VOL` CR | Max `|e|/e_max` | Mean `|Bias|/e_max` | Mean `|Corr(X,E)|` | Mean `|AC₁|` | `16×16` Avg Ratio (`1.00×` ideal) | Seam `BGER` | Tile Std `CV` | Max Cross-Band `|Corr|` |
+| Tier | Configuration | Arrays | `GLOBAL-VOL` CR | Max `\|e\|/e_max` | Mean `\|Bias\|/e_max` | Mean `\|Corr(X,E)\|` | Mean `\|AC₁\|` | `16×16` Avg Ratio (`1.00×` ideal) | Seam `BGER` | Tile Std `CV` | Max Cross-Band `\|Corr\|` |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `+-0.25sigma` | LPCodecD (DitherMode::Auto — default) | `65` | `6.38×` | `1.0000` | `0.0042` | `0.0045` | `0.0027` | **`1.23×`** | `0.999` | `0.067` | `0.0763` |
 | `+-0.25sigma` | LPCodecD (DitherMode::AutoWithRelative) | `65` | `6.38×` | `1.0000` | `0.0041` | `0.0046` | `0.0025` | **`1.23×`** | `0.996` | `0.067` | `0.0700` |

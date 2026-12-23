@@ -66,7 +66,7 @@ Across all 77 datasets (`73` scalar + `4` complex), `LPCodecD` is #1 or within `
 
 ## 2. Error Autocorrelation, Regional Averaging & Block Seams (`512 × 512` Smooth Geophysical Field, `τ = 0.005 K`)
 
-Evaluating all bounded-error families at the same pointwise error ceiling $|\hat{x}_i - x_i| \le 0.005\,\text{K}$ (`Δ = 0.01 K`) reveals three distinct statistical regimes in the reconstruction error $e = \hat{x} - x$:
+Evaluating all bounded-error families at the same pointwise error ceiling $`|\hat{x}_i - x_i| \le 0.005\,\text{K}`$ (`Δ = 0.01 K`) reveals three distinct statistical regimes in the reconstruction error $e = \hat{x} - x$:
 
 | Codec (`max_error = 0.005 K`) | Ratio | MaxErr | Mean Bias | Lag-1 `AC₁` | `16×16` Box-Mean Excess | Statistical Regime |
 | :--- | ---: | ---: | ---: | ---: | :---: | :--- |

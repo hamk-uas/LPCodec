@@ -46,18 +46,18 @@ When the **allowed error itself varies across sub-chunks** (`Δ_A != Δ_B` acros
 
 ### 2.1 Why Naive Decode-Blind Approaches Fail
 
-1. **Zero-sideband greedy causal tube clamping (`LP2-ZeroSideband-Tube`):** Using a single flat grid $\Delta_0$ (`0` sideband bits) and clamping $q_t \in [\lceil(x_t - e_t)/\Delta_0\rceil, \lfloor(x_t + e_t)/\Delta_0\rfloor]$ closest to $\hat{q}_{t-1}$ **loses in compressed size on 5/5 real datasets** (`+12%` to `+20%` larger than `LP1-Subchunk`) because any step change emits fine-grid $\Delta_0$ bits, while clamping toward $\hat{q}_{t-1}$ injects severe "worm" autocorrelation (`AC1 = +0.553` on Cloudnet, `+0.273` on JWST NIRCam) and `8%–35%` terracing, and prevents pixel-scale subtractive dithering.
+1. **Zero-sideband greedy causal tube clamping (`LP2-ZeroSideband-Tube`):** Using a single flat grid $\Delta_0$ (`0` sideband bits) and clamping $q_t \in [\lceil(x_t - e_t)/\Delta_0\rceil, \lfloor(x_t + e_t)/\Delta_0\rfloor]$ closest to $`\hat{q}_{t-1}`$ **loses in compressed size on 5/5 real datasets** (`+12%` to `+20%` larger than `LP1-Subchunk`) because any step change emits fine-grid $\Delta_0$ bits, while clamping toward $`\hat{q}_{t-1}`$ injects severe "worm" autocorrelation (`AC1 = +0.553` on Cloudnet, `+0.273` on JWST NIRCam) and `8%–35%` terracing, and prevents pixel-scale subtractive dithering.
 2. **Unfiltered pixel-resolution `s_i` sideband:** Because empirical standard-error products (`tropomi_co_precision`, `jwst_ifu` `ERR`) are themselves noisy estimates, coding raw per-pixel half-octave indices spends `0.40–0.89 bits/element` encoding threshold jitter in $\sigma_i$.
 
 ### 2.2 $C^0$-Continuous Multilinear Q4 Log-Step Knot Map (`LP2-SmoothKnot-SubDith`)
 
-Define exact FPU-free Q4 (`1/16`-octave, `~4.4%` resolution) dyadic steps for $s \in \{0, \dots, 255\}$:
+Define exact FPU-free Q4 (`1/16`-octave, `~4.4%` resolution) dyadic steps for $`s \in \{0, \dots, 255\}`$:
 
 ```math
 \Delta(s) = \bigl(16 + (s \bmod 16)\bigr)\cdot 2^{\lfloor s / 16 \rfloor} \cdot \frac{\Delta_0}{16},
 ```
 
-and let $s_{\text{ceil}}(i) = \max\{s : \Delta(s) + \mathrm{ulp}(|x_i|) \le 2 e_i\}$. Place coarse vertices $K$ every $M = 8$ samples along axes of length $> 8$ (storing 1 `u8` per $8^2 = 64$ pixels in 2D or $8^3 = 512$ voxels in 3D, compressed losslessly via `LPCodec1` `U8`), and set each vertex to the minimum over its support:
+and let $`s_{\text{ceil}}(i) = \max\{s : \Delta(s) + \mathrm{ulp}(|x_i|) \le 2 e_i\}`$. Place coarse vertices $K$ every $M = 8$ samples along axes of length $> 8$ (storing 1 `u8` per $8^2 = 64$ pixels in 2D or $8^3 = 512$ voxels in 3D, compressed losslessly via `LPCodec1` `U8`), and set each vertex to the minimum over its support:
 
 ```math
 L_K = \min_{\substack{i \text{ valid} \\ \phi_K(i) > 0}} s_{\text{ceil}}(i), \qquad \hat{L}(i) = \left\lfloor \sum_{K} \phi_K(i)\, L_K \right\rfloor.

@@ -535,7 +535,7 @@ def write_markdown(full_json: dict[str, Any]) -> None:
         "",
         "In `earth-compress/benchmark`, a **near-lossless** codec promises four machine-checked properties on every sample: (1) **deterministic encoding/decoding**, (2) **strict pointwise error** $|x_i - \\hat{x}_i| \\le \\tau$ in physical units on every valid value, (3) **missing-data (`sentinel`) preservation** with zero false missing pixels created, and (4) **exact physical zero preservation** (`x = 0` stays `0`, critical for zero-rainfall and calm-wind masks). In addition, `earthcompress` measures **`error_lag1`**—the correlation between errors on neighboring pixels (`0.00` = ideal independent white noise):",
         "",
-        "| Near-Lossless Configuration (`matched` tier) | Disjoint Clean Corpora | Disjoint Equal-Corpus CR | All Matched Clean Corpora | All Matched Equal-Corpus CR | Mean Spatial `|error_lag1|` |",
+        "| Near-Lossless Configuration (`matched` tier) | Disjoint Clean Corpora | Disjoint Equal-Corpus CR | All Matched Clean Corpora | All Matched Equal-Corpus CR | Mean Spatial `\\|error_lag1\\|` |",
         "| :--- | :---: | :---: | :---: | :---: | :---: |",
     ])
 
@@ -571,7 +571,7 @@ def write_markdown(full_json: dict[str, Any]) -> None:
         "",
         "### 2.3 Per-Corpus Breakdown Across All `27` `earth-compress/benchmark` Corpora",
         "",
-        "| Corpus ID | Split | Samples & Type | `LPCodec2` Lossless | `GeoZL-MED` Lossless | `Pcodec` Lossless | `OpenZL-Gen` Lossless | `LPCodec2 Dither` (`matched`) | `GeoZL-Linear` (`matched`) | `LPCodec2` `|lag1|` |",
+        "| Corpus ID | Split | Samples & Type | `LPCodec2` Lossless | `GeoZL-MED` Lossless | `Pcodec` Lossless | `OpenZL-Gen` Lossless | `LPCodec2 Dither` (`matched`) | `GeoZL-Linear` (`matched`) | `LPCodec2` `\\|lag1\\|` |",
         "| :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ])
 
@@ -603,7 +603,7 @@ def write_markdown(full_json: dict[str, Any]) -> None:
         "",
         "### 3.1 Per-Dataset Compression & Error-Integrity Results",
         "",
-        "| Unseen Non-Earth Dataset | Stratum | Shape & Dtype | Size | Noise `σ` Source | Lossless (`LPCodec2` / `Pco` / `Zstd`) | `±0.25σ` | `±0.50σ` | `±1.00σ` | `VQ-Xovr` | `±0.50σ` `|AC₁|` / `16×16` Pool |",
+        "| Unseen Non-Earth Dataset | Stratum | Shape & Dtype | Size | Noise `σ` Source | Lossless (`LPCodec2` / `Pco` / `Zstd`) | `±0.25σ` | `±0.50σ` | `±1.00σ` | `VQ-Xovr` | `±0.50σ` `\\|AC₁\\|` / `16×16` Pool |",
         "| :--- | :--- | :--- | ---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
     ])
 
@@ -635,7 +635,7 @@ def write_markdown(full_json: dict[str, Any]) -> None:
         "| *Reference: `LPCodec2` 77-Array Development Corpus (`13` strata)* | *`1.68×`* | *`1.76×`* | *`2.25×`* | *`6.72×`* | *`8.12×`* | *`9.89×`* | *`17.24×`* |",
         "",
         f"- **Development vs. unseen `GLOBAL-VOL` parity:** Across all `13` worldwide scientific archive strata (`600` unseen arrays totaling `4.70 GB`), frozen `LPCodec2` achieves **`{c13['lpcodec']['global_vol_cr']:.2f}×` lossless `GLOBAL-VOL` compression** (vs. `2.25×` on the 77-array development corpus and `{c13['zstd_c3']['global_vol_cr']:.2f}×` for `Zstd-3`), confirming zero degradation on unseen instruments, cohorts, and simulation codes.",
-        "- **Zero bound or sentinel violations across all `600` unseen arrays:** Every lossy reconstruction across both Part A and Part B satisfied $|\\hat{x}_i - x_i| \\le e_{\\max,i}$ with `0` bound violations, `0` sentinel violations, near-zero correlation with the underlying signal (`|Corr(X, E)| ≈ 0`), near-zero neighbor error autocorrelation (`|AC₁| ≈ 0`), and ideal `1/√M` regional-averaging convergence (`16×16` pooling ratio `≈ 1.00×`).",
+        "- **Zero bound or sentinel violations across all `600` unseen arrays:** Every lossy reconstruction across both Part A and Part B satisfied $`|\\hat{x}_i - x_i| \\le e_{\\max,i}`$ with `0` bound violations, `0` sentinel violations, near-zero correlation with the underlying signal (`|Corr(X, E)| ≈ 0`), near-zero neighbor error autocorrelation (`|AC₁| ≈ 0`), and ideal `1/√M` regional-averaging convergence (`16×16` pooling ratio `≈ 1.00×`).",
         "",
     ])
 

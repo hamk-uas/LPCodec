@@ -162,9 +162,9 @@ On cloudy `Cambridge UK` (`22–43` clear Sentinel-2 passes per pixel), passing 
 | **`GeoRVQ` rung `20-13-0`** *(coarse progressive)* | **`0.12 B/px`** | `0.260` | `0.133` | `0.588 / 0.664` | `3.8%` | `82 MB/s` GPU (`21 MB/s` CPU); `270 MB` v1.1 decoder |
 | **`GeoRVQ` rung `20-13-12`** *(full 42-rung ceiling)* | **`1.25 B/px`** | **`0.150`** | **`0.446`** | `0.614 / 0.705` | **`2.0%`** | `83 MB/s` GPU (`21 MB/s` CPU); **hard ceiling at `1.25 B/px`** |
 | **`Tessera-VQ` (`p = 512, k = 20/256`)** | **`0.93 B/px`** | `0.249` | `0.127` | `0.588 / 0.686` | `42.5%` | `1,800 MB/s` CPU table lookup; **`0 MB` weights, any model** |
-| **`LPCodec2` `0.22σ` (Dithered)** | **`22.5 B/px`** | `0.143` | `0.639` | `0.611 / 0.721` | **`0.02%`** | `~750 MB/s` integer CPU; strict `|e| ≤ τ`, `0 MB` weights |
-| **`LPCodec2` `0.10σ` (Dithered)** | **`31.7 B/px`** | `0.065` | `0.837` | `0.621 / 0.730` | **`0.01%`** | `~750 MB/s` integer CPU; strict `|e| ≤ τ`, `0 MB` weights |
-| **`LPCodec2` `0.05σ` (Dithered)** | **`43.1 B/px`** | `0.033` | `0.916` | `0.618 / 0.725` | **`0.01%`** | `~750 MB/s` integer CPU; strict `|e| ≤ τ`, `0 MB` weights |
+| **`LPCodec2` `0.22σ` (Dithered)** | **`22.5 B/px`** | `0.143` | `0.639` | `0.611 / 0.721` | **`0.02%`** | `~750 MB/s` integer CPU; strict `\|e\| ≤ τ`, `0 MB` weights |
+| **`LPCodec2` `0.10σ` (Dithered)** | **`31.7 B/px`** | `0.065` | `0.837` | `0.621 / 0.730` | **`0.01%`** | `~750 MB/s` integer CPU; strict `\|e\| ≤ τ`, `0 MB` weights |
+| **`LPCodec2` `0.05σ` (Dithered)** | **`43.1 B/px`** | `0.033` | `0.916` | `0.618 / 0.725` | **`0.01%`** | `~750 MB/s` integer CPU; strict `\|e\| ≤ τ`, `0 MB` weights |
 | **`Int8 + Scale` + `LPCodec2` Lossless** | **`79.3 B/px`** | `0.000` | `1.000` | `0.621 / 0.725` | `0.45%` | `100%` bit-exact `v1.1` (`-34%` vs. `120.7 B/px` `dClimate`) |
 
 - **Model lock-in vs. zero-shot generality:** Applying the `v1.1`-trained `GeoRVQ` model (`20-13-12`) to `TESSERA v2` nearly doubles relative $L_2$ error from `0.150` to **`0.291`** (`georvq` requires retraining a new neural codec for every foundation-model release), whereas zero-shot `Tessera-VQ` and formally verified `LPCodec2` work immediately on `v1.1`, `v2`, or any new regional embedding model.
@@ -190,7 +190,7 @@ Because published `int8 + scale` archives sit `~10×` below satellite revisit no
 
 | Workflow & Goal | Recommended Representation | `WI` Size (`B/px`) | Why Choose It |
 | :--- | :--- | :---: | :--- |
-| **Canonical TESSERA v2 Zarr v3 archive** | **Single `float32` Zarr v3 array + `LPCodec2` (`0.5σ_obs` or `Matryoshka-Graded`, dithered)** | **`36.9–40.4 B/px`** | Eliminates split `int8 + scale` arrays; `2.5×–2.8×` smaller than `dClimate`; strict `|e| ≤ τ`; `0.000%` terracing; `40 kB` `64×64` parcel reads; on-demand `bfloat16`/`float16` views across Python, Rust, C, and JS/WASM; Verus-verified integer decoder. |
+| **Canonical TESSERA v2 Zarr v3 archive** | **Single `float32` Zarr v3 array + `LPCodec2` (`0.5σ_obs` or `Matryoshka-Graded`, dithered)** | **`36.9–40.4 B/px`** | Eliminates split `int8 + scale` arrays; `2.5×–2.8×` smaller than `dClimate`; strict `\|e\| ≤ τ`; `0.000%` terracing; `40 kB` `64×64` parcel reads; on-demand `bfloat16`/`float16` views across Python, Rust, C, and JS/WASM; Verus-verified integer decoder. |
 | **Drop-in lossless mirror of existing `int8 + scale` stores** | **`Int8 + Scale` + Lossless `LPCodec2`** | **`67.9 B/px`** | `100%` bit-for-bit identical to `int8 + scale` (`33%–39%` smaller than `dClimate` `Zstd + Pcodec`, `4.4×` smaller parcel I/O). |
 | **Fast regional mapping / similarity search on leading Matryoshka prefixes** | **Single `float32` `LPCodec2` on `K = 16` or `32` (`0.5σ–1.0σ`)** | **`4.3–5.9 B/px`** | Retains `0.71–0.84` `K = 16 Recall@10`, strict error bounds, and sub-chunk random access at `>700 MB/s` CPU decode. |
 | **Sub-byte global preview, offline laptop/browser cache, or compressed-domain linear probes** | **`Tessera-VQ` (`p = 512`)** *(any model)* or **`GeoRVQ`** *(trained `v1.1`)* | **`0.12–0.95 B/px`** | `500×–4,000×` compression and tiny indexed RAM footprint for coarse land-cover mapping, trading away fine-grained similarity search (`Recall@10 ≤ 0.45`), rare-anomaly bounds, and (`GeoRVQ`) zero-shot cross-model generality. |

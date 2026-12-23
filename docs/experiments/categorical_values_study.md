@@ -28,7 +28,7 @@
 
 ## 2. Parametric (`Subexp` Pareto / `Rice` Geometric / `MTF`) vs. Non-Parametric (`Huffman` / `KT-Range` / `H0`) Rank Coding (`b/sym`)
 
-| Distribution (`K = 64`) | Tile | `TruncBin` | `Subexp` | `Rice+Esc16` | **`Dual(Sub|Rice)`** | `MTF+Dual` | `CanonHuff` | `KT-Range` | `Oracle-H0` |
+| Distribution (`K = 64`) | Tile | `TruncBin` | `Subexp` | `Rice+Esc16` | **`Dual(Sub\|Rice)`** | `MTF+Dual` | `CanonHuff` | `KT-Range` | `Oracle-H0` |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `Zipf (s=1.0, 1/(r+1))` | `16384` | `6.000` | `5.134` | `5.249` | **`5.134`** | `5.806` | `4.905` | `4.883` | `4.863` |
 | `Zipf (s=1.0, 1/(r+1))` | `2048` | `6.000` | `5.134` | `5.248` | **`5.134`** | `5.802` | `4.993` | `4.969` | `4.862` |

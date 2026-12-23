@@ -1944,7 +1944,7 @@ pub fn run_categorical_study(
         }
 
         md.push_str("\n## 2. Parametric (`Subexp` Pareto / `Rice` Geometric / `MTF`) vs. Non-Parametric (`Huffman` / `KT-Range` / `H0`) Rank Coding (`b/sym`)\n\n");
-        md.push_str("| Distribution (`K = 64`) | Tile | `TruncBin` | `Subexp` | `Rice+Esc16` | **`Dual(Sub|Rice)`** | `MTF+Dual` | `CanonHuff` | `KT-Range` | `Oracle-H0` |\n");
+        md.push_str("| Distribution (`K = 64`) | Tile | `TruncBin` | `Subexp` | `Rice+Esc16` | **`Dual(Sub\\|Rice)`** | `MTF+Dual` | `CanonHuff` | `KT-Range` | `Oracle-H0` |\n");
         md.push_str("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
         for r in &report.rank_distributions {
             md.push_str(&format!(

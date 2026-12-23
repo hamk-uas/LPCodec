@@ -512,7 +512,7 @@ def write_markdown(data: dict) -> None:
         "1. **Undithered quantization (`DitherMode::None`) is an exact mathematical projector ($Q(Q(x)) = Q(x)$):**",
         "   Across all 10 generations ($G = 1\\dots 10$), `0` bits drift (`hat_x^(G) == hat_x^(1)`) on `IntAbs`, `FloatAbs`, and `FloatRel`, even when `subchunk_shape`, `dim_order`, or `Effort` changes between generations.",
         "2. **Naive multi-generation subtractive dithering (`DitherMode::Auto` `decode -> encode`) causes a $\\sqrt{G}$ random walk:**",
-        "   Fresh dither seeds inject independent uniform innovations $\\varepsilon^{(g)} \\sim \\mathrm{Uniform}[-\\Delta/2, +\\Delta/2)$ at every generation, inflating $\\mathrm{RMSE}(G) \\approx \\sqrt{G}\\,\\mathrm{RMSE}(1)$ (`3.16x` at $G=10$) and violating the pointwise ceiling $e_{\\max}$ already at $G = 2$.",
+        "   Fresh dither seeds inject independent uniform innovations $\\varepsilon^{(g)} \\sim \\mathrm{Uniform}[-\\Delta/2, +\\Delta/2)$ at every generation, inflating $`\\mathrm{RMSE}(G) \\approx \\sqrt{G}\\,\\mathrm{RMSE}(1)`$ (`3.16x` at $G=10$) and violating the pointwise ceiling $e_{\\max}$ already at $G = 2$.",
         "3. **Seed reuse is 100% bit-exact idempotent across integers AND IEEE 754 floats — iff `(sc_key, sc_shape)` stay locked:**",
         "   - Leaving `subchunk_shape=None` (`CorrelationAware` auto-shaping) allows Gen 1 quantization to alter lag-1 MAD correlation ratios and pick a different `sc_shape` at $G = 2$, shifting `(tile_id, i_local)` and doubling `MaxErr` even when the chunk seed is identical.",
         "   - Tiny `< 36 B` edge remainder sub-chunks omit the 36-byte `0xA6` header to honor `max_encoded_bytes` (`1 + N * bw`), so re-encoding them with `dither='none'` instead of lossless passthrough can shift off-lattice remainder samples.",
@@ -568,10 +568,10 @@ def write_markdown(data: dict) -> None:
         t5 = gw["gateway_4d_naive_auto_trap_gen5"]
         lines.append(
             f"| `{gw['dataset']}` | `{gw['max_error']}` (`{gw['int_step']}`) | "
-            f"`{m0['ratio']:.2f}x` (`RMSE={m0['rmse']:.2f}`, `|e|<={int(m0['max_err'])}`, `0` drift) | "
+            f"`{m0['ratio']:.2f}x` (`RMSE={m0['rmse']:.2f}`, `\\|e\\|<={int(m0['max_err'])}`, `0` drift) | "
             f"`{b1['ratio']:.2f}x` (`0` drift) | "
-            f"**`{b2['ratio']:.2f}x`** (`RMSE={b2['rmse']:.2f}`, `|e|<={int(b2['max_err'])}`, **`0` drift**) | "
-            f"`{t2['ratio']:.2f}x` (`RMSE={t2['rmse']:.2f}`, **`|e|<={int(t2['max_err'])}`**; $G=5$: `|e|<={int(t5['max_err'])}`) |"
+            f"**`{b2['ratio']:.2f}x`** (`RMSE={b2['rmse']:.2f}`, `\\|e\\|<={int(b2['max_err'])}`, **`0` drift**) | "
+            f"`{t2['ratio']:.2f}x` (`RMSE={t2['rmse']:.2f}`, **`\\|e\\|<={int(t2['max_err'])}`**; $G=5$: `\\|e\\|<={int(t5['max_err'])}`) |"
         )
 
     OUT_MD.parent.mkdir(parents=True, exist_ok=True)

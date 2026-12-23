@@ -88,7 +88,7 @@ After the 8-byte magic `"LPCodec2"`, `dtype` is encoded as:
 - `14..=15`: reserved (`UnsupportedDtype`).
 
 ### 3.2 `ndim`, Raw Chunk Bypass & Forward-Extendability Envelope
-1. **`ndim` (`4` bits):** Number of array dimensions $m \in \{0, \dots, 15\}$.
+1. **`ndim` (`4` bits):** Number of array dimensions $`m \in \{0, \dots, 15\}`$.
 2. **`chunk_is_raw` (`1` bit):**
    - When `1` (**raw chunk bypass**, guaranteeing worst-case incompressible output stays within a tiny header of raw input size):
      - Read `extension_envelope` (§3.2.3),
@@ -174,7 +174,7 @@ Whether an `Lp` tile inside a lossy chunk uses the lossy lattice decoder is **10
    - `0`: `6`-bit `q_width - 2` + integer LP cascade (§4.2.5) on quantized indices $q$.
    - `1`: **Closed-loop `Q8` N-D dither-conditioned predictor (`decode_dither_cond_payload`):**
      - **DC offset:** `dc_is_perslice` (`1` bit, omitted on `1D`/tiny tiles) + `scalar_dc` (`0` = `1` bit when `dc == 0`, else `1` + `signed_subexp(shifted_dc, k = 4, W = 64)`).
-     - **Per-axis product predictor (`Q8` = $1/256$-step precision, single final rounding):** `1`-bit `has_any_ext` + per-axis `Zero` (`0`), `Q4 AR(2)` (`c2`-first Schur–Cohn including `(32, -16)`), or `EMA(m)` (`m in 1..=3`) evaluated on dither-subtracted reconstructions $\tilde{y}_{<i} = 256 q_{<i} - u_{Q8,<i}$.
+     - **Per-axis product predictor (`Q8` = $1/256$-step precision, single final rounding):** `1`-bit `has_any_ext` + per-axis `Zero` (`0`), `Q4 AR(2)` (`c2`-first Schur–Cohn including `(32, -16)`), or `EMA(m)` (`m in 1..=3`) evaluated on dither-subtracted reconstructions $`\tilde{y}_{<i} = 256 q_{<i} - u_{Q8,<i}`$.
      - **Conditional `r_mode` prefix (before `eff_w`):**
        - `0` (`1` bit): `Dense` (`1`-bit `use_rice` + `unsigned_subexp(eff_w - 2, k = 2, W = 6)` + `k_dense` + residuals).
        - `10` (`2` bits): **`PIPE` 3-band dither-distance conditional coder** (`unsigned_subexp(pipe_eff_w - 2, 2, 6)`, `1`-bit `tau == 128` or `1 + 7`-bit `tau`, three `1`-bit-empty-gated band bit lengths with adaptive `k_len`, and three boundary-distance bands `d_bound in [0..8]`, `[9..32]`, `[33..128]` with nearest-boundary sign orientation).

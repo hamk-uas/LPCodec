@@ -45,7 +45,7 @@ q_i = \mathrm{round}\!\left(\frac{x_i + U_i}{\Delta}\right), \qquad \hat{x}_i = 
 
 is algebraically identical to quantizing $x_i$ onto the randomly shifted lattice $\Delta\mathbb{Z} - U_i$. By **Schuchman's theorem (1964)**, for **any** fixed deterministic input array $\mathbf{x} = (x_1, \dots, x_N)$:
 
-1. **Exact full-distribution independence with single RPDF (not TPDF):** Conditional on $\mathbf{x}$, the error vector $\boldsymbol{\varepsilon} = \hat{\mathbf{x}} - \mathbf{x}$ is **mutually independent i.i.d. $\mathrm{Uniform}[-\Delta/2, +\Delta/2)$** — **all** moments and all lag-$`\tau`$ joint distributions are independent of $\mathbf{x}$.
+1. **Exact full-distribution independence with single RPDF (not TPDF):** Conditional on $\mathbf{x}$, the error vector $\vec{\varepsilon} = \hat{\mathbf{x}} - \mathbf{x}$ is **mutually independent i.i.d. $\mathrm{Uniform}[-\Delta/2, +\Delta/2)$** — **all** moments and all lag-$`\tau`$ joint distributions are independent of $\mathbf{x}$.
 2. **Zero MSE inflation (`0.00 dB`):** $\mathbb{E}[\varepsilon_i \mid \mathbf{x}] = 0$ and $\mathrm{Var}(\varepsilon_i \mid \mathbf{x}) = \frac{\Delta^2}{12}$.
 3. **Zero $L_\infty$ bound loosening (PRNG-agnostic soundness):** Because $+U_i$ is subtracted back out, $`|\hat{x}_i - x_i| = |\Delta\mathrm{round}((x_i + U_i)/\Delta) - (x_i + U_i)| \le \frac{\Delta}{2} = \text{max\_error}`$ holds **deterministically for every $x_i$ and every $U_i$**, independent of PRNG quality.
 4. **Unbiased autocovariances, cross-covariances & $1/\sqrt{M}$ averaging:**

@@ -1325,7 +1325,7 @@ pub fn run_regimes_study(
         );
         let _ = writeln!(
             md,
-            "| Dataset | Step (`Δ/σ`) | Paradigm | Bits/Val | Ratio | `max |e| / e_max` | Bound Viol% | Lag-1 `AC₁` | `corr(X, E)` | `16×16` Box Excess | `8×8` Seam `BGER` |"
+            "| Dataset | Step (`Δ/σ`) | Paradigm | Bits/Val | Ratio | `max \\|e\\| / e_max` | Bound Viol% | Lag-1 `AC₁` | `corr(X, E)` | `16×16` Box Excess | `8×8` Seam `BGER` |"
         );
         let _ = writeln!(
             md,

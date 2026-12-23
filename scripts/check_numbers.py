@@ -208,9 +208,9 @@ def _extract_mvals_tex(tex: str) -> list[tuple[str, str, int]]:
 
 
 def _extract_mvals_md(md: str) -> list[tuple[str, str, int]]:
-    """Find all `<!-- m:key -->TOKEN` occurrences in Markdown."""
+    """Find metric comments followed by a plain or backtick-quoted value."""
     out: list[tuple[str, str, int]] = []
-    pat = re.compile(r"<!--\s*m:([A-Za-z0-9_.-]+)\s*-->([0-9][0-9.,]*(?:\s*(?:MB|GB|KiB|B)|×|x|%)?)")
+    pat = re.compile(r"<!--\s*m:([A-Za-z0-9_.-]+)\s*-->`?([0-9][0-9.,]*(?:\s*(?:MB|GB|KiB|B)|×|x|%)?)")
     for match in pat.finditer(md):
         line_no = md.count("\n", 0, match.start()) + 1
         out.append((match.group(1), match.group(2), line_no))

@@ -2188,7 +2188,7 @@ fn render_markdown_report(rep: &TrackBdAblationReport) -> String {
     );
     let _ = writeln!(
         s,
-        "| Tier | Tile (`sc`) | Candidate | `GLOBAL-VOL` CR | Storage Bytes vs Full | `W / T / L` vs Full | Max `|e|/e_max` | Mean `|AC₁|` | Mean `|Corr(X,E)|` | Seam `BGER` |"
+        "| Tier | Tile (`sc`) | Candidate | `GLOBAL-VOL` CR | Storage Bytes vs Full | `W / T / L` vs Full | Max `\\|e\\|/e_max` | Mean `\\|AC₁\\|` | Mean `\\|Corr(X,E)\\|` | Seam `BGER` |"
     );
     let _ = writeln!(s, "|---|---:|---|---:|---:|---:|---:|---:|---:|---:|");
     for r in &rep.track_b_rows {
@@ -2257,7 +2257,7 @@ fn render_markdown_report(rep: &TrackBdAblationReport) -> String {
     );
     let _ = writeln!(
         s,
-        "| Dataset | Test Shape | Tier | Chunk | Raw `LPCodecD` | `Q_global` ($L_2$-matched, `0 B`) | Per-Chunk `KLT` (`+2C² B`) | `Q_global` ($L_\\infty$-safe shrunk $\\Delta$) | Max `|e_c|/e_max` ($L_2$ `Q_global`) | Spatial `|AC₁|` | Chunk `BGER` | Same-Pixel Cross-Ch `|Corr|` (Equal $\\Delta$ / Water-Fill $\\Delta_k$) |"
+        "| Dataset | Test Shape | Tier | Chunk | Raw `LPCodecD` | `Q_global` ($L_2$-matched, `0 B`) | Per-Chunk `KLT` (`+2C² B`) | `Q_global` ($L_\\infty$-safe shrunk $\\Delta$) | Max `\\|e_c\\|/e_max` ($L_2$ `Q_global`) | Spatial `\\|AC₁\\|` | Chunk `BGER` | Same-Pixel Cross-Ch `\\|Corr\\|` (Equal $\\Delta$ / Water-Fill $\\Delta_k$) |"
     );
     let _ = writeln!(s, "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
     for r in &rep.track_d_zarr_q_global_rows {
@@ -2336,7 +2336,7 @@ fn render_markdown_report(rep: &TrackBdAblationReport) -> String {
     );
     let _ = writeln!(
         s,
-        "| Tier | Configuration | Arrays | `GLOBAL-VOL` CR | Max `|e|/e_max` | Mean `|Bias|/e_max` | Mean `|Corr(X,E)|` | Mean `|AC₁|` | `16×16` Avg Ratio (`1.00×` ideal) | Seam `BGER` | Tile Std `CV` | Max Cross-Band `|Corr|` |"
+        "| Tier | Configuration | Arrays | `GLOBAL-VOL` CR | Max `\\|e\\|/e_max` | Mean `\\|Bias\\|/e_max` | Mean `\\|Corr(X,E)\\|` | Mean `\\|AC₁\\|` | `16×16` Avg Ratio (`1.00×` ideal) | Seam `BGER` | Tile Std `CV` | Max Cross-Band `\\|Corr\\|` |"
     );
     let _ = writeln!(s, "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
     for r in &rep.error_guarantee_audit_rows {

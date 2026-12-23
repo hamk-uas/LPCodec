@@ -16,12 +16,12 @@ cargo run --release -p lpcodec-bench -- --mode signmag
 
 The four arrays span four distinct complex-valued physical regimes (see visual panels in [../sample_datasets.md](../sample_datasets.md)):
 
-| Dataset | Domain | Shape & Axes | Dtype | Raw Size | Zero-Cross / `NaN` | Exponent `p[0,1,50,99,100]` | Per-axis `ρ(Re)` vs. `|ρ_C| (angle)` vs. `ρ(|z|)` |
+| Dataset | Domain | Shape & Axes | Dtype | Raw Size | Zero-Cross / `NaN` | Exponent `p[0,1,50,99,100]` | Per-axis `ρ(Re)` vs. `\|ρ_C\| (angle)` vs. `ρ(\|z\|)` |
 | :--- | :---: | :--- | :---: | ---: | :---: | :--- | :--- |
-| `umbra_sar_slc_2d` | EO SAR | `512 × 1024` `[azimuth, range]` | `complex64` | 4.00 MiB | 47.6% ZC, `0% NaN` | `[101, 114, 120, 124, 131]` | `az: Re=0.25, |ρ_C|=0.24 (-8°), |z|=0.60`; `rg: Re=0.19, |ρ_C|=0.32 (-14°), |z|=0.75` |
-| `mri_kspace_complex_3d` | Medical MRI (k-space) | `8 × 320 × 256` `[coil, kx, ky_line]` | `complex128` | 10.00 MiB | 48.2% ZC, `0% NaN` | `[985, 999, 1005, 1009, 1015]` | `coil: |ρ_C|=0.18 (+55°)`; `kx: Re=-0.17, |ρ_C|=0.53 (+107°), |z|=0.94`; `ky: Re=0.32, |ρ_C|=0.51 (+50°), |z|=0.94` |
-| `openneuro_mri_t2star_complex_3d` | Medical MRI (spatial 7T) | `28 × 256 × 256` `[z, y, x]` | `complex64` | 14.00 MiB | 10.8% ZC, `0% NaN` | `[113, 127, 135, 138, 138]` | `z: |ρ_C|=0.82 (+4°)`; `y: |ρ_C|=0.98 (-1°)`; `x: |ρ_C|=0.98 (-0°)` (`6.0%` exact `0+0j`) |
-| `alma_antennae_vis_4d` | Astrophysics (`XRADIO` MSv4) | `70 × 86 × 96 × 2` `[time, baseline, freq, pol]` | `complex64` | 8.82 MiB | **`34.9% NaN`** | `[116, 123, 126, 129, 130]` | `time: |ρ_C|=0.54, |z|=0.80`; `bl: |ρ_C|=0.55, |z|=0.82`; `freq: |ρ_C|=0.41`; `pol: |ρ_C|=0.54` |
+| `umbra_sar_slc_2d` | EO SAR | `512 × 1024` `[azimuth, range]` | `complex64` | 4.00 MiB | 47.6% ZC, `0% NaN` | `[101, 114, 120, 124, 131]` | `az: Re=0.25, \|ρ_C\|=0.24 (-8°), \|z\|=0.60`; `rg: Re=0.19, \|ρ_C\|=0.32 (-14°), \|z\|=0.75` |
+| `mri_kspace_complex_3d` | Medical MRI (k-space) | `8 × 320 × 256` `[coil, kx, ky_line]` | `complex128` | 10.00 MiB | 48.2% ZC, `0% NaN` | `[985, 999, 1005, 1009, 1015]` | `coil: \|ρ_C\|=0.18 (+55°)`; `kx: Re=-0.17, \|ρ_C\|=0.53 (+107°), \|z\|=0.94`; `ky: Re=0.32, \|ρ_C\|=0.51 (+50°), \|z\|=0.94` |
+| `openneuro_mri_t2star_complex_3d` | Medical MRI (spatial 7T) | `28 × 256 × 256` `[z, y, x]` | `complex64` | 14.00 MiB | 10.8% ZC, `0% NaN` | `[113, 127, 135, 138, 138]` | `z: \|ρ_C\|=0.82 (+4°)`; `y: \|ρ_C\|=0.98 (-1°)`; `x: \|ρ_C\|=0.98 (-0°)` (`6.0%` exact `0+0j`) |
+| `alma_antennae_vis_4d` | Astrophysics (`XRADIO` MSv4) | `70 × 86 × 96 × 2` `[time, baseline, freq, pol]` | `complex64` | 8.82 MiB | **`34.9% NaN`** | `[116, 123, 126, 129, 130]` | `time: \|ρ_C\|=0.54, \|z\|=0.80`; `bl: \|ρ_C\|=0.55, \|z\|=0.82`; `freq: \|ρ_C\|=0.41`; `pol: \|ρ_C\|=0.54` |
 
 ---
 
@@ -61,7 +61,9 @@ All `LPCodecD` variants are **100% bit-exact round-trip verified** (`decode(enco
 3. **Why `TotalOrderTzSqueeze` + `Subexp/Rice` loses `~2.1` bits/component (and why tANS on bit-depths only recovers half of it):**
    Although $p(x)$ is unimodal around $x = 0$ in physical space, IEEE 754 ULP spacing shrinks exponentially near zero ($\mathrm{ULP}(x) \propto 2^e \approx |x|$). Under the integer `totalOrder` bijection $u = \pm((e - e_{\min})2^M + m)$, the probability **per representable float bit-pattern** is:
 
-   $$P(u) = p(x(u)) \cdot \mathrm{ULP}(x(u)) \propto |x| \thinspace e^{-x^2 / (2\sigma^2)}$$
+   ```math
+   P(u) = p(x(u)) \cdot \mathrm{ULP}(x(u)) \propto |x| \thinspace e^{-x^2 / (2\sigma^2)}
+   ```
 
    which **vanishes at $u = 0$** and peaks in **two detached lobes** at $|x| \approx \sigma$, i.e. $u \approx \pm(e_{\text{typ}} - e_{\min})2^M$ (`±14·2^M` on 16K sub-chunks of `umbra` and `mri_kspace`, leaving `[-10·2^M, +10·2^M]` >99% empty). Evaluating alternative entropy coders on the **exact** `LPCodecD` residuals isolates two distinct ~1.05 b/c penalties:
 

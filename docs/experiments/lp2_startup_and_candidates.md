@@ -1,4 +1,4 @@
-# `LPCodec2` Predictor Startup, Division-Free AR(2)$\to$AR(1) Step-Down LUTs & Candidate Study
+# `LPCodec2` Predictor Startup, Division-Free AR(2) → AR(1) Step-Down LUTs & Candidate Study
 
 Reproducible via:
 
@@ -26,7 +26,7 @@ However, both predictor state machines initialize (and `ZeroReset` across `nodat
    - **After `NaN`/`nodata` (`ZeroReset` sets `d1 = 0, d2 = 0, gap = true`, holding `level` constant):**
      - $s[t_{\text{re}}]$ (1st valid): predicted as `level` ($\hat{\delta} = 0$), keeping `new_d1 = 0` so the multi-step gap jump is not stored as a 1-step velocity;
      - $s[t_{\text{re}}+1]$ (2nd valid): pure 1st-order delta $d_{\text{re}}$ (`d1 = d_re, d2 = 0`);
-     - **$s[t_{\text{re}}+2]$ (3rd valid):** `(d1, d2) = (d_{\text{re}}, 0)` (**1 delta known, raw $c_1 / 16$ used**);
+     - **$s[t_{\text{re}}+2]$ (3rd valid):** `(d1, d2)` = $`(d_{\text{re}}, 0)`$ (**1 delta known, raw $c_1 / 16$ used**);
      - $s[t_{\text{re}}+3]+$ (4th+ valid): full 2-tap AR(2) on deltas.
 
 ---
@@ -37,7 +37,7 @@ However, both predictor state machines initialize (and `ZeroReset` across `nodat
 
 Let $H_2(z) = \frac{1}{A_2(z)} = \frac{1}{1 - \phi_1 z^{-1} - \phi_2 z^{-2}}$ ($\phi_i = c_i / 16$) be an interior Q4 AR(2) transfer function ($|c_2| \le 15, |c_1| \le 15 - c_2$, giving **961 interior states** plus `(16, 0)` = **962 total valid Q4 pairs**) and $H_1(z) = \frac{1}{1 - a_1 z^{-1}}$ be a 1-tap predictor:
 
-- **Why `x2 = 0` ($a_1 = \phi_1 = c_1 / 16$) overshoots:** By Parseval's theorem on $\{1, e^{-i\omega}, e^{-2i\omega}\}$, setting $a_1 = \phi_1$ minimizes unweighted *inverse-filter* error $\frac{1}{2\pi}\int_{-\pi}^{\pi} |A_1(e^{i\omega}) - A_2(e^{i\omega})|^2 d\omega = (a_1 - \phi_1)^2 + \phi_2^2$. On smooth 2nd-order fields where $\phi_1 > 1$ and $\phi_2 < 0$ — **240 of 962 (`25.0%`)** valid Q4 pairs satisfy $|c_1| \ge 16$ (up to $(30, -15) \implies \phi_1 = 1.875$) — dropping the negative braking tap $c_2 x_{t-2}$ leaves an **unstable / overshooting** 1-tap predictor ($|c_1 / 16| \ge 1$, losing up to **`1.90 bits`** on the 1-lag sample).
+- **Why `x2 = 0` ($a_1 = \phi_1 = c_1 / 16$) overshoots:** By Parseval's theorem on $`\{1, e^{-i\omega}, e^{-2i\omega}\}`$, setting $a_1 = \phi_1$ minimizes unweighted *inverse-filter* error $\frac{1}{2\pi}\int_{-\pi}^{\pi} |A_1(e^{i\omega}) - A_2(e^{i\omega})|^2 d\omega = (a_1 - \phi_1)^2 + \phi_2^2$. On smooth 2nd-order fields where $\phi_1 > 1$ and $\phi_2 < 0$ — **240 of 962 (`25.0%`)** valid Q4 pairs satisfy $|c_1| \ge 16$ (up to $(30, -15) \implies \phi_1 = 1.875$) — dropping the negative braking tap $c_2 x_{t-2}$ leaves an **unstable / overshooting** 1-tap predictor ($|c_1 / 16| \ge 1$, losing up to **`1.90 bits`** on the 1-lag sample).
 - **Exact closed-form coincidence across frequency- and time-domain criteria:**
   1. **Power-spectrum-weighted / Itakura–Saito match** (since $\int_{-\pi}^\pi \log|1 - a_1 e^{-i\omega}|^2 d\omega = 0$ for $|a_1| < 1$, minimizing 1-tap residual variance $\frac{1}{2\pi}\int_{-\pi}^{\pi} |A_1(e^{i\omega}) / A_2(e^{i\omega})|^2 d\omega$ is identically the global minimizer of Itakura–Saito spectral divergence):
      ```math
@@ -47,7 +47,7 @@ Let $H_2(z) = \frac{1}{A_2(z)} = \frac{1}{1 - \phi_1 z^{-1} - \phi_2 z^{-2}}$ ($
      ```math
      J_{\log}(a_1) = \frac{1}{2\pi}\int_{-\pi}^{\pi} \bigl(\log|H_1(e^{i\omega})| - \log|H_2(e^{i\omega})|\bigr)^2 d\omega = \frac{1}{2}\sum_{k=1}^{\infty} \frac{(a_1^k - r_1^k - r_2^k)^2}{k^2}.
      ```
-     Setting $J'_{\log}(a_1) = \frac{1}{a_1}[-\log(1 - a_1^2) + \log((1 - a_1 r_1)(1 - a_1 r_2))] = 0$ gives $1 - a_1^2 = 1 - \phi_1 a_1 - \phi_2 a_1^2$, whose unique solution on $(-1, 1)$ is **identically** $a_1^* = \frac{\phi_1}{1 - \phi_2} = \frac{c_1}{16 - c_2}$.
+     Setting $J'_{\log}(a_1) = \frac{1}{a_1}[-\log(1 - a_1^2) + \log((1 - a_1 r_1)(1 - a_1 r_2))] = 0$ gives $1 - a_1^2 = 1 - \phi_1 a_1 - \phi_2 a_1^2$, whose unique solution on $(-1, 1)$ is **identically** $`a_1^* = \frac{\phi_1}{1 - \phi_2} = \frac{c_1}{16 - c_2}`$.
   3. **Model-free wide-sense-stationary identity:** For *any* stationary process (not necessarily AR(2)) with lag-1/lag-2 correlations $(\rho_1, \rho_2)$, the 2-tap Yule–Walker filter satisfies $\phi_1 = \frac{\rho_1(1-\rho_2)}{1-\rho_1^2}$ and $1 - \phi_2 = \frac{1-\rho_2}{1-\rho_1^2}$, so $\frac{\phi_1}{1 - \phi_2} \equiv \rho_1$ holds algebraically without assuming an AR(2) data-generating process.
 
 ### 2.2 Separability & 100% Division-Free Tiny Tables (Protecting Decoder & `LPCodec-Micro`)
@@ -144,6 +144,6 @@ and at $c_2 = +15$, `sanitize_ar2` forces $|c_1| \le 15 - 15 = 0 \implies c_1 \e
    - **Immediate `LPCodec1`-compatible encoder improvement (no wire change):** Enable `ShortAxis-AR1` (`(c1, 0)` OLS fitting on `axis_len == 2` body / `axis_len == 3` delta passes when exact post-layer bit cost improves).
    - **Tier 1 `LPCodec2` wire additions (large targeted wins, zero steady-state decode penalty, 100% division-free):**
      1. **0-bit division-free 1-lag step-down (`StepDown-LUT31B` / `Reg8B`)** at fiber starts and post-gap 1-lag steps (`0` header bits, `0` divisions).
-     2. **1-bit per-`has_nodata`-subchunk `AdaptiveShortGap` ($G \le 2$)** (`0` bits on dense tiles, `-0.020%` net gain on real boundary `nodata` archives, `-0.4%` to `-7.2%` on speckled dropouts; 100% division-free since $G \in \{1, 2\}$ reduces to `>> 1`, `* 11 >> 5`, `LUT31B`, and a `31 B` $G=1$ Kalman gain LUT).
+     2. **1-bit per-`has_nodata`-subchunk `AdaptiveShortGap` ($G \le 2$)** (`0` bits on dense tiles, `-0.020%` net gain on real boundary `nodata` archives, `-0.4%` to `-7.2%` on speckled dropouts; 100% division-free since $`G \in \{1, 2\}`$ reduces to `>> 1`, `* 11 >> 5`, `LUT31B`, and a `31 B` $G=1$ Kalman gain LUT).
      3. **Low-cardinality `Palette` (`2..=16` symbols) + Gray-coded bitplane `MaskCoding` sub-chunk mode** (`-18.2%` to `-30.0%` on categorical rasters such as `hls_s30_fmask_3d`, reusing the already-verified `decode_mask` `RawBits`/`Rlc`/`XorRlc` engine with zero Huffman/ANS tables).
      4. **Decode-blind $C^0$ multilinear Q4 log-step knot maps (`LP2-SmoothKnot`) & compact per-slice step tables** ([heteroscedastic_seams_and_v2.md](./heteroscedastic_seams_and_v2.md), `-3.5%` to `-16.4%` bytes and `2.01x -> 1.03x` boundary RMS seam reduction on heteroscedastic observatory and Matryoshka embedding cubes).

@@ -22,7 +22,7 @@ Reproduced via `cargo run --release -p lpcodec-bench -- --mode regimes --json-ou
 
 ## 2. Track F Out-of-Scope Paradigm Comparison (`D_4` Lattice, `DCT-8×8` Water-Filling & Post-Decoding Wiener)
 
-| Dataset | Step (`Δ/σ`) | Paradigm | Bits/Val | Ratio | `max |e| / e_max` | Bound Viol% | Lag-1 `AC₁` | `corr(X, E)` | `16×16` Box Excess | `8×8` Seam `BGER` |
+| Dataset | Step (`Δ/σ`) | Paradigm | Bits/Val | Ratio | `max \|e\| / e_max` | Bound Viol% | Lag-1 `AC₁` | `corr(X, E)` | `16×16` Box Excess | `8×8` Seam `BGER` |
 | :--- | :---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `era5_sst_3d` | `0.5σ` | LPCodecD (White) | `1.38` | `23.26×` | `1.00×` | `0.00%` | `+0.0005` | `+0.0012` | `1.01×` | `1.00×` |
 | `era5_sst_3d` | `0.5σ` | LPD + PostWiener | `1.38` | `23.26×` | `1.42×` | `0.15%` | `+0.0179` | `-0.0022` | `1.09×` | `1.01×` |

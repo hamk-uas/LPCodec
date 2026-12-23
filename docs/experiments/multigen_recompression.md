@@ -8,7 +8,7 @@
 1. **Undithered quantization (`DitherMode::None`) is an exact mathematical projector ($Q(Q(x)) = Q(x)$):**
    Across all 10 generations ($G = 1\dots 10$), `0` bits drift (`hat_x^(G) == hat_x^(1)`) on `IntAbs`, `FloatAbs`, and `FloatRel`, even when `subchunk_shape`, `dim_order`, or `Effort` changes between generations.
 2. **Naive multi-generation subtractive dithering (`DitherMode::Auto` `decode -> encode`) causes a $\sqrt{G}$ random walk:**
-   Fresh dither seeds inject independent uniform innovations $\varepsilon^{(g)} \sim \mathrm{Uniform}[-\Delta/2, +\Delta/2)$ at every generation, inflating $\mathrm{RMSE}(G) \approx \sqrt{G}\,\mathrm{RMSE}(1)$ (`3.16x` at $G=10$) and violating the pointwise ceiling $e_{\max}$ already at $G = 2$.
+   Fresh dither seeds inject independent uniform innovations $\varepsilon^{(g)} \sim \mathrm{Uniform}[-\Delta/2, +\Delta/2)$ at every generation, inflating $`\mathrm{RMSE}(G) \approx \sqrt{G}\,\mathrm{RMSE}(1)`$ (`3.16x` at $G=10$) and violating the pointwise ceiling $e_{\max}$ already at $G = 2$.
 3. **Seed reuse is 100% bit-exact idempotent across integers AND IEEE 754 floats — iff `(sc_key, sc_shape)` stay locked:**
    - Leaving `subchunk_shape=None` (`CorrelationAware` auto-shaping) allows Gen 1 quantization to alter lag-1 MAD correlation ratios and pick a different `sc_shape` at $G = 2$, shifting `(tile_id, i_local)` and doubling `MaxErr` even when the chunk seed is identical.
    - Tiny `< 36 B` edge remainder sub-chunks omit the 36-byte `0xA6` header to honor `max_encoded_bytes` (`1 + N * bw`), so re-encoding them with `dither='none'` instead of lossless passthrough can shift off-lattice remainder samples.
@@ -49,5 +49,5 @@
 
 | Dataset (`int16`) | $e_{\max}$ (`int_step`) | Path A: Zero-transcode 2D Mux | Path B1: `reencode` 2D Merged | Path B2: 4D `Best` (`dither=none`) | Path C (Trap): Naive 4D `dither=auto` ($G=2$ / $G=5$) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| `goes18_abi_radm_4d` | `3` (`7`) | `4.13x` (`RMSE=2.00`, `|e|<=3`, `0` drift) | `5.27x` (`0` drift) | **`6.15x`** (`RMSE=2.00`, `|e|<=3`, **`0` drift**) | `6.10x` (`RMSE=2.82`, **`|e|<=6`**; $G=5$: `|e|<=15`) |
-| `openneuro_fmri_bold_4d` | `5` (`11`) | `2.97x` (`RMSE=3.03`, `|e|<=5`, `0` drift) | `3.06x` (`0` drift) | **`6.73x`** (`RMSE=3.03`, `|e|<=5`, **`0` drift**) | `6.87x` (`RMSE=4.28`, **`|e|<=10`**; $G=5$: `|e|<=25`) |
+| `goes18_abi_radm_4d` | `3` (`7`) | `4.13x` (`RMSE=2.00`, `\|e\|<=3`, `0` drift) | `5.27x` (`0` drift) | **`6.15x`** (`RMSE=2.00`, `\|e\|<=3`, **`0` drift**) | `6.10x` (`RMSE=2.82`, **`\|e\|<=6`**; $G=5$: `\|e\|<=15`) |
+| `openneuro_fmri_bold_4d` | `5` (`11`) | `2.97x` (`RMSE=3.03`, `\|e\|<=5`, `0` drift) | `3.06x` (`0` drift) | **`6.73x`** (`RMSE=3.03`, `\|e\|<=5`, **`0` drift**) | `6.87x` (`RMSE=4.28`, **`\|e\|<=10`**; $G=5$: `\|e\|<=25`) |
