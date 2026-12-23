@@ -41,7 +41,7 @@ Gridded weather reanalyses, coupled ocean-climate models, geostationary and pola
 \codeid{era5\_sst\_3d} & \texttt{f32} $32\!\times\!512\!\times\!256$ & \textbf{1.74} & 3.05 & 11.0 & 12.9 & 23.29$\times$ / 63.33$\times$ & 24.51$\times$ / 70.51$\times$ & 26.88$\times$ / 86.66$\times$ & 33.23$\times$ / 102.5$\times$ \\
 \codeid{era5\_u10\_wind\_3d} & \texttt{f32} $32\!\times\!512\!\times\!256$ & \textbf{23.3} & 24.0 & 25.1 & 28.0 & 5.27$\times$ / 5.30$\times$ & 6.18$\times$ / 6.24$\times$ & 7.38$\times$ / 7.50$\times$ & 17.46$\times$ / 18.95$\times$ \\
 \codeid{goes18\_abi\_limb\_3d} & \texttt{u16} $36\!\times\!256\!\times\!256$ & \textbf{9.85} & 11.1 & 11.5 & 13.1 & 4.13$\times$ / 4.18$\times$ & 5.01$\times$ / 5.13$\times$ & 6.20$\times$ / 6.51$\times$ & 7.66$\times$ / 8.31$\times$ \\
-\codeid{goes18\_abi\_rrqpe\_3d} & \texttt{u16} $36\!\times\!256\!\times\!256$ & \textbf{3.75} & 2.69 & 4.50 & 6.54 & 7.00$\times$ / 7.99$\times$ & 8.40$\times$ / 9.35$\times$ & 10.18$\times$ / 11.22$\times$ & 15.74$\times$ / 18.10$\times$ \\
+\codeid{goes18\_abi\_rrqpe\_3d} & \texttt{u16} $36\!\times\!256\!\times\!256$ & \textbf{3.76} & 2.69 & 4.50 & 6.54 & 7.00$\times$ / 7.99$\times$ & 8.40$\times$ / 9.35$\times$ & 10.18$\times$ / 11.22$\times$ & 15.74$\times$ / 18.10$\times$ \\
 \codeid{hsi\_indian\_pines\_3d} & \texttt{u16} $200\!\times\!145\!\times\!145$ & \textbf{6.91} & 7.72 & 8.13 & 9.70 & 3.30$\times$ / 3.31$\times$ & 4.17$\times$ / 4.20$\times$ & 5.30$\times$ / 5.38$\times$ & 9.89$\times$ / 10.59$\times$ \\
 \codeid{hsi\_paviau\_3d} & \texttt{u16} $103\!\times\!610\!\times\!340$ & \textbf{6.65} & 9.70 & 9.94 & 11.3 & 3.66$\times$ / 3.66$\times$ & 4.61$\times$ / 4.61$\times$ & 6.11$\times$ / 6.11$\times$ & 8.88$\times$ / 9.07$\times$ \\
 \codeid{hsi\_salinas\_3d} & \texttt{i16} $204\!\times\!512\!\times\!217$ & \textbf{5.55} & 5.75 & 6.37 & 8.49 & 3.52$\times$ / 3.52$\times$ & 4.70$\times$ / 4.78$\times$ & 5.90$\times$ / 6.14$\times$ & 11.11$\times$ / 13.14$\times$ \\
@@ -211,7 +211,7 @@ Gridded weather reanalyses, coupled ocean-climate models, geostationary and pola
 \begin{minipage}[t]{0.515\textwidth}
 \vspace{1pt}\scriptsize\raggedright\setlength{\parskip}{2.2pt}
 \emph{Global high-resolution discrete land-cover classification map.} \textbf{Source \& license:} ESA WorldCover 10 m 2021 v200 Land Cover Classification (\texttt{N60E024}, Southern Finland) (CC BY 4.0 (ESA WorldCover 2021 / Modified Copernicus Sentinel data)).\par
-\textbf{Lossless bits/el (ratio):} LPCodec2~0.26, 30.70$\times$, OpenZL~\textbf{0.23}, \textbf{35.13$\times$}, GeoZL~0.29, 27.50$\times$, Falcons 1.1~0.58, 13.91$\times$, JPEG 2000~1.37, 5.85$\times$, PNG~0.33, 24.30$\times$, LERC~0.91, 8.79$\times$, Blosc+Zstd~0.62, 12.86$\times$.\par
+\textbf{Lossless bits/el (ratio):} LPCodec2~0.26, 30.60$\times$, OpenZL~\textbf{0.23}, \textbf{35.13$\times$}, GeoZL~0.29, 27.50$\times$, Falcons 1.1~0.58, 13.91$\times$, JPEG 2000~1.37, 5.85$\times$, PNG~0.33, 24.30$\times$, LERC~0.91, 8.79$\times$, Blosc+Zstd~0.62, 12.86$\times$.\par
 \textbf{Operating regime:} Strictly lossless discrete classification, segmentation, or clock series.\par
 \textbf{Producer guidance:} Keep original published taxonomy codes intact without pre-remapping sparse class numbers into dense sequential integers: in lossless mode LPCodec automatically indexes the active symbol subset per chunk and per tile and predicts contiguous forest, cropland, water, and urban parcels via causal spatial neighbor matching with fast regional tile reads.\par
 \end{minipage}
@@ -464,7 +464,7 @@ Gridded weather reanalyses, coupled ocean-climate models, geostationary and pola
 \begin{minipage}[t]{0.525\textwidth}
 \vspace{1pt}\scriptsize\raggedright\setlength{\parskip}{2.0pt}
 \emph{Geostationary satellite quantitative rainfall-rate estimation loop dominated by rain-free regions.} \textbf{Source \& license:} NOAA GOES-18 AWS Open Data ABI-L2-RRQPEF (36 x 10-min, 2024-06-28 15:00-20:50Z) (NOAA Public Domain (AWS Open Data)).\par
-\textbf{Lossless bits/el (ratio):} LPCodec2~3.75, 4.26$\times$ (6.40$\times$), OpenZL~\textbf{2.69}, \textbf{5.94$\times$} (5.93$\times$), GeoZL~5.29, 3.02$\times$ (5.13$\times$), Pcodec~4.50, 3.56$\times$ (4.74$\times$), Falcons 1.1~4.07, 3.93$\times$ (4.15$\times$), JPEG 2000~5.92, 2.70$\times$ (4.56$\times$), JPEG-LS~4.31, 3.71$\times$ (6.16$\times$), PNG~4.58, 3.49$\times$ (4.57$\times$), LERC~5.65, 2.83$\times$ (4.14$\times$), Blosc+Zstd~6.54, 2.45$\times$ (3.95$\times$).\par
+\textbf{Lossless bits/el (ratio):} LPCodec2~3.76, 4.26$\times$ (6.40$\times$), OpenZL~\textbf{2.69}, \textbf{5.94$\times$} (5.93$\times$), GeoZL~5.29, 3.02$\times$ (5.13$\times$), Pcodec~4.50, 3.56$\times$ (4.74$\times$), Falcons 1.1~4.07, 3.93$\times$ (4.15$\times$), JPEG 2000~5.92, 2.70$\times$ (4.56$\times$), JPEG-LS~4.31, 3.71$\times$ (6.16$\times$), PNG~4.58, 3.49$\times$ (4.57$\times$), LERC~5.65, 2.83$\times$ (4.14$\times$), Blosc+Zstd~6.54, 2.45$\times$ (3.95$\times$).\par
 \textbf{LPCodec2 calibrated lossy compression ratio (dithered / undithered):} $\pm 0.25\sigma$: \textbf{7.00$\times$ / 7.99$\times$}; $\pm 0.50\sigma$: \textbf{8.40$\times$ / 9.35$\times$}; $\pm 1.00\sigma$: \textbf{10.18$\times$ / 11.22$\times$}; VQ cross-over: \textbf{15.74$\times$ / 18.10$\times$}.\par
 \textbf{Producer guidance:} When upstream rainfall retrievals map discrete table indices through a non-linear lookup curve into wide unsigned integers, archive the unexpanded retrieval index alongside a Climate-and-Forecast or Zarr lookup table to avoid empty lossless code gaps; for physical rain-rate grids, combine off-disk missing-data markers with exact zero preservation and a non-negative clamp while capping temporal sub-chunk extent via max-subchunk-shape for single-scan map tiles.\par
 \end{minipage}
@@ -811,7 +811,7 @@ Harmonized multi-year optical and radar land-monitoring cubes, quality-assurance
 \begin{minipage}[t]{0.515\textwidth}
 \vspace{1pt}\scriptsize\raggedright\setlength{\parskip}{2.2pt}
 \emph{Harmonized optical satellite cloud, shadow, snow, water, and aerosol bit-packed quality mask stack.} \textbf{Source \& license:} NASA HLS S30 v2.0 Fmask via Microsoft Planetary Computer (MGRS T35VLG, 32 dates) (NASA / USGS / ESA Public Data (via Planetary Computer)).\par
-\textbf{Lossless bits/el (ratio):} LPCodec2~\textbf{0.31}, \textbf{26.15$\times$}, OpenZL~0.37, 21.83$\times$, GeoZL~0.31, 25.74$\times$, Falcons 1.1~0.64, 12.49$\times$, JPEG 2000~1.44, 5.54$\times$, JPEG-LS~0.67, 12.01$\times$, PNG~0.44, 18.29$\times$, LERC~0.87, 9.18$\times$, Blosc+Zstd~0.42, 18.95$\times$.\par
+\textbf{Lossless bits/el (ratio):} LPCodec2~\textbf{0.31}, \textbf{25.99$\times$}, OpenZL~0.37, 21.83$\times$, GeoZL~0.31, 25.74$\times$, Falcons 1.1~0.64, 12.49$\times$, JPEG 2000~1.44, 5.54$\times$, JPEG-LS~0.67, 12.01$\times$, PNG~0.44, 18.29$\times$, LERC~0.87, 9.18$\times$, Blosc+Zstd~0.42, 18.95$\times$.\par
 \textbf{Operating regime:} Strictly lossless discrete classification, segmentation, or clock series.\par
 \textbf{Producer guidance:} Store bit-packed quality masks in a dedicated lossless companion array rather than burning cloud flags into reflectance bands; LPCodec indexes the active subset of bit-flag combinations per tile and predicts persistent water masks and cloud decks across space and time.\par
 \end{minipage}
@@ -1370,7 +1370,7 @@ Projection radiography, abdominal computed tomography, raw multi-coil magnetic r
 \begin{minipage}[t]{0.515\textwidth}
 \vspace{1pt}\scriptsize\raggedright\setlength{\parskip}{2.2pt}
 \emph{Three-dimensional multi-organ anatomical segmentation mask volume over human computed tomography.} \textbf{Source \& license:} TotalSegmentator 3D Multi-Organ Clinical CT Segmentation (Wasserthal et al., Radiology: AI 2023) (Apache-2.0 / CC BY 4.0 (University Hospital Basel TotalSegmentator); spatial/temporal subset).\par
-\textbf{Lossless bits/el (ratio):} LPCodec2~\textbf{0.28}, \textbf{28.64$\times$}, OpenZL~0.41, 19.32$\times$, GeoZL~0.49, 16.20$\times$, Falcons 1.1~0.58, 13.79$\times$, JPEG 2000~2.01, 3.98$\times$, JPEG-LS~0.65, 12.32$\times$, PNG~0.61, 13.05$\times$, LERC~1.11, 7.23$\times$, Blosc+Zstd~0.81, 9.91$\times$.\par
+\textbf{Lossless bits/el (ratio):} LPCodec2~\textbf{0.28}, \textbf{28.53$\times$}, OpenZL~0.41, 19.32$\times$, GeoZL~0.49, 16.20$\times$, Falcons 1.1~0.58, 13.79$\times$, JPEG 2000~2.01, 3.98$\times$, JPEG-LS~0.65, 12.32$\times$, PNG~0.61, 13.05$\times$, LERC~1.11, 7.23$\times$, Blosc+Zstd~0.81, 9.91$\times$.\par
 \textbf{Operating regime:} Strictly lossless discrete classification, segmentation, or clock series.\par
 \textbf{Producer guidance:} Store multi-organ segmentation masks in a single lossless integer volume using canonical anatomical taxonomy IDs (rather than exploding dozens of binary per-organ mask files): LPCodec's three-dimensional categorical predictor exploits shared organ boundaries and supports instant bounding-box organ extraction.\par
 \end{minipage}
@@ -1440,7 +1440,7 @@ Cryogenic electron-microscopy density maps, focused-ion-beam scanning electron v
 \begin{minipage}[t]{0.515\textwidth}
 \vspace{1pt}\scriptsize\raggedright\setlength{\parskip}{2.2pt}
 \emph{Whole-brain three-dimensional hierarchical anatomical atlas parcellation with wide integer region identifiers.} \textbf{Source \& license:} Allen Mouse Brain Common Coordinate Framework v3 50 $\mu$m 3D Reference Atlas (\texttt{annotation\_50.nrrd}) (CC BY 4.0 (Allen Institute for Brain Science, Wang et al., Cell 2020); spatial/temporal subset).\par
-\textbf{Lossless bits/el (ratio):} LPCodec2~\textbf{0.45}, \textbf{71.31$\times$}, OpenZL~0.51, 62.74$\times$, GeoZL~1.26, 25.35$\times$, Pcodec~1.24, 25.82$\times$, Falcons 1.1~1.08, 29.58$\times$, LERC~1.57, 20.42$\times$, Blosc+Zstd~2.22, 14.42$\times$.\par
+\textbf{Lossless bits/el (ratio):} LPCodec2~\textbf{0.45}, \textbf{71.30$\times$}, OpenZL~0.51, 62.74$\times$, GeoZL~1.26, 25.35$\times$, Pcodec~1.24, 25.82$\times$, Falcons 1.1~1.08, 29.58$\times$, LERC~1.57, 20.42$\times$, Blosc+Zstd~2.22, 14.42$\times$.\par
 \textbf{Operating regime:} Strictly lossless discrete classification, segmentation, or clock series.\par
 \textbf{Producer guidance:} Keep original thirty-two-bit hierarchical brain-ontology identifiers directly in a lossless Zarr volume without maintaining fragile sidecar lookup tables to densify IDs: LPCodec's chunk and sub-chunk categorical dictionaries index active region codes automatically and compress contiguous anatomical structures to tiny fractions of a bit per voxel.\par
 \end{minipage}
@@ -1506,7 +1506,7 @@ Cryogenic electron-microscopy density maps, focused-ion-beam scanning electron v
 \begin{minipage}[t]{0.515\textwidth}
 \vspace{1pt}\scriptsize\raggedright\setlength{\parskip}{2.2pt}
 \emph{Dense multi-class subcellular organelle segmentation volume derived from volume electron microscopy.} \textbf{Source \& license:} HHMI Janelia OpenOrganelle \texttt{jrc\_hela-2} 4 nm FIB-SEM Organelle Ground-Truth (\texttt{crop113/all/s0}) (CC BY 4.0 (HHMI Janelia CellMap / OpenOrganelle, Heinrich et al., Nature 2021); spatial/temporal subset).\par
-\textbf{Lossless bits/el (ratio):} LPCodec2~\textbf{0.12}, \textbf{69.23$\times$}, OpenZL~\textbf{0.12}, \textbf{69.14$\times$}, GeoZL~0.15, 51.64$\times$, Falcons 1.1~0.24, 34.04$\times$, JPEG 2000~0.52, 15.36$\times$, JPEG-LS~0.17, 47.49$\times$, PNG~0.21, 38.06$\times$, LERC~0.56, 14.17$\times$, Blosc+Zstd~0.29, 27.83$\times$.\par
+\textbf{Lossless bits/el (ratio):} LPCodec2~0.12, 68.56$\times$, OpenZL~\textbf{0.12}, \textbf{69.14$\times$}, GeoZL~0.15, 51.64$\times$, Falcons 1.1~0.24, 34.04$\times$, JPEG 2000~0.52, 15.36$\times$, JPEG-LS~0.17, 47.49$\times$, PNG~0.21, 38.06$\times$, LERC~0.56, 14.17$\times$, Blosc+Zstd~0.29, 27.83$\times$.\par
 \textbf{Operating regime:} Strictly lossless discrete classification, segmentation, or clock series.\par
 \textbf{Producer guidance:} Combine non-overlapping organelle classes into one lossless multi-class label volume rather than separate boolean masks; three-dimensional causal neighbor matching preserves thin endoplasmic-reticulum sheets and single-voxel membrane contacts with fast sub-volume cutout queries.\par
 \end{minipage}
@@ -1832,7 +1832,7 @@ Columnar air-quality particulate series paired with monotonic sensor and message
 \midrule
 \codeid{pco\_airq\_kafkats\_1d} & \texttt{i64} $823743$ & \textbf{8.54} & 3.80 & 4.29 & 30.1 & \emph{lossless} & \emph{only} & --- & --- \\
 \codeid{pco\_airq\_p03\_1d} & \texttt{i16} $823743$ & \textbf{5.30} & 5.04 & 5.08 & 8.51 & 3.50$\times$ / 3.50$\times$ & 4.59$\times$ / 4.62$\times$ & 6.26$\times$ / 6.46$\times$ & 10.52$\times$ / 11.66$\times$ \\
-\codeid{pco\_airq\_pm25\_1d} & \texttt{i16} $823743$ & \textbf{1.39} & 1.35 & 1.30 & 1.98 & 11.48$\times$ / 11.48$\times$ & 11.48$\times$ / 11.48$\times$ & 11.48$\times$ / 11.48$\times$ & 23.30$\times$ / 27.44$\times$ \\
+\codeid{pco\_airq\_pm25\_1d} & \texttt{i16} $823743$ & \textbf{1.48} & 1.35 & 1.30 & 1.98 & 11.48$\times$ / 11.48$\times$ & 11.48$\times$ / 11.48$\times$ & 11.48$\times$ / 11.48$\times$ & 23.30$\times$ / 27.44$\times$ \\
 \codeid{pco\_airq\_timestamp\_1d} & \texttt{i64} $823743$ & \textbf{18.9} & 17.2 & 15.0 & 34.0 & \emph{lossless} & \emph{only} & --- & --- \\
 \bottomrule
 \end{tabular}}
@@ -1898,7 +1898,7 @@ Columnar air-quality particulate series paired with monotonic sensor and message
 \begin{minipage}[t]{0.525\textwidth}
 \vspace{1pt}\scriptsize\raggedright\setlength{\parskip}{2.0pt}
 \emph{Particulate-matter mass-concentration sensor telemetry column exhibiting long clean baselines and smoke spikes.} \textbf{Source \& license:} Devin R. Smith / PCodec Air Quality Parquet \texttt{pm\_2\_5} (Public Benchmark Dataset (pcodec/pcodec, arXiv:2502.06112)).\par
-\textbf{Lossless bits/el (ratio):} LPCodec2~1.39, 11.47$\times$, OpenZL~1.35, 11.88$\times$, Pcodec~\textbf{1.30}, \textbf{12.33$\times$}, Falcons 1.1~3.08, 5.20$\times$, Blosc+Zstd~1.98, 8.08$\times$.\par
+\textbf{Lossless bits/el (ratio):} LPCodec2~1.48, 10.85$\times$, OpenZL~1.35, 11.88$\times$, Pcodec~\textbf{1.30}, \textbf{12.33$\times$}, Falcons 1.1~3.08, 5.20$\times$, Blosc+Zstd~1.98, 8.08$\times$.\par
 \textbf{LPCodec2 bounded-error regime:} Pre-quantized or noiseless in stored units (exact lossless \textbf{11.47$\times$} at $\pm 0.25\sigma\text{--}\pm 1.00\sigma$); VQ cross-over (dithered / undithered): \textbf{23.30$\times$ / 27.44$\times$}.\par
 \textbf{Producer guidance:} Store each station's particulate channels separately from its timestamp array (or as a time-by-channel matrix across correlated size fractions of that sensor), pairing a non-negative clamp with sensor repeatability bounds so calm clean-air baselines compress tightly while wildfire or traffic plumes retain full peak accuracy.\par
 \end{minipage}

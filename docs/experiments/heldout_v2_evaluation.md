@@ -29,7 +29,7 @@ Following `earth-compress/benchmark` Section 8, each corpus's compression ratio 
 
 | Codec Configuration | `14` Mission-Disjoint (`275` samples) Equal-Corpus CR | All `27` Corpora (`585` samples) Equal-Corpus CR | All `27` Corpora `EARTH-VOL` CR | Promise Violations |
 | :--- | :---: | :---: | :---: | :---: |
-| **`lpcodec` (`LPCodec2` Default)** | **`2.463×`** | **`2.425×`** | `2.332×` | `0` |
+| **`lpcodec` (`LPCodec2` Default)** | **`2.458×`** | **`2.423×`** | `2.330×` | `0` |
 | **`lpcodec-fast` (`LPCodec2` Fast)** | **`2.432×`** | **`2.406×`** | `2.315×` | `0` |
 | `geozl-med-entropy` *(2D+ only: 26/27)* | **`2.365×`** | **`2.260×`** | `2.105×` | `0` |
 | `pco` (`Pcodec`) | **`2.271×`** | **`2.213×`** | `2.135×` | `0` |
@@ -41,7 +41,7 @@ Following `earth-compress/benchmark` Section 8, each corpus's compression ratio 
 | `falcons` (`Falcons 1.1` Lossless) | **`1.410×`** | **`1.389×`** | `1.377×` | `0` |
 
 **Key lossless takeaways:**
-- **Zero overfitting on unseen missions:** On the `14` strictly mission-disjoint corpora (`275` samples from sensors never seen during `LPCodec2` development), frozen `LPCodec2` ranks **`#1` (`2.463×` equal-corpus CR)** ahead of `LPCodec2-Fast` (`2.432×`), `GeoZL-MED-Entropy` (`2.365×`), `Pcodec` (`2.271×`), and `OpenZL-Generic` (`2.202×`).
+- **Zero overfitting on unseen missions:** On the `14` strictly mission-disjoint corpora (`275` samples from sensors never seen during `LPCodec2` development), frozen `LPCodec2` ranks **`#1` (`2.458×` equal-corpus CR)** ahead of `LPCodec2-Fast` (`2.432×`), `GeoZL-MED-Entropy` (`2.365×`), `Pcodec` (`2.271×`), and `OpenZL-Generic` (`2.202×`).
 - **Broad dimensionality (`1D`–`15D`):** Unlike `GeoZL` (which cannot encode 1D arrays such as `tessera-v2-scales`), `LPCodec2` handles all `27/27` corpora natively with `0` promise violations.
 
 ### 2.2 Near-Lossless (`|x̂ − x| ≤ τ`) & Statistical Error Integrity (`matched` Budget)
@@ -73,16 +73,16 @@ In `earth-compress/benchmark`, a **near-lossless** codec promises four machine-c
 | :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `lm-mss-4` | **Disjoint** | `15× 4x512x512` `uint8` | **`2.38×`** | `2.33×` | `2.14×` | `2.07×` | **`3.64×`** | `3.14×` | `0.001` |
 | `l5-tm-6` | **Disjoint** | `15× 6x512x512` `uint8` | **`2.57×`** | `2.57×` | `2.42×` | `2.31×` | **`4.23×`** | `3.50×` | `0.001` |
-| `l5-tm-tir` | **Disjoint** | `15× 512x512` `uint8` | **`6.61×`** | `8.00×` | `6.51×` | `5.58×` | *(`agg` only)* | — | — |
+| `l5-tm-tir` | **Disjoint** | `15× 512x512` `uint8` | **`6.35×`** | `8.00×` | `6.51×` | `5.58×` | *(`agg` only)* | — | — |
 | `l7-etm-6` | **Disjoint** | `15× 6x512x512` `uint8` | **`2.40×`** | `2.30×` | `2.17×` | `2.14×` | **`3.76×`** | `3.07×` | `0.005` |
 | `l7-etm-pan` | **Disjoint** | `15× 1024x1024` `uint8` | **`2.42×`** | `2.41×` | `2.25×` | `2.12×` | **`4.05×`** | `3.32×` | `0.001` |
-| `l7-etm-tir-2` | **Disjoint** | `15× 2x512x512` `uint8` | **`4.49×`** | `5.26×` | `4.37×` | `3.78×` | *(`agg` only)* | — | — |
+| `l7-etm-tir-2` | **Disjoint** | `15× 2x512x512` `uint8` | **`4.44×`** | `5.26×` | `4.37×` | `3.78×` | *(`agg` only)* | — | — |
 | `l8-oli-8` | **Disjoint** | `15× 8x512x512` `uint16` | **`1.83×`** | `1.72×` | `1.66×` | `1.60×` | **`3.54×`** | `3.16×` | `0.001` |
 | `l8-oli-pan` | **Disjoint** | `15× 1024x1024` `uint16` | **`1.68×`** | `1.66×` | `1.61×` | `1.57×` | **`3.49×`** | `3.37×` | `0.001` |
 | `l8-tirs-2` | **Disjoint** | `15× 2x512x512` `uint16` | **`2.98×`** | `2.42×` | `2.37×` | `2.30×` | **`8.46×`** | `8.37×` | `0.001` |
 | `emit-l2a-285` | **Disjoint** | `10× 285x128x128` `float32` | **`2.09×`** | `1.77×` | `1.98×` | `2.10×` | **`11.77×`** | `6.38×` | `0.000` |
 | `cop-dem-glo30` | **Disjoint** | `50× 512x512` `float32` | **`2.00×`** | `1.90×` | `1.93×` | `1.81×` | **`16.16×`** | `15.49×` | `0.002` |
-| `imerg-pcp-12` | **Disjoint** | `15× 12x512x512` `uint16` | **`13.11×`** | `9.73×` | `10.23×` | `13.63×` | **`31.66×`** | `35.10×` | `0.012` |
+| `imerg-pcp-12` | **Disjoint** | `15× 12x512x512` `uint16` | **`12.63×`** | `9.73×` | `10.23×` | `13.63×` | **`31.66×`** | `35.10×` | `0.012` |
 | `alphaearth-v1-64` | **Disjoint** | `15× 64x512x512` `int8` | **`3.05×`** | `3.09×` | `2.45×` | `2.31×` | — | — | — |
 | `clay-embeddings` | **Disjoint** | `15× 1024x32x32` `float32` | **`1.23×`** | `1.22×` | `1.21×` | `1.21×` | — | — | — |
 | `s2-l1c-10m-4` | Overlap | `50× 4x512x512` `uint16` | **`2.15×`** | `2.05×` | `1.97×` | `1.93×` | **`4.79×`** | `4.39×` | `0.001` |
@@ -90,7 +90,7 @@ In `earth-compress/benchmark`, a **near-lossless** codec promises four machine-c
 | `s2-l1c-60m-3` | Overlap | `50× 3x512x512` `uint16` | **`3.13×`** | `3.00×` | `2.86×` | `2.89×` | **`4.81×`** | `4.41×` | `0.001` |
 | `goes-abi-16` | Overlap | `15× 16x512x512` `uint16` | **`3.12×`** | `2.68×` | `2.54×` | `2.47×` | — | — | — |
 | `s1-grd-iw-2` | Overlap | `50× 2x512x512` `float32` | **`1.33×`** | `1.33×` | `1.31×` | `1.26×` | — | — | — |
-| `esa-wc-v200` | Overlap | `50× 512x512` `uint8` | **`31.03×`** | `28.05×` | `23.72×` | `26.53×` | — | — | — |
+| `esa-wc-v200` | Overlap | `50× 512x512` `uint8` | **`30.91×`** | `28.05×` | `23.72×` | `26.53×` | — | — | — |
 | `era5-msl-1h` | Overlap | `10× 24x721x1440` `uint16` | **`3.68×`** | `2.35×` | `2.77×` | `2.71×` | **`11.79×`** | `12.44×` | `0.000` |
 | `era5-t2m-1h` | Overlap | `10× 24x721x1440` `uint16` | **`2.57×`** | `1.98×` | `2.05×` | `1.88×` | **`11.84×`** | `13.16×` | `0.000` |
 | `era5-tcc-1h` | Overlap | `10× 24x721x1440` `uint16` | **`1.71×`** | `1.63×` | `1.71×` | `1.78×` | **`12.67×`** | `17.74×` | `0.002` |
@@ -111,7 +111,7 @@ In `earth-compress/benchmark`, a **near-lossless** codec promises four machine-c
 | :--- | :--- | :--- | ---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | `holdout_ct_philips_3d` | `medical_radiology_tomography` | `256×185×232` `int16` | `22.0 MB` | Empirical (`0.988`) | **`5.56×`** / `3.33×` / `2.80×` | `5.56×` | **`5.56×`** | `5.56×` | `12.10×` | `0.000` / `1.00×` |
 | `holdout_fmri_pixar_4d` | `medical_radiology_tomography` | `120×32×64×64` `int16` | `31.5 MB` | Empirical (`8.9`) | **`2.79×`** / `1.84×` / `1.45×` | `4.50×` | **`5.66×`** | `7.35×` | `9.87×` | `0.000` / `1.00×` |
-| `holdout_brain_schaefer400_3d` | `medical_radiology_tomography` | `182×218×182` `uint16` | `14.4 MB` | Exact discrete | **`90.97×`** / `40.27×` / `53.76×` | `90.97×` | **`90.97×`** | `90.97×` | `90.97×` | *(exact)* |
+| `holdout_brain_schaefer400_3d` | `medical_radiology_tomography` | `182×218×182` `uint16` | `14.4 MB` | Exact discrete | **`90.72×`** / `40.27×` / `53.76×` | `90.72×` | **`90.72×`** | `90.72×` | `90.72×` | *(exact)* |
 | `holdout_ata_3c286_vis_4d` | `radio_interferometry` | `3906×256×4` `complex64` | `32.0 MB` | Archive `σ` map | **`1.20×`** / `1.20×` / `1.08×` | `9.88×` | **`13.76×`** | `20.62×` | `35.38×` | `0.001` / `1.01×` |
 | `holdout_fcrao_l1448_co_3d` | `radio_interferometry` | `53×105×105` `float32` | `2.3 MB` | Empirical (`0.106`) | **`1.26×`** / `1.24×` / `1.10×` | `8.10×` | **`10.52×`** | `14.73×` | `26.40×` | `0.000` / `0.98×` |
 | `holdout_qmcpack_orbital_4d` | `hpc_pde_simulations` | `5×69×69×288` `float32` | `27.4 MB` | Empirical (`3.09e-05`) | **`1.52×`** / `1.15×` / `1.12×` | `5.72×` | **`6.34×`** | `6.97×` | `13.46×` | `0.001` / `1.00×` |

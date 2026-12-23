@@ -300,10 +300,10 @@ Applying `LPCodec1`'s iterative Valgrind/Callgrind optimization workflow (`--mod
 
 ---
 
-## 13. Phase-2 Verus Verification (`4,105` Verified Items), Competitor Benchmarks & Quarantined `lpcodec_heldout_v2` Protocol ([verification.md](./verification.md), [error_bounded_codecs.md](./experiments/error_bounded_codecs.md))
+## 13. Phase-2 Verus Verification (`4,119` Verified Items), Competitor Benchmarks & Quarantined `lpcodec_heldout_v2` Protocol ([verification.md](./verification.md), [error_bounded_codecs.md](./experiments/error_bounded_codecs.md))
 
 1. **Formally verified `crates/lpcodec` Revision-0 throughput & Pareto refresh (`pareto_results.json`):**
-   - Full-crate Verus verification passes with **`4,105` verified items, `0` errors** (`143` zero-precondition public entry points, `19` `theorem_audit` sentinels, `9` postcondition-free hints, `0` decoder `external_body`).
+   - Full-crate Verus verification passes with **`4,119` verified items, `0` errors** (`143` zero-precondition public entry points, `19` `theorem_audit` sentinels, `9` postcondition-free hints, `0` decoder `external_body`).
    - Eliminating `u128`/`i128` software divisions in integer dither reconstruction/quantization, batching contiguous inner rows via 16-lane `dither_u64_x16`, removing per-pixel smooth-knot `Vec` allocations, and parallelizing block witness validation across `par::run` lifts verified `crates/lpcodec` to **`95.3–107.8 MB/s` encode / `896.2–931.6 MB/s` decode** (18T lossless across `73` scalar arrays, **`2.422×`** vs. `2.300×` `LPCodec1 v0.5.0` and `1.976×` `Pcodec-8`) and **`42.1 MB/s` encode / `365.4–501.3 MB/s` decode** (18T `±0.50σ` lossy, including full 18-thread translation validation of every element and dither witness).
 2. **Expanded Earth-observation & HPC competitor benchmark on the 77-array dev corpus ([error_bounded_codecs.md](./experiments/error_bounded_codecs.md)):**
    - **Lossless (`GLOBAL-VOL`):** `LPCodecD` (`2.45×`) outperforms Meta `OpenZL-Generic 0.3.0` (`2.14×`), `ByteShuf+Zstd-3` (`1.88×`), `Blosc-Zstd3-Bitshuffle` (`1.80×`), and `Zstd-3` (`1.73×`) across all 73 scalar arrays, and beats every specialized codec on its own matched subset (`Pcodec-8` `2.01×` vs. `2.30×`, `GeoZL-Med-Entropy 0.31.0` `2.02×` vs. `2.46×`, `OpenZL-Delta-FieldLZ` `2.40×` vs. `3.14×`, `HDiff+Zstd-9` `2.27×` vs. `3.15×`, `JPEG-LS / CharLS` `3.54×` vs. `4.34×`, `LERC 4.0` `1.64×` vs. `2.74×`, `ZFP Reversible` `1.20×` vs. `2.16×`).

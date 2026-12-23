@@ -553,7 +553,7 @@ def render_lossless_bar_pdf(ds: dict[str, Any], out_pdf: Path, *, discrete_only:
     ax.grid(True, which="major", linestyle=":", linewidth=0.55, alpha=0.55)
 
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_pdf)
+    fig.savefig(out_pdf, metadata={"CreationDate": None})
     plt.close(fig)
 
 
@@ -748,7 +748,7 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path, out_ll_pdf: Path
         _attach_top_legend(fig, hl_lists, lbl_ovr, ncol, x_center=0.544)
 
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_pdf)
+    fig.savefig(out_pdf, metadata={"CreationDate": None})
     plt.close(fig)
 
 

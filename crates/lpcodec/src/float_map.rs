@@ -73,7 +73,7 @@ proof fn lemma_u128_bit_depth_bounds(n: u128)
     }
 }
 
-#[inline]
+#[inline(always)]
 fn u128_leading_zeros(n: u128) -> (lz: u32)
     ensures
         n == 0 ==> lz == 128,
@@ -448,6 +448,7 @@ pub open spec fn soft_ieee_mul_i64_spec(q: i64, scale_bits: u64, dtype: Dtype) -
 /// where `scale_bits` is a positive normal finite IEEE 754 float of type `dtype`.
 ///
 /// Formally verified panic-free, overflow-free, AND exact against `soft_ieee_mul_i64_spec`!
+#[inline(always)]
 pub fn soft_ieee_mul_i64(q: i64, scale_bits: u64, dtype: Dtype) -> (res: u64)
     requires
         dtype.is_float_spec(),

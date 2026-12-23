@@ -162,8 +162,12 @@ def main() -> None:
     ax_le.text(ext_ll["zfp-rev-1t"]["enc_mb_s"] * 1.08, ext_ll["zfp-rev-1t"]["gvol_cr"] + 0.01, "ZFP-Rev* (37)", fontsize=6.3, color="#15803d")
 
     # Crisp annotations for Panel (b) Lossless Decode
-    ax_ld.annotate("LPCodec2 (1T)\n~143–148 MB/s", xy=(lp_ll_1t[1]["dec_mb_s"], lp_ll_1t[1]["gvol_cr"]), xytext=(86.0, 2.55), fontsize=6.8, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
-    ax_ld.annotate("LPCodec2 (18T)\n~822–823 MB/s", xy=(lp_ll_mt[1]["dec_mb_s"], lp_ll_mt[1]["gvol_cr"]), xytext=(430.0, 2.55), fontsize=6.8, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
+    ll_1t_lo = round(min(p["dec_mb_s"] for p in lp_ll_1t))
+    ll_1t_hi = round(max(p["dec_mb_s"] for p in lp_ll_1t))
+    ll_mt_lo = round(min(p["dec_mb_s"] for p in lp_ll_mt))
+    ll_mt_hi = round(max(p["dec_mb_s"] for p in lp_ll_mt))
+    ax_ld.annotate(f"LPCodec2 (1T)\n~{ll_1t_lo}–{ll_1t_hi} MB/s", xy=(lp_ll_1t[1]["dec_mb_s"], lp_ll_1t[1]["gvol_cr"]), xytext=(86.0, 2.55), fontsize=6.8, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
+    ax_ld.annotate(f"LPCodec2 (18T)\n~{ll_mt_lo}–{ll_mt_hi} MB/s", xy=(lp_ll_mt[1]["dec_mb_s"], lp_ll_mt[1]["gvol_cr"]), xytext=(430.0, 2.55), fontsize=6.8, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
     ax_ld.text(lp1_pts["1t"]["dec_mb_s"] * 1.06, 2.31, "LPCodec1 (1T)", fontsize=6.3, color="#94a3b8")
     ax_ld.text(lp1_pts["mt"]["dec_mb_s"] * 1.05, 2.31, "LPCodec1 (18T)", fontsize=6.3, color="#94a3b8")
     ax_ld.text(ext_ll["openzl-generic-1t"]["dec_mb_s"] * 0.93, ext_ll["openzl-generic-1t"]["gvol_cr"] + 0.025, "OpenZL-Gen", fontsize=6.6, ha="right", color="#b45309")
@@ -243,8 +247,10 @@ def main() -> None:
     ax_be.text(ext_025["sg-sperr-1t"]["enc_mb_s"] * 1.12, ext_025["sg-sperr-1t"]["gvol_cr"] - 0.10, "Safeguard SPERR* (17)", fontsize=6.3, color="#7e22ce")
 
     # Annotations for Panel (d) ±0.25σ Decode
+    bd_mt_lo = round(min(p["dec_mb_s"] for p in dith_mt + und_mt))
+    bd_mt_hi = round(max(p["dec_mb_s"] for p in dith_mt + und_mt))
     ax_bd.annotate("LPCodec2 (1T)", xy=(dith_1t[1]["dec_mb_s"], dith_1t[1]["gvol_cr"]), xytext=(32.0, 7.60), fontsize=6.8, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
-    ax_bd.annotate("LPCodec2 (18T)\n305–562 MB/s", xy=(dith_mt[1]["dec_mb_s"], dith_mt[1]["gvol_cr"]), xytext=(190.0, 7.58), fontsize=6.8, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
+    ax_bd.annotate(f"LPCodec2 (18T)\n{bd_mt_lo}–{bd_mt_hi} MB/s", xy=(dith_mt[1]["dec_mb_s"], dith_mt[1]["gvol_cr"]), xytext=(190.0, 7.58), fontsize=6.8, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
     ax_bd.text(ext_025["geozl-med-linear-1t"]["dec_mb_s"] * 1.06, ext_025["geozl-med-linear-1t"]["gvol_cr"] + 0.12, "GeoZL-MED-Lin* (56)", fontsize=6.5, color="#1d4ed8")
     ax_bd.text(ext_025["geozl-planar-linear-1t"]["dec_mb_s"] * 0.95, ext_025["geozl-planar-linear-1t"]["gvol_cr"] + 0.20, "GeoZL-Planar-Lin* (56)", fontsize=6.4, ha="center", color="#2563eb")
     ax_bd.text(ext_025["lerc-1t"]["dec_mb_s"] * 0.93, ext_025["lerc-1t"]["gvol_cr"] - 0.08, "LERC* (35)", fontsize=6.4, ha="right", color="#92400e")

@@ -490,6 +490,15 @@ def compute_stratum_weighted(ds_results: list[dict[str, Any]], tier_getter) -> d
 
 
 def main() -> None:
+    prev_pb: dict[str, Any] | None = None
+    if OUT_JSON.exists():
+        prev_pb = json.loads(OUT_JSON.read_text(encoding="utf-8"))
+    else:
+        hv2_json = REPO_ROOT / "docs" / "experiments" / "heldout_v2_results.json"
+        if hv2_json.exists():
+            prev_pb = json.loads(hv2_json.read_text(encoding="utf-8")).get("part_b_nonearth")
+    prev_by_name = {d["name"]: d for d in prev_pb.get("datasets", [])} if prev_pb else {}
+
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     ds_results: list[dict[str, Any]] = []
 
@@ -508,6 +517,15 @@ def main() -> None:
             "1.00sigma": run_tier_eval(arr, meta, sigma_arr, 1.00, "1.00sigma"),
             "vq_xovr": run_tier_eval(arr, meta, sigma_arr, vq_mult, "vq_xovr"),
         }
+        # Preserve any pre-existing augmented external baselines (e.g. `falcons`) not emitted here.
+        if name in prev_by_name:
+            od = prev_by_name[name]
+            for k, v in od.get("lossless", {}).items():
+                lossless_res.setdefault(k, v)
+            for tk, tv in od.get("tiers", {}).items():
+                if tk in tiers_res:
+                    for k, v in tv.items():
+                        tiers_res[tk].setdefault(k, v)
         print(
             f"       lossless LPCodec2={lossless_res['lpcodec2']['ratio']:.2f}x (Pco={lossless_res.get('pcodec', {}).get('ratio', 0):.2f}x, Zstd={lossless_res['zstd_3']['ratio']:.2f}x) | "
             f"0.25sig={tiers_res['0.25sigma']['lpcodec2_dither']['ratio']:.2f}x | "
@@ -524,10 +542,22 @@ def main() -> None:
             }
         )
 
+    agg_lossless_keys = [
+        "lpcodec2",
+        "lpcodec2_fast",
+        "zstd_3",
+        "blosc_zstd3_bitshf",
+        "pcodec",
+        "openzl_generic",
+    ]
+    if prev_pb:
+        for k in prev_pb.get("aggregates", {}).get("lossless", {}):
+            if k not in agg_lossless_keys:
+                agg_lossless_keys.append(k)
     aggregates = {
         "lossless": {
             k: compute_stratum_weighted(ds_results, lambda d, k=k: d["lossless"].get(k, {}).get("ratio"))
-            for k in ("lpcodec2", "lpcodec2_fast", "zstd_3", "blosc_zstd3_bitshf", "pcodec", "openzl_generic")
+            for k in agg_lossless_keys
         },
         "tiers_lpcodec2_dither": {
             tk: compute_stratum_weighted(ds_results, lambda d, tk=tk: d["tiers"][tk]["lpcodec2_dither"]["ratio"])

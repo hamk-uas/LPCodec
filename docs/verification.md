@@ -8,7 +8,7 @@ To close that gap, LPCodec's core Rust crate ([crates/lpcodec](../crates/lpcodec
 
 Current verification baseline on `main`:
 
-- **`4,105` verified items, `0` errors** across the entire `crates/lpcodec` crate (`is-verifying-entire-crate: true`);
+- **`4,119` verified items, `0` errors** across the entire `crates/lpcodec` crate (`is-verifying-entire-crate: true`);
 - **Zero `unsafe` Rust blocks**, zero unproven assumptions (`assume` / `admit` / `axiom`), and zero unverified functions inside the decoder;
 - **100% of exported public functions (`143` public entry points) inside `verus!`** with **empty caller preconditions (`requires: true`)**, meaning no safe Rust, Python, C, CLI, or WebAssembly caller can trigger a panic, out-of-bounds memory access, division by zero, invalid bit shift, or arithmetic overflow.
 
@@ -75,7 +75,7 @@ Only `crates/lpcodec` is deductively verified in Verus; surrounding language bin
 
 | Component | Verification Status | Inside vs. Outside Verus | Automated CI Validation |
 | :--- | :--- | :--- | :--- |
-| **[crates/lpcodec](../crates/lpcodec)** | **Deductively verified in Verus (`4,105 verified, 0 errors`)** | **100% verified:** `"LPCodec2"` chunk & sub-chunk decoder (`1`–`64`-bit integers + floats + `ChunkCategoricalDict` + $C^0$ `SmoothKnot` + `FloatShotCompand` + `PIPE` dither conditioning), reader-side `out_dtype` rounding (including unclipped `i128` integer-dither widening), encoder, partial-decode planners & gatherers, `reencode_preserving_dither`, and `mux_subchunk_frames` (`zero unsafe`). | Verus SMT gate (`verify_verus_report.py`), 19 `theorem_audit` sentinels, static TCB scanner, `U256` rational dB certificate, pinned `"LPCodec2"` golden wire fixtures. |
+| **[crates/lpcodec](../crates/lpcodec)** | **Deductively verified in Verus (`4,119 verified, 0 errors`)** | **100% verified:** `"LPCodec2"` chunk & sub-chunk decoder (`1`–`64`-bit integers + floats + `ChunkCategoricalDict` + $C^0$ `SmoothKnot` + `FloatShotCompand` + `PIPE` dither conditioning), reader-side `out_dtype` rounding (including unclipped `i128` integer-dither widening), encoder, partial-decode planners & gatherers, `reencode_preserving_dither`, and `mux_subchunk_frames` (`zero unsafe`). | Verus SMT gate (`verify_verus_report.py`), 19 `theorem_audit` sentinels, static TCB scanner, `U256` rational dB certificate, pinned `"LPCodec2"` golden wire fixtures. |
 | **[crates/lpcodec-zarrs](../crates/lpcodec-zarrs)** | Safe Rust (`zero unsafe`) | Delegates all bitstream & partial-decode work to `lpcodec`; Zarr v3 `"lpcodec"` JSON config, endianness, and `complex64`/`128` `(..., 2)` reshaping sit outside Verus. | `zarrs_roundtrip.rs` (`13` tests) + bidirectional Zarr v3 store interop with Python `zarr` (`test_zarrs_interop.py`). |
 | **[crates/lpcodec-py](../crates/lpcodec-py)** | Safe Rust (`PyO3`, `zero unsafe`) + Python | Delegates all bitstream & partial-decode work to `lpcodec`; NumPy striding/endianness, `numcodecs`, and `zarr-python` v3 `"lpcodec"` glue sit outside Verus. | `pytest` suite (`64` tests) + bidirectional Zarr v3 interop with both Rust `zarrs` and WebAssembly `zarrita`, plus CLI `.lpc` interop. |
 | **[crates/lpcodec-wasm](../crates/lpcodec-wasm)** | WASM ABI + JavaScript | Compiles verified `lpcodec` to `wasm32-unknown-unknown`; JS TypedArray packing, HTTP range reader, and `zarrita` `"lpcodec"` plugin sit outside Verus. | Node + `zarrita` Zarr v3 full/range-box tests + bidirectional Zarr v3 store interop with Python `zarr` (`test_wasm_zarrita.mjs`). |
@@ -89,7 +89,7 @@ CI ([.github/workflows/ci.yml](../.github/workflows/ci.yml)) enforces three auto
 
 1. **Independent Theorem Sentinels & SMT Report Gate**:
     - [crates/lpcodec/src/theorem_audit.rs](../crates/lpcodec/src/theorem_audit.rs) proves 19 standalone end-to-end sentinels (including zero-precondition option-combination rejection sentinel `audit_e2e_option_combination_rejections`) using self-contained `audit_*` definitions that never depend on internal encoder helper specs.
-    - [scripts/verify_verus_report.py](../scripts/verify_verus_report.py) inspects Verus's `--time --output-json` report to check the exact verified item count (`4,105`), zero errors, and SMT success of all 19 sentinels and all 143 public entry points.
+    - [scripts/verify_verus_report.py](../scripts/verify_verus_report.py) inspects Verus's `--time --output-json` report to check the exact verified item count (`4,119`), zero errors, and SMT success of all 19 sentinels and all 143 public entry points.
 2. **Static Source Scanner (`verification_harness_audit.rs`)**:
     - [crates/lpcodec/tests/verification_harness_audit.rs](../crates/lpcodec/tests/verification_harness_audit.rs) strips comments and string literals across `crates/lpcodec/src/` and checks: zero `unsafe` / `assume` / `admit` / `axiom` / `uninterp` / `cfg!(...)`, zero unauthorized `external` or `#[cfg(...)]` attributes, exact allowlists for `external_type_specification` (`ExTolerance`, `ExDitherMode`) and `external_body` (`9` postcondition-free hints + `f64_to_bits_exec`, `f64_from_bits_exec`, and `par::run`), zero `pub fn` / `pub const fn` outside `verus!`, zero `requires` on public APIs, and an exact `U256`/`U512` rational certificate for all 53 `rel_db_ceil_f64_bits` entries.
 3. **Pinned `"LPCodec2"` Golden Wire Fixtures (`lpcodec2_rev0_golden_wire_compatibility`)**:

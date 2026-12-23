@@ -5526,53 +5526,76 @@ proof fn lemma_ar2_rev0_decode_all_valid_ind(
     coefs: Ar2Coefs,
     eff_width: u32,
     short_gap_kalman: bool,
+    t_start: int,
     t: int,
 ) -> (st_t: Ar2Rev0State)
     requires
         f_orig.len() == f_val.len(),
-        0 <= t <= f_orig.len(),
+        0 <= t_start <= 1,
+        t_start <= t <= f_orig.len(),
         1 <= eff_width <= 64,
         coefs.is_valid_q4(),
-        forall|k: int| 0 <= k < f_val.len() ==> f_val[k],
+        t_start == 1 ==> (!short_gap_kalman && !f_val[0]),
+        forall|k: int| t_start <= k < f_val.len() ==> f_val[k],
     ensures
         ({
             let a1 = stepdown_ar2_lut31b_spec(coefs);
             let st0 = Ar2Rev0State::new_spec(coefs, eff_width, short_gap_kalman);
             let f_dec = ar2_rev0_fiber_decode_spec(f_orig, f_val, st0, 0);
-            let pred_t: i64 = if t == 0 {
+            let rel = t - t_start;
+            let pred_t: i64 = if rel == 0 {
                 0i64
-            } else if t == 1 {
-                predict_gain_spec(f_dec[0], a1, eff_width)
+            } else if rel == 1 {
+                predict_gain_spec(f_dec[t - 1], a1, eff_width)
             } else {
                 predict_ar2_spec(f_dec[t - 1], f_dec[t - 2], coefs, eff_width)
             };
             st_t == (Ar2Rev0State {
-                x1: if t == 0 { 0i64 } else { f_dec[t - 1] },
-                x2: if t <= 1 { 0i64 } else { f_dec[t - 2] },
-                gap: 0,
-                lags: if t == 0 { 0u8 } else if t == 1 { 1u8 } else { 2u8 },
+                x1: if rel == 0 { 0i64 } else { f_dec[t - 1] },
+                x2: if rel <= 1 { 0i64 } else { f_dec[t - 2] },
+                gap: if rel == 0 && t_start == 1 { 1u32 } else { 0u32 },
+                lags: if rel == 0 { 0u8 } else if rel == 1 { 1u8 } else { 2u8 },
                 coefs,
                 a1,
                 width: eff_width,
                 short_gap_kalman,
             })
+            && (t_start == 1 ==> f_dec[0] == f_orig[0])
             && ar2_rev0_fiber_decode_spec(f_orig, f_val, st_t, t) =~= f_dec.subrange(t, f_orig.len() as int)
             && (t < f_orig.len() ==> (
                 f_dec[t] == wrap_add_spec(pred_t, f_orig[t], eff_width)
                 && in_signed_width(f_dec[t], eff_width)
             ))
         }),
-    decreases t,
+    decreases t - t_start,
 {
     let a1 = stepdown_ar2_lut31b_spec(coefs);
     let st0 = Ar2Rev0State::new_spec(coefs, eff_width, short_gap_kalman);
     let f_dec = ar2_rev0_fiber_decode_spec(f_orig, f_val, st0, 0);
     lemma_ar2_rev0_fiber_decode_len(f_orig, f_val, st0, 0);
-    let st_t = if t == 0 {
-        assert(f_dec.subrange(0, f_orig.len() as int) =~= f_dec);
-        st0
+    let st_t = if t == t_start {
+        if t_start == 0 {
+            assert(f_dec.subrange(0, f_orig.len() as int) =~= f_dec);
+            st0
+        } else {
+            assert(!f_val[0]);
+            let (st1, s0) = ar2_rev0_step_decode(st0, f_orig[0], false);
+            lemma_ar2_rev0_fiber_decode_len(f_orig, f_val, st1, 1);
+            assert(ar2_rev0_fiber_decode_spec(f_orig, f_val, st0, 0)
+                =~= seq![s0] + ar2_rev0_fiber_decode_spec(f_orig, f_val, st1, 1));
+            lemma_seq_cons_tail_subrange(
+                s0,
+                ar2_rev0_fiber_decode_spec(f_orig, f_val, st1, 1),
+                f_dec,
+                0,
+                f_orig.len() as int,
+            );
+            st1
+        }
     } else {
-        let st_prev = lemma_ar2_rev0_decode_all_valid_ind(f_orig, f_val, coefs, eff_width, short_gap_kalman, t - 1);
+        let st_prev = lemma_ar2_rev0_decode_all_valid_ind(
+            f_orig, f_val, coefs, eff_width, short_gap_kalman, t_start, t - 1,
+        );
         assert(f_val[t - 1]);
         let (st_next, s) = ar2_rev0_step_decode(st_prev, f_orig[t - 1], true);
         lemma_ar2_rev0_fiber_decode_len(f_orig, f_val, st_next, t);
@@ -6408,6 +6431,7 @@ fn ar2_rev0_inverse_one_fiber(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(verus_only, verifier::rlimit(80))]
 fn ar2_rev0_inverse_one_block(
     vals: &mut Vec<i64>,
     valid: &[bool],
@@ -6448,13 +6472,78 @@ fn ar2_rev0_inverse_one_block(
     let ghost st0 = Ar2Rev0State::new_spec(coefs, eff_width, short_gap_kalman);
     let a1 = stepdown_ar2_lut31b(coefs);
     let block_all_valid = known_all_valid || check_all_valid_range(valid, base, block);
+    // Also detect the anchor-peeled dense body pattern (`t = 0` all-invalid, `t = 1..` all-valid),
+    // which occurs on the largest body layer (`p = 0`) of every dense sub-chunk!
+    let mut dense_t_start: usize = 2;
     if block_all_valid {
-        let mut t: usize = 0;
+        dense_t_start = 0;
+    } else if !short_gap_kalman && axis_len >= 2 && !valid[base] {
+        proof {
+            assert((inner as nat) <= (block as nat) && (base as nat) + (inner as nat) <= (total as nat))
+                by (nonlinear_arith)
+                requires axis_len >= 2, inner >= 1, block == axis_len * inner, base + block <= total;
+        }
+        let mut r0_inv = true;
+        let mut c0: usize = 1;
+        while c0 < inner && r0_inv
+            invariant
+                1 <= c0 <= inner,
+                axis_len >= 2,
+                inner <= block,
+                block == axis_len * inner,
+                base + block <= total,
+                valid@.len() == total,
+                r0_inv ==> forall|j: int| base <= j < base + (c0 as int) ==> !#[trigger] valid@[j],
+            decreases inner - c0,
+        {
+            if valid[base + c0] {
+                r0_inv = false;
+            }
+            c0 += 1;
+        }
+        if r0_inv && check_all_valid_range(valid, base + inner, block - inner) {
+            dense_t_start = 1;
+        }
+    }
+    if dense_t_start <= 1 {
+        let t_start: usize = dense_t_start;
+        proof {
+            assert((inner as nat) <= (block as nat)) by (nonlinear_arith)
+                requires axis_len >= 2, inner >= 1, block == axis_len * inner;
+            if t_start == 1 {
+                assert forall|idx: int| #![trigger vals@[idx]]
+                    base <= idx < base + (inner as int) implies
+                        vals@[idx] == ar2_rev0_fiber_decode_spec(
+                            extract_fiber_i64(init_vals, base as int, axis_len as nat, inner as int, idx_mod(idx - base, inner as int)),
+                            extract_fiber_bool(valid@, base as int, axis_len as nat, inner as int, idx_mod(idx - base, inner as int)),
+                            st0,
+                            0,
+                        )[idx_div(idx - base, inner as int)]
+                by {
+                    let c = idx - (base as int);
+                    lemma_idx_div_mod_converse(0, c, inner as int);
+                    let f_orig = extract_fiber_i64(init_vals, base as int, axis_len as nat, inner as int, c);
+                    let f_val = extract_fiber_bool(valid@, base as int, axis_len as nat, inner as int, c);
+                    assert(!f_val[0]);
+                    assert forall|k: int| 1 <= k < f_val.len() implies f_val[k] by {
+                        let jk = (base as int) + k * (inner as int) + c;
+                        assert(base + inner <= jk < base + block) by (nonlinear_arith)
+                            requires 1 <= k < axis_len, 0 <= c < inner, block == axis_len * inner,
+                                     jk == (base as int) + k * (inner as int) + c;
+                    };
+                    lemma_ar2_rev0_decode_all_valid_ind(f_orig, f_val, coefs, eff_width, short_gap_kalman, 1, 1);
+                };
+            }
+        }
+        let mut t: usize = t_start;
         while t < axis_len
             invariant
-                0 <= t <= axis_len,
+                t_start <= t <= axis_len,
+                0 <= t_start <= 1,
+                t_start == 1 ==> !short_gap_kalman,
                 axis_len >= 2,
                 inner >= 1,
+                inner <= block,
                 block == axis_len * inner,
                 total == init_vals.len(),
                 valid@.len() == total,
@@ -6465,7 +6554,8 @@ fn ar2_rev0_inverse_one_block(
                 a1 == stepdown_ar2_lut31b_spec(coefs),
                 -16 <= a1 <= 16,
                 st0 == Ar2Rev0State::new_spec(coefs, eff_width, short_gap_kalman),
-                forall|k: int| base <= k < base + block ==> #[trigger] valid@[k],
+                t_start == 1 ==> forall|k: int| base <= k < base + (inner as int) ==> !#[trigger] valid@[k],
+                forall|k: int| base + (t_start as int) * (inner as int) <= k < base + block ==> #[trigger] valid@[k],
                 forall|idx: int| #![trigger vals@[idx]]
                     0 <= idx < total && (idx < base || idx >= base + block) ==> vals@[idx] == init_vals[idx],
                 forall|idx: int| #![trigger vals@[idx]]
@@ -6485,13 +6575,15 @@ fn ar2_rev0_inverse_one_block(
                     requires t < axis_len, inner >= 1, block == axis_len * inner;
             }
             let row_t: usize = base + t * inner;
-            if t == 0 {
+            if t == t_start {
                 let mut i: usize = 0;
                 while i < inner
                     invariant
                         0 <= i <= inner,
-                        t == 0,
-                        row_t == base,
+                        0 <= t_start <= 1,
+                        t_start == 1 ==> !short_gap_kalman,
+                        t == t_start,
+                        row_t == base + (t_start as int) * (inner as int),
                         axis_len >= 2,
                         inner >= 1,
                         block == axis_len * inner,
@@ -6503,11 +6595,12 @@ fn ar2_rev0_inverse_one_block(
                         1 <= eff_width <= 64,
                         coefs.is_valid_q4(),
                         st0 == Ar2Rev0State::new_spec(coefs, eff_width, short_gap_kalman),
-                        forall|k: int| base <= k < base + block ==> #[trigger] valid@[k],
+                        t_start == 1 ==> forall|k: int| base <= k < base + (inner as int) ==> !#[trigger] valid@[k],
+                        forall|k: int| base + (t_start as int) * (inner as int) <= k < base + block ==> #[trigger] valid@[k],
                         forall|idx: int| #![trigger vals@[idx]]
                             0 <= idx < total && (idx < base || idx >= base + block) ==> vals@[idx] == init_vals[idx],
                         forall|idx: int| #![trigger vals@[idx]]
-                            base <= idx < base + (i as int) ==>
+                            base <= idx < row_t + (i as int) ==>
                                 vals@[idx] == ar2_rev0_fiber_decode_spec(
                                     extract_fiber_i64(init_vals, base as int, axis_len as nat, inner as int, idx_mod(idx - base, inner as int)),
                                     extract_fiber_bool(valid@, base as int, axis_len as nat, inner as int, idx_mod(idx - base, inner as int)),
@@ -6515,7 +6608,7 @@ fn ar2_rev0_inverse_one_block(
                                     0,
                                 )[idx_div(idx - base, inner as int)],
                         forall|idx: int| #![trigger vals@[idx]]
-                            base + (i as int) <= idx < base + block ==> vals@[idx] == init_vals[idx],
+                            row_t + (i as int) <= idx < base + block ==> vals@[idx] == init_vals[idx],
                     decreases inner - i,
                 {
                     let idx = row_t + i;
@@ -6524,26 +6617,38 @@ fn ar2_rev0_inverse_one_block(
                     proof {
                         let f_orig = extract_fiber_i64(init_vals, base as int, axis_len as nat, inner as int, i as int);
                         let f_val = extract_fiber_bool(valid@, base as int, axis_len as nat, inner as int, i as int);
-                        assert forall|k: int| 0 <= k < f_val.len() implies f_val[k] by {
+                        if t_start == 1 { assert(!f_val[0]); }
+                        assert forall|k: int| t_start <= k < f_val.len() implies f_val[k] by {
                             let jk = (base as int) + k * (inner as int) + (i as int);
-                            assert(base <= jk < base + block) by (nonlinear_arith)
-                                requires 0 <= k < axis_len, 0 <= i < inner, block == axis_len * inner,
+                            assert(base + (t_start as int) * (inner as int) <= jk < base + block) by (nonlinear_arith)
+                                requires t_start <= k < axis_len, 0 <= i < inner, block == axis_len * inner,
                                          jk == (base as int) + k * (inner as int) + (i as int);
                         };
-                        lemma_ar2_rev0_decode_all_valid_ind(f_orig, f_val, coefs, eff_width, short_gap_kalman, 0);
-                        lemma_idx_div_mod_converse(0, i as int, inner as int);
+                        lemma_ar2_rev0_decode_all_valid_ind(
+                            f_orig, f_val, coefs, eff_width, short_gap_kalman, t_start as int, t_start as int,
+                        );
+                        lemma_idx_div_mod_converse(t_start as int, i as int, inner as int);
                     }
                     i += 1;
                 }
-            } else if t == 1 {
-                let row_m1: usize = base;
+            } else if t == t_start + 1 {
+                proof {
+                    assert(
+                        ((t_start + 1) as int) * (inner as int) - (inner as int)
+                            == (t_start as int) * (inner as int)
+                    ) by (nonlinear_arith);
+                }
+                let row_m1: usize = row_t - inner;
                 let mut i: usize = 0;
                 while i < inner
                     invariant
                         0 <= i <= inner,
-                        t == 1,
-                        row_m1 == base,
-                        row_t == base + inner,
+                        0 <= t_start <= 1,
+                        t_start == 1 ==> !short_gap_kalman,
+                        t == t_start + 1,
+                        row_m1 == base + (t_start as int) * (inner as int),
+                        row_t == base + ((t_start + 1) as int) * (inner as int),
+                        row_m1 + inner == row_t,
                         axis_len >= 2,
                         inner >= 1,
                         block == axis_len * inner,
@@ -6557,7 +6662,8 @@ fn ar2_rev0_inverse_one_block(
                         a1 == stepdown_ar2_lut31b_spec(coefs),
                         -16 <= a1 <= 16,
                         st0 == Ar2Rev0State::new_spec(coefs, eff_width, short_gap_kalman),
-                        forall|k: int| base <= k < base + block ==> #[trigger] valid@[k],
+                        t_start == 1 ==> forall|k: int| base <= k < base + (inner as int) ==> !#[trigger] valid@[k],
+                        forall|k: int| base + (t_start as int) * (inner as int) <= k < base + block ==> #[trigger] valid@[k],
                         forall|idx: int| #![trigger vals@[idx]]
                             0 <= idx < total && (idx < base || idx >= base + block) ==> vals@[idx] == init_vals[idx],
                         forall|idx: int| #![trigger vals@[idx]]
@@ -6580,15 +6686,18 @@ fn ar2_rev0_inverse_one_block(
                     proof {
                         let f_orig = extract_fiber_i64(init_vals, base as int, axis_len as nat, inner as int, i as int);
                         let f_val = extract_fiber_bool(valid@, base as int, axis_len as nat, inner as int, i as int);
-                        assert forall|k: int| 0 <= k < f_val.len() implies f_val[k] by {
+                        if t_start == 1 { assert(!f_val[0]); }
+                        assert forall|k: int| t_start <= k < f_val.len() implies f_val[k] by {
                             let jk = (base as int) + k * (inner as int) + (i as int);
-                            assert(base <= jk < base + block) by (nonlinear_arith)
-                                requires 0 <= k < axis_len, 0 <= i < inner, block == axis_len * inner,
+                            assert(base + (t_start as int) * (inner as int) <= jk < base + block) by (nonlinear_arith)
+                                requires t_start <= k < axis_len, 0 <= i < inner, block == axis_len * inner,
                                          jk == (base as int) + k * (inner as int) + (i as int);
                         };
-                        lemma_idx_div_mod_converse(0, i as int, inner as int);
-                        lemma_idx_div_mod_converse(1, i as int, inner as int);
-                        lemma_ar2_rev0_decode_all_valid_ind(f_orig, f_val, coefs, eff_width, short_gap_kalman, 1);
+                        lemma_idx_div_mod_converse(t_start as int, i as int, inner as int);
+                        lemma_idx_div_mod_converse((t_start + 1) as int, i as int, inner as int);
+                        lemma_ar2_rev0_decode_all_valid_ind(
+                            f_orig, f_val, coefs, eff_width, short_gap_kalman, t_start as int, (t_start + 1) as int,
+                        );
                     }
                     i += 1;
                 }
@@ -6611,16 +6720,21 @@ fn ar2_rev0_inverse_one_block(
                     by {
                         let f_orig = extract_fiber_i64(init_vals, base as int, axis_len as nat, inner as int, c);
                         let f_val = extract_fiber_bool(valid@, base as int, axis_len as nat, inner as int, c);
-                        assert forall|k: int| 0 <= k < f_val.len() implies f_val[k] by {
+                        if t_start == 1 { assert(!f_val[0]); }
+                        assert forall|k: int| t_start <= k < f_val.len() implies f_val[k] by {
                             let jk = (base as int) + k * (inner as int) + c;
-                            assert(base <= jk < base + block) by (nonlinear_arith)
-                                requires 0 <= k < axis_len, 0 <= c < inner, block == axis_len * inner,
+                            assert(base + (t_start as int) * (inner as int) <= jk < base + block) by (nonlinear_arith)
+                                requires t_start <= k < axis_len, 0 <= c < inner, block == axis_len * inner,
                                          jk == (base as int) + k * (inner as int) + c;
                         };
                         lemma_idx_div_mod_converse((t - 2) as int, c, inner as int);
                         lemma_idx_div_mod_converse((t - 1) as int, c, inner as int);
-                        lemma_ar2_rev0_decode_all_valid_ind(f_orig, f_val, coefs, eff_width, short_gap_kalman, (t - 2) as int);
-                        lemma_ar2_rev0_decode_all_valid_ind(f_orig, f_val, coefs, eff_width, short_gap_kalman, (t - 1) as int);
+                        lemma_ar2_rev0_decode_all_valid_ind(
+                            f_orig, f_val, coefs, eff_width, short_gap_kalman, t_start as int, (t - 2) as int,
+                        );
+                        lemma_ar2_rev0_decode_all_valid_ind(
+                            f_orig, f_val, coefs, eff_width, short_gap_kalman, t_start as int, (t - 1) as int,
+                        );
                     };
                 }
                 ar2_inv_row_fast(vals, row_m2, row_m1, row_t, inner, coefs, eff_width);
@@ -6637,16 +6751,19 @@ fn ar2_rev0_inverse_one_block(
                         let c = idx - (row_t as int);
                         let f_orig = extract_fiber_i64(init_vals, base as int, axis_len as nat, inner as int, c);
                         let f_val = extract_fiber_bool(valid@, base as int, axis_len as nat, inner as int, c);
-                        assert forall|k: int| 0 <= k < f_val.len() implies f_val[k] by {
+                        if t_start == 1 { assert(!f_val[0]); }
+                        assert forall|k: int| t_start <= k < f_val.len() implies f_val[k] by {
                             let jk = (base as int) + k * (inner as int) + c;
-                            assert(base <= jk < base + block) by (nonlinear_arith)
-                                requires 0 <= k < axis_len, 0 <= c < inner, block == axis_len * inner,
+                            assert(base + (t_start as int) * (inner as int) <= jk < base + block) by (nonlinear_arith)
+                                requires t_start <= k < axis_len, 0 <= c < inner, block == axis_len * inner,
                                          jk == (base as int) + k * (inner as int) + c;
                         };
                         lemma_idx_div_mod_converse((t - 2) as int, c, inner as int);
                         lemma_idx_div_mod_converse((t - 1) as int, c, inner as int);
                         lemma_idx_div_mod_converse(t as int, c, inner as int);
-                        lemma_ar2_rev0_decode_all_valid_ind(f_orig, f_val, coefs, eff_width, short_gap_kalman, t as int);
+                        lemma_ar2_rev0_decode_all_valid_ind(
+                            f_orig, f_val, coefs, eff_width, short_gap_kalman, t_start as int, t as int,
+                        );
                         assert(vals@[row_t + c] == wrap_add_spec(
                             predict_ar2_spec(pre_row_vals[row_m1 + c], pre_row_vals[row_m2 + c], coefs, eff_width),
                             pre_row_vals[row_t + c],

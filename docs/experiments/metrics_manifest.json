@@ -142,8 +142,8 @@
       "tex": "8.12\\times"
     },
     "gvol77.lp2.100s": {
-      "md": "9.88\u00d7",
-      "tex": "9.88\\times"
+      "md": "9.87\u00d7",
+      "tex": "9.87\\times"
     },
     "gvol77.lp2.ll": {
       "md": "2.25\u00d7",
@@ -230,8 +230,8 @@
       "tex": "2.26\\times"
     },
     "hv2.all27.ll.lp2": {
-      "md": "2.43\u00d7",
-      "tex": "2.43\\times"
+      "md": "2.42\u00d7",
+      "tex": "2.42\\times"
     },
     "hv2.all27.ll.lp2_fast": {
       "md": "2.41\u00d7",
@@ -398,100 +398,100 @@
       "tex": "238.6"
     },
     "spd77.025.def1t.dec": {
-      "md": "54.8",
-      "tex": "54.8"
+      "md": "52.9",
+      "tex": "52.9"
     },
     "spd77.025.def1t.enc": {
-      "md": "5.8",
-      "tex": "5.8"
+      "md": "6.8",
+      "tex": "6.8"
     },
     "spd77.025.defmt.dec": {
-      "md": "362.4",
-      "tex": "362.4"
+      "md": "364.5",
+      "tex": "364.5"
     },
     "spd77.025.defmt.enc": {
-      "md": "36.3",
-      "tex": "36.3"
+      "md": "41.8",
+      "tex": "41.8"
     },
     "spd77.025.fast1t.dec": {
-      "md": "47.6",
-      "tex": "47.6"
+      "md": "45.2",
+      "tex": "45.2"
     },
     "spd77.025.fast1t.enc": {
-      "md": "9.8",
-      "tex": "9.8"
+      "md": "10.2",
+      "tex": "10.2"
     },
     "spd77.025.fastmt.dec": {
-      "md": "307.1",
-      "tex": "307.1"
+      "md": "318.6",
+      "tex": "318.6"
     },
     "spd77.025.fastmt.enc": {
-      "md": "59.1",
-      "tex": "59.1"
+      "md": "63.3",
+      "tex": "63.3"
     },
     "spd77.025u.def1t.dec": {
-      "md": "67.6",
-      "tex": "67.6"
+      "md": "66.0",
+      "tex": "66.0"
     },
     "spd77.025u.def1t.enc": {
-      "md": "6.2",
-      "tex": "6.2"
+      "md": "7.4",
+      "tex": "7.4"
     },
     "spd77.025u.defmt.dec": {
-      "md": "435.4",
-      "tex": "435.4"
+      "md": "443.4",
+      "tex": "443.4"
     },
     "spd77.025u.defmt.enc": {
-      "md": "38.2",
-      "tex": "38.2"
+      "md": "44.5",
+      "tex": "44.5"
     },
     "spd77.025u.fast1t.dec": {
-      "md": "89.0",
-      "tex": "89.0"
+      "md": "89.3",
+      "tex": "89.3"
     },
     "spd77.025u.fast1t.enc": {
-      "md": "11.5",
-      "tex": "11.5"
+      "md": "12.3",
+      "tex": "12.3"
     },
     "spd77.025u.fastmt.dec": {
-      "md": "570.0",
-      "tex": "570.0"
+      "md": "579.6",
+      "tex": "579.6"
     },
     "spd77.025u.fastmt.enc": {
-      "md": "69.5",
-      "tex": "69.5"
+      "md": "73.3",
+      "tex": "73.3"
     },
     "spd77.ll.def1t.dec": {
-      "md": "147.3",
-      "tex": "147.3"
+      "md": "159.2",
+      "tex": "159.2"
     },
     "spd77.ll.def1t.enc": {
-      "md": "17.0",
-      "tex": "17.0"
+      "md": "22.5",
+      "tex": "22.5"
     },
     "spd77.ll.defmt.dec": {
-      "md": "829.1",
-      "tex": "829.1"
+      "md": "883.5",
+      "tex": "883.5"
     },
     "spd77.ll.defmt.enc": {
-      "md": "91.1",
-      "tex": "91.1"
+      "md": "113.3",
+      "tex": "113.3"
     },
     "spd77.ll.fast1t.dec": {
-      "md": "150.0",
-      "tex": "150.0"
+      "md": "164.3",
+      "tex": "164.3"
     },
     "spd77.ll.fast1t.enc": {
-      "md": "26.8",
-      "tex": "26.8"
+      "md": "29.1",
+      "tex": "29.1"
     },
     "spd77.ll.fastmt.dec": {
-      "md": "826.0",
-      "tex": "826.0"
+      "md": "897.5",
+      "tex": "897.5"
     },
     "spd77.ll.fastmt.enc": {
-      "md": "154.9",
-      "tex": "154.9"
+      "md": "164.0",
+      "tex": "164.0"
     },
     "spd77.rust_mt.ll.dec": {
       "md": "892.2",
@@ -510,20 +510,20 @@
       "tex": "19"
     },
     "verus.verified": {
-      "md": "4,105",
-      "tex": "4{,}105"
+      "md": "4,119",
+      "tex": "4{,}119"
     },
     "verus.verified_plain": {
-      "md": "4,105",
-      "tex": "4,105"
+      "md": "4,119",
+      "tex": "4,119"
     }
   },
   "source_sha256": {
-    "docs/experiments/corpus_appendix_rd.json": "b71c94223c4088618b99487dfe4cc8f9a948152b1d060b33dc64a566b3cd2e44",
-    "docs/experiments/corpus_tolerance_results.json": "751a25a725582105f6290951c2d4f40d2e20aa7095ebfad375e507935b50e27d",
-    "docs/experiments/dev_speed_pareto.json": "7154545ec06a3c59a7d2488c760d5b90320a3588a18326bc23bb555d503e90ec",
+    "docs/experiments/corpus_appendix_rd.json": "46c724c9425e3b05964d8a640fc0ea7084af7eef036f7153f2d9c5c0959f3617",
+    "docs/experiments/corpus_tolerance_results.json": "949c28a661f2d17cc4baf4fd25c56e1d69471475a1c2198fa0fa14714ef9028e",
+    "docs/experiments/dev_speed_pareto.json": "557cb09b000ceb443a1931777232ed87f33449b22e34ff82bcd68d9a2d6ad89c",
     "docs/experiments/earthcompress_and_hpc_codecs.json": "cc6b2cfacfe4c3746121ea70e1c6075bcdb8d67e02466225711243ca4a74227d",
-    "docs/experiments/heldout_v2_results.json": "02cf885d2417609d4ee22d75c10ef66a4d6124c4c9e3d61fcbeb5306ad5431a9",
+    "docs/experiments/heldout_v2_results.json": "09edfaac2987c91a8d07325d212b0ea7a26f4f2cb9ff8938d4d0c9551480277c",
     "docs/experiments/lpcodec_micro_results.json": "84d4f7919b2837a439eba52393cea87a1bacfb118222c503a130a966597becb4"
   }
 }

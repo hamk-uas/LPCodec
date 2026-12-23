@@ -97,7 +97,7 @@ pub open spec fn eval_q4_pair_sat64_spec(s1: i64, s2: i64, c1: i32, c2: i32) -> 
     sat_signed_spec(num >> 4u32, 64)
 }
 
-#[inline]
+#[inline(always)]
 pub(crate) fn eval_q4_pair_sat64(s1: i64, s2: i64, c1: i32, c2: i32) -> (res: i64)
     requires
         -32 <= c1 <= 32,
@@ -129,7 +129,7 @@ pub open spec fn eval_q4_1lag_sat64_spec(s1: i64, a1: i32) -> i64 {
     sat_signed_spec(num >> 4u32, 64)
 }
 
-#[inline]
+#[inline(always)]
 pub(crate) fn eval_q4_1lag_sat64(s1: i64, a1: i32) -> (res: i64)
     requires
         -32 <= a1 <= 32,
@@ -152,24 +152,34 @@ pub open spec fn sat_add_i64_spec(a: i64, b: i64) -> i64 {
     sat_signed_spec(((a as int) + (b as int)) as i128, 64)
 }
 
-#[inline]
+#[inline(always)]
 pub(crate) fn sat_add_i64(a: i64, b: i64) -> (res: i64)
     ensures
         res == sat_add_i64_spec(a, b),
 {
-    sat_signed((a as i128) + (b as i128), 64)
+    proof { reveal(crate::predictor::sat_signed_spec); }
+    if b >= 0 {
+        if a > i64::MAX - b { i64::MAX } else { a + b }
+    } else {
+        if a < i64::MIN - b { i64::MIN } else { a + b }
+    }
 }
 
 pub open spec fn sat_sub_i64_spec(a: i64, b: i64) -> i64 {
     sat_signed_spec(((a as int) - (b as int)) as i128, 64)
 }
 
-#[inline]
+#[inline(always)]
 pub(crate) fn sat_sub_i64(a: i64, b: i64) -> (res: i64)
     ensures
         res == sat_sub_i64_spec(a, b),
 {
-    sat_signed((a as i128) - (b as i128), 64)
+    proof { reveal(crate::predictor::sat_signed_spec); }
+    if b >= 0 {
+        if a < i64::MIN + b { i64::MIN } else { a - b }
+    } else {
+        if a > i64::MAX + b { i64::MAX } else { a - b }
+    }
 }
 
 pub open spec fn sat_mul_256_i64_spec(a: i64) -> i64 {
@@ -535,8 +545,8 @@ pub open spec fn int_dither_recon_wide_rev0_spec(dt: Rev0Dtype, q: i64, step: u6
 
 /// Unclipped `i128` signed reconstruction for arbitrary `1..=64`-bit integer odd-step dither.
 /// Guards `u128` software divisions behind native `u64` fast paths (`<= 62`-bit unsigned and all `1..=64`-bit signed).
-#[inline]
 #[cfg_attr(verus_only, verifier::rlimit(50))]
+#[inline(always)]
 pub(crate) fn int_dither_recon_wide_rev0(dt: Rev0Dtype, q: i64, step: u64, d: i64) -> (res: i128)
     requires
         dt.is_canonical_spec(),
@@ -624,6 +634,38 @@ pub(crate) fn int_dither_recon_wide_rev0(dt: Rev0Dtype, q: i64, step: u64, d: i6
                 by (bit_vector)
                 requires w1 <= 63u32, half64 == (1u64 << w1);
         }
+        // Division-free signed fast path: whenever `|q| * step <= half64`, mathematically
+        // `|q| <= half64 / step < q_cap`, so `qc == q` without executing a 64-bit division!
+        if q >= -0xFFFF_FFFFi64 && q <= 0xFFFF_FFFFi64 && step <= 0xFFFF_FFFFu64 {
+            let q_abs: u64 = if q >= 0 { q as u64 } else { (0i64 - q) as u64 };
+            proof {
+                assert((q_abs as nat) * (step as nat) <= (u64::MAX as nat)) by (nonlinear_arith)
+                    requires q_abs <= 0xFFFF_FFFFu64, step <= 0xFFFF_FFFFu64;
+            }
+            let prod64: u64 = q_abs * step;
+            if prod64 <= half64 {
+                proof {
+                    let half_u: u128 = half64 as u128;
+                    let step_u: u128 = step as u128;
+                    let hq_u: u128 = half_u / step_u;
+                    assert(((q_abs as int) * (step as int)) / (step as int) == q_abs as int) by (nonlinear_arith)
+                        requires step >= 1, q_abs >= 0;
+                    vstd::arithmetic::div_mod::lemma_div_is_ordered(
+                        (q_abs as int) * (step as int),
+                        half_u as int,
+                        step_u as int,
+                    );
+                    assert((q_abs as int) <= (hq_u as int));
+                    assert(-((hq_u as int) + 2) <= (q as int) && (q as int) <= (hq_u as int) + 2);
+                    assert(
+                        -0x1_0000_0000_0000_0000i128 <= (q as i128) * s128
+                        && (q as i128) * s128 <= 0x1_0000_0000_0000_0000i128
+                    ) by (nonlinear_arith)
+                        requires -0xFFFF_FFFFi64 <= q <= 0xFFFF_FFFFi64, 1 <= s128 <= 0xFFFF_FFFFi128;
+                }
+                return ((q as i128) * s128) - (d as i128);
+            }
+        }
         let hq64: u64 = half64 / step;
         let hq_u: u128 = hq64 as u128;
         let q_cap_u: u128 = hq_u + 2;
@@ -696,7 +738,7 @@ pub open spec fn int_dither_recon_rev0_spec(dt: Rev0Dtype, q: i64, step: u64, d:
 }
 
 /// Clamped native-`Rev0Dtype` (`1..=64`-bit) integer odd-step subtractive dither reconstruction.
-#[inline]
+#[inline(always)]
 pub(crate) fn int_dither_recon_rev0(dt: Rev0Dtype, q: i64, step: u64, d: i64) -> (res: u64)
     requires
         dt.is_canonical_spec(),
@@ -1221,7 +1263,7 @@ pub open spec fn eval_scale_predict_q_rev0_spec(
     }
 }
 
-#[inline]
+#[inline(always)]
 fn eval_scale_predict_q_rev0<'a>(
     scale: Rev0DitherScale<'a>,
     idx: usize,
@@ -1268,7 +1310,7 @@ pub open spec fn eval_scale_recon_y_q8_rev0_spec(
     }
 }
 
-#[inline]
+#[inline(always)]
 fn eval_scale_recon_y_q8_rev0<'a>(
     scale: Rev0DitherScale<'a>,
     idx: usize,
@@ -2260,18 +2302,7 @@ fn make_zero_i64_vec_dither(len: usize) -> (v: Vec<i64>)
     ensures
         v@ == Seq::new(len as nat, |_i: int| 0i64),
 {
-    let mut v: Vec<i64> = Vec::with_capacity(len);
-    let mut i: usize = 0;
-    while i < len
-        invariant
-            0 <= i <= len,
-            v@.len() == i,
-            forall|k: int| 0 <= k < i ==> #[trigger] v@[k] == 0i64,
-        decreases len - i,
-    {
-        v.push(0);
-        i += 1;
-    }
+    let v: Vec<i64> = vec![0i64; len];
     proof { assert(v@ =~= Seq::new(len as nat, |_i: int| 0i64)); }
     v
 }
@@ -2280,18 +2311,7 @@ fn make_zero_usize_vec_dither(len: usize) -> (v: Vec<usize>)
     ensures
         v@ == Seq::new(len as nat, |_i: int| 0usize),
 {
-    let mut v: Vec<usize> = Vec::with_capacity(len);
-    let mut i: usize = 0;
-    while i < len
-        invariant
-            0 <= i <= len,
-            v@.len() == i,
-            forall|k: int| 0 <= k < i ==> #[trigger] v@[k] == 0usize,
-        decreases len - i,
-    {
-        v.push(0);
-        i += 1;
-    }
+    let v: Vec<usize> = vec![0usize; len];
     proof { assert(v@ =~= Seq::new(len as nat, |_i: int| 0usize)); }
     v
 }
@@ -3021,7 +3041,7 @@ pub open spec fn eval_dither_elem_dc_spec(
     }
 }
 
-#[inline]
+#[inline(always)]
 fn eval_dither_elem_dc_exec(
     dc: &DitherDcRev0,
     strides: &[usize],
@@ -3197,6 +3217,7 @@ fn eval_dither_stage_preds_exec(
     idx: usize,
     n: usize,
     m: usize,
+    all_valid: bool,
 ) -> (y_hat_q8: i64)
     requires
         idx < n,
@@ -3210,6 +3231,7 @@ fn eval_dither_stage_preds_exec(
         old(stage_preds)@.len() == m,
         fg_valid@.len() == n,
         stages@.len() == (n as nat) * (m as nat),
+        all_valid ==> forall|k: int| 0 <= k < n ==> #[trigger] fg_valid@[k],
         forall|k: int| 0 <= k < m ==> 1 <= (#[trigger] strides@[k] as nat) <= (n as nat) + 1,
         forall|k: int| 0 <= k < m ==> -15 <= #[trigger] a1s@[k] <= 16,
         forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
@@ -3259,11 +3281,14 @@ fn eval_dither_stage_preds_exec(
     let mut y_hat_q8: i64 = 0;
     let mut sp_acc: Ghost<Seq<i64>> = Ghost(Seq::empty());
     let mut a: usize = 0;
+    let mut plane_base: usize = 0;
     while a < m
         invariant
             0 <= a <= m <= 15,
             idx < n,
             n <= (usize::MAX / 32),
+            plane_base as nat == (a as nat) * (n as nat),
+            all_valid ==> forall|k: int| 0 <= k < n ==> #[trigger] fg_valid@[k],
             eff_shape@.len() == m,
             strides@.len() == m,
             preds@.len() == m,
@@ -3305,39 +3330,59 @@ fn eval_dither_stage_preds_exec(
             ),
         decreases m - a,
     {
-        proof { reveal(eval_dither_stage_preds_loop_spec); }
-        let st_a: usize = strides[a];
-        let ca: usize = coord[a];
-        let p_a: i64 = if eff_shape[a] < 2 {
-            0
-        } else {
-            let pred_a = preds[a];
-            match pred_a {
-                DitherAxisPred::Zero => 0,
-                DitherAxisPred::Ar2(c) => {
-                    if ca >= 2 && idx >= 2 * st_a && fg_valid[idx - st_a] && fg_valid[idx - 2 * st_a] {
+        proof {
+            reveal(eval_dither_stage_preds_loop_spec);
+            assert(
+                (plane_base as nat) + (n as nat) <= (m as nat) * (n as nat)
+                && (m as nat) * (n as nat) <= (usize::MAX as nat)
+            ) by (nonlinear_arith)
+                requires
+                    a < m,
+                    m <= 15,
+                    n <= (usize::MAX / 32),
+                    plane_base as nat == (a as nat) * (n as nat);
+        }
+        let pred_a = preds[a];
+        let p_a: i64 = match pred_a {
+            DitherAxisPred::Zero => 0,
+            DitherAxisPred::Ar2(c) => {
+                if eff_shape[a] < 2 {
+                    0
+                } else {
+                    let st_a: usize = strides[a];
+                    let ca: usize = coord[a];
+                    if ca >= 2
+                        && idx >= 2 * st_a
+                        && (all_valid || (fg_valid[idx - st_a] && fg_valid[idx - 2 * st_a]))
+                    {
                         if c.c1 == 0 && c.c2 == 0 {
                             0
                         } else {
-                            let o1 = stage_offset(a, idx - st_a, n, m);
-                            let o2 = stage_offset(a, idx - 2 * st_a, n, m);
+                            let o1 = plane_base + (idx - st_a);
+                            let o2 = plane_base + (idx - 2 * st_a);
                             eval_q4_pair_sat64(stages[o1], stages[o2], c.c1, c.c2)
                         }
-                    } else if ca >= 1 && idx >= st_a && fg_valid[idx - st_a] {
+                    } else if ca >= 1 && idx >= st_a && (all_valid || fg_valid[idx - st_a]) {
                         let a1 = a1s[a];
                         if a1 == 0 {
                             0
                         } else {
-                            let o1 = stage_offset(a, idx - st_a, n, m);
+                            let o1 = plane_base + (idx - st_a);
                             eval_q4_1lag_sat64(stages[o1], a1)
                         }
                     } else {
                         0
                     }
                 }
-                DitherAxisPred::Ema(_) => {
-                    if ca >= 1 && idx >= st_a && fg_valid[idx - st_a] {
-                        let o1 = stage_offset(a, idx - st_a, n, m);
+            }
+            DitherAxisPred::Ema(_) => {
+                if eff_shape[a] < 2 {
+                    0
+                } else {
+                    let st_a: usize = strides[a];
+                    let ca: usize = coord[a];
+                    if ca >= 1 && idx >= st_a && (all_valid || fg_valid[idx - st_a]) {
+                        let o1 = plane_base + (idx - st_a);
                         stages[o1]
                     } else {
                         0
@@ -3349,8 +3394,10 @@ fn eval_dither_stage_preds_exec(
         sp_acc = Ghost(sp_acc@.push(p_a));
         proof {
             assert(forall|k: int| 0 <= k <= a as int ==> #[trigger] stage_preds@[k] == sp_acc@[k]);
+            assert(((a + 1) as nat) * (n as nat) == (a as nat) * (n as nat) + (n as nat)) by (nonlinear_arith);
         }
         y_hat_q8 = sat_add_i64(y_hat_q8, p_a);
+        plane_base += n;
         a += 1;
     }
     proof {
@@ -3485,11 +3532,13 @@ fn update_dither_stages_exec(
     proof { reveal(update_dither_stages_spec); }
     let mut cur_r: i64 = cur_r_init;
     let mut ua: usize = 0;
+    let mut dst_off: usize = idx;
     while ua < m
         invariant
             0 <= ua <= m <= 15,
             idx < n,
             n <= (usize::MAX / 32),
+            dst_off as nat == (ua as nat) * (n as nat) + (idx as nat),
             strides@.len() == m,
             preds@.len() == m,
             coord@.len() == m,
@@ -3524,7 +3573,20 @@ fn update_dither_stages_exec(
             ),
         decreases m - ua,
     {
-        proof { reveal(update_dither_stages_loop_spec); }
+        proof {
+            reveal(update_dither_stages_loop_spec);
+            assert(
+                (dst_off as nat) < (m as nat) * (n as nat)
+                && (dst_off as nat) + (n as nat) <= ((m as nat) + 1) * (n as nat)
+                && ((m as nat) + 1) * (n as nat) <= (usize::MAX as nat)
+            ) by (nonlinear_arith)
+                requires
+                    ua < m,
+                    m <= 15,
+                    idx < n,
+                    n <= (usize::MAX / 32),
+                    dst_off as nat == (ua as nat) * (n as nat) + (idx as nat);
+        }
         let st_a: usize = strides[ua];
         let pred_ua = preds[ua];
         let stored: i64 = match pred_ua {
@@ -3537,11 +3599,14 @@ fn update_dither_stages_exec(
             }
             _ => cur_r,
         };
-        let dst_off = stage_offset(ua, idx, n, m);
         stages.set(dst_off, stored);
         if ua + 1 < m {
             cur_r = sat_sub_i64(cur_r, stage_preds[ua]);
         }
+        proof {
+            assert(((ua + 1) as nat) * (n as nat) == (ua as nat) * (n as nat) + (n as nat)) by (nonlinear_arith);
+        }
+        dst_off += n;
         ua += 1;
     }
     proof { reveal(update_dither_stages_loop_spec); }
@@ -3582,7 +3647,7 @@ pub open spec fn advance_dither_coord_spec(
     advance_dither_coord_loop_spec(eff_shape, coord, m as nat)
 }
 
-#[inline]
+#[inline(always)]
 fn advance_dither_coord_exec(eff_shape: &[usize], coord: &mut Vec<usize>, m: usize)
     requires
         eff_shape@.len() == m,
@@ -3903,10 +3968,25 @@ fn decode_dither_pipe_run_exec<'r, 'a>(
     let mut stages = make_zero_i64_vec_dither(n * m);
     let mut coord = make_zero_usize_vec_dither(m);
     let mut stage_preds = make_zero_i64_vec_dither(m);
+    let mut all_valid = true;
+    let mut vi: usize = 0;
+    while vi < n && all_valid
+        invariant
+            0 <= vi <= n,
+            fg_valid@.len() == n,
+            all_valid ==> forall|k: int| 0 <= k < vi ==> #[trigger] fg_valid@[k],
+        decreases n - vi,
+    {
+        if !fg_valid[vi] {
+            all_valid = false;
+        }
+        vi += 1;
+    }
 
     let mut idx: usize = 0;
     while idx < n
         invariant
+            all_valid ==> forall|k: int| 0 <= k < n ==> #[trigger] fg_valid@[k],
             d0.wf_for(data),
             d1.wf_for(data),
             d2.wf_for(data),
@@ -3972,7 +4052,7 @@ fn decode_dither_pipe_run_exec<'r, 'a>(
         decreases n - idx,
     {
         proof { reveal(decode_dither_pipe_loop_spec); }
-        if fg_valid[idx] {
+        if all_valid || fg_valid[idx] {
             let y_hat_q8 = eval_dither_stage_preds_exec(
                 eff_shape,
                 strides,
@@ -3985,8 +4065,18 @@ fn decode_dither_pipe_run_exec<'r, 'a>(
                 idx,
                 n,
                 m,
+                all_valid,
             );
-            let elem_dc = eval_dither_elem_dc_exec(dc, strides, eff_shape, idx);
+            let elem_dc = match scale {
+                Rev0DitherScale::Uniform => 0i64,
+                _ => eval_dither_elem_dc_exec(dc, strides, eff_shape, idx),
+            };
+            proof {
+                if matches!(scale, Rev0DitherScale::Uniform) {
+                    reveal(eval_scale_predict_q_rev0_spec);
+                    reveal(eval_scale_recon_y_q8_rev0_spec);
+                }
+            }
             let pred_tup =
                 eval_scale_predict_q_rev0(scale, idx, n, y_hat_q8, u_q8_perm[idx], elem_dc);
             let q_hat = pred_tup.0;
@@ -3997,11 +4087,38 @@ fn decode_dither_pipe_run_exec<'r, 'a>(
             } else {
                 let bi = pipe_band_index(d_b);
                 if bi == 0 {
-                    d0.next_residual(fn_b, Ghost(data))?
+                    if d0.mode == 0 {
+                        proof { reveal(pipe_band_next_spec); }
+                        0
+                    } else if d0.mode == 1 && d0.has_pending && d0.zero_rem > 0 {
+                        proof { reveal(pipe_band_next_spec); }
+                        d0.zero_rem -= 1;
+                        0
+                    } else {
+                        d0.next_residual(fn_b, Ghost(data))?
+                    }
                 } else if bi == 1 {
-                    d1.next_residual(fn_b, Ghost(data))?
+                    if d1.mode == 0 {
+                        proof { reveal(pipe_band_next_spec); }
+                        0
+                    } else if d1.mode == 1 && d1.has_pending && d1.zero_rem > 0 {
+                        proof { reveal(pipe_band_next_spec); }
+                        d1.zero_rem -= 1;
+                        0
+                    } else {
+                        d1.next_residual(fn_b, Ghost(data))?
+                    }
                 } else {
-                    d2.next_residual(fn_b, Ghost(data))?
+                    if d2.mode == 0 {
+                        proof { reveal(pipe_band_next_spec); }
+                        0
+                    } else if d2.mode == 1 && d2.has_pending && d2.zero_rem > 0 {
+                        proof { reveal(pipe_band_next_spec); }
+                        d2.zero_rem -= 1;
+                        0
+                    } else {
+                        d2.next_residual(fn_b, Ghost(data))?
+                    }
                 }
             };
             let qi = wrapping_add_i64_exec(q_hat, r_i);
@@ -5419,8 +5536,18 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
                 idx,
                 n,
                 m,
+                false,
             );
-            let elem_dc = eval_dither_elem_dc_exec(dc, strides, eff_shape, idx);
+            let elem_dc = match scale {
+                Rev0DitherScale::Uniform => 0i64,
+                _ => eval_dither_elem_dc_exec(dc, strides, eff_shape, idx),
+            };
+            proof {
+                if matches!(scale, Rev0DitherScale::Uniform) {
+                    reveal(eval_scale_predict_q_rev0_spec);
+                    reveal(eval_scale_recon_y_q8_rev0_spec);
+                }
+            }
             let (q_hat, _, _) =
                 eval_scale_predict_q_rev0(scale, idx, n, y_hat_q8, u_q8_perm[idx], elem_dc);
             let qi = wrapping_add_i64_exec(q_hat, res_vec[idx]);

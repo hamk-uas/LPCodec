@@ -13,10 +13,10 @@
         "lpcodec": {
           "eligible_corpora": 14,
           "promise_clean_corpora": 14,
-          "equal_corpus_cr": 2.4627,
-          "earth_vol_cr": 3.5342,
-          "bytes_saved_pct": 59.39,
-          "clean_equal_corpus_cr": 2.4627,
+          "equal_corpus_cr": 2.4577,
+          "earth_vol_cr": 3.5152,
+          "bytes_saved_pct": 59.31,
+          "clean_equal_corpus_cr": 2.4577,
           "mean_abs_lag1": null
         },
         "lpcodec-fast": {
@@ -105,10 +105,10 @@
         "lpcodec": {
           "eligible_corpora": 27,
           "promise_clean_corpora": 27,
-          "equal_corpus_cr": 2.4252,
-          "earth_vol_cr": 2.332,
-          "bytes_saved_pct": 58.77,
-          "clean_equal_corpus_cr": 2.4252,
+          "equal_corpus_cr": 2.4226,
+          "earth_vol_cr": 2.33,
+          "bytes_saved_pct": 58.72,
+          "clean_equal_corpus_cr": 2.4226,
           "mean_abs_lag1": null
         },
         "lpcodec-fast": {
@@ -889,8 +889,8 @@
             "tau": null,
             "ratio": 2.38134,
             "compressed_bytes": 6604945,
-            "enc_mbs": 7.24,
-            "dec_mbs": 60.52,
+            "enc_mbs": 8.83,
+            "dec_mbs": 64.62,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -2085,8 +2085,8 @@
             "tau": null,
             "ratio": 2.57422,
             "compressed_bytes": 9165093,
-            "enc_mbs": 7.06,
-            "dec_mbs": 59.12,
+            "enc_mbs": 7.89,
+            "dec_mbs": 62.86,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -3167,10 +3167,10 @@
             "mode": "lossless",
             "budget_level": "",
             "tau": null,
-            "ratio": 6.61033,
-            "compressed_bytes": 594851,
-            "enc_mbs": 6.27,
-            "dec_mbs": 69.52,
+            "ratio": 6.35196,
+            "compressed_bytes": 619047,
+            "enc_mbs": 9.88,
+            "dec_mbs": 80.12,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -4013,8 +4013,8 @@
             "tau": null,
             "ratio": 2.40117,
             "compressed_bytes": 9825620,
-            "enc_mbs": 7.98,
-            "dec_mbs": 62.34,
+            "enc_mbs": 9.68,
+            "dec_mbs": 67.15,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -5209,8 +5209,8 @@
             "tau": null,
             "ratio": 2.41567,
             "compressed_bytes": 6511087,
-            "enc_mbs": 7.25,
-            "dec_mbs": 61.52,
+            "enc_mbs": 8.41,
+            "dec_mbs": 65.0,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -6291,10 +6291,10 @@
             "mode": "lossless",
             "budget_level": "",
             "tau": null,
-            "ratio": 4.49214,
-            "compressed_bytes": 1750684,
-            "enc_mbs": 5.53,
-            "dec_mbs": 58.72,
+            "ratio": 4.44004,
+            "compressed_bytes": 1771226,
+            "enc_mbs": 7.56,
+            "dec_mbs": 62.93,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -7233,8 +7233,8 @@
             "tau": null,
             "ratio": 1.82625,
             "compressed_bytes": 34450207,
-            "enc_mbs": 20.33,
-            "dec_mbs": 110.78,
+            "enc_mbs": 22.16,
+            "dec_mbs": 121.63,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -8829,8 +8829,8 @@
             "tau": null,
             "ratio": 1.68268,
             "compressed_bytes": 18694764,
-            "enc_mbs": 23.01,
-            "dec_mbs": 111.0,
+            "enc_mbs": 24.85,
+            "dec_mbs": 119.65,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -10425,8 +10425,8 @@
             "tau": null,
             "ratio": 2.98421,
             "compressed_bytes": 5270614,
-            "enc_mbs": 19.67,
-            "dec_mbs": 113.32,
+            "enc_mbs": 22.17,
+            "dec_mbs": 122.21,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -11957,8 +11957,8 @@
             "tau": null,
             "ratio": 2.09101,
             "compressed_bytes": 89324264,
-            "enc_mbs": 23.78,
-            "dec_mbs": 190.45,
+            "enc_mbs": 26.57,
+            "dec_mbs": 203.54,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -13473,8 +13473,8 @@
             "tau": null,
             "ratio": 1.99531,
             "compressed_bytes": 26276053,
-            "enc_mbs": 26.28,
-            "dec_mbs": 213.99,
+            "enc_mbs": 28.27,
+            "dec_mbs": 219.07,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -15051,10 +15051,10 @@
             "mode": "lossless",
             "budget_level": "",
             "tau": null,
-            "ratio": 13.11182,
-            "compressed_bytes": 7197462,
-            "enc_mbs": 11.19,
-            "dec_mbs": 164.5,
+            "ratio": 12.63265,
+            "compressed_bytes": 7470472,
+            "enc_mbs": 20.93,
+            "dec_mbs": 177.25,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -16345,8 +16345,8 @@
             "tau": null,
             "ratio": 3.05235,
             "compressed_bytes": 82447251,
-            "enc_mbs": 8.56,
-            "dec_mbs": 59.64,
+            "enc_mbs": 10.43,
+            "dec_mbs": 64.65,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -16661,8 +16661,8 @@
             "tau": null,
             "ratio": 1.23182,
             "compressed_bytes": 51074634,
-            "enc_mbs": 27.68,
-            "dec_mbs": 168.28,
+            "enc_mbs": 29.81,
+            "dec_mbs": 182.15,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -17297,8 +17297,8 @@
             "tau": null,
             "ratio": 2.14734,
             "compressed_bytes": 48831469,
-            "enc_mbs": 18.55,
-            "dec_mbs": 112.15,
+            "enc_mbs": 20.64,
+            "dec_mbs": 119.55,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -18893,8 +18893,8 @@
             "tau": null,
             "ratio": 2.10139,
             "compressed_bytes": 74848596,
-            "enc_mbs": 18.5,
-            "dec_mbs": 112.4,
+            "enc_mbs": 20.47,
+            "dec_mbs": 121.89,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -20393,8 +20393,8 @@
             "tau": null,
             "ratio": 3.1272,
             "compressed_bytes": 25148109,
-            "enc_mbs": 15.33,
-            "dec_mbs": 113.14,
+            "enc_mbs": 17.34,
+            "dec_mbs": 120.47,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -21381,8 +21381,8 @@
             "tau": null,
             "ratio": 3.12016,
             "compressed_bytes": 40327832,
-            "enc_mbs": 17.98,
-            "dec_mbs": 112.64,
+            "enc_mbs": 21.8,
+            "dec_mbs": 124.37,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -21697,8 +21697,8 @@
             "tau": null,
             "ratio": 1.33463,
             "compressed_bytes": 78566952,
-            "enc_mbs": 18.92,
-            "dec_mbs": 205.98,
+            "enc_mbs": 19.84,
+            "dec_mbs": 213.32,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -22027,10 +22027,10 @@
             "mode": "lossless",
             "budget_level": "",
             "tau": null,
-            "ratio": 31.03001,
-            "compressed_bytes": 422404,
-            "enc_mbs": 4.87,
-            "dec_mbs": 148.5,
+            "ratio": 30.9057,
+            "compressed_bytes": 424103,
+            "enc_mbs": 33.26,
+            "dec_mbs": 153.69,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -22761,8 +22761,8 @@
             "tau": null,
             "ratio": 3.68315,
             "compressed_bytes": 135306895,
-            "enc_mbs": 17.62,
-            "dec_mbs": 102.99,
+            "enc_mbs": 21.26,
+            "dec_mbs": 111.31,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -24789,8 +24789,8 @@
             "tau": null,
             "ratio": 2.57125,
             "compressed_bytes": 193818095,
-            "enc_mbs": 17.86,
-            "dec_mbs": 102.81,
+            "enc_mbs": 20.7,
+            "dec_mbs": 111.89,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -26753,8 +26753,8 @@
             "tau": null,
             "ratio": 1.71258,
             "compressed_bytes": 290997517,
-            "enc_mbs": 14.22,
-            "dec_mbs": 104.83,
+            "enc_mbs": 16.62,
+            "dec_mbs": 115.54,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -28685,8 +28685,8 @@
             "tau": null,
             "ratio": 3.52386,
             "compressed_bytes": 141423005,
-            "enc_mbs": 14.39,
-            "dec_mbs": 100.96,
+            "enc_mbs": 16.95,
+            "dec_mbs": 109.6,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -30649,8 +30649,8 @@
             "tau": null,
             "ratio": 2.13551,
             "compressed_bytes": 233365789,
-            "enc_mbs": 18.31,
-            "dec_mbs": 99.73,
+            "enc_mbs": 21.37,
+            "dec_mbs": 108.64,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -32213,8 +32213,8 @@
             "tau": null,
             "ratio": 2.21785,
             "compressed_bytes": 226939212,
-            "enc_mbs": 9.57,
-            "dec_mbs": 62.33,
+            "enc_mbs": 11.62,
+            "dec_mbs": 69.32,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -32529,8 +32529,8 @@
             "tau": null,
             "ratio": 1.56802,
             "compressed_bytes": 10030914,
-            "enc_mbs": 30.8,
-            "dec_mbs": 224.23,
+            "enc_mbs": 32.0,
+            "dec_mbs": 233.71,
             "fidelity_ok": true,
             "mean_abs_lag1": null,
             "mean_spread": null,
@@ -32657,7 +32657,7 @@
   },
   "part_b_nonearth": {
     "suite": "lpcodec_heldout_v2_part_b_nonearth",
-    "codec_version": "2.0.0",
+    "codec_version": "2.0.1",
     "dataset_count": 15,
     "total_bytes": 256585384,
     "aggregates": {
@@ -32665,7 +32665,7 @@
         "lpcodec2": {
           "eligible_count": 15,
           "complete": true,
-          "non_earth_vol_cr": 1.9344,
+          "non_earth_vol_cr": 1.9343,
           "bytes_saved_pct": 48.3
         },
         "lpcodec2_fast": {
@@ -32705,25 +32705,25 @@
         "0.25sigma": {
           "eligible_count": 15,
           "complete": true,
-          "non_earth_vol_cr": 5.8283,
+          "non_earth_vol_cr": 5.8282,
           "bytes_saved_pct": 82.84
         },
         "0.50sigma": {
           "eligible_count": 15,
           "complete": true,
-          "non_earth_vol_cr": 6.9258,
+          "non_earth_vol_cr": 6.9256,
           "bytes_saved_pct": 85.56
         },
         "1.00sigma": {
           "eligible_count": 15,
           "complete": true,
-          "non_earth_vol_cr": 8.5087,
+          "non_earth_vol_cr": 8.5085,
           "bytes_saved_pct": 88.25
         },
         "vq_xovr": {
           "eligible_count": 15,
           "complete": true,
-          "non_earth_vol_cr": 16.9208,
+          "non_earth_vol_cr": 16.92,
           "bytes_saved_pct": 94.09
         }
       }
@@ -32771,38 +32771,38 @@
           "lpcodec2": {
             "bytes": 3949605,
             "ratio": 5.5639,
-            "enc_mbs_diag": 44.85,
-            "dec_mbs_diag": 264.32
+            "enc_mbs_diag": 81.01,
+            "dec_mbs_diag": 498.69
           },
           "lpcodec2_fast": {
             "bytes": 4070547,
             "ratio": 5.3985,
-            "enc_mbs_diag": 72.34,
-            "dec_mbs_diag": 329.4
+            "enc_mbs_diag": 130.66,
+            "dec_mbs_diag": 635.95
           },
           "zstd_3": {
             "bytes": 7862108,
             "ratio": 2.7951,
-            "enc_mbs_diag": 85.91,
-            "dec_mbs_diag": 605.76
+            "enc_mbs_diag": 353.25,
+            "dec_mbs_diag": 1257.08
           },
           "blosc_zstd3_bitshf": {
             "bytes": 7461503,
             "ratio": 2.9451,
-            "enc_mbs_diag": 130.7,
-            "dec_mbs_diag": 768.56
+            "enc_mbs_diag": 209.63,
+            "dec_mbs_diag": 1181.12
           },
           "pcodec": {
             "bytes": 6592114,
             "ratio": 3.3335,
-            "enc_mbs_diag": 107.08,
-            "dec_mbs_diag": 821.29
+            "enc_mbs_diag": 169.72,
+            "dec_mbs_diag": 1182.65
           },
           "geozl_med_entropy": {
             "bytes": 6310382,
             "ratio": 3.4824,
-            "enc_mbs_diag": 321.69,
-            "dec_mbs_diag": 365.99
+            "enc_mbs_diag": 463.73,
+            "dec_mbs_diag": 528.8
           },
           "falcons": {
             "bytes": 9261327,
@@ -32817,8 +32817,8 @@
             "lpcodec2_dither": {
               "bytes": 3949605,
               "ratio": 5.5639,
-              "enc_mbs_diag": 48.39,
-              "dec_mbs_diag": 376.99,
+              "enc_mbs_diag": 81.54,
+              "dec_mbs_diag": 642.42,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -32832,8 +32832,8 @@
             "lpcodec2_undith": {
               "bytes": 3949605,
               "ratio": 5.5639,
-              "enc_mbs_diag": 47.81,
-              "dec_mbs_diag": 365.46,
+              "enc_mbs_diag": 83.3,
+              "dec_mbs_diag": 661.57,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -32850,8 +32850,8 @@
             "lpcodec2_dither": {
               "bytes": 3949605,
               "ratio": 5.5639,
-              "enc_mbs_diag": 47.75,
-              "dec_mbs_diag": 368.08,
+              "enc_mbs_diag": 83.8,
+              "dec_mbs_diag": 632.28,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -32865,8 +32865,8 @@
             "lpcodec2_undith": {
               "bytes": 3949605,
               "ratio": 5.5639,
-              "enc_mbs_diag": 47.36,
-              "dec_mbs_diag": 378.64,
+              "enc_mbs_diag": 82.15,
+              "dec_mbs_diag": 643.09,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -32883,8 +32883,8 @@
             "lpcodec2_dither": {
               "bytes": 3949605,
               "ratio": 5.5639,
-              "enc_mbs_diag": 49.37,
-              "dec_mbs_diag": 378.81,
+              "enc_mbs_diag": 85.66,
+              "dec_mbs_diag": 644.27,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -32898,8 +32898,8 @@
             "lpcodec2_undith": {
               "bytes": 3949605,
               "ratio": 5.5639,
-              "enc_mbs_diag": 48.51,
-              "dec_mbs_diag": 383.14,
+              "enc_mbs_diag": 83.57,
+              "dec_mbs_diag": 638.47,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -32916,8 +32916,8 @@
             "lpcodec2_dither": {
               "bytes": 1815733,
               "ratio": 12.1026,
-              "enc_mbs_diag": 14.88,
-              "dec_mbs_diag": 140.67,
+              "enc_mbs_diag": 24.99,
+              "dec_mbs_diag": 241.69,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -32931,8 +32931,8 @@
             "lpcodec2_undith": {
               "bytes": 1593982,
               "ratio": 13.7863,
-              "enc_mbs_diag": 16.32,
-              "dec_mbs_diag": 196.06,
+              "enc_mbs_diag": 29.11,
+              "dec_mbs_diag": 304.67,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -32946,8 +32946,8 @@
             "lerc": {
               "bytes": 3750896,
               "ratio": 5.8586,
-              "enc_mbs_diag": 195.27,
-              "dec_mbs_diag": 904.71,
+              "enc_mbs_diag": 313.06,
+              "dec_mbs_diag": 1219.42,
               "bound_violations": 0,
               "sentinel_violations": 98316,
               "max_norm_err": 1.0,
@@ -32961,8 +32961,8 @@
             "geozl_linear": {
               "bytes": 2396422,
               "ratio": 9.1699,
-              "enc_mbs_diag": 130.75,
-              "dec_mbs_diag": 298.09,
+              "enc_mbs_diag": 162.65,
+              "dec_mbs_diag": 461.6,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -33020,38 +33020,38 @@
           "lpcodec2": {
             "bytes": 11295425,
             "ratio": 2.785,
-            "enc_mbs_diag": 46.89,
-            "dec_mbs_diag": 293.46
+            "enc_mbs_diag": 87.82,
+            "dec_mbs_diag": 411.34
           },
           "lpcodec2_fast": {
             "bytes": 11345060,
             "ratio": 2.7728,
-            "enc_mbs_diag": 59.31,
-            "dec_mbs_diag": 318.59
+            "enc_mbs_diag": 108.38,
+            "dec_mbs_diag": 458.99
           },
           "zstd_3": {
             "bytes": 21650687,
             "ratio": 1.4529,
-            "enc_mbs_diag": 132.07,
-            "dec_mbs_diag": 619.94
+            "enc_mbs_diag": 228.96,
+            "dec_mbs_diag": 846.5
           },
           "blosc_zstd3_bitshf": {
             "bytes": 18402643,
             "ratio": 1.7094,
-            "enc_mbs_diag": 293.24,
-            "dec_mbs_diag": 951.45
+            "enc_mbs_diag": 429.32,
+            "dec_mbs_diag": 1211.99
           },
           "pcodec": {
             "bytes": 17104612,
             "ratio": 1.8391,
-            "enc_mbs_diag": 93.34,
-            "dec_mbs_diag": 715.91
+            "enc_mbs_diag": 141.42,
+            "dec_mbs_diag": 949.08
           },
           "geozl_med_entropy": {
             "bytes": 16409942,
             "ratio": 1.917,
-            "enc_mbs_diag": 302.14,
-            "dec_mbs_diag": 363.08
+            "enc_mbs_diag": 427.43,
+            "dec_mbs_diag": 506.49
           },
           "falcons": {
             "bytes": 24978745,
@@ -33066,8 +33066,8 @@
             "lpcodec2_dither": {
               "bytes": 6998075,
               "ratio": 4.4951,
-              "enc_mbs_diag": 13.54,
-              "dec_mbs_diag": 124.75,
+              "enc_mbs_diag": 26.43,
+              "dec_mbs_diag": 200.78,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -33081,8 +33081,8 @@
             "lpcodec2_undith": {
               "bytes": 6928423,
               "ratio": 4.5403,
-              "enc_mbs_diag": 14.1,
-              "dec_mbs_diag": 179.88,
+              "enc_mbs_diag": 26.39,
+              "dec_mbs_diag": 263.02,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -33096,8 +33096,8 @@
             "geozl_linear": {
               "bytes": 12465145,
               "ratio": 2.5236,
-              "enc_mbs_diag": 198.82,
-              "dec_mbs_diag": 302.31,
+              "enc_mbs_diag": 229.35,
+              "dec_mbs_diag": 435.03,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -33111,8 +33111,8 @@
             "sz3_abs": {
               "bytes": 10107379,
               "ratio": 3.1123,
-              "enc_mbs_diag": 112.12,
-              "dec_mbs_diag": 145.45,
+              "enc_mbs_diag": 168.96,
+              "dec_mbs_diag": 206.34,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -33126,8 +33126,8 @@
             "zfp_acc": {
               "bytes": 22983760,
               "ratio": 1.3687,
-              "enc_mbs_diag": 102.54,
-              "dec_mbs_diag": 43.47,
+              "enc_mbs_diag": 146.63,
+              "dec_mbs_diag": 60.54,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -33159,8 +33159,8 @@
             "lpcodec2_dither": {
               "bytes": 5555287,
               "ratio": 5.6626,
-              "enc_mbs_diag": 12.47,
-              "dec_mbs_diag": 110.94,
+              "enc_mbs_diag": 24.54,
+              "dec_mbs_diag": 174.56,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -33174,8 +33174,8 @@
             "lpcodec2_undith": {
               "bytes": 5422820,
               "ratio": 5.8009,
-              "enc_mbs_diag": 12.74,
-              "dec_mbs_diag": 182.34,
+              "enc_mbs_diag": 24.69,
+              "dec_mbs_diag": 260.07,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -33189,8 +33189,8 @@
             "geozl_linear": {
               "bytes": 10567376,
               "ratio": 2.9768,
-              "enc_mbs_diag": 193.98,
-              "dec_mbs_diag": 304.42,
+              "enc_mbs_diag": 233.19,
+              "dec_mbs_diag": 428.77,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -33204,8 +33204,8 @@
             "sz3_abs": {
               "bytes": 8094788,
               "ratio": 3.8861,
-              "enc_mbs_diag": 116.09,
-              "dec_mbs_diag": 147.21,
+              "enc_mbs_diag": 172.0,
+              "dec_mbs_diag": 215.56,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -33219,8 +33219,8 @@
             "zfp_acc": {
               "bytes": 21017680,
               "ratio": 1.4967,
-              "enc_mbs_diag": 105.64,
-              "dec_mbs_diag": 45.13,
+              "enc_mbs_diag": 153.68,
+              "dec_mbs_diag": 65.09,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.25,
@@ -33252,8 +33252,8 @@
             "lpcodec2_dither": {
               "bytes": 4281661,
               "ratio": 7.347,
-              "enc_mbs_diag": 12.57,
-              "dec_mbs_diag": 103.89,
+              "enc_mbs_diag": 23.54,
+              "dec_mbs_diag": 160.85,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -33267,8 +33267,8 @@
             "lpcodec2_undith": {
               "bytes": 4077858,
               "ratio": 7.7142,
-              "enc_mbs_diag": 13.04,
-              "dec_mbs_diag": 151.82,
+              "enc_mbs_diag": 23.88,
+              "dec_mbs_diag": 222.66,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -33282,8 +33282,8 @@
             "geozl_linear": {
               "bytes": 8755938,
               "ratio": 3.5927,
-              "enc_mbs_diag": 205.37,
-              "dec_mbs_diag": 300.26,
+              "enc_mbs_diag": 239.31,
+              "dec_mbs_diag": 447.92,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -33297,8 +33297,8 @@
             "sz3_abs": {
               "bytes": 6212096,
               "ratio": 5.0639,
-              "enc_mbs_diag": 121.87,
-              "dec_mbs_diag": 152.29,
+              "enc_mbs_diag": 181.05,
+              "dec_mbs_diag": 213.31,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -33312,8 +33312,8 @@
             "zfp_acc": {
               "bytes": 19051600,
               "ratio": 1.6512,
-              "enc_mbs_diag": 120.4,
-              "dec_mbs_diag": 54.9,
+              "enc_mbs_diag": 167.39,
+              "dec_mbs_diag": 73.03,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.25,
@@ -33345,8 +33345,8 @@
             "lpcodec2_dither": {
               "bytes": 3186851,
               "ratio": 9.871,
-              "enc_mbs_diag": 11.95,
-              "dec_mbs_diag": 92.2,
+              "enc_mbs_diag": 22.51,
+              "dec_mbs_diag": 140.37,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -33360,8 +33360,8 @@
             "lpcodec2_undith": {
               "bytes": 2686058,
               "ratio": 11.7113,
-              "enc_mbs_diag": 12.91,
-              "dec_mbs_diag": 144.51,
+              "enc_mbs_diag": 22.61,
+              "dec_mbs_diag": 217.98,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -33375,8 +33375,8 @@
             "geozl_linear": {
               "bytes": 6715113,
               "ratio": 4.6845,
-              "enc_mbs_diag": 243.51,
-              "dec_mbs_diag": 402.55,
+              "enc_mbs_diag": 254.89,
+              "dec_mbs_diag": 606.14,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -33390,8 +33390,8 @@
             "sz3_abs": {
               "bytes": 4190338,
               "ratio": 7.5071,
-              "enc_mbs_diag": 127.89,
-              "dec_mbs_diag": 165.16,
+              "enc_mbs_diag": 183.14,
+              "dec_mbs_diag": 231.22,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -33405,8 +33405,8 @@
             "zfp_acc": {
               "bytes": 17085520,
               "ratio": 1.8412,
-              "enc_mbs_diag": 127.39,
-              "dec_mbs_diag": 61.84,
+              "enc_mbs_diag": 180.62,
+              "dec_mbs_diag": 81.39,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.176471,
@@ -33475,40 +33475,40 @@
         },
         "lossless": {
           "lpcodec2": {
-            "bytes": 158757,
-            "ratio": 90.9696,
-            "enc_mbs_diag": 50.77,
-            "dec_mbs_diag": 755.18
+            "bytes": 159198,
+            "ratio": 90.7176,
+            "enc_mbs_diag": 256.17,
+            "dec_mbs_diag": 1214.15
           },
           "lpcodec2_fast": {
             "bytes": 159198,
             "ratio": 90.7176,
-            "enc_mbs_diag": 180.06,
-            "dec_mbs_diag": 767.22
+            "enc_mbs_diag": 255.58,
+            "dec_mbs_diag": 1406.98
           },
           "zstd_3": {
             "bytes": 268630,
             "ratio": 53.7619,
-            "enc_mbs_diag": 1275.27,
-            "dec_mbs_diag": 2656.05
+            "enc_mbs_diag": 2328.13,
+            "dec_mbs_diag": 4923.09
           },
           "blosc_zstd3_bitshf": {
             "bytes": 639293,
             "ratio": 22.5907,
-            "enc_mbs_diag": 469.47,
-            "dec_mbs_diag": 1525.04
+            "enc_mbs_diag": 678.74,
+            "dec_mbs_diag": 2384.73
           },
           "pcodec": {
             "bytes": 358649,
             "ratio": 40.268,
-            "enc_mbs_diag": 193.8,
-            "dec_mbs_diag": 1175.11
+            "enc_mbs_diag": 327.05,
+            "dec_mbs_diag": 1715.78
           },
           "geozl_med_entropy": {
             "bytes": 333903,
             "ratio": 43.2523,
-            "enc_mbs_diag": 372.74,
-            "dec_mbs_diag": 376.25
+            "enc_mbs_diag": 551.65,
+            "dec_mbs_diag": 574.34
           },
           "falcons": {
             "bytes": 315271,
@@ -33521,10 +33521,10 @@
           "0.25sigma": {
             "exact_fallback": true,
             "lpcodec2_dither": {
-              "bytes": 158757,
-              "ratio": 90.9696,
-              "enc_mbs_diag": 50.09,
-              "dec_mbs_diag": 765.36,
+              "bytes": 159198,
+              "ratio": 90.7176,
+              "enc_mbs_diag": 279.35,
+              "dec_mbs_diag": 1184.16,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -33539,10 +33539,10 @@
           "0.50sigma": {
             "exact_fallback": true,
             "lpcodec2_dither": {
-              "bytes": 158757,
-              "ratio": 90.9696,
-              "enc_mbs_diag": 50.47,
-              "dec_mbs_diag": 894.14,
+              "bytes": 159198,
+              "ratio": 90.7176,
+              "enc_mbs_diag": 234.6,
+              "dec_mbs_diag": 1449.21,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -33557,10 +33557,10 @@
           "1.00sigma": {
             "exact_fallback": true,
             "lpcodec2_dither": {
-              "bytes": 158757,
-              "ratio": 90.9696,
-              "enc_mbs_diag": 51.01,
-              "dec_mbs_diag": 911.23,
+              "bytes": 159198,
+              "ratio": 90.7176,
+              "enc_mbs_diag": 259.55,
+              "dec_mbs_diag": 1490.11,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -33575,10 +33575,10 @@
           "vq_xovr": {
             "exact_fallback": true,
             "lpcodec2_dither": {
-              "bytes": 158757,
-              "ratio": 90.9696,
-              "enc_mbs_diag": 51.47,
-              "dec_mbs_diag": 934.74,
+              "bytes": 159198,
+              "ratio": 90.7176,
+              "enc_mbs_diag": 270.91,
+              "dec_mbs_diag": 1442.74,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -33646,38 +33646,38 @@
           "lpcodec2": {
             "bytes": 26742745,
             "ratio": 1.1965,
-            "enc_mbs_diag": 73.33,
-            "dec_mbs_diag": 399.55
+            "enc_mbs_diag": 122.93,
+            "dec_mbs_diag": 517.52
           },
           "lpcodec2_fast": {
             "bytes": 26742850,
             "ratio": 1.1965,
-            "enc_mbs_diag": 88.33,
-            "dec_mbs_diag": 360.45
+            "enc_mbs_diag": 140.41,
+            "dec_mbs_diag": 534.98
           },
           "zstd_3": {
             "bytes": 29718766,
             "ratio": 1.0767,
-            "enc_mbs_diag": 489.45,
-            "dec_mbs_diag": 773.87
+            "enc_mbs_diag": 810.71,
+            "dec_mbs_diag": 1030.91
           },
           "blosc_zstd3_bitshf": {
             "bytes": 29949416,
             "ratio": 1.0684,
-            "enc_mbs_diag": 459.32,
-            "dec_mbs_diag": 2604.63
+            "enc_mbs_diag": 841.2,
+            "dec_mbs_diag": 3987.16
           },
           "pcodec": {
             "bytes": 26618286,
             "ratio": 1.2021,
-            "enc_mbs_diag": 159.23,
-            "dec_mbs_diag": 1844.97
+            "enc_mbs_diag": 257.66,
+            "dec_mbs_diag": 2649.17
           },
           "geozl_med_entropy": {
             "bytes": 27334780,
             "ratio": 1.1706,
-            "enc_mbs_diag": 426.54,
-            "dec_mbs_diag": 1153.04
+            "enc_mbs_diag": 528.53,
+            "dec_mbs_diag": 1248.15
           },
           "falcons": {
             "bytes": 29683180,
@@ -33692,8 +33692,8 @@
             "lpcodec2_dither": {
               "bytes": 3238771,
               "ratio": 9.8797,
-              "enc_mbs_diag": 23.62,
-              "dec_mbs_diag": 132.35,
+              "enc_mbs_diag": 43.02,
+              "dec_mbs_diag": 246.68,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -33707,8 +33707,8 @@
             "lpcodec2_undith": {
               "bytes": 3222695,
               "ratio": 9.9289,
-              "enc_mbs_diag": 27.33,
-              "dec_mbs_diag": 181.69,
+              "enc_mbs_diag": 51.44,
+              "dec_mbs_diag": 326.25,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -33725,8 +33725,8 @@
             "lpcodec2_dither": {
               "bytes": 2325259,
               "ratio": 13.761,
-              "enc_mbs_diag": 23.09,
-              "dec_mbs_diag": 132.38,
+              "enc_mbs_diag": 43.32,
+              "dec_mbs_diag": 238.73,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -33740,8 +33740,8 @@
             "lpcodec2_undith": {
               "bytes": 2262335,
               "ratio": 14.1438,
-              "enc_mbs_diag": 27.14,
-              "dec_mbs_diag": 181.57,
+              "enc_mbs_diag": 49.98,
+              "dec_mbs_diag": 338.5,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -33758,8 +33758,8 @@
             "lpcodec2_dither": {
               "bytes": 1552051,
               "ratio": 20.6166,
-              "enc_mbs_diag": 20.69,
-              "dec_mbs_diag": 125.75,
+              "enc_mbs_diag": 37.07,
+              "dec_mbs_diag": 204.63,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -33773,8 +33773,8 @@
             "lpcodec2_undith": {
               "bytes": 1458194,
               "ratio": 21.9435,
-              "enc_mbs_diag": 24.95,
-              "dec_mbs_diag": 188.13,
+              "enc_mbs_diag": 44.31,
+              "dec_mbs_diag": 310.15,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -33791,8 +33791,8 @@
             "lpcodec2_dither": {
               "bytes": 904437,
               "ratio": 35.3789,
-              "enc_mbs_diag": 21.51,
-              "dec_mbs_diag": 131.01,
+              "enc_mbs_diag": 39.28,
+              "dec_mbs_diag": 225.71,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -33806,8 +33806,8 @@
             "lpcodec2_undith": {
               "bytes": 407152,
               "ratio": 78.5897,
-              "enc_mbs_diag": 30.0,
-              "dec_mbs_diag": 203.0,
+              "enc_mbs_diag": 49.55,
+              "dec_mbs_diag": 348.53,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -33863,38 +33863,38 @@
           "lpcodec2": {
             "bytes": 1853573,
             "ratio": 1.261,
-            "enc_mbs_diag": 38.14,
-            "dec_mbs_diag": 529.34
+            "enc_mbs_diag": 58.97,
+            "dec_mbs_diag": 909.9
           },
           "lpcodec2_fast": {
             "bytes": 1853707,
             "ratio": 1.2609,
-            "enc_mbs_diag": 66.57,
-            "dec_mbs_diag": 523.86
+            "enc_mbs_diag": 91.45,
+            "dec_mbs_diag": 788.43
           },
           "zstd_3": {
             "bytes": 2122349,
             "ratio": 1.1013,
-            "enc_mbs_diag": 468.91,
-            "dec_mbs_diag": 938.43
+            "enc_mbs_diag": 828.78,
+            "dec_mbs_diag": 1303.55
           },
           "blosc_zstd3_bitshf": {
             "bytes": 1962032,
             "ratio": 1.1913,
-            "enc_mbs_diag": 342.45,
-            "dec_mbs_diag": 1621.52
+            "enc_mbs_diag": 608.59,
+            "dec_mbs_diag": 3631.83
           },
           "pcodec": {
             "bytes": 1889333,
             "ratio": 1.2371,
-            "enc_mbs_diag": 121.22,
-            "dec_mbs_diag": 1494.41
+            "enc_mbs_diag": 236.21,
+            "dec_mbs_diag": 2522.27
           },
           "geozl_med_entropy": {
             "bytes": 1896687,
             "ratio": 1.2323,
-            "enc_mbs_diag": 530.46,
-            "dec_mbs_diag": 757.35
+            "enc_mbs_diag": 933.13,
+            "dec_mbs_diag": 1283.59
           },
           "falcons": {
             "bytes": 2124524,
@@ -33909,8 +33909,8 @@
             "lpcodec2_dither": {
               "bytes": 288662,
               "ratio": 8.097,
-              "enc_mbs_diag": 17.14,
-              "dec_mbs_diag": 168.91,
+              "enc_mbs_diag": 27.38,
+              "dec_mbs_diag": 246.69,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999998,
@@ -33924,8 +33924,8 @@
             "lpcodec2_undith": {
               "bytes": 288564,
               "ratio": 8.0998,
-              "enc_mbs_diag": 19.41,
-              "dec_mbs_diag": 210.42,
+              "enc_mbs_diag": 29.04,
+              "dec_mbs_diag": 344.23,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999991,
@@ -33939,8 +33939,8 @@
             "lerc": {
               "bytes": 414476,
               "ratio": 5.6392,
-              "enc_mbs_diag": 304.85,
-              "dec_mbs_diag": 1289.62,
+              "enc_mbs_diag": 396.93,
+              "dec_mbs_diag": 1786.17,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999998,
@@ -33954,8 +33954,8 @@
             "geozl_linear": {
               "bytes": 300313,
               "ratio": 7.7829,
-              "enc_mbs_diag": 375.09,
-              "dec_mbs_diag": 810.11,
+              "enc_mbs_diag": 519.08,
+              "dec_mbs_diag": 1412.01,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999981,
@@ -33972,8 +33972,8 @@
             "lpcodec2_dither": {
               "bytes": 222094,
               "ratio": 10.5239,
-              "enc_mbs_diag": 17.52,
-              "dec_mbs_diag": 167.38,
+              "enc_mbs_diag": 27.88,
+              "dec_mbs_diag": 258.13,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999995,
@@ -33987,8 +33987,8 @@
             "lpcodec2_undith": {
               "bytes": 221615,
               "ratio": 10.5467,
-              "enc_mbs_diag": 19.94,
-              "dec_mbs_diag": 230.47,
+              "enc_mbs_diag": 31.22,
+              "dec_mbs_diag": 350.6,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -34002,8 +34002,8 @@
             "lerc": {
               "bytes": 345294,
               "ratio": 6.769,
-              "enc_mbs_diag": 302.13,
-              "dec_mbs_diag": 1336.38,
+              "enc_mbs_diag": 381.51,
+              "dec_mbs_diag": 1518.48,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -34017,8 +34017,8 @@
             "geozl_linear": {
               "bytes": 229667,
               "ratio": 10.1769,
-              "enc_mbs_diag": 375.69,
-              "dec_mbs_diag": 805.21,
+              "enc_mbs_diag": 521.67,
+              "dec_mbs_diag": 1428.0,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.99999,
@@ -34035,8 +34035,8 @@
             "lpcodec2_dither": {
               "bytes": 158651,
               "ratio": 14.7323,
-              "enc_mbs_diag": 16.34,
-              "dec_mbs_diag": 160.89,
+              "enc_mbs_diag": 27.28,
+              "dec_mbs_diag": 250.74,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -34050,8 +34050,8 @@
             "lpcodec2_undith": {
               "bytes": 157538,
               "ratio": 14.8364,
-              "enc_mbs_diag": 18.72,
-              "dec_mbs_diag": 238.55,
+              "enc_mbs_diag": 30.35,
+              "dec_mbs_diag": 379.12,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -34065,8 +34065,8 @@
             "lerc": {
               "bytes": 280098,
               "ratio": 8.3446,
-              "enc_mbs_diag": 295.14,
-              "dec_mbs_diag": 1304.91,
+              "enc_mbs_diag": 406.92,
+              "dec_mbs_diag": 1894.0,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999996,
@@ -34080,8 +34080,8 @@
             "geozl_linear": {
               "bytes": 160405,
               "ratio": 14.5712,
-              "enc_mbs_diag": 348.31,
-              "dec_mbs_diag": 712.99,
+              "enc_mbs_diag": 481.84,
+              "dec_mbs_diag": 1175.54,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999995,
@@ -34098,8 +34098,8 @@
             "lpcodec2_dither": {
               "bytes": 88532,
               "ratio": 26.4006,
-              "enc_mbs_diag": 15.64,
-              "dec_mbs_diag": 167.25,
+              "enc_mbs_diag": 24.38,
+              "dec_mbs_diag": 230.68,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999998,
@@ -34113,8 +34113,8 @@
             "lpcodec2_undith": {
               "bytes": 80771,
               "ratio": 28.9374,
-              "enc_mbs_diag": 18.16,
-              "dec_mbs_diag": 219.52,
+              "enc_mbs_diag": 27.9,
+              "dec_mbs_diag": 342.61,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -34128,8 +34128,8 @@
             "lerc": {
               "bytes": 178343,
               "ratio": 13.1056,
-              "enc_mbs_diag": 280.85,
-              "dec_mbs_diag": 1564.78,
+              "enc_mbs_diag": 410.72,
+              "dec_mbs_diag": 1855.69,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -34143,8 +34143,8 @@
             "geozl_linear": {
               "bytes": 85243,
               "ratio": 27.4193,
-              "enc_mbs_diag": 369.41,
-              "dec_mbs_diag": 748.46,
+              "enc_mbs_diag": 458.48,
+              "dec_mbs_diag": 1089.03,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -34202,38 +34202,38 @@
           "lpcodec2": {
             "bytes": 18078334,
             "ratio": 1.5169,
-            "enc_mbs_diag": 73.47,
-            "dec_mbs_diag": 366.03
+            "enc_mbs_diag": 116.63,
+            "dec_mbs_diag": 536.8
           },
           "lpcodec2_fast": {
             "bytes": 18417867,
             "ratio": 1.489,
-            "enc_mbs_diag": 93.37,
-            "dec_mbs_diag": 373.09
+            "enc_mbs_diag": 144.71,
+            "dec_mbs_diag": 554.73
           },
           "zstd_3": {
             "bytes": 24532595,
             "ratio": 1.1178,
-            "enc_mbs_diag": 251.75,
-            "dec_mbs_diag": 1011.47
+            "enc_mbs_diag": 554.42,
+            "dec_mbs_diag": 1263.26
           },
           "blosc_zstd3_bitshf": {
             "bytes": 22513657,
             "ratio": 1.2181,
-            "enc_mbs_diag": 211.15,
-            "dec_mbs_diag": 1775.61
+            "enc_mbs_diag": 309.93,
+            "dec_mbs_diag": 3213.91
           },
           "pcodec": {
             "bytes": 23866758,
             "ratio": 1.149,
-            "enc_mbs_diag": 160.48,
-            "dec_mbs_diag": 1835.89
+            "enc_mbs_diag": 260.77,
+            "dec_mbs_diag": 2645.57
           },
           "geozl_med_entropy": {
             "bytes": 20542918,
             "ratio": 1.3349,
-            "enc_mbs_diag": 495.14,
-            "dec_mbs_diag": 655.61
+            "enc_mbs_diag": 735.57,
+            "dec_mbs_diag": 857.91
           },
           "falcons": {
             "bytes": 24754178,
@@ -34248,8 +34248,8 @@
             "lpcodec2_dither": {
               "bytes": 4792921,
               "ratio": 5.7216,
-              "enc_mbs_diag": 18.46,
-              "dec_mbs_diag": 164.62,
+              "enc_mbs_diag": 30.45,
+              "dec_mbs_diag": 272.12,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999997,
@@ -34263,8 +34263,8 @@
             "lpcodec2_undith": {
               "bytes": 4565843,
               "ratio": 6.0062,
-              "enc_mbs_diag": 20.97,
-              "dec_mbs_diag": 243.73,
+              "enc_mbs_diag": 34.42,
+              "dec_mbs_diag": 355.15,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -34278,8 +34278,8 @@
             "geozl_linear": {
               "bytes": 11437988,
               "ratio": 2.3976,
-              "enc_mbs_diag": 311.21,
-              "dec_mbs_diag": 492.69,
+              "enc_mbs_diag": 396.37,
+              "dec_mbs_diag": 605.26,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.755323,
@@ -34293,8 +34293,8 @@
             "sz3_abs": {
               "bytes": 11607717,
               "ratio": 2.3625,
-              "enc_mbs_diag": 126.15,
-              "dec_mbs_diag": 309.8,
+              "enc_mbs_diag": 216.53,
+              "dec_mbs_diag": 466.01,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -34308,8 +34308,8 @@
             "zfp_acc": {
               "bytes": 18572304,
               "ratio": 1.4766,
-              "enc_mbs_diag": 107.68,
-              "dec_mbs_diag": 64.92,
+              "enc_mbs_diag": 149.82,
+              "dec_mbs_diag": 84.54,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.246636,
@@ -34341,8 +34341,8 @@
             "lpcodec2_dither": {
               "bytes": 4328467,
               "ratio": 6.3356,
-              "enc_mbs_diag": 18.38,
-              "dec_mbs_diag": 165.68,
+              "enc_mbs_diag": 31.14,
+              "dec_mbs_diag": 268.58,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -34356,8 +34356,8 @@
             "lpcodec2_undith": {
               "bytes": 4079696,
               "ratio": 6.7219,
-              "enc_mbs_diag": 20.44,
-              "dec_mbs_diag": 185.61,
+              "enc_mbs_diag": 34.54,
+              "dec_mbs_diag": 353.66,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -34371,8 +34371,8 @@
             "geozl_linear": {
               "bytes": 10390605,
               "ratio": 2.6392,
-              "enc_mbs_diag": 286.93,
-              "dec_mbs_diag": 426.11,
+              "enc_mbs_diag": 415.69,
+              "dec_mbs_diag": 697.46,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.878641,
@@ -34386,8 +34386,8 @@
             "sz3_abs": {
               "bytes": 10040390,
               "ratio": 2.7313,
-              "enc_mbs_diag": 132.69,
-              "dec_mbs_diag": 286.67,
+              "enc_mbs_diag": 251.87,
+              "dec_mbs_diag": 472.82,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -34401,8 +34401,8 @@
             "zfp_acc": {
               "bytes": 17162808,
               "ratio": 1.5978,
-              "enc_mbs_diag": 112.54,
-              "dec_mbs_diag": 65.36,
+              "enc_mbs_diag": 164.43,
+              "dec_mbs_diag": 91.33,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.200392,
@@ -34434,8 +34434,8 @@
             "lpcodec2_dither": {
               "bytes": 3935674,
               "ratio": 6.9679,
-              "enc_mbs_diag": 10.95,
-              "dec_mbs_diag": 162.26,
+              "enc_mbs_diag": 30.65,
+              "dec_mbs_diag": 262.19,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -34449,8 +34449,8 @@
             "lpcodec2_undith": {
               "bytes": 3661299,
               "ratio": 7.4901,
-              "enc_mbs_diag": 18.68,
-              "dec_mbs_diag": 241.05,
+              "enc_mbs_diag": 33.77,
+              "dec_mbs_diag": 348.78,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -34464,8 +34464,8 @@
             "geozl_linear": {
               "bytes": 9450093,
               "ratio": 2.9019,
-              "enc_mbs_diag": 330.9,
-              "dec_mbs_diag": 528.47,
+              "enc_mbs_diag": 439.82,
+              "dec_mbs_diag": 742.1,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.9403,
@@ -34479,8 +34479,8 @@
             "sz3_abs": {
               "bytes": 8948124,
               "ratio": 3.0647,
-              "enc_mbs_diag": 188.19,
-              "dec_mbs_diag": 345.61,
+              "enc_mbs_diag": 320.45,
+              "dec_mbs_diag": 496.11,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -34494,8 +34494,8 @@
             "zfp_acc": {
               "bytes": 15760544,
               "ratio": 1.74,
-              "enc_mbs_diag": 123.01,
-              "dec_mbs_diag": 77.46,
+              "enc_mbs_diag": 174.47,
+              "dec_mbs_diag": 99.47,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.196538,
@@ -34527,8 +34527,8 @@
             "lpcodec2_dither": {
               "bytes": 2037287,
               "ratio": 13.4607,
-              "enc_mbs_diag": 20.52,
-              "dec_mbs_diag": 149.59,
+              "enc_mbs_diag": 36.17,
+              "dec_mbs_diag": 228.54,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -34542,8 +34542,8 @@
             "lpcodec2_undith": {
               "bytes": 1768897,
               "ratio": 15.5031,
-              "enc_mbs_diag": 24.23,
-              "dec_mbs_diag": 228.69,
+              "enc_mbs_diag": 42.1,
+              "dec_mbs_diag": 335.67,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -34557,8 +34557,8 @@
             "geozl_linear": {
               "bytes": 4212048,
               "ratio": 6.5107,
-              "enc_mbs_diag": 333.64,
-              "dec_mbs_diag": 568.64,
+              "enc_mbs_diag": 442.35,
+              "dec_mbs_diag": 821.93,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999311,
@@ -34572,8 +34572,8 @@
             "sz3_abs": {
               "bytes": 4230142,
               "ratio": 6.4828,
-              "enc_mbs_diag": 244.18,
-              "dec_mbs_diag": 473.21,
+              "enc_mbs_diag": 404.54,
+              "dec_mbs_diag": 687.91,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -34587,8 +34587,8 @@
             "zfp_acc": {
               "bytes": 8171456,
               "ratio": 3.356,
-              "enc_mbs_diag": 186.66,
-              "dec_mbs_diag": 138.33,
+              "enc_mbs_diag": 264.7,
+              "dec_mbs_diag": 184.79,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.139275,
@@ -34659,38 +34659,38 @@
           "lpcodec2": {
             "bytes": 14282118,
             "ratio": 2.2406,
-            "enc_mbs_diag": 125.67,
-            "dec_mbs_diag": 809.46
+            "enc_mbs_diag": 216.42,
+            "dec_mbs_diag": 1362.87
           },
           "lpcodec2_fast": {
             "bytes": 14335225,
             "ratio": 2.2323,
-            "enc_mbs_diag": 164.61,
-            "dec_mbs_diag": 834.01
+            "enc_mbs_diag": 257.64,
+            "dec_mbs_diag": 1398.45
           },
           "zstd_3": {
             "bytes": 28730131,
             "ratio": 1.1138,
-            "enc_mbs_diag": 322.04,
-            "dec_mbs_diag": 1074.1
+            "enc_mbs_diag": 609.51,
+            "dec_mbs_diag": 1253.57
           },
           "blosc_zstd3_bitshf": {
             "bytes": 22457111,
             "ratio": 1.4249,
-            "enc_mbs_diag": 407.2,
-            "dec_mbs_diag": 2137.06
+            "enc_mbs_diag": 497.54,
+            "dec_mbs_diag": 2314.55
           },
           "pcodec": {
             "bytes": 16008484,
             "ratio": 1.9989,
-            "enc_mbs_diag": 224.6,
-            "dec_mbs_diag": 2072.61
+            "enc_mbs_diag": 339.46,
+            "dec_mbs_diag": 2730.75
           },
           "geozl_med_entropy": {
             "bytes": 20075702,
             "ratio": 1.594,
-            "enc_mbs_diag": 488.86,
-            "dec_mbs_diag": 985.27
+            "enc_mbs_diag": 840.75,
+            "dec_mbs_diag": 1303.7
           },
           "falcons": {
             "bytes": 28731160,
@@ -34705,8 +34705,8 @@
             "lpcodec2_dither": {
               "bytes": 5912816,
               "ratio": 5.412,
-              "enc_mbs_diag": 46.83,
-              "dec_mbs_diag": 510.92,
+              "enc_mbs_diag": 74.62,
+              "dec_mbs_diag": 811.14,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999991,
@@ -34720,8 +34720,8 @@
             "lpcodec2_undith": {
               "bytes": 5896413,
               "ratio": 5.427,
-              "enc_mbs_diag": 54.19,
-              "dec_mbs_diag": 667.42,
+              "enc_mbs_diag": 87.89,
+              "dec_mbs_diag": 983.53,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999991,
@@ -34735,8 +34735,8 @@
             "lerc": {
               "bytes": 16772695,
               "ratio": 1.9079,
-              "enc_mbs_diag": 473.62,
-              "dec_mbs_diag": 2004.51,
+              "enc_mbs_diag": 679.61,
+              "dec_mbs_diag": 2928.18,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.000003,
@@ -34750,8 +34750,8 @@
             "geozl_linear": {
               "bytes": 11920689,
               "ratio": 2.6844,
-              "enc_mbs_diag": 354.44,
-              "dec_mbs_diag": 595.65,
+              "enc_mbs_diag": 477.0,
+              "dec_mbs_diag": 861.92,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999958,
@@ -34765,8 +34765,8 @@
             "sz3_abs": {
               "bytes": 12712841,
               "ratio": 2.5171,
-              "enc_mbs_diag": 200.15,
-              "dec_mbs_diag": 433.98,
+              "enc_mbs_diag": 285.71,
+              "dec_mbs_diag": 553.85,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999991,
@@ -34780,8 +34780,8 @@
             "zfp_acc": {
               "bytes": 9033352,
               "ratio": 3.5424,
-              "enc_mbs_diag": 187.36,
-              "dec_mbs_diag": 293.94,
+              "enc_mbs_diag": 194.42,
+              "dec_mbs_diag": 347.16,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.199384,
@@ -34795,8 +34795,8 @@
             "sperr_pwe": {
               "bytes": 5165054,
               "ratio": 6.1955,
-              "enc_mbs_diag": 47.66,
-              "dec_mbs_diag": 79.31,
+              "enc_mbs_diag": 76.65,
+              "dec_mbs_diag": 113.63,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.99998,
@@ -34828,8 +34828,8 @@
             "lpcodec2_dither": {
               "bytes": 5453828,
               "ratio": 5.8674,
-              "enc_mbs_diag": 47.42,
-              "dec_mbs_diag": 483.26,
+              "enc_mbs_diag": 82.51,
+              "dec_mbs_diag": 801.74,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999997,
@@ -34843,8 +34843,8 @@
             "lpcodec2_undith": {
               "bytes": 5423275,
               "ratio": 5.9005,
-              "enc_mbs_diag": 54.41,
-              "dec_mbs_diag": 637.03,
+              "enc_mbs_diag": 91.72,
+              "dec_mbs_diag": 990.11,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999997,
@@ -34858,8 +34858,8 @@
             "lerc": {
               "bytes": 15844489,
               "ratio": 2.0196,
-              "enc_mbs_diag": 471.37,
-              "dec_mbs_diag": 2036.22,
+              "enc_mbs_diag": 674.35,
+              "dec_mbs_diag": 3027.87,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.000003,
@@ -34873,8 +34873,8 @@
             "geozl_linear": {
               "bytes": 11439193,
               "ratio": 2.7974,
-              "enc_mbs_diag": 366.33,
-              "dec_mbs_diag": 948.74,
+              "enc_mbs_diag": 489.27,
+              "dec_mbs_diag": 990.89,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.99998,
@@ -34888,8 +34888,8 @@
             "sz3_abs": {
               "bytes": 11795072,
               "ratio": 2.713,
-              "enc_mbs_diag": 204.02,
-              "dec_mbs_diag": 440.67,
+              "enc_mbs_diag": 298.05,
+              "dec_mbs_diag": 587.77,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999997,
@@ -34903,8 +34903,8 @@
             "zfp_acc": {
               "bytes": 8551480,
               "ratio": 3.742,
-              "enc_mbs_diag": 192.71,
-              "dec_mbs_diag": 303.26,
+              "enc_mbs_diag": 199.83,
+              "dec_mbs_diag": 357.67,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.215028,
@@ -34918,8 +34918,8 @@
             "sperr_pwe": {
               "bytes": 4751405,
               "ratio": 6.7349,
-              "enc_mbs_diag": 48.95,
-              "dec_mbs_diag": 81.64,
+              "enc_mbs_diag": 78.96,
+              "dec_mbs_diag": 124.03,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999991,
@@ -34951,8 +34951,8 @@
             "lpcodec2_dither": {
               "bytes": 5029066,
               "ratio": 6.363,
-              "enc_mbs_diag": 48.15,
-              "dec_mbs_diag": 482.73,
+              "enc_mbs_diag": 81.11,
+              "dec_mbs_diag": 784.13,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -34966,8 +34966,8 @@
             "lpcodec2_undith": {
               "bytes": 4990135,
               "ratio": 6.4127,
-              "enc_mbs_diag": 54.63,
-              "dec_mbs_diag": 647.7,
+              "enc_mbs_diag": 92.2,
+              "dec_mbs_diag": 1043.0,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -34981,8 +34981,8 @@
             "lerc": {
               "bytes": 14709551,
               "ratio": 2.1755,
-              "enc_mbs_diag": 471.61,
-              "dec_mbs_diag": 2072.3,
+              "enc_mbs_diag": 683.42,
+              "dec_mbs_diag": 2929.49,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.000003,
@@ -34996,8 +34996,8 @@
             "geozl_linear": {
               "bytes": 10953344,
               "ratio": 2.9215,
-              "enc_mbs_diag": 365.03,
-              "dec_mbs_diag": 893.37,
+              "enc_mbs_diag": 486.23,
+              "dec_mbs_diag": 945.39,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999991,
@@ -35011,8 +35011,8 @@
             "sz3_abs": {
               "bytes": 10811868,
               "ratio": 2.9597,
-              "enc_mbs_diag": 208.62,
-              "dec_mbs_diag": 452.37,
+              "enc_mbs_diag": 313.35,
+              "dec_mbs_diag": 507.21,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35026,8 +35026,8 @@
             "zfp_acc": {
               "bytes": 8075968,
               "ratio": 3.9624,
-              "enc_mbs_diag": 197.99,
-              "dec_mbs_diag": 315.35,
+              "enc_mbs_diag": 203.98,
+              "dec_mbs_diag": 361.1,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.201204,
@@ -35041,8 +35041,8 @@
             "sperr_pwe": {
               "bytes": 4350773,
               "ratio": 7.355,
-              "enc_mbs_diag": 50.83,
-              "dec_mbs_diag": 86.08,
+              "enc_mbs_diag": 82.84,
+              "dec_mbs_diag": 127.97,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35074,8 +35074,8 @@
             "lpcodec2_dither": {
               "bytes": 1559718,
               "ratio": 20.5165,
-              "enc_mbs_diag": 45.17,
-              "dec_mbs_diag": 445.53,
+              "enc_mbs_diag": 78.28,
+              "dec_mbs_diag": 673.75,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35089,8 +35089,8 @@
             "lpcodec2_undith": {
               "bytes": 1405114,
               "ratio": 22.774,
-              "enc_mbs_diag": 50.06,
-              "dec_mbs_diag": 599.13,
+              "enc_mbs_diag": 90.95,
+              "dec_mbs_diag": 940.13,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35104,8 +35104,8 @@
             "lerc": {
               "bytes": 5249551,
               "ratio": 6.0958,
-              "enc_mbs_diag": 501.75,
-              "dec_mbs_diag": 2788.69,
+              "enc_mbs_diag": 728.31,
+              "dec_mbs_diag": 3563.08,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35119,8 +35119,8 @@
             "geozl_linear": {
               "bytes": 3790745,
               "ratio": 8.4416,
-              "enc_mbs_diag": 349.3,
-              "dec_mbs_diag": 912.64,
+              "enc_mbs_diag": 483.02,
+              "dec_mbs_diag": 973.9,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -35134,8 +35134,8 @@
             "sz3_abs": {
               "bytes": 1248504,
               "ratio": 25.6307,
-              "enc_mbs_diag": 433.17,
-              "dec_mbs_diag": 669.26,
+              "enc_mbs_diag": 669.23,
+              "dec_mbs_diag": 863.51,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999997,
@@ -35149,8 +35149,8 @@
             "zfp_acc": {
               "bytes": 2696320,
               "ratio": 11.868,
-              "enc_mbs_diag": 289.38,
-              "dec_mbs_diag": 524.58,
+              "enc_mbs_diag": 296.66,
+              "dec_mbs_diag": 644.55,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.138236,
@@ -35164,8 +35164,8 @@
             "sperr_pwe": {
               "bytes": 667848,
               "ratio": 47.9151,
-              "enc_mbs_diag": 109.33,
-              "dec_mbs_diag": 232.37,
+              "enc_mbs_diag": 186.82,
+              "dec_mbs_diag": 354.99,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999988,
@@ -35248,38 +35248,38 @@
           "lpcodec2": {
             "bytes": 23682948,
             "ratio": 1.1954,
-            "enc_mbs_diag": 86.95,
-            "dec_mbs_diag": 507.6
+            "enc_mbs_diag": 143.88,
+            "dec_mbs_diag": 805.14
           },
           "lpcodec2_fast": {
             "bytes": 23686149,
             "ratio": 1.1953,
-            "enc_mbs_diag": 104.86,
-            "dec_mbs_diag": 506.03
+            "enc_mbs_diag": 172.86,
+            "dec_mbs_diag": 854.94
           },
           "zstd_3": {
             "bytes": 26300970,
             "ratio": 1.0764,
-            "enc_mbs_diag": 404.43,
-            "dec_mbs_diag": 1124.94
+            "enc_mbs_diag": 781.16,
+            "dec_mbs_diag": 1338.84
           },
           "blosc_zstd3_bitshf": {
             "bytes": 24815289,
             "ratio": 1.1409,
-            "enc_mbs_diag": 626.86,
-            "dec_mbs_diag": 2826.71
+            "enc_mbs_diag": 905.22,
+            "dec_mbs_diag": 4318.1
           },
           "pcodec": {
             "bytes": 23633807,
             "ratio": 1.1979,
-            "enc_mbs_diag": 167.96,
-            "dec_mbs_diag": 1822.58
+            "enc_mbs_diag": 256.82,
+            "dec_mbs_diag": 2723.07
           },
           "geozl_med_entropy": {
             "bytes": 24225278,
             "ratio": 1.1687,
-            "enc_mbs_diag": 866.23,
-            "dec_mbs_diag": 829.04
+            "enc_mbs_diag": 1259.95,
+            "dec_mbs_diag": 1268.11
           },
           "falcons": {
             "bytes": 26295940,
@@ -35294,8 +35294,8 @@
             "lpcodec2_dither": {
               "bytes": 6533581,
               "ratio": 4.3332,
-              "enc_mbs_diag": 21.16,
-              "dec_mbs_diag": 172.77,
+              "enc_mbs_diag": 34.82,
+              "dec_mbs_diag": 269.16,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.99992,
@@ -35309,8 +35309,8 @@
             "lpcodec2_undith": {
               "bytes": 6533704,
               "ratio": 4.3332,
-              "enc_mbs_diag": 23.92,
-              "dec_mbs_diag": 206.38,
+              "enc_mbs_diag": 38.94,
+              "dec_mbs_diag": 324.91,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999941,
@@ -35324,8 +35324,8 @@
             "lerc": {
               "bytes": 8472831,
               "ratio": 3.3415,
-              "enc_mbs_diag": 280.92,
-              "dec_mbs_diag": 1132.4,
+              "enc_mbs_diag": 384.18,
+              "dec_mbs_diag": 1823.18,
               "bound_violations": 7,
               "sentinel_violations": 0,
               "max_norm_err": 1.000004,
@@ -35339,8 +35339,8 @@
             "geozl_linear": {
               "bytes": 7394284,
               "ratio": 3.8288,
-              "enc_mbs_diag": 291.95,
-              "dec_mbs_diag": 576.26,
+              "enc_mbs_diag": 377.73,
+              "dec_mbs_diag": 807.49,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999728,
@@ -35354,8 +35354,8 @@
             "sz3_abs": {
               "bytes": 7197068,
               "ratio": 3.9338,
-              "enc_mbs_diag": 236.9,
-              "dec_mbs_diag": 427.58,
+              "enc_mbs_diag": 388.03,
+              "dec_mbs_diag": 565.34,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35369,8 +35369,8 @@
             "zfp_acc": {
               "bytes": 12075960,
               "ratio": 2.3445,
-              "enc_mbs_diag": 202.07,
-              "dec_mbs_diag": 233.27,
+              "enc_mbs_diag": 228.41,
+              "dec_mbs_diag": 282.57,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.145514,
@@ -35384,8 +35384,8 @@
             "sperr_pwe": {
               "bytes": 7574106,
               "ratio": 3.7379,
-              "enc_mbs_diag": 28.73,
-              "dec_mbs_diag": 40.22,
+              "enc_mbs_diag": 45.63,
+              "dec_mbs_diag": 58.1,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35417,8 +35417,8 @@
             "lpcodec2_dither": {
               "bytes": 5486333,
               "ratio": 5.1604,
-              "enc_mbs_diag": 18.43,
-              "dec_mbs_diag": 105.89,
+              "enc_mbs_diag": 30.7,
+              "dec_mbs_diag": 172.39,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999839,
@@ -35432,8 +35432,8 @@
             "lpcodec2_undith": {
               "bytes": 5485908,
               "ratio": 5.1608,
-              "enc_mbs_diag": 21.71,
-              "dec_mbs_diag": 119.69,
+              "enc_mbs_diag": 36.4,
+              "dec_mbs_diag": 199.37,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999853,
@@ -35447,8 +35447,8 @@
             "lerc": {
               "bytes": 7590103,
               "ratio": 3.7301,
-              "enc_mbs_diag": 279.98,
-              "dec_mbs_diag": 1089.01,
+              "enc_mbs_diag": 390.09,
+              "dec_mbs_diag": 1841.33,
               "bound_violations": 1,
               "sentinel_violations": 0,
               "max_norm_err": 1.000004,
@@ -35462,8 +35462,8 @@
             "geozl_linear": {
               "bytes": 6519919,
               "ratio": 4.3423,
-              "enc_mbs_diag": 265.44,
-              "dec_mbs_diag": 521.02,
+              "enc_mbs_diag": 376.25,
+              "dec_mbs_diag": 803.24,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999865,
@@ -35477,8 +35477,8 @@
             "sz3_abs": {
               "bytes": 6306928,
               "ratio": 4.489,
-              "enc_mbs_diag": 239.74,
-              "dec_mbs_diag": 409.52,
+              "enc_mbs_diag": 395.24,
+              "dec_mbs_diag": 577.51,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35492,8 +35492,8 @@
             "zfp_acc": {
               "bytes": 11191224,
               "ratio": 2.5298,
-              "enc_mbs_diag": 208.98,
-              "dec_mbs_diag": 244.61,
+              "enc_mbs_diag": 241.79,
+              "dec_mbs_diag": 301.08,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.14835,
@@ -35507,8 +35507,8 @@
             "sperr_pwe": {
               "bytes": 6694300,
               "ratio": 4.2292,
-              "enc_mbs_diag": 27.27,
-              "dec_mbs_diag": 38.32,
+              "enc_mbs_diag": 46.36,
+              "dec_mbs_diag": 60.01,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35540,8 +35540,8 @@
             "lpcodec2_dither": {
               "bytes": 4603734,
               "ratio": 6.1497,
-              "enc_mbs_diag": 17.02,
-              "dec_mbs_diag": 101.81,
+              "enc_mbs_diag": 30.53,
+              "dec_mbs_diag": 171.44,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999966,
@@ -35555,8 +35555,8 @@
             "lpcodec2_undith": {
               "bytes": 4603348,
               "ratio": 6.1502,
-              "enc_mbs_diag": 20.09,
-              "dec_mbs_diag": 120.77,
+              "enc_mbs_diag": 37.01,
+              "dec_mbs_diag": 197.41,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999794,
@@ -35570,8 +35570,8 @@
             "lerc": {
               "bytes": 6709471,
               "ratio": 4.2196,
-              "enc_mbs_diag": 298.11,
-              "dec_mbs_diag": 1150.71,
+              "enc_mbs_diag": 398.6,
+              "dec_mbs_diag": 1929.03,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35585,8 +35585,8 @@
             "geozl_linear": {
               "bytes": 5654513,
               "ratio": 5.0069,
-              "enc_mbs_diag": 266.06,
-              "dec_mbs_diag": 471.26,
+              "enc_mbs_diag": 371.93,
+              "dec_mbs_diag": 763.0,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999931,
@@ -35600,8 +35600,8 @@
             "sz3_abs": {
               "bytes": 5418489,
               "ratio": 5.225,
-              "enc_mbs_diag": 243.0,
-              "dec_mbs_diag": 420.32,
+              "enc_mbs_diag": 392.14,
+              "dec_mbs_diag": 600.88,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35615,8 +35615,8 @@
             "zfp_acc": {
               "bytes": 10306488,
               "ratio": 2.747,
-              "enc_mbs_diag": 224.41,
-              "dec_mbs_diag": 256.37,
+              "enc_mbs_diag": 241.52,
+              "dec_mbs_diag": 309.0,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.139686,
@@ -35630,8 +35630,8 @@
             "sperr_pwe": {
               "bytes": 5815475,
               "ratio": 4.8683,
-              "enc_mbs_diag": 27.94,
-              "dec_mbs_diag": 41.24,
+              "enc_mbs_diag": 48.1,
+              "dec_mbs_diag": 61.85,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35663,8 +35663,8 @@
             "lpcodec2_dither": {
               "bytes": 959160,
               "ratio": 29.517,
-              "enc_mbs_diag": 14.36,
-              "dec_mbs_diag": 97.45,
+              "enc_mbs_diag": 25.44,
+              "dec_mbs_diag": 161.32,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999961,
@@ -35678,8 +35678,8 @@
             "lpcodec2_undith": {
               "bytes": 620390,
               "ratio": 45.6351,
-              "enc_mbs_diag": 18.5,
-              "dec_mbs_diag": 118.73,
+              "enc_mbs_diag": 32.46,
+              "dec_mbs_diag": 211.28,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.99986,
@@ -35693,8 +35693,8 @@
             "lerc": {
               "bytes": 2557599,
               "ratio": 11.0696,
-              "enc_mbs_diag": 302.46,
-              "dec_mbs_diag": 1224.25,
+              "enc_mbs_diag": 396.86,
+              "dec_mbs_diag": 1992.49,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35708,8 +35708,8 @@
             "geozl_linear": {
               "bytes": 1342554,
               "ratio": 21.0878,
-              "enc_mbs_diag": 300.54,
-              "dec_mbs_diag": 704.16,
+              "enc_mbs_diag": 380.99,
+              "dec_mbs_diag": 1051.96,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999997,
@@ -35723,8 +35723,8 @@
             "sz3_abs": {
               "bytes": 1125722,
               "ratio": 25.1497,
-              "enc_mbs_diag": 292.74,
-              "dec_mbs_diag": 482.67,
+              "enc_mbs_diag": 454.62,
+              "dec_mbs_diag": 658.94,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35738,8 +35738,8 @@
             "zfp_acc": {
               "bytes": 5882664,
               "ratio": 4.8127,
-              "enc_mbs_diag": 280.77,
-              "dec_mbs_diag": 316.25,
+              "enc_mbs_diag": 311.36,
+              "dec_mbs_diag": 412.01,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.135778,
@@ -35753,8 +35753,8 @@
             "sperr_pwe": {
               "bytes": 1373869,
               "ratio": 20.6072,
-              "enc_mbs_diag": 42.55,
-              "dec_mbs_diag": 72.79,
+              "enc_mbs_diag": 72.17,
+              "dec_mbs_diag": 117.93,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -35825,32 +35825,32 @@
           "lpcodec2": {
             "bytes": 22759113,
             "ratio": 1.3822,
-            "enc_mbs_diag": 29.29,
-            "dec_mbs_diag": 184.3
+            "enc_mbs_diag": 56.65,
+            "dec_mbs_diag": 321.18
           },
           "lpcodec2_fast": {
             "bytes": 22907175,
             "ratio": 1.3733,
-            "enc_mbs_diag": 37.9,
-            "dec_mbs_diag": 166.92
+            "enc_mbs_diag": 67.57,
+            "dec_mbs_diag": 294.25
           },
           "zstd_3": {
             "bytes": 27162213,
             "ratio": 1.1581,
-            "enc_mbs_diag": 630.7,
-            "dec_mbs_diag": 850.74
+            "enc_mbs_diag": 1183.81,
+            "dec_mbs_diag": 1008.68
           },
           "blosc_zstd3_bitshf": {
             "bytes": 29037820,
             "ratio": 1.0833,
-            "enc_mbs_diag": 259.41,
-            "dec_mbs_diag": 1059.08
+            "enc_mbs_diag": 365.51,
+            "dec_mbs_diag": 1218.0
           },
           "geozl_med_entropy": {
             "bytes": 23190564,
             "ratio": 1.3565,
-            "enc_mbs_diag": 589.45,
-            "dec_mbs_diag": 279.31
+            "enc_mbs_diag": 901.16,
+            "dec_mbs_diag": 429.1
           },
           "falcons": {
             "bytes": 35517039,
@@ -35865,8 +35865,8 @@
             "lpcodec2_dither": {
               "bytes": 14012751,
               "ratio": 2.2449,
-              "enc_mbs_diag": 8.17,
-              "dec_mbs_diag": 52.4,
+              "enc_mbs_diag": 15.76,
+              "dec_mbs_diag": 88.48,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35880,8 +35880,8 @@
             "lpcodec2_undith": {
               "bytes": 14007344,
               "ratio": 2.2458,
-              "enc_mbs_diag": 9.37,
-              "dec_mbs_diag": 65.89,
+              "enc_mbs_diag": 17.29,
+              "dec_mbs_diag": 112.35,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35895,8 +35895,8 @@
             "lerc": {
               "bytes": 19931759,
               "ratio": 1.5782,
-              "enc_mbs_diag": 76.68,
-              "dec_mbs_diag": 251.69,
+              "enc_mbs_diag": 122.65,
+              "dec_mbs_diag": 438.33,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35910,8 +35910,8 @@
             "geozl_linear": {
               "bytes": 15327209,
               "ratio": 2.0524,
-              "enc_mbs_diag": 174.7,
-              "dec_mbs_diag": 280.23,
+              "enc_mbs_diag": 177.25,
+              "dec_mbs_diag": 471.09,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35925,8 +35925,8 @@
             "sz3_abs": {
               "bytes": 14262604,
               "ratio": 2.2056,
-              "enc_mbs_diag": 56.55,
-              "dec_mbs_diag": 77.6,
+              "enc_mbs_diag": 86.9,
+              "dec_mbs_diag": 106.42,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35940,8 +35940,8 @@
             "zfp_acc": {
               "bytes": 34889840,
               "ratio": 0.9016,
-              "enc_mbs_diag": 60.94,
-              "dec_mbs_diag": 73.86,
+              "enc_mbs_diag": 64.64,
+              "dec_mbs_diag": 91.71,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.5,
@@ -35955,8 +35955,8 @@
             "sperr_pwe": {
               "bytes": 17590156,
               "ratio": 1.7883,
-              "enc_mbs_diag": 6.06,
-              "dec_mbs_diag": 9.03,
+              "enc_mbs_diag": 9.28,
+              "dec_mbs_diag": 12.98,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -35988,8 +35988,8 @@
             "lpcodec2_dither": {
               "bytes": 10895671,
               "ratio": 2.8871,
-              "enc_mbs_diag": 8.14,
-              "dec_mbs_diag": 54.11,
+              "enc_mbs_diag": 16.01,
+              "dec_mbs_diag": 89.49,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -36003,8 +36003,8 @@
             "lpcodec2_undith": {
               "bytes": 10879049,
               "ratio": 2.8915,
-              "enc_mbs_diag": 9.23,
-              "dec_mbs_diag": 71.58,
+              "enc_mbs_diag": 18.31,
+              "dec_mbs_diag": 120.63,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -36018,8 +36018,8 @@
             "lerc": {
               "bytes": 16184023,
               "ratio": 1.9437,
-              "enc_mbs_diag": 77.26,
-              "dec_mbs_diag": 261.93,
+              "enc_mbs_diag": 121.74,
+              "dec_mbs_diag": 444.83,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -36033,8 +36033,8 @@
             "geozl_linear": {
               "bytes": 11632796,
               "ratio": 2.7042,
-              "enc_mbs_diag": 196.17,
-              "dec_mbs_diag": 289.28,
+              "enc_mbs_diag": 188.04,
+              "dec_mbs_diag": 486.09,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -36048,8 +36048,8 @@
             "sz3_abs": {
               "bytes": 10564467,
               "ratio": 2.9776,
-              "enc_mbs_diag": 60.69,
-              "dec_mbs_diag": 79.5,
+              "enc_mbs_diag": 88.27,
+              "dec_mbs_diag": 106.49,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -36063,8 +36063,8 @@
             "zfp_acc": {
               "bytes": 30957680,
               "ratio": 1.0161,
-              "enc_mbs_diag": 63.28,
-              "dec_mbs_diag": 75.3,
+              "enc_mbs_diag": 67.29,
+              "dec_mbs_diag": 92.35,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.25,
@@ -36078,8 +36078,8 @@
             "sperr_pwe": {
               "bytes": 13741275,
               "ratio": 2.2893,
-              "enc_mbs_diag": 5.9,
-              "dec_mbs_diag": 8.99,
+              "enc_mbs_diag": 9.75,
+              "dec_mbs_diag": 13.94,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -36111,8 +36111,8 @@
             "lpcodec2_dither": {
               "bytes": 8261974,
               "ratio": 3.8075,
-              "enc_mbs_diag": 7.26,
-              "dec_mbs_diag": 52.2,
+              "enc_mbs_diag": 14.54,
+              "dec_mbs_diag": 85.12,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.875,
@@ -36126,8 +36126,8 @@
             "lpcodec2_undith": {
               "bytes": 8247084,
               "ratio": 3.8144,
-              "enc_mbs_diag": 8.22,
-              "dec_mbs_diag": 66.21,
+              "enc_mbs_diag": 16.12,
+              "dec_mbs_diag": 113.5,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.875,
@@ -36141,8 +36141,8 @@
             "lerc": {
               "bytes": 12629015,
               "ratio": 2.4909,
-              "enc_mbs_diag": 77.04,
-              "dec_mbs_diag": 258.56,
+              "enc_mbs_diag": 125.92,
+              "dec_mbs_diag": 449.96,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -36156,8 +36156,8 @@
             "geozl_linear": {
               "bytes": 7998323,
               "ratio": 3.933,
-              "enc_mbs_diag": 159.58,
-              "dec_mbs_diag": 236.48,
+              "enc_mbs_diag": 168.81,
+              "dec_mbs_diag": 377.07,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -36171,8 +36171,8 @@
             "sz3_abs": {
               "bytes": 7037428,
               "ratio": 4.47,
-              "enc_mbs_diag": 52.38,
-              "dec_mbs_diag": 70.11,
+              "enc_mbs_diag": 91.02,
+              "dec_mbs_diag": 103.56,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -36186,8 +36186,8 @@
             "zfp_acc": {
               "bytes": 27025504,
               "ratio": 1.164,
-              "enc_mbs_diag": 68.26,
-              "dec_mbs_diag": 80.75,
+              "enc_mbs_diag": 72.77,
+              "dec_mbs_diag": 105.34,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.25,
@@ -36201,8 +36201,8 @@
             "sperr_pwe": {
               "bytes": 9832972,
               "ratio": 3.1992,
-              "enc_mbs_diag": 6.16,
-              "dec_mbs_diag": 9.95,
+              "enc_mbs_diag": 10.2,
+              "dec_mbs_diag": 15.4,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -36234,8 +36234,8 @@
             "lpcodec2_dither": {
               "bytes": 4824528,
               "ratio": 6.5203,
-              "enc_mbs_diag": 6.91,
-              "dec_mbs_diag": 46.85,
+              "enc_mbs_diag": 12.68,
+              "dec_mbs_diag": 79.62,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -36249,8 +36249,8 @@
             "lpcodec2_undith": {
               "bytes": 4763768,
               "ratio": 6.6034,
-              "enc_mbs_diag": 7.56,
-              "dec_mbs_diag": 59.61,
+              "enc_mbs_diag": 14.16,
+              "dec_mbs_diag": 99.68,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -36264,8 +36264,8 @@
             "lerc": {
               "bytes": 8317839,
               "ratio": 3.7819,
-              "enc_mbs_diag": 76.59,
-              "dec_mbs_diag": 262.6,
+              "enc_mbs_diag": 126.24,
+              "dec_mbs_diag": 448.97,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -36279,8 +36279,8 @@
             "geozl_linear": {
               "bytes": 4933747,
               "ratio": 6.3759,
-              "enc_mbs_diag": 159.07,
-              "dec_mbs_diag": 223.98,
+              "enc_mbs_diag": 167.37,
+              "dec_mbs_diag": 370.1,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -36294,8 +36294,8 @@
             "sz3_abs": {
               "bytes": 3102936,
               "ratio": 10.1379,
-              "enc_mbs_diag": 53.08,
-              "dec_mbs_diag": 74.21,
+              "enc_mbs_diag": 81.1,
+              "dec_mbs_diag": 117.53,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -36309,8 +36309,8 @@
             "zfp_acc": {
               "bytes": 23093264,
               "ratio": 1.3622,
-              "enc_mbs_diag": 72.4,
-              "dec_mbs_diag": 83.51,
+              "enc_mbs_diag": 77.65,
+              "dec_mbs_diag": 112.1,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.25,
@@ -36324,8 +36324,8 @@
             "sperr_pwe": {
               "bytes": 4130574,
               "ratio": 7.6157,
-              "enc_mbs_diag": 8.41,
-              "dec_mbs_diag": 13.86,
+              "enc_mbs_diag": 13.35,
+              "dec_mbs_diag": 21.91,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -36402,32 +36402,32 @@
           "lpcodec2": {
             "bytes": 65679,
             "ratio": 2.4227,
-            "enc_mbs_diag": 26.1,
-            "dec_mbs_diag": 217.69
+            "enc_mbs_diag": 28.45,
+            "dec_mbs_diag": 164.81
           },
           "lpcodec2_fast": {
             "bytes": 65679,
             "ratio": 2.4227,
-            "enc_mbs_diag": 46.9,
-            "dec_mbs_diag": 333.67
+            "enc_mbs_diag": 35.89,
+            "dec_mbs_diag": 517.4
           },
           "zstd_3": {
             "bytes": 90094,
             "ratio": 1.7662,
-            "enc_mbs_diag": 105.22,
-            "dec_mbs_diag": 600.25
+            "enc_mbs_diag": 126.6,
+            "dec_mbs_diag": 779.49
           },
           "blosc_zstd3_bitshf": {
             "bytes": 70323,
             "ratio": 2.2627,
-            "enc_mbs_diag": 490.42,
-            "dec_mbs_diag": 2121.29
+            "enc_mbs_diag": 632.79,
+            "dec_mbs_diag": 3168.9
           },
           "pcodec": {
             "bytes": 65610,
             "ratio": 2.4252,
-            "enc_mbs_diag": 100.28,
-            "dec_mbs_diag": 1289.4
+            "enc_mbs_diag": 150.57,
+            "dec_mbs_diag": 2250.57
           },
           "falcons": {
             "bytes": 90143,
@@ -36442,8 +36442,8 @@
             "lpcodec2_dither": {
               "bytes": 17084,
               "ratio": 9.314,
-              "enc_mbs_diag": 11.9,
-              "dec_mbs_diag": 129.12,
+              "enc_mbs_diag": 15.95,
+              "dec_mbs_diag": 161.93,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.997445,
@@ -36457,8 +36457,8 @@
             "lpcodec2_undith": {
               "bytes": 17032,
               "ratio": 9.3424,
-              "enc_mbs_diag": 14.33,
-              "dec_mbs_diag": 156.95,
+              "enc_mbs_diag": 21.0,
+              "dec_mbs_diag": 211.24,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.997713,
@@ -36475,8 +36475,8 @@
             "lpcodec2_dither": {
               "bytes": 12171,
               "ratio": 13.0737,
-              "enc_mbs_diag": 11.21,
-              "dec_mbs_diag": 121.4,
+              "enc_mbs_diag": 15.61,
+              "dec_mbs_diag": 141.63,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.997924,
@@ -36490,8 +36490,8 @@
             "lpcodec2_undith": {
               "bytes": 11991,
               "ratio": 13.27,
-              "enc_mbs_diag": 13.24,
-              "dec_mbs_diag": 145.5,
+              "enc_mbs_diag": 19.42,
+              "dec_mbs_diag": 207.37,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.996938,
@@ -36508,8 +36508,8 @@
             "lpcodec2_dither": {
               "bytes": 9155,
               "ratio": 17.3807,
-              "enc_mbs_diag": 9.95,
-              "dec_mbs_diag": 112.51,
+              "enc_mbs_diag": 13.47,
+              "dec_mbs_diag": 136.11,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.996598,
@@ -36523,8 +36523,8 @@
             "lpcodec2_undith": {
               "bytes": 8767,
               "ratio": 18.1499,
-              "enc_mbs_diag": 12.0,
-              "dec_mbs_diag": 145.7,
+              "enc_mbs_diag": 16.33,
+              "dec_mbs_diag": 181.29,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.998923,
@@ -36541,8 +36541,8 @@
             "lpcodec2_dither": {
               "bytes": 4745,
               "ratio": 33.5342,
-              "enc_mbs_diag": 10.44,
-              "dec_mbs_diag": 121.96,
+              "enc_mbs_diag": 13.51,
+              "dec_mbs_diag": 138.85,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.998582,
@@ -36556,8 +36556,8 @@
             "lpcodec2_undith": {
               "bytes": 4419,
               "ratio": 36.0081,
-              "enc_mbs_diag": 12.45,
-              "dec_mbs_diag": 158.21,
+              "enc_mbs_diag": 17.68,
+              "dec_mbs_diag": 210.72,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.997898,
@@ -36611,38 +36611,38 @@
           "lpcodec2": {
             "bytes": 1656809,
             "ratio": 2.5316,
-            "enc_mbs_diag": 66.34,
-            "dec_mbs_diag": 506.41
+            "enc_mbs_diag": 106.88,
+            "dec_mbs_diag": 946.12
           },
           "lpcodec2_fast": {
             "bytes": 1659849,
             "ratio": 2.5269,
-            "enc_mbs_diag": 113.12,
-            "dec_mbs_diag": 522.3
+            "enc_mbs_diag": 165.46,
+            "dec_mbs_diag": 914.52
           },
           "zstd_3": {
             "bytes": 2110671,
             "ratio": 1.9872,
-            "enc_mbs_diag": 129.97,
-            "dec_mbs_diag": 909.8
+            "enc_mbs_diag": 232.44,
+            "dec_mbs_diag": 1281.7
           },
           "blosc_zstd3_bitshf": {
             "bytes": 1530085,
             "ratio": 2.7412,
-            "enc_mbs_diag": 227.22,
-            "dec_mbs_diag": 1562.32
+            "enc_mbs_diag": 313.59,
+            "dec_mbs_diag": 2489.4
           },
           "pcodec": {
             "bytes": 1297460,
             "ratio": 3.2327,
-            "enc_mbs_diag": 120.91,
-            "dec_mbs_diag": 1351.42
+            "enc_mbs_diag": 202.72,
+            "dec_mbs_diag": 2345.8
           },
           "geozl_med_entropy": {
             "bytes": 1528404,
             "ratio": 2.7442,
-            "enc_mbs_diag": 405.13,
-            "dec_mbs_diag": 504.21
+            "enc_mbs_diag": 628.09,
+            "dec_mbs_diag": 719.53
           },
           "falcons": {
             "bytes": 2112852,
@@ -36657,8 +36657,8 @@
             "lpcodec2_dither": {
               "bytes": 809421,
               "ratio": 5.1819,
-              "enc_mbs_diag": 22.84,
-              "dec_mbs_diag": 195.2,
+              "enc_mbs_diag": 38.07,
+              "dec_mbs_diag": 341.74,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999994,
@@ -36672,8 +36672,8 @@
             "lpcodec2_undith": {
               "bytes": 809444,
               "ratio": 5.1817,
-              "enc_mbs_diag": 25.44,
-              "dec_mbs_diag": 266.14,
+              "enc_mbs_diag": 38.78,
+              "dec_mbs_diag": 403.29,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999878,
@@ -36687,8 +36687,8 @@
             "lerc": {
               "bytes": 1055407,
               "ratio": 3.9741,
-              "enc_mbs_diag": 281.0,
-              "dec_mbs_diag": 1369.94,
+              "enc_mbs_diag": 375.45,
+              "dec_mbs_diag": 2014.23,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999878,
@@ -36702,8 +36702,8 @@
             "geozl_linear": {
               "bytes": 845892,
               "ratio": 4.9584,
-              "enc_mbs_diag": 348.13,
-              "dec_mbs_diag": 596.55,
+              "enc_mbs_diag": 462.45,
+              "dec_mbs_diag": 945.91,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.997161,
@@ -36717,8 +36717,8 @@
             "sz3_abs": {
               "bytes": 866230,
               "ratio": 4.842,
-              "enc_mbs_diag": 258.23,
-              "dec_mbs_diag": 385.17,
+              "enc_mbs_diag": 457.13,
+              "dec_mbs_diag": 580.66,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999994,
@@ -36732,8 +36732,8 @@
             "zfp_acc": {
               "bytes": 1493720,
               "ratio": 2.808,
-              "enc_mbs_diag": 177.75,
-              "dec_mbs_diag": 217.9,
+              "enc_mbs_diag": 215.95,
+              "dec_mbs_diag": 280.38,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.177844,
@@ -36747,8 +36747,8 @@
             "sperr_pwe": {
               "bytes": 861422,
               "ratio": 4.869,
-              "enc_mbs_diag": 34.23,
-              "dec_mbs_diag": 52.69,
+              "enc_mbs_diag": 53.44,
+              "dec_mbs_diag": 78.71,
               "bound_violations": 5,
               "sentinel_violations": 0,
               "max_norm_err": 1.000002,
@@ -36780,8 +36780,8 @@
             "lpcodec2_dither": {
               "bytes": 684343,
               "ratio": 6.1289,
-              "enc_mbs_diag": 22.21,
-              "dec_mbs_diag": 194.45,
+              "enc_mbs_diag": 38.37,
+              "dec_mbs_diag": 360.13,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999996,
@@ -36795,8 +36795,8 @@
             "lpcodec2_undith": {
               "bytes": 681650,
               "ratio": 6.1532,
-              "enc_mbs_diag": 27.34,
-              "dec_mbs_diag": 280.52,
+              "enc_mbs_diag": 45.94,
+              "dec_mbs_diag": 451.44,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999894,
@@ -36810,8 +36810,8 @@
             "lerc": {
               "bytes": 928879,
               "ratio": 4.5154,
-              "enc_mbs_diag": 282.74,
-              "dec_mbs_diag": 1383.37,
+              "enc_mbs_diag": 380.32,
+              "dec_mbs_diag": 2052.18,
               "bound_violations": 9,
               "sentinel_violations": 0,
               "max_norm_err": 1.000002,
@@ -36825,8 +36825,8 @@
             "geozl_linear": {
               "bytes": 718559,
               "ratio": 5.8371,
-              "enc_mbs_diag": 348.38,
-              "dec_mbs_diag": 579.92,
+              "enc_mbs_diag": 461.99,
+              "dec_mbs_diag": 958.44,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.998643,
@@ -36840,8 +36840,8 @@
             "sz3_abs": {
               "bytes": 736086,
               "ratio": 5.6981,
-              "enc_mbs_diag": 300.61,
-              "dec_mbs_diag": 396.52,
+              "enc_mbs_diag": 478.65,
+              "dec_mbs_diag": 598.58,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999998,
@@ -36855,8 +36855,8 @@
             "zfp_acc": {
               "bytes": 1362648,
               "ratio": 3.0781,
-              "enc_mbs_diag": 184.2,
-              "dec_mbs_diag": 230.11,
+              "enc_mbs_diag": 224.08,
+              "dec_mbs_diag": 293.82,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.205509,
@@ -36870,8 +36870,8 @@
             "sperr_pwe": {
               "bytes": 730701,
               "ratio": 5.7401,
-              "enc_mbs_diag": 38.47,
-              "dec_mbs_diag": 48.7,
+              "enc_mbs_diag": 55.25,
+              "dec_mbs_diag": 82.88,
               "bound_violations": 2,
               "sentinel_violations": 0,
               "max_norm_err": 1.000002,
@@ -36903,8 +36903,8 @@
             "lpcodec2_dither": {
               "bytes": 566598,
               "ratio": 7.4026,
-              "enc_mbs_diag": 23.45,
-              "dec_mbs_diag": 203.26,
+              "enc_mbs_diag": 37.59,
+              "dec_mbs_diag": 306.96,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999998,
@@ -36918,8 +36918,8 @@
             "lpcodec2_undith": {
               "bytes": 559343,
               "ratio": 7.4986,
-              "enc_mbs_diag": 27.91,
-              "dec_mbs_diag": 276.28,
+              "enc_mbs_diag": 46.77,
+              "dec_mbs_diag": 407.68,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.99994,
@@ -36933,8 +36933,8 @@
             "lerc": {
               "bytes": 805851,
               "ratio": 5.2048,
-              "enc_mbs_diag": 285.45,
-              "dec_mbs_diag": 1419.24,
+              "enc_mbs_diag": 388.74,
+              "dec_mbs_diag": 2123.21,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.99994,
@@ -36948,8 +36948,8 @@
             "geozl_linear": {
               "bytes": 592292,
               "ratio": 7.0815,
-              "enc_mbs_diag": 319.32,
-              "dec_mbs_diag": 584.83,
+              "enc_mbs_diag": 473.23,
+              "dec_mbs_diag": 1016.62,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999384,
@@ -36963,8 +36963,8 @@
             "sz3_abs": {
               "bytes": 591764,
               "ratio": 7.0878,
-              "enc_mbs_diag": 286.83,
-              "dec_mbs_diag": 406.9,
+              "enc_mbs_diag": 459.45,
+              "dec_mbs_diag": 606.78,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999997,
@@ -36978,8 +36978,8 @@
             "zfp_acc": {
               "bytes": 1231568,
               "ratio": 3.4057,
-              "enc_mbs_diag": 191.31,
-              "dec_mbs_diag": 240.62,
+              "enc_mbs_diag": 231.88,
+              "dec_mbs_diag": 312.4,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.223293,
@@ -36993,8 +36993,8 @@
             "sperr_pwe": {
               "bytes": 599302,
               "ratio": 6.9986,
-              "enc_mbs_diag": 39.8,
-              "dec_mbs_diag": 64.31,
+              "enc_mbs_diag": 59.96,
+              "dec_mbs_diag": 90.51,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999986,
@@ -37026,8 +37026,8 @@
             "lpcodec2_dither": {
               "bytes": 248427,
               "ratio": 16.8834,
-              "enc_mbs_diag": 21.67,
-              "dec_mbs_diag": 167.98,
+              "enc_mbs_diag": 36.22,
+              "dec_mbs_diag": 276.05,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -37041,8 +37041,8 @@
             "lpcodec2_undith": {
               "bytes": 227234,
               "ratio": 18.4581,
-              "enc_mbs_diag": 25.57,
-              "dec_mbs_diag": 69.9,
+              "enc_mbs_diag": 43.79,
+              "dec_mbs_diag": 403.56,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999962,
@@ -37056,8 +37056,8 @@
             "lerc": {
               "bytes": 415341,
               "ratio": 10.0985,
-              "enc_mbs_diag": 297.75,
-              "dec_mbs_diag": 1886.63,
+              "enc_mbs_diag": 396.36,
+              "dec_mbs_diag": 2414.49,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999984,
@@ -37071,8 +37071,8 @@
             "geozl_linear": {
               "bytes": 236536,
               "ratio": 17.7322,
-              "enc_mbs_diag": 374.94,
-              "dec_mbs_diag": 760.79,
+              "enc_mbs_diag": 499.96,
+              "dec_mbs_diag": 1209.82,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999917,
@@ -37086,8 +37086,8 @@
             "sz3_abs": {
               "bytes": 200659,
               "ratio": 20.9026,
-              "enc_mbs_diag": 292.95,
-              "dec_mbs_diag": 444.3,
+              "enc_mbs_diag": 482.11,
+              "dec_mbs_diag": 713.17,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999998,
@@ -37101,8 +37101,8 @@
             "zfp_acc": {
               "bytes": 707040,
               "ratio": 5.9322,
-              "enc_mbs_diag": 235.33,
-              "dec_mbs_diag": 329.24,
+              "enc_mbs_diag": 284.43,
+              "dec_mbs_diag": 434.45,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.311304,
@@ -37116,8 +37116,8 @@
             "sperr_pwe": {
               "bytes": 212847,
               "ratio": 19.7057,
-              "enc_mbs_diag": 55.86,
-              "dec_mbs_diag": 104.46,
+              "enc_mbs_diag": 82.53,
+              "dec_mbs_diag": 151.58,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999988,
@@ -37186,38 +37186,38 @@
           "lpcodec2": {
             "bytes": 5248365,
             "ratio": 1.2004,
-            "enc_mbs_diag": 85.72,
-            "dec_mbs_diag": 537.51
+            "enc_mbs_diag": 133.4,
+            "dec_mbs_diag": 827.81
           },
           "lpcodec2_fast": {
             "bytes": 5261117,
             "ratio": 1.1975,
-            "enc_mbs_diag": 123.18,
-            "dec_mbs_diag": 543.26
+            "enc_mbs_diag": 182.45,
+            "dec_mbs_diag": 953.87
           },
           "zstd_3": {
             "bytes": 5833497,
             "ratio": 1.08,
-            "enc_mbs_diag": 493.7,
-            "dec_mbs_diag": 901.18
+            "enc_mbs_diag": 862.19,
+            "dec_mbs_diag": 1377.49
           },
           "blosc_zstd3_bitshf": {
             "bytes": 5629754,
             "ratio": 1.1191,
-            "enc_mbs_diag": 338.16,
-            "dec_mbs_diag": 1651.26
+            "enc_mbs_diag": 614.87,
+            "dec_mbs_diag": 4070.79
           },
           "pcodec": {
             "bytes": 5247637,
             "ratio": 1.2005,
-            "enc_mbs_diag": 153.44,
-            "dec_mbs_diag": 1791.72
+            "enc_mbs_diag": 255.12,
+            "dec_mbs_diag": 2872.89
           },
           "geozl_med_entropy": {
             "bytes": 5350866,
             "ratio": 1.1774,
-            "enc_mbs_diag": 758.49,
-            "dec_mbs_diag": 1099.58
+            "enc_mbs_diag": 1114.47,
+            "dec_mbs_diag": 1675.09
           },
           "falcons": {
             "bytes": 5827003,
@@ -37232,8 +37232,8 @@
             "lpcodec2_dither": {
               "bytes": 807152,
               "ratio": 7.8052,
-              "enc_mbs_diag": 29.61,
-              "dec_mbs_diag": 265.98,
+              "enc_mbs_diag": 48.89,
+              "dec_mbs_diag": 444.52,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -37247,8 +37247,8 @@
             "lpcodec2_undith": {
               "bytes": 804711,
               "ratio": 7.8289,
-              "enc_mbs_diag": 34.48,
-              "dec_mbs_diag": 353.69,
+              "enc_mbs_diag": 61.33,
+              "dec_mbs_diag": 543.5,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -37262,8 +37262,8 @@
             "lerc": {
               "bytes": 1135201,
               "ratio": 5.5497,
-              "enc_mbs_diag": 329.65,
-              "dec_mbs_diag": 1500.05,
+              "enc_mbs_diag": 430.32,
+              "dec_mbs_diag": 2110.83,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -37277,8 +37277,8 @@
             "geozl_linear": {
               "bytes": 878345,
               "ratio": 7.1726,
-              "enc_mbs_diag": 416.56,
-              "dec_mbs_diag": 739.62,
+              "enc_mbs_diag": 523.9,
+              "dec_mbs_diag": 1251.26,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999869,
@@ -37292,8 +37292,8 @@
             "sz3_abs": {
               "bytes": 837697,
               "ratio": 7.5206,
-              "enc_mbs_diag": 356.85,
-              "dec_mbs_diag": 502.08,
+              "enc_mbs_diag": 518.14,
+              "dec_mbs_diag": 795.83,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -37307,8 +37307,8 @@
             "zfp_acc": {
               "bytes": 1677136,
               "ratio": 3.7564,
-              "enc_mbs_diag": 229.59,
-              "dec_mbs_diag": 280.31,
+              "enc_mbs_diag": 279.03,
+              "dec_mbs_diag": 357.19,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.393268,
@@ -37322,8 +37322,8 @@
             "sperr_pwe": {
               "bytes": 943269,
               "ratio": 6.6789,
-              "enc_mbs_diag": 38.88,
-              "dec_mbs_diag": 57.94,
+              "enc_mbs_diag": 60.59,
+              "dec_mbs_diag": 87.87,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999994,
@@ -37355,8 +37355,8 @@
             "lpcodec2_dither": {
               "bytes": 631977,
               "ratio": 9.9687,
-              "enc_mbs_diag": 28.53,
-              "dec_mbs_diag": 272.05,
+              "enc_mbs_diag": 49.93,
+              "dec_mbs_diag": 422.94,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999998,
@@ -37370,8 +37370,8 @@
             "lpcodec2_undith": {
               "bytes": 624733,
               "ratio": 10.0843,
-              "enc_mbs_diag": 34.8,
-              "dec_mbs_diag": 391.68,
+              "enc_mbs_diag": 60.2,
+              "dec_mbs_diag": 606.94,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -37385,8 +37385,8 @@
             "lerc": {
               "bytes": 948327,
               "ratio": 6.6433,
-              "enc_mbs_diag": 328.88,
-              "dec_mbs_diag": 1552.86,
+              "enc_mbs_diag": 429.27,
+              "dec_mbs_diag": 2098.46,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -37400,8 +37400,8 @@
             "geozl_linear": {
               "bytes": 684575,
               "ratio": 9.2028,
-              "enc_mbs_diag": 421.73,
-              "dec_mbs_diag": 756.2,
+              "enc_mbs_diag": 526.55,
+              "dec_mbs_diag": 1105.47,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999934,
@@ -37415,8 +37415,8 @@
             "sz3_abs": {
               "bytes": 650126,
               "ratio": 9.6904,
-              "enc_mbs_diag": 376.53,
-              "dec_mbs_diag": 545.49,
+              "enc_mbs_diag": 551.76,
+              "dec_mbs_diag": 816.42,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -37430,8 +37430,8 @@
             "zfp_acc": {
               "bytes": 1479632,
               "ratio": 4.2578,
-              "enc_mbs_diag": 241.55,
-              "dec_mbs_diag": 300.07,
+              "enc_mbs_diag": 292.9,
+              "dec_mbs_diag": 385.37,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.408821,
@@ -37445,8 +37445,8 @@
             "sperr_pwe": {
               "bytes": 754336,
               "ratio": 8.3517,
-              "enc_mbs_diag": 41.18,
-              "dec_mbs_diag": 62.69,
+              "enc_mbs_diag": 63.61,
+              "dec_mbs_diag": 99.07,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999984,
@@ -37478,8 +37478,8 @@
             "lpcodec2_dither": {
               "bytes": 478655,
               "ratio": 13.1619,
-              "enc_mbs_diag": 27.1,
-              "dec_mbs_diag": 287.14,
+              "enc_mbs_diag": 48.98,
+              "dec_mbs_diag": 482.29,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -37493,8 +37493,8 @@
             "lpcodec2_undith": {
               "bytes": 457500,
               "ratio": 13.7705,
-              "enc_mbs_diag": 33.08,
-              "dec_mbs_diag": 480.02,
+              "enc_mbs_diag": 57.37,
+              "dec_mbs_diag": 732.7,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -37508,8 +37508,8 @@
             "lerc": {
               "bytes": 769587,
               "ratio": 8.1862,
-              "enc_mbs_diag": 333.6,
-              "dec_mbs_diag": 1565.39,
+              "enc_mbs_diag": 431.54,
+              "dec_mbs_diag": 2265.04,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999998,
@@ -37523,8 +37523,8 @@
             "geozl_linear": {
               "bytes": 504520,
               "ratio": 12.4871,
-              "enc_mbs_diag": 444.73,
-              "dec_mbs_diag": 745.46,
+              "enc_mbs_diag": 524.17,
+              "dec_mbs_diag": 1288.99,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999966,
@@ -37538,8 +37538,8 @@
             "sz3_abs": {
               "bytes": 452396,
               "ratio": 13.9259,
-              "enc_mbs_diag": 380.54,
-              "dec_mbs_diag": 502.23,
+              "enc_mbs_diag": 549.93,
+              "dec_mbs_diag": 781.86,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -37553,8 +37553,8 @@
             "zfp_acc": {
               "bytes": 1282112,
               "ratio": 4.9138,
-              "enc_mbs_diag": 254.06,
-              "dec_mbs_diag": 327.69,
+              "enc_mbs_diag": 303.61,
+              "dec_mbs_diag": 418.55,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.393011,
@@ -37568,8 +37568,8 @@
             "sperr_pwe": {
               "bytes": 556600,
               "ratio": 11.3187,
-              "enc_mbs_diag": 45.74,
-              "dec_mbs_diag": 74.03,
+              "enc_mbs_diag": 70.16,
+              "dec_mbs_diag": 117.22,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999998,
@@ -37601,8 +37601,8 @@
             "lpcodec2_dither": {
               "bytes": 277674,
               "ratio": 22.6885,
-              "enc_mbs_diag": 22.77,
-              "dec_mbs_diag": 179.96,
+              "enc_mbs_diag": 38.23,
+              "dec_mbs_diag": 262.03,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -37616,8 +37616,8 @@
             "lpcodec2_undith": {
               "bytes": 224209,
               "ratio": 28.0988,
-              "enc_mbs_diag": 30.1,
-              "dec_mbs_diag": 273.56,
+              "enc_mbs_diag": 50.4,
+              "dec_mbs_diag": 441.4,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -37631,8 +37631,8 @@
             "lerc": {
               "bytes": 524971,
               "ratio": 12.0007,
-              "enc_mbs_diag": 329.9,
-              "dec_mbs_diag": 1604.5,
+              "enc_mbs_diag": 440.39,
+              "dec_mbs_diag": 2142.42,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -37646,8 +37646,8 @@
             "geozl_linear": {
               "bytes": 264007,
               "ratio": 23.863,
-              "enc_mbs_diag": 383.22,
-              "dec_mbs_diag": 681.52,
+              "enc_mbs_diag": 487.02,
+              "dec_mbs_diag": 990.31,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999988,
@@ -37661,8 +37661,8 @@
             "sz3_abs": {
               "bytes": 227892,
               "ratio": 27.6447,
-              "enc_mbs_diag": 377.59,
-              "dec_mbs_diag": 601.58,
+              "enc_mbs_diag": 563.13,
+              "dec_mbs_diag": 915.01,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999999,
@@ -37676,8 +37676,8 @@
             "zfp_acc": {
               "bytes": 1084520,
               "ratio": 5.809,
-              "enc_mbs_diag": 267.94,
-              "dec_mbs_diag": 356.0,
+              "enc_mbs_diag": 326.8,
+              "dec_mbs_diag": 460.81,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.285499,
@@ -37691,8 +37691,8 @@
             "sperr_pwe": {
               "bytes": 249823,
               "ratio": 25.2179,
-              "enc_mbs_diag": 67.94,
-              "dec_mbs_diag": 119.7,
+              "enc_mbs_diag": 105.63,
+              "dec_mbs_diag": 193.63,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.999998,
@@ -37772,38 +37772,38 @@
           "lpcodec2": {
             "bytes": 2694032,
             "ratio": 4.2761,
-            "enc_mbs_diag": 137.69,
-            "dec_mbs_diag": 862.06
+            "enc_mbs_diag": 237.21,
+            "dec_mbs_diag": 1200.12
           },
           "lpcodec2_fast": {
             "bytes": 2666557,
             "ratio": 4.3202,
-            "enc_mbs_diag": 177.09,
-            "dec_mbs_diag": 860.02
+            "enc_mbs_diag": 277.03,
+            "dec_mbs_diag": 1465.2
           },
           "zstd_3": {
             "bytes": 6594720,
             "ratio": 1.7469,
-            "enc_mbs_diag": 140.39,
-            "dec_mbs_diag": 923.6
+            "enc_mbs_diag": 241.37,
+            "dec_mbs_diag": 1315.85
           },
           "blosc_zstd3_bitshf": {
             "bytes": 4258362,
             "ratio": 2.7053,
-            "enc_mbs_diag": 391.66,
-            "dec_mbs_diag": 1316.56
+            "enc_mbs_diag": 574.41,
+            "dec_mbs_diag": 1988.33
           },
           "pcodec": {
             "bytes": 2858146,
             "ratio": 4.0306,
-            "enc_mbs_diag": 173.34,
-            "dec_mbs_diag": 1552.25
+            "enc_mbs_diag": 286.17,
+            "dec_mbs_diag": 2080.81
           },
           "geozl_med_entropy": {
             "bytes": 3834331,
             "ratio": 3.0044,
-            "enc_mbs_diag": 479.29,
-            "dec_mbs_diag": 591.76
+            "enc_mbs_diag": 702.94,
+            "dec_mbs_diag": 935.63
           },
           "falcons": {
             "bytes": 6615935,
@@ -37818,8 +37818,8 @@
             "lpcodec2_dither": {
               "bytes": 2694032,
               "ratio": 4.2761,
-              "enc_mbs_diag": 38.44,
-              "dec_mbs_diag": 834.94,
+              "enc_mbs_diag": 63.04,
+              "dec_mbs_diag": 1476.6,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -37833,8 +37833,8 @@
             "lpcodec2_undith": {
               "bytes": 2694032,
               "ratio": 4.2761,
-              "enc_mbs_diag": 38.34,
-              "dec_mbs_diag": 804.75,
+              "enc_mbs_diag": 64.37,
+              "dec_mbs_diag": 1475.04,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -37851,8 +37851,8 @@
             "lpcodec2_dither": {
               "bytes": 2694032,
               "ratio": 4.2761,
-              "enc_mbs_diag": 40.06,
-              "dec_mbs_diag": 814.14,
+              "enc_mbs_diag": 64.62,
+              "dec_mbs_diag": 1408.42,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -37866,8 +37866,8 @@
             "lpcodec2_undith": {
               "bytes": 2694032,
               "ratio": 4.2761,
-              "enc_mbs_diag": 40.25,
-              "dec_mbs_diag": 805.06,
+              "enc_mbs_diag": 66.01,
+              "dec_mbs_diag": 1384.3,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -37884,8 +37884,8 @@
             "lpcodec2_dither": {
               "bytes": 1257161,
               "ratio": 9.1635,
-              "enc_mbs_diag": 34.79,
-              "dec_mbs_diag": 309.98,
+              "enc_mbs_diag": 59.31,
+              "dec_mbs_diag": 542.38,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -37899,8 +37899,8 @@
             "lpcodec2_undith": {
               "bytes": 1231904,
               "ratio": 9.3514,
-              "enc_mbs_diag": 39.41,
-              "dec_mbs_diag": 411.9,
+              "enc_mbs_diag": 65.22,
+              "dec_mbs_diag": 658.02,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -37914,8 +37914,8 @@
             "lerc": {
               "bytes": 7418982,
               "ratio": 1.5528,
-              "enc_mbs_diag": 335.51,
-              "dec_mbs_diag": 1219.81,
+              "enc_mbs_diag": 477.4,
+              "dec_mbs_diag": 1491.33,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -37929,8 +37929,8 @@
             "geozl_linear": {
               "bytes": 3476384,
               "ratio": 3.3138,
-              "enc_mbs_diag": 333.2,
-              "dec_mbs_diag": 499.02,
+              "enc_mbs_diag": 417.65,
+              "dec_mbs_diag": 792.17,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -37944,8 +37944,8 @@
             "sz3_abs": {
               "bytes": 4281791,
               "ratio": 2.6905,
-              "enc_mbs_diag": 151.2,
-              "dec_mbs_diag": 334.04,
+              "enc_mbs_diag": 251.77,
+              "dec_mbs_diag": 490.72,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -37959,8 +37959,8 @@
             "zfp_acc": {
               "bytes": 7035600,
               "ratio": 1.6374,
-              "enc_mbs_diag": 141.86,
-              "dec_mbs_diag": 161.53,
+              "enc_mbs_diag": 168.81,
+              "dec_mbs_diag": 207.91,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -37974,8 +37974,8 @@
             "sperr_pwe": {
               "bytes": 5355477,
               "ratio": 2.1511,
-              "enc_mbs_diag": 28.72,
-              "dec_mbs_diag": 40.26,
+              "enc_mbs_diag": 46.18,
+              "dec_mbs_diag": 64.01,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38007,8 +38007,8 @@
             "lpcodec2_dither": {
               "bytes": 759499,
               "ratio": 15.1679,
-              "enc_mbs_diag": 33.59,
-              "dec_mbs_diag": 319.04,
+              "enc_mbs_diag": 55.97,
+              "dec_mbs_diag": 497.7,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38022,8 +38022,8 @@
             "lpcodec2_undith": {
               "bytes": 648254,
               "ratio": 17.7708,
-              "enc_mbs_diag": 37.49,
-              "dec_mbs_diag": 425.99,
+              "enc_mbs_diag": 64.61,
+              "dec_mbs_diag": 672.24,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38037,8 +38037,8 @@
             "lerc": {
               "bytes": 6309374,
               "ratio": 1.8259,
-              "enc_mbs_diag": 347.23,
-              "dec_mbs_diag": 1230.51,
+              "enc_mbs_diag": 516.91,
+              "dec_mbs_diag": 1669.9,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38052,8 +38052,8 @@
             "geozl_linear": {
               "bytes": 2330037,
               "ratio": 4.9441,
-              "enc_mbs_diag": 357.84,
-              "dec_mbs_diag": 528.63,
+              "enc_mbs_diag": 423.16,
+              "dec_mbs_diag": 741.78,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38067,8 +38067,8 @@
             "sz3_abs": {
               "bytes": 3177284,
               "ratio": 3.6257,
-              "enc_mbs_diag": 169.55,
-              "dec_mbs_diag": 391.79,
+              "enc_mbs_diag": 278.59,
+              "dec_mbs_diag": 569.04,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38082,8 +38082,8 @@
             "zfp_acc": {
               "bytes": 5955576,
               "ratio": 1.9343,
-              "enc_mbs_diag": 154.67,
-              "dec_mbs_diag": 182.44,
+              "enc_mbs_diag": 180.48,
+              "dec_mbs_diag": 212.52,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.444444,
@@ -38097,8 +38097,8 @@
             "sperr_pwe": {
               "bytes": 4239726,
               "ratio": 2.7172,
-              "enc_mbs_diag": 32.28,
-              "dec_mbs_diag": 46.14,
+              "enc_mbs_diag": 50.2,
+              "dec_mbs_diag": 72.6,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38165,38 +38165,38 @@
           "lpcodec2": {
             "bytes": 5753086,
             "ratio": 2.0858,
-            "enc_mbs_diag": 96.94,
-            "dec_mbs_diag": 433.78
+            "enc_mbs_diag": 163.84,
+            "dec_mbs_diag": 773.21
           },
           "lpcodec2_fast": {
             "bytes": 5868435,
             "ratio": 2.0448,
-            "enc_mbs_diag": 118.42,
-            "dec_mbs_diag": 437.74
+            "enc_mbs_diag": 184.85,
+            "dec_mbs_diag": 703.69
           },
           "zstd_3": {
             "bytes": 7471739,
             "ratio": 1.6061,
-            "enc_mbs_diag": 124.48,
-            "dec_mbs_diag": 799.29
+            "enc_mbs_diag": 206.83,
+            "dec_mbs_diag": 1126.51
           },
           "blosc_zstd3_bitshf": {
             "bytes": 7334496,
             "ratio": 1.6361,
-            "enc_mbs_diag": 511.6,
-            "dec_mbs_diag": 1696.11
+            "enc_mbs_diag": 730.69,
+            "dec_mbs_diag": 2281.03
           },
           "pcodec": {
             "bytes": 5811689,
             "ratio": 2.0648,
-            "enc_mbs_diag": 97.35,
-            "dec_mbs_diag": 915.39
+            "enc_mbs_diag": 151.44,
+            "dec_mbs_diag": 1331.95
           },
           "flac": {
             "bytes": 5701145,
             "ratio": 2.1048,
-            "enc_mbs_diag": 116.6,
-            "dec_mbs_diag": 167.28
+            "enc_mbs_diag": 228.71,
+            "dec_mbs_diag": 235.63
           },
           "falcons": {
             "bytes": 8522479,
@@ -38211,8 +38211,8 @@
             "lpcodec2_dither": {
               "bytes": 3388821,
               "ratio": 3.5411,
-              "enc_mbs_diag": 26.1,
-              "dec_mbs_diag": 173.23,
+              "enc_mbs_diag": 45.15,
+              "dec_mbs_diag": 300.46,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38226,8 +38226,8 @@
             "lpcodec2_undith": {
               "bytes": 3383550,
               "ratio": 3.5466,
-              "enc_mbs_diag": 31.39,
-              "dec_mbs_diag": 231.33,
+              "enc_mbs_diag": 53.25,
+              "dec_mbs_diag": 355.34,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38241,8 +38241,8 @@
             "sz3_abs": {
               "bytes": 3568935,
               "ratio": 3.3623,
-              "enc_mbs_diag": 142.63,
-              "dec_mbs_diag": 238.02,
+              "enc_mbs_diag": 186.07,
+              "dec_mbs_diag": 325.12,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38256,8 +38256,8 @@
             "zfp_acc": {
               "bytes": 7256208,
               "ratio": 1.6538,
-              "enc_mbs_diag": 72.12,
-              "dec_mbs_diag": 79.96,
+              "enc_mbs_diag": 92.46,
+              "dec_mbs_diag": 111.04,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.5,
@@ -38289,8 +38289,8 @@
             "lpcodec2_dither": {
               "bytes": 2747324,
               "ratio": 4.3679,
-              "enc_mbs_diag": 25.18,
-              "dec_mbs_diag": 172.52,
+              "enc_mbs_diag": 43.89,
+              "dec_mbs_diag": 301.17,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38304,8 +38304,8 @@
             "lpcodec2_undith": {
               "bytes": 2730692,
               "ratio": 4.3945,
-              "enc_mbs_diag": 30.44,
-              "dec_mbs_diag": 232.32,
+              "enc_mbs_diag": 51.99,
+              "dec_mbs_diag": 364.4,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38319,8 +38319,8 @@
             "sz3_abs": {
               "bytes": 2814867,
               "ratio": 4.2631,
-              "enc_mbs_diag": 152.97,
-              "dec_mbs_diag": 231.31,
+              "enc_mbs_diag": 216.84,
+              "dec_mbs_diag": 340.28,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38334,8 +38334,8 @@
             "zfp_acc": {
               "bytes": 6505992,
               "ratio": 1.8445,
-              "enc_mbs_diag": 75.53,
-              "dec_mbs_diag": 87.32,
+              "enc_mbs_diag": 95.56,
+              "dec_mbs_diag": 121.11,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.625,
@@ -38367,8 +38367,8 @@
             "lpcodec2_dither": {
               "bytes": 2130993,
               "ratio": 5.6312,
-              "enc_mbs_diag": 21.98,
-              "dec_mbs_diag": 163.29,
+              "enc_mbs_diag": 41.93,
+              "dec_mbs_diag": 281.0,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38382,8 +38382,8 @@
             "lpcodec2_undith": {
               "bytes": 2092218,
               "ratio": 5.7355,
-              "enc_mbs_diag": 28.14,
-              "dec_mbs_diag": 233.15,
+              "enc_mbs_diag": 50.3,
+              "dec_mbs_diag": 355.11,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38397,8 +38397,8 @@
             "sz3_abs": {
               "bytes": 2077753,
               "ratio": 5.7755,
-              "enc_mbs_diag": 163.21,
-              "dec_mbs_diag": 236.44,
+              "enc_mbs_diag": 225.75,
+              "dec_mbs_diag": 347.26,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38412,8 +38412,8 @@
             "zfp_acc": {
               "bytes": 5755048,
               "ratio": 2.0851,
-              "enc_mbs_diag": 78.73,
-              "dec_mbs_diag": 95.49,
+              "enc_mbs_diag": 101.77,
+              "dec_mbs_diag": 133.56,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.5625,
@@ -38445,8 +38445,8 @@
             "lpcodec2_dither": {
               "bytes": 1240361,
               "ratio": 9.6746,
-              "enc_mbs_diag": 18.72,
-              "dec_mbs_diag": 145.11,
+              "enc_mbs_diag": 33.22,
+              "dec_mbs_diag": 242.83,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38460,8 +38460,8 @@
             "lpcodec2_undith": {
               "bytes": 1074094,
               "ratio": 11.1722,
-              "enc_mbs_diag": 23.59,
-              "dec_mbs_diag": 197.04,
+              "enc_mbs_diag": 38.57,
+              "dec_mbs_diag": 312.55,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38475,8 +38475,8 @@
             "sz3_abs": {
               "bytes": 958617,
               "ratio": 12.518,
-              "enc_mbs_diag": 166.8,
-              "dec_mbs_diag": 280.44,
+              "enc_mbs_diag": 233.41,
+              "dec_mbs_diag": 395.84,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 1.0,
@@ -38490,8 +38490,8 @@
             "zfp_acc": {
               "bytes": 5001168,
               "ratio": 2.3994,
-              "enc_mbs_diag": 84.27,
-              "dec_mbs_diag": 107.79,
+              "enc_mbs_diag": 109.01,
+              "dec_mbs_diag": 151.0,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.418182,
@@ -38558,32 +38558,32 @@
           "lpcodec2": {
             "bytes": 61194,
             "ratio": 16.507,
-            "enc_mbs_diag": 31.03,
-            "dec_mbs_diag": 465.63
+            "enc_mbs_diag": 38.59,
+            "dec_mbs_diag": 674.33
           },
           "lpcodec2_fast": {
             "bytes": 64213,
             "ratio": 15.731,
-            "enc_mbs_diag": 85.67,
-            "dec_mbs_diag": 552.46
+            "enc_mbs_diag": 119.56,
+            "dec_mbs_diag": 800.03
           },
           "zstd_3": {
             "bytes": 95150,
             "ratio": 10.6162,
-            "enc_mbs_diag": 426.45,
-            "dec_mbs_diag": 913.59
+            "enc_mbs_diag": 759.33,
+            "dec_mbs_diag": 1604.29
           },
           "blosc_zstd3_bitshf": {
             "bytes": 127025,
             "ratio": 7.9522,
-            "enc_mbs_diag": 211.53,
-            "dec_mbs_diag": 1031.21
+            "enc_mbs_diag": 375.91,
+            "dec_mbs_diag": 1857.17
           },
           "pcodec": {
             "bytes": 74131,
             "ratio": 13.6263,
-            "enc_mbs_diag": 108.75,
-            "dec_mbs_diag": 745.49
+            "enc_mbs_diag": 220.48,
+            "dec_mbs_diag": 1333.47
           },
           "falcons": {
             "bytes": 95071,
@@ -38598,8 +38598,8 @@
             "lpcodec2_dither": {
               "bytes": 71887,
               "ratio": 14.0517,
-              "enc_mbs_diag": 26.31,
-              "dec_mbs_diag": 375.49,
+              "enc_mbs_diag": 43.5,
+              "dec_mbs_diag": 601.18,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -38613,8 +38613,8 @@
             "lpcodec2_undith": {
               "bytes": 71887,
               "ratio": 14.0517,
-              "enc_mbs_diag": 25.97,
-              "dec_mbs_diag": 365.67,
+              "enc_mbs_diag": 44.63,
+              "dec_mbs_diag": 497.13,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -38631,8 +38631,8 @@
             "lpcodec2_dither": {
               "bytes": 71887,
               "ratio": 14.0517,
-              "enc_mbs_diag": 24.44,
-              "dec_mbs_diag": 353.58,
+              "enc_mbs_diag": 44.17,
+              "dec_mbs_diag": 565.43,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -38646,8 +38646,8 @@
             "lpcodec2_undith": {
               "bytes": 71887,
               "ratio": 14.0517,
-              "enc_mbs_diag": 26.67,
-              "dec_mbs_diag": 381.45,
+              "enc_mbs_diag": 44.21,
+              "dec_mbs_diag": 584.68,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -38664,8 +38664,8 @@
             "lpcodec2_dither": {
               "bytes": 71887,
               "ratio": 14.0517,
-              "enc_mbs_diag": 26.0,
-              "dec_mbs_diag": 375.28,
+              "enc_mbs_diag": 46.19,
+              "dec_mbs_diag": 570.9,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -38679,8 +38679,8 @@
             "lpcodec2_undith": {
               "bytes": 71887,
               "ratio": 14.0517,
-              "enc_mbs_diag": 25.49,
-              "dec_mbs_diag": 348.97,
+              "enc_mbs_diag": 44.41,
+              "dec_mbs_diag": 539.27,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.0,
@@ -38697,8 +38697,8 @@
             "lpcodec2_dither": {
               "bytes": 34864,
               "ratio": 28.9735,
-              "enc_mbs_diag": 15.21,
-              "dec_mbs_diag": 190.63,
+              "enc_mbs_diag": 20.06,
+              "dec_mbs_diag": 252.94,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.99999,
@@ -38712,8 +38712,8 @@
             "lpcodec2_undith": {
               "bytes": 22922,
               "ratio": 44.0682,
-              "enc_mbs_diag": 18.48,
-              "dec_mbs_diag": 274.45,
+              "enc_mbs_diag": 23.1,
+              "dec_mbs_diag": 489.16,
               "bound_violations": 0,
               "sentinel_violations": 0,
               "max_norm_err": 0.993981,
@@ -38734,8 +38734,8 @@
       "complete": true,
       "strata_count": 13,
       "total_arrays": 600,
-      "global_vol_cr": 2.161,
-      "bytes_saved_pct": 53.72
+      "global_vol_cr": 2.1599,
+      "bytes_saved_pct": 53.7
     },
     "lpcodec_fast": {
       "complete": true,

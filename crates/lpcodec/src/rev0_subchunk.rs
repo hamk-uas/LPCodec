@@ -3401,16 +3401,8 @@ pub(crate) fn decode_palette_subchunk_rev0(
 }
 
 #[verifier::opaque]
-pub open spec fn has_any_some_loop_spec(co: Seq<Option<u64>>, i: nat) -> bool
-    decreases co.len() - i,
-{
-    if i >= co.len() {
-        false
-    } else if co[i as int].is_some() {
-        true
-    } else {
-        has_any_some_loop_spec(co, i + 1)
-    }
+pub open spec fn has_any_some_loop_spec(co: Seq<Option<u64>>, i: nat) -> bool {
+    exists|k: int| (i as int) <= k < co.len() && (#[trigger] co[k]).is_some()
 }
 
 fn derive_cont_valid_exec(
@@ -3965,7 +3957,7 @@ fn assemble_lossless_float_out_exec(
     nodata_valid: &[bool],
     is_float_nan_noncanon: bool,
     nan_payloads: &[u64],
-    cat_overlay: &[Option<u64>],
+    cat_overlay: Option<&[Option<u64>]>,
     valid: &[bool],
     bg_or_nd: u64,
     fg_raw: &[u64],
@@ -3975,7 +3967,10 @@ fn assemble_lossless_float_out_exec(
 ) -> (res: Result<Vec<u64>, LpcodecError>)
     requires
         nodata_valid@.len() == n,
-        cat_overlay@.len() == n,
+        match cat_overlay {
+            Some(co) => co@.len() == n,
+            None => true,
+        },
         valid@.len() == n,
         fg_raw@.len() == n,
     ensures
@@ -3987,7 +3982,10 @@ fn assemble_lossless_float_out_exec(
                     nodata_valid@,
                     is_float_nan_noncanon,
                     nan_payloads@,
-                    cat_overlay@,
+                    match cat_overlay {
+                        Some(co) => co@,
+                        None => Seq::new(n as nat, |_k: int| None::<u64>),
+                    },
                     valid@,
                     bg_or_nd,
                     fg_raw@,
@@ -4004,7 +4002,10 @@ fn assemble_lossless_float_out_exec(
                     nodata_valid@,
                     is_float_nan_noncanon,
                     nan_payloads@,
-                    cat_overlay@,
+                    match cat_overlay {
+                        Some(co) => co@,
+                        None => Seq::new(n as nat, |_k: int| None::<u64>),
+                    },
                     valid@,
                     bg_or_nd,
                     fg_raw@,
@@ -4018,11 +4019,15 @@ fn assemble_lossless_float_out_exec(
             }
         },
 {
+    let ghost co_seq: Seq<Option<u64>> = match cat_overlay {
+        Some(co) => co@,
+        None => Seq::new(n as nat, |_k: int| None::<u64>),
+    };
     let ghost init_a = assemble_lossless_float_loop_spec(
         nodata_valid@,
         is_float_nan_noncanon,
         nan_payloads@,
-        cat_overlay@,
+        co_seq,
         valid@,
         bg_or_nd,
         fg_raw@,
@@ -4042,7 +4047,10 @@ fn assemble_lossless_float_out_exec(
             0 <= i <= n,
             nan_i <= i,
             nodata_valid@.len() == n,
-            cat_overlay@.len() == n,
+            match cat_overlay {
+                Some(co) => co@.len() == n && co_seq == co@,
+                None => co_seq == Seq::new(n as nat, |_k: int| None::<u64>),
+            },
             valid@.len() == n,
             fg_raw@.len() == n,
             out@.len() == i,
@@ -4052,7 +4060,7 @@ fn assemble_lossless_float_out_exec(
                     nodata_valid@,
                     is_float_nan_noncanon,
                     nan_payloads@,
-                    cat_overlay@,
+                    co_seq,
                     valid@,
                     bg_or_nd,
                     fg_raw@,
@@ -4068,7 +4076,7 @@ fn assemble_lossless_float_out_exec(
                     nodata_valid@,
                     is_float_nan_noncanon,
                     nan_payloads@,
-                    cat_overlay@,
+                    co_seq,
                     valid@,
                     bg_or_nd,
                     fg_raw@,
@@ -4088,7 +4096,7 @@ fn assemble_lossless_float_out_exec(
                 if nan_i >= nan_payloads.len() {
                     proof {
                         assert(assemble_lossless_float_loop_spec(
-                            nodata_valid@, is_float_nan_noncanon, nan_payloads@, cat_overlay@,
+                            nodata_valid@, is_float_nan_noncanon, nan_payloads@, co_seq,
                             valid@, bg_or_nd, fg_raw@, default_nd, wm, i as nat, pre_ni, n, pre_o,
                         ).is_none()) by { reveal(assemble_lossless_float_loop_spec); };
                     }
@@ -4101,7 +4109,10 @@ fn assemble_lossless_float_out_exec(
                 default_nd & wm
             }
         } else {
-            let co_i = cat_overlay[i];
+            let co_i: Option<u64> = match cat_overlay {
+                Some(co) => co[i],
+                None => None,
+            };
             match co_i {
                 Some(cr) => cr & wm,
                 None => {
@@ -4118,10 +4129,10 @@ fn assemble_lossless_float_out_exec(
         proof {
             assert(out@ =~= pre_o.push(v_raw));
             assert(assemble_lossless_float_loop_spec(
-                nodata_valid@, is_float_nan_noncanon, nan_payloads@, cat_overlay@,
+                nodata_valid@, is_float_nan_noncanon, nan_payloads@, co_seq,
                 valid@, bg_or_nd, fg_raw@, default_nd, wm, i as nat, pre_ni, n, pre_o,
             ) == assemble_lossless_float_loop_spec(
-                nodata_valid@, is_float_nan_noncanon, nan_payloads@, cat_overlay@,
+                nodata_valid@, is_float_nan_noncanon, nan_payloads@, co_seq,
                 valid@, bg_or_nd, fg_raw@, default_nd, wm, (i + 1) as nat, nan_i, n, out@,
             )) by { reveal(assemble_lossless_float_loop_spec); };
         }
@@ -4129,7 +4140,7 @@ fn assemble_lossless_float_out_exec(
     }
     proof {
         assert(assemble_lossless_float_loop_spec(
-            nodata_valid@, is_float_nan_noncanon, nan_payloads@, cat_overlay@,
+            nodata_valid@, is_float_nan_noncanon, nan_payloads@, co_seq,
             valid@, bg_or_nd, fg_raw@, default_nd, wm, n as nat, nan_i, n, out@,
         ) == Some(out@)) by { reveal(assemble_lossless_float_loop_spec); };
     }
@@ -4139,7 +4150,7 @@ fn assemble_lossless_float_out_exec(
 fn assemble_lossless_int_out_exec(
     dt: Rev0Dtype,
     nodata_valid: &[bool],
-    cat_overlay: &[Option<u64>],
+    cat_overlay: Option<&[Option<u64>]>,
     valid: &[bool],
     bg_or_nd: u64,
     recon_vals: &[i64],
@@ -4152,17 +4163,24 @@ fn assemble_lossless_int_out_exec(
         !dt.is_float_spec(),
         wm == dt.width_mask_spec(),
         nodata_valid@.len() == n,
-        cat_overlay@.len() == n,
+        match cat_overlay {
+            Some(co) => co@.len() == n,
+            None => true,
+        },
         valid@.len() == n,
         recon_vals@.len() == n,
     ensures
         out@.len() == n,
         forall|k: int| 0 <= k < n ==> (#[trigger] out@[k] & wm) == out@[k],
         out@ == Seq::new(n as nat, |i: int| {
+            let co_i: Option<u64> = match cat_overlay {
+                Some(co) => co@[i],
+                None => None,
+            };
             if !nodata_valid@[i] {
                 default_nd & wm
             } else {
-                match cat_overlay@[i] {
+                match co_i {
                     Some(cr) => cr & wm,
                     None => {
                         if !valid@[i] {
@@ -4184,16 +4202,23 @@ fn assemble_lossless_int_out_exec(
             !dt.is_float_spec(),
             wm == dt.width_mask_spec(),
             nodata_valid@.len() == n,
-            cat_overlay@.len() == n,
+            match cat_overlay {
+                Some(co) => co@.len() == n,
+                None => true,
+            },
             valid@.len() == n,
             recon_vals@.len() == n,
             out@.len() == i,
             forall|k: int| 0 <= k < i ==> (#[trigger] out@[k] & wm) == out@[k],
-            forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == (
+            forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == ({
+                let co_k: Option<u64> = match cat_overlay {
+                    Some(co) => co@[k],
+                    None => None,
+                };
                 if !nodata_valid@[k] {
                     default_nd & wm
                 } else {
-                    match cat_overlay@[k] {
+                    match co_k {
                         Some(cr) => cr & wm,
                         None => {
                             if !valid@[k] {
@@ -4204,7 +4229,7 @@ fn assemble_lossless_int_out_exec(
                         }
                     }
                 }
-            ),
+            }),
         decreases n - i,
     {
         let v_raw: u64 = if !nodata_valid[i] {
@@ -4212,7 +4237,10 @@ fn assemble_lossless_int_out_exec(
             proof { assert(((default_nd & wm) & wm) == (default_nd & wm)) by (bit_vector); }
             v
         } else {
-            let co_i = cat_overlay[i];
+            let co_i: Option<u64> = match cat_overlay {
+                Some(co) => co[i],
+                None => None,
+            };
             match co_i {
                 Some(cr) => {
                     let v = cr & wm;
@@ -4235,10 +4263,14 @@ fn assemble_lossless_int_out_exec(
     }
     proof {
         assert(out@ =~= Seq::new(n as nat, |k: int| {
+            let co_k: Option<u64> = match cat_overlay {
+                Some(co) => co@[k],
+                None => None,
+            };
             if !nodata_valid@[k] {
                 default_nd & wm
             } else {
-                match cat_overlay@[k] {
+                match co_k {
                     Some(cr) => cr & wm,
                     None => {
                         if !valid@[k] {
@@ -5046,29 +5078,40 @@ pub(crate) fn decode_lossless_lp_subchunk_rev0(
     } else {
         make_bool_vec(n, true)
     };
-    let cat_overlay: Vec<Option<u64>> = match cat_dict {
+    let cat_overlay_opt: Option<Vec<Option<u64>>> = match cat_dict {
         Some(cd) => {
             if cd.is_semantic_protected {
                 if cd.symbols.len() == 0 || cd.symbols.len() > 4096 {
                     return Err(LpcodecError::InvalidHeader("invalid semantic cat dict len"));
                 }
-                decode_semantic_cat_overlay_rev0(
+                Some(decode_semantic_cat_overlay_rev0(
                     reader,
                     n,
                     nodata_valid.as_slice(),
                     eff_shape,
                     cd,
                     dt,
-                )?
+                )?)
             } else {
-                make_none_u64_vec_rev0(n)
+                None
             }
         }
-        None => make_none_u64_vec_rev0(n),
+        None => None,
     };
-    let cv_pair = derive_cont_valid_exec(nodata_valid.as_slice(), cat_overlay.as_slice());
-    let has_any_cat = cv_pair.0;
-    let cont_valid = cv_pair.1;
+    let (has_any_cat, cont_valid): (bool, Vec<bool>) = match &cat_overlay_opt {
+        Some(co) => derive_cont_valid_exec(nodata_valid.as_slice(), co.as_slice()),
+        None => {
+            let cv = crate::decoder::clone_bool_slice(nodata_valid.as_slice());
+            proof {
+                let none_co = Seq::new(n as nat, |_k: int| None::<u64>);
+                assert(!has_any_some_loop_spec(none_co, 0)) by {
+                    reveal(has_any_some_loop_spec);
+                };
+                assert(cv@ =~= Seq::new(n as nat, |k: int| nodata_valid@[k] && none_co[k].is_none()));
+            }
+            (false, cv)
+        }
+    };
 
     let w = dt.bit_width();
     let wm = dt.width_mask();
@@ -5143,6 +5186,11 @@ pub(crate) fn decode_lossless_lp_subchunk_rev0(
         None => default_nd,
     };
 
+    let cat_overlay_slice: Option<&[Option<u64>]> = match &cat_overlay_opt {
+        Some(co) => Some(co.as_slice()),
+        None => None,
+    };
+
     if let Some((fdt, fmeta)) = float_meta_opt {
         let fmeta_fg = FloatTransformMeta {
             all_nans_canonical: true,
@@ -5162,7 +5210,7 @@ pub(crate) fn decode_lossless_lp_subchunk_rev0(
             nodata_valid.as_slice(),
             is_fn_nc,
             nan_payloads.as_slice(),
-            cat_overlay.as_slice(),
+            cat_overlay_slice,
             valid.as_slice(),
             bg_or_nd,
             fg_raw.as_slice(),
@@ -5174,7 +5222,7 @@ pub(crate) fn decode_lossless_lp_subchunk_rev0(
         Ok(assemble_lossless_int_out_exec(
             dt,
             nodata_valid.as_slice(),
-            cat_overlay.as_slice(),
+            cat_overlay_slice,
             valid.as_slice(),
             bg_or_nd,
             recon_vals.as_slice(),
@@ -5205,7 +5253,7 @@ pub open spec fn d_to_u_q8_rev0_spec(d: i64, step: u64) -> i64 {
     }
 }
 
-#[inline]
+#[inline(always)]
 fn d_to_u_q8_rev0(d: i64, step: u64) -> (res: i64)
     ensures
         res == d_to_u_q8_rev0_spec(d, step),
@@ -5213,6 +5261,38 @@ fn d_to_u_q8_rev0(d: i64, step: u64) -> (res: i64)
     proof { reveal(d_to_u_q8_rev0_spec); }
     if step == 0 {
         return 0;
+    }
+    if d >= -0x00FF_FFFF_FFFF_FFFFi64 && d <= 0x00FF_FFFF_FFFF_FFFFi64 {
+        if d >= 0 {
+            let d64: u64 = d as u64;
+            let num64: u64 = d64 << 8u32;
+            let q64: u64 = num64 / step;
+            proof {
+                assert((d64 << 8u32) == d64 * 256u64) by (bit_vector)
+                    requires d64 <= 0x00FF_FFFF_FFFF_FFFFu64;
+                assert((num64 as nat) == (d as nat) * 256nat);
+                assert((q64 as nat) <= (num64 as nat)) by (nonlinear_arith)
+                    requires step >= 1, q64 as nat == (num64 as nat) / (step as nat);
+            }
+            return if q64 > (i64::MAX as u64) { i64::MAX } else { q64 as i64 };
+        } else {
+            let mag64: u64 = (0i64 - d) as u64;
+            let num64: u64 = mag64 << 8u32;
+            let q64: u64 = num64 / step;
+            proof {
+                assert(mag64 <= 0x00FF_FFFF_FFFF_FFFFu64);
+                assert((mag64 << 8u32) == mag64 * 256u64) by (bit_vector)
+                    requires mag64 <= 0x00FF_FFFF_FFFF_FFFFu64;
+                assert((num64 as nat) == (mag64 as nat) * 256nat);
+                assert((q64 as nat) <= (num64 as nat)) by (nonlinear_arith)
+                    requires step >= 1, q64 as nat == (num64 as nat) / (step as nat);
+            }
+            return if q64 >= 0x8000_0000_0000_0000u64 {
+                i64::MIN
+            } else {
+                0i64 - (q64 as i64)
+            };
+        }
     }
     let st_u128: u128 = step as u128;
     let q: i128 = if d >= 0 {
@@ -12409,8 +12489,31 @@ pub(crate) fn decode_one_subchunk_ext_rev0(
         };
     }
     let out_orig = unpermute_tile_u64_rev0(perm_raw.as_slice(), clipped, perm_slice);
-    let out_clamped =
-        apply_post_clamp_vec_rev0(out_orig.as_slice(), dt, nodata, &hdr.cat_dict, hdr.valid_range);
+    let out_clamped = if hdr.valid_range.is_none() && matches!(sc_mode, Rev0ScMode::Lp) {
+        proof {
+            let wm = dt.width_mask_spec();
+            let cd_view = match hdr.cat_dict {
+                Some(ref cd) => Some(cd.spec_view()),
+                None => None,
+            };
+            assert forall|k: int| 0 <= k < out_orig@.len() implies
+                (#[trigger] out_orig@[k] & wm) == out_orig@[k]
+                && out_orig@[k] == elem_post_clamp_rev0_spec(dt, nodata, cd_view, hdr.valid_range, out_orig@[k])
+            by {
+                crate::decoder::lemma_shape_prod_nonzero_all_pos_pub(clipped@, clipped@.len() as int);
+                crate::order::lemma_shape_prod_eq_suffix_prod(clipped@);
+                let p_idx = crate::order::lemma_perm_to_orig_surjective(clipped@, perm_slice@, k as nat);
+                assert(out_orig@[k] == perm_raw@[p_idx as int]);
+                assert((perm_raw@[p_idx as int] & wm) == perm_raw@[p_idx as int]);
+            };
+            assert(out_orig@ =~= Seq::new(out_orig@.len(), |i: int| {
+                elem_post_clamp_rev0_spec(dt, nodata, cd_view, hdr.valid_range, out_orig@[i])
+            }));
+        }
+        out_orig
+    } else {
+        apply_post_clamp_vec_rev0(out_orig.as_slice(), dt, nodata, &hdr.cat_dict, hdr.valid_range)
+    };
     let wide_orig_opt: Option<Rev0WideTriplet> = match perm_wide_opt {
         None => None,
         Some(wt) => {
