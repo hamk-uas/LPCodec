@@ -72,7 +72,7 @@ const relEncoded = await encode(samples, "float32", [64, 64], {
 ## Choosing `outDtype`, Rounding & Tile Streaming in Browsers
 
 - **`outDtype` (`decode`, `readSubchunkBox`, `getSubchunkBox`):** Converts chunks inside WASM sub-chunk scratch without allocating full-chunk `float64`/`float32` buffers (`bfloat16` returns a `Uint16Array` of raw `BF16` bit patterns; `float16` returns `Float16Array` where supported or `Uint16Array`).
-  - `rounding: "nearest_even"` *(default)* minimizes MSE; `rounding: { mode: "stochastic", seed }` (or `"stochastic"`) avoids rounding bias before spatial averaging; `saturateOverflow: true` clamps finite overflow to `±MAX_FINITE` (preserving stored `±Inf` sentinels); and `nodataToNan: true` maps integer sentinels directly to `NaN`.
+    - `rounding: "nearest_even"` *(default)* minimizes MSE; `rounding: { mode: "stochastic", seed }` (or `"stochastic"`) avoids rounding bias before spatial averaging; `saturateOverflow: true` clamps finite overflow to `±MAX_FINITE` (preserving stored `±Inf` sentinels); and `nodataToNan: true` maps integer sentinels directly to `NaN`.
 - **`decodeSubchunks` / `iterSubchunkBox`:** Reuses a **single WASM tile buffer** across callbacks — use for WebGPU `writeBuffer`, WebGL2 `texSubImage2D`, or custom client-side reductions/search without hitting browser TypedArray/WASM heap limits.
 
 ## Building from Source

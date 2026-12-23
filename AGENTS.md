@@ -23,6 +23,7 @@ This document covers the **`main`** branch of [HAMK's LPCodec repository](https:
      - Don't put equations inside ordinary code spans. Use `` $`x_i`$ `` for math in italics or with Markdown-sensitive characters. Keep `math` fences at the top level; inside lists use `` $`\displaystyle x_i`$ `` on its own line instead.
      - Don't rely on backticks to protect table cells. Escape literal pipes as `\|` even inside code spans.
      - Put hidden metric comments immediately **before** the value's opening backtick, never inside the code span where GitHub displays them.
+     - For GitHub Pages guides, leave a blank line before lists and indent nested items by four spaces per level so they don't collapse into paragraphs or flat lists.
    - **Zero exposition dependencies:** The paper is a **self-contained standalone work** where every concept, algorithm, verification guarantee, dataset, and experiment is understandable without reading the earlier `LPCodec1` manuscript.
    - The new manuscript **may use the same aiXiv ID (`aixiv.261209.000004`) as a new paper version** (e.g., `v2.0`) and **may cite the earlier `LPCodec1` aiXiv version** (`aixiv.261209.000004 v1.7`) for historical comparison, provided no exposition depends on it. Keep `\paperdrafttrue` set and `python3 scripts/check-paper` green during active development; do not submit to aiXiv unless explicitly requested.
 4. **Expanded 77-array development corpus, standard-error / Matryoshka calibration, 13-stratum global volume weighting & new held-out rule:**

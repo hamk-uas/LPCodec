@@ -7,18 +7,18 @@
 ## Target Hardware & Properties
 
 - **Designed for 32-bit RISC-V microcontrollers without floating-point hardware** (such as **Espressif ESP32-C6**, `riscv32imac-unknown-none-elf`, including its 20 MHz low-power RISC-V core with 16 KB SRAM):
-  - **Zero floating-point operations** (`0` software-float symbols in `.text`).
-  - **Zero 64-bit or 128-bit software division helpers** (`0` `__divdi3` / `__udivdi3` calls).
-  - **Zero heap allocation**: uses `< 256 bytes` of stack above the caller's working slice.
-  - **Arbitrary `1`–`32`-bit sensor bit depths**: native LSB-packed `IntBits(W)` / `UintBits(W)` (`W = 1..=31`) and 8/16/32-bit standard integers, with automatic `SC_MODE_RAW` / `CHUNK_MODE_RAW` expansion bounds.
+    - **Zero floating-point operations** (`0` software-float symbols in `.text`).
+    - **Zero 64-bit or 128-bit software division helpers** (`0` `__divdi3` / `__udivdi3` calls).
+    - **Zero heap allocation**: uses `< 256 bytes` of stack above the caller's working slice.
+    - **Arbitrary `1`–`32`-bit sensor bit depths**: native LSB-packed `IntBits(W)` / `UintBits(W)` (`W = 1..=31`) and 8/16/32-bit standard integers, with automatic `SC_MODE_RAW` / `CHUNK_MODE_RAW` expansion bounds.
 - **Zero-Transcode Cloud Zarr v3 Ingestion**:
-  - Each compressed radio packet emitted by `encode_subchunk` is already a canonical byte-aligned `"LPCodecD"` sub-chunk.
-  - An edge gateway or cloud ingester calls `mux_subchunks_to_chunk` (or `lpcodec::mux_subchunk_frames`) to prepend the `"LPCodecD"` chunk header and `u8`/`u16`/`u32` byte-length directory to $K$ packets **without decompressing or re-encoding**, producing a random-access Zarr v3 chunk verified by `lpcodec::decode_array` / `lpcodec::decode_array_rev0`.
+    - Each compressed radio packet emitted by `encode_subchunk` is already a canonical byte-aligned `"LPCodecD"` sub-chunk.
+    - An edge gateway or cloud ingester calls `mux_subchunks_to_chunk` (or `lpcodec::mux_subchunk_frames`) to prepend the `"LPCodecD"` chunk header and `u8`/`u16`/`u32` byte-length directory to $K$ packets **without decompressing or re-encoding**, producing a random-access Zarr v3 chunk verified by `lpcodec::decode_array` / `lpcodec::decode_array_rev0`.
 
 ## Lossy Mode (`int_step`) & Gateway Re-Encoding
 
 - `lpcodec-micro` supports odd-step uniform integer quantization (`MicroConfig::int_step = 2 * max_err + 1`, guaranteeing `|x_hat - x| <= max_err`) while keeping the `RV32IMAC` binary in `~4.9–12.7 KiB`.
 - **Avoiding incremental gateway error:**
-  - **Zero-transcode muxing (`mux_subchunks_to_chunk` / `lpcodec::mux_subchunk_frames`):** `0` incremental error, `0` transcode CPU.
-  - **Re-chunking into larger 3D/4D Zarr sub-chunks (`lpcodec::reencode_preserving_dither`):** Automatically preserves undithered MCU levels (`DitherMode::None`) and merges sub-chunks freely with **`0` incremental error**.
+    - **Zero-transcode muxing (`mux_subchunks_to_chunk` / `lpcodec::mux_subchunk_frames`):** `0` incremental error, `0` transcode CPU.
+    - **Re-chunking into larger 3D/4D Zarr sub-chunks (`lpcodec::reencode_preserving_dither`):** Automatically preserves undithered MCU levels (`DitherMode::None`) and merges sub-chunks freely with **`0` incremental error**.
 

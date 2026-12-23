@@ -858,6 +858,7 @@ def render_api_reference_page(
         main_parts.append(f'<h2 id="{html.escape(group_id)}">{html.escape(group_title)}</h2>')
         for item in group_items:
             search_blob = f"{item.name} {item.kind} {item.module} {item.doc}"
+            doc_html = re.sub(r"`([^`\n]+)`", r"<code>\1</code>", html.escape(item.doc))
             sidebar_parts.append(
                 f'<li data-symbol="{html.escape(search_blob)}">'
                 f'<a href="#{html.escape(item.anchor)}"><code>{html.escape(item.name)}</code></a></li>'
@@ -869,7 +870,7 @@ def render_api_reference_page(
                 f'    <a class="api-name" href="#{html.escape(item.anchor)}">{html.escape(item.name)}</a>'
                 f'    <span class="api-module">{html.escape(item.module)}</span>'
                 f"  </div>"
-                f'  <div class="api-doc">{html.escape(item.doc)}</div>'
+                f'  <div class="api-doc">{doc_html}</div>'
                 f"  <pre><code>{html.escape(item.signature)}</code></pre>"
                 f"</section>"
             )

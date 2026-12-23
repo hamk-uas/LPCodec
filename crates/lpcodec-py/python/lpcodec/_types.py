@@ -519,12 +519,12 @@ class Tolerance:
 
     @classmethod
     def abs_and_rel_keepbits(cls, max_abs_error: float, keepbits: int) -> Tolerance:
-        """Combined $C^0$ read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, |x| / (2^(keepbits + 1) + 1))`."""
+        """Combined C⁰ read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, |x| / (2^(keepbits + 1) + 1))`."""
         return cls(mode="abs_and_rel_keepbits", max_abs_error=max_abs_error, keepbits=keepbits)
 
     @classmethod
     def abs_and_rel_max_error(cls, max_abs_error: float, max_rel_error: float) -> Tolerance:
-        """Combined $C^0$ read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, max_rel_error * |x|)`."""
+        """Combined C⁰ read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, max_rel_error * |x|)`."""
         return cls(
             mode="abs_and_rel_max_error",
             max_abs_error=max_abs_error,
@@ -533,7 +533,7 @@ class Tolerance:
 
     @classmethod
     def abs_and_rel_db(cls, max_abs_error: float, max_error_db: float) -> Tolerance:
-        """Combined $C^0$ read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, (10^(max_error_db/20) - 1) * |x|)`."""
+        """Combined C⁰ read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, (10^(max_error_db/20) - 1) * |x|)`."""
         return cls(
             mode="abs_and_rel_db",
             max_abs_error=max_abs_error,
@@ -549,7 +549,7 @@ class Tolerance:
         keepbits: int | None = None,
         max_error_db: float | None = None,
     ) -> Tolerance:
-        """Convenience constructor for combined $C^0$ read-plus-shot-noise companding (`FloatShotCompand`)."""
+        """Convenience constructor for combined C⁰ read-plus-shot-noise companding (`FloatShotCompand`)."""
         n_set = (max_rel_error is not None) + (keepbits is not None) + (max_error_db is not None)
         if n_set != 1:
             raise ValueError(

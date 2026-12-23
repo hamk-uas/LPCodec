@@ -171,11 +171,11 @@ pub enum LpcodecToleranceConfig {
     RelativeMaxError { max_rel_error: f64 },
     /// Multiplicative relative bound specified in decibels `max_error_db` (float dtypes only).
     RelativeDb { max_error_db: f64 },
-    /// Combined $C^0$ read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, |x| / (2^(keepbits + 1) + 1))` (float dtypes only).
+    /// Combined C⁰ read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, |x| / (2^(keepbits + 1) + 1))` (float dtypes only).
     AbsAndRelKeepbits { max_abs_error: f64, keepbits: u32 },
-    /// Combined $C^0$ read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, max_rel_error * |x|)` (float dtypes only).
+    /// Combined C⁰ read-plus-shot-noise bound `|x_hat - x| <= max(max_abs_error, max_rel_error * |x|)` (float dtypes only).
     AbsAndRelMaxError { max_abs_error: f64, max_rel_error: f64 },
-    /// Combined $C^0$ read-plus-shot-noise bound in decibels above `max_abs_error` (float dtypes only).
+    /// Combined C⁰ read-plus-shot-noise bound in decibels above `max_abs_error` (float dtypes only).
     AbsAndRelDb { max_abs_error: f64, max_error_db: f64 },
     /// CF Conventions physical-unit bound `|x_hat - x| * |scale_factor| <= phys_max_error`
     /// (`x_phys = q * scale_factor + add_offset`).

@@ -9,7 +9,7 @@
 //!   zero-generation-loss `reencode_preserving_dither`).
 //! - **Zero hardware FPU & zero 64-bit software division**: All bit-packing, wrapping arithmetic,
 //!   integer `IntUniform` quantization, Yule–Walker Q4 `AR(2)` + 31-byte `STEPDOWN_RECIP_31B`
-//!   1-lag startup, cross-channel gain fitting, and $O(W)$ subexponential $k$ optimization reduce
+//!   1-lag startup, cross-channel gain fitting, and `O(W)` subexponential `k` optimization reduce
 //!   to native 32-bit integer operations (`mul`, `div`, `divu`, shifts, and `leading_zeros`),
 //!   pulling in zero soft-float or `__divdi3` helpers on `riscv32imac-unknown-none-elf`.
 //! - **Zero heap (`#![no_std]`, `#![forbid(unsafe_code)]`)**: Operates in `< 256 bytes` of stack
@@ -18,7 +18,7 @@
 //! - **Strict MTU safety**: [`encode_subchunk`] never writes more than `1 + N * elem_bytes` bytes,
 //!   falling back deterministically to `ScMode::Raw` (`0x07`) whenever prediction does not help.
 //! - **Zero-transcode Cloud Zarr v3 ingest (`u8`/`u16`/`u32` directory)**: [`mux_subchunks_to_chunk`]
-//!   concatenates $K$ compressed sensor packets into a multi-subchunk `LPCodecD` Zarr v3 chunk
+//!   concatenates `K` compressed sensor packets into a multi-subchunk `LPCodecD` Zarr v3 chunk
 //!   (using 1-byte `u8` directory entries whenever all packets fit in `<= 256` bytes) without
 //!   decompressing or re-encoding a single bit.
 
@@ -442,7 +442,7 @@ fn write_unsigned_subexp_32(w: &mut SliceBitWriter<'_>, n: u32, width: u32, k: u
     }
 }
 
-/// Exact $O(W)$ multiplication-free subexponential $k$ optimizer via discrete convexity of $B(k)$.
+/// Exact `O(W)` multiplication-free subexponential `k` optimizer via discrete convexity of `B(k)`.
 #[inline]
 fn best_signed_subexp_k_32(hist: &[u32; 33], total: u32, width: u32) -> (u32, u32) {
     if width <= 1 || total == 0 {

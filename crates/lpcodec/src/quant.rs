@@ -27,7 +27,7 @@ pub enum Tolerance {
     RelativeUnsignedZero { keepbits: u32 },
     /// Combined read-plus-shot-noise bound (`FloatShotCompand`) on floating-point arrays:
     /// guarantees `|x_hat - x| <= max(max_abs_error, |x| / (2^(keepbits + 1) + 1))` on every finite element,
-    /// transitioning continuously ($C^0$) from uniform steps near zero to logarithmic relative steps at high amplitude.
+    /// transitioning continuously (C⁰) from uniform steps near zero to logarithmic relative steps at high amplitude.
     AbsAndRel { max_abs_error: f64, keepbits: u32 },
 }
 

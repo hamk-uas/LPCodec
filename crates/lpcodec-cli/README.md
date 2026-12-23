@@ -49,6 +49,7 @@ lpcodec verify temperature.lpc --expected temperature.npy
 ## Reader-Side `--out-dtype` & `--rounding` Guidance
 
 Encode-time flags (`--abs-error`, `--rel-error`, `--keepbits`) shrink compressed `.lpc` size, whereas `lpcodec decode --out-dtype <DTYPE>` converts inside L1/L3 sub-chunk scratch (`<= 16 MiB` live packed bytes, zero full-chunk source-dtype buffer) to shrink output file/memory footprint:
+
 - `--rounding nearest-even` *(default)*: IEEE-754 `roundTiesToEven` (lowest pointwise MSE).
 - `--rounding stochastic[:HEX128]`: Unbiased `Threefry-4x32-12` rounding — use before spatial/temporal averaging so `bf16`/`f16` rounding bias cancels.
 - `--rounding truncate` & `--saturate-overflow`: Clamp finite overflow (e.g. `> 65504` on `f16`) to `±MAX_FINITE` while preserving stored `±Inf` and `NaN`.
