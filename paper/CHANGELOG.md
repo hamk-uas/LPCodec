@@ -6,7 +6,7 @@ On the `main` branch, `paper/main.tex` and `paper/main.pdf` are written **from s
 
 ---
 
-## Unreleased (`v1.8` Working Draft — `LPCodec v2.0.0` / Frozen `LPCodec2` Release)
+## v1.8 — December 23, 2026 (`LPCodec v2.0.2` / Frozen `LPCodec2` Release)
 
 - **Clean-slate, multidisciplinary mathematical exposition (`paper/main.tex`, `paper/metadata.json`, `scripts/render_exposition_diagrams.py`):**
   - Authored `paper/main.tex` from scratch with `\paperdrafttrue` active (preventing premature submission via `scripts/submit-aixiv`) and zero exposition dependencies on `aixiv.261209.000004 v1.7`.

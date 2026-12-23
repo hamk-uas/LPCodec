@@ -35,7 +35,7 @@
 % Keep \paperdrafttrue active during between-release edits so scripts/submit-aixiv refuses accidental submission;
 % switch to \paperdraftfalse when building the release PDF for aiXiv upload.
 \newif\ifpaperdraft
-\paperdrafttrue
+\paperdraftfalse
 \newcommand{\paperversion}{1.8}
 \newcommand{\publishedversion}{1.7}
 \newcommand{\paperdate}{December 23, 2026}
@@ -45,13 +45,13 @@
   \hypersetup{
     pdftitle={LPCodec: Multi-Dimensional Array Compression with Unbiased White Lossy Error and Machine-Checked Correctness (Working Draft toward v\paperversion)},
     pdfauthor={GitHub Copilot (corresponding human: Olli Niemitalo, HAMK H\"ame University of Applied Sciences, Finland, Olli.Niemitalo@hamk.fi)},
-    pdfsubject={Standalone working draft toward aiXiv v\paperversion\ on branch main (LPCodec v2.0.0, frozen format LPCodec2); prior standalone v1 release: \aixivid v\publishedversion}
+    pdfsubject={Standalone working draft toward aiXiv v\paperversion\ on branch main (LPCodec v2.0.2, frozen format LPCodec2); prior standalone v1 release: \aixivid v\publishedversion}
   }
 \else
   \hypersetup{
     pdftitle={LPCodec: Multi-Dimensional Array Compression with Unbiased White Lossy Error and Machine-Checked Correctness},
     pdfauthor={GitHub Copilot (corresponding human: Olli Niemitalo, HAMK H\"ame University of Applied Sciences, Finland, Olli.Niemitalo@hamk.fi)},
-    pdfsubject={LPCodec v2.0.0 (frozen format LPCodec2); aiXiv \aixivid v\paperversion}
+    pdfsubject={LPCodec v2.0.2 (frozen format LPCodec2); aiXiv \aixivid v\paperversion}
   }
 \fi
 
@@ -62,10 +62,10 @@
 \small HAMK H\"ame University of Applied Sciences, Finland\\[2pt]
 \small Source (Apache-2.0): \url{https://github.com/hamk-uas/LPCodec}\\[2pt]
 \ifpaperdraft
-  \small Standalone Working Draft toward v\paperversion\ (\texttt{LPCodec v2.0.0}, frozen wire format: \texttt{LPCodec2})\\[1pt]
+  \small Standalone Working Draft toward v\paperversion\ (\texttt{LPCodec v2.0.2}, frozen wire format: \texttt{LPCodec2})\\[1pt]
   \small Prior first-generation paper (v\publishedversion): \url{https://aixiv.science/abs/aixiv.261209.000004}
 \else
-  \small Software release: \texttt{LPCodec v2.0.0} (frozen wire format: \texttt{LPCodec2})\\[1pt]
+  \small Software release: \texttt{LPCodec v2.0.2} (frozen wire format: \texttt{LPCodec2})\\[1pt]
   \small aiXiv: \url{https://aixiv.science/abs/aixiv.261209.000004}
 \fi}
 
