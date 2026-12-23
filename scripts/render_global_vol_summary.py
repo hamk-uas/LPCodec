@@ -204,7 +204,7 @@ def main() -> None:
     ax1.set_yticklabels([b[0] for b in ll_bars], fontsize=7.4)
     ax1.get_yticklabels()[-1].set_fontweight("bold")
     ax1.set_xlim(0, max(max(vals_a), max((b[3] or 0.0) for b in ll_bars)) * 1.32)
-    ax1.set_xlabel("Archive-Volume-Weighted Lossless Compression Ratio (×)")
+    ax1.set_xlabel("Archive-Volume-Weighted Lossless Ratio (× — right is better)")
     ax1.set_title("(a) Scalar Lossless Volume-Weighted Ratio  [ | = w/ pre-proc (CR) ]", fontweight="bold", fontsize=8.8)
     gz_m = float(ls_sum["geozl-med-entropy"]["lpcodecd_matched_gvol_cr"])
     pco_m = float(ls_sum["pco-8"]["lpcodecd_matched_gvol_cr"])
@@ -248,7 +248,7 @@ def main() -> None:
     ax2.set_xticks(xt)
     ax2.set_xticklabels(tier_lbls, fontsize=7.1)
     ax2.set_ylim(0, max(gv_undith) * 1.19)
-    ax2.set_ylabel("13-Stratum Volume-Weighted Ratio (×)")
+    ax2.set_ylabel("13-Stratum Volume-Weighted Ratio (× — up is better)")
     ax2.set_title("(b) All 77 Arrays Across Calibrated Error Tiers (Archive-Weighted)", fontweight="bold", fontsize=8.8)
     leg2 = ax2.legend(loc="upper left", fontsize=7.0, framealpha=0.92)
     if leg2.get_texts():
@@ -296,7 +296,7 @@ def main() -> None:
         ]:
             ax3.text(val * 1.028, yi + off, _fmt_bar(val), va="center", ha="left", fontsize=6.4, color=col, fontweight="bold" if off > hs else "normal")
 
-    ax3.set_xlabel("Within-Stratum Storage Compression Ratio (log scale; stratum % weights give weighted global totals in legend)")
+    ax3.set_xlabel("Within-Stratum Storage Compression Ratio (×, log scale — right is better)")
     ax3.set_title("(c) Breakdown Across All 13 Worldwide Scientific Archive Strata (% Global Archive Share)", fontweight="bold", fontsize=9.2)
     ax3.legend(loc="lower right", fontsize=7.1, framealpha=0.94)
 

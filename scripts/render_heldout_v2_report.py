@@ -271,7 +271,7 @@ def render_ec_figure(ec_summary: dict[str, Any]) -> None:
     ax1.set_xticks(x)
     ax1.set_xticklabels([lbl for lbl, _, _ in ll_items], rotation=26, ha="right")
     ax1.set_ylim(0, max(max(dis_vals), max(all_vals)) * 1.24)
-    ax1.set_ylabel("Equal-Corpus Compression Ratio (×, higher is better)")
+    ax1.set_ylabel("Equal-Corpus Compression Ratio (× — up is better)")
     ax1.set_title("(a) Lossless Compression (0 Post-Freeze Tuning)", fontweight="bold", fontsize=9.3)
     ax1.legend(loc="upper right", fontsize=6.8, framealpha=0.92)
 
@@ -306,7 +306,7 @@ def render_ec_figure(ec_summary: dict[str, Any]) -> None:
     ax2.set_xticks(x2)
     ax2.set_xticklabels([lbl.replace("\n", " ") for lbl, _, _ in nl_items], rotation=26, ha="right", fontsize=7.4)
     ax2.set_ylim(0, max(max(v_dis), max(v_all)) * 1.27)
-    ax2.set_ylabel("Equal-Corpus Compression Ratio (×, |x̂ − x| ≤ τ)")
+    ax2.set_ylabel("Equal-Corpus Compression Ratio (× — up is better)")
     ax2.set_title("(b) Near-Lossless Matched Budget (Clean/Total)", fontweight="bold", fontsize=9.3)
     ax2.legend(loc="upper right", fontsize=6.8, framealpha=0.92)
 
@@ -353,8 +353,8 @@ def render_ec_figure(ec_summary: dict[str, Any]) -> None:
     ax3.axvline(0.0, color="#10b981", ls=":", lw=1.1)
     ax3.set_xlim(-0.008, 0.165)
     ax3.set_ylim(2.4, max(v_dis) * 1.18)
-    ax3.set_xlabel("Mean Spatial Error Autocorrelation |lag-1| (0.00 = white noise)")
-    ax3.set_ylabel("Mission-Disjoint Equal-Corpus Compression Ratio (×)")
+    ax3.set_xlabel("Mean Spatial Error Autocorrelation |lag-1| (left → 0 = white)")
+    ax3.set_ylabel("Mission-Disjoint Equal-Corpus Ratio (× — up is better)")
     ax3.set_title("(c) Error Autocorrelation vs. Ratio (* = breaks promise)", fontweight="bold", fontsize=9.3)
 
     IMG_EC.parent.mkdir(parents=True, exist_ok=True)
@@ -410,7 +410,7 @@ def render_nonearth_figure(part_b: dict[str, Any], combined_13: dict[str, Any]) 
     ax1.set_ylim(0.85, 240.0)
     ax1.set_xticks(x)
     ax1.set_xticklabels(short_names, rotation=32, ha="right")
-    ax1.set_ylabel("Compression Ratio (log scale, higher is better)")
+    ax1.set_ylabel("Compression Ratio (log scale — up is better)")
     ax1.set_title("(a) Per-Dataset Compression Across Instrument-Noise Tiers (0 Bound Violations)", fontweight="bold")
     ax1.legend(loc="upper left", ncol=2, framealpha=0.92)
 
@@ -440,7 +440,7 @@ def render_nonearth_figure(part_b: dict[str, Any], combined_13: dict[str, Any]) 
     ax2.set_xticks(xb)
     ax2.set_xticklabels([b[0] for b in bars], rotation=22, ha="right")
     ax2.set_ylim(0, max(vb) * 1.18)
-    ax2.set_ylabel("8-Stratum Non-Earth Volume-Weighted CR")
+    ax2.set_ylabel("8-Stratum Non-Earth Volume-Weighted CR (× — up is better)")
     c_lpc = combined_13["lpcodec"]["global_vol_cr"]
     c_zst = combined_13["zstd_c3"]["global_vol_cr"]
     ax2.set_title(

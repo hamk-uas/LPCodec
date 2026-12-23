@@ -105,7 +105,7 @@ def main() -> None:
         ax.plot(
             [p[spd_k] for p in lp_ll_1t],
             [p["gvol_cr"] for p in lp_ll_1t],
-            color="#0b6e4f", ls="-", lw=1.4, zorder=6,
+            color="#0b6e4f", ls="-", lw=1.4, zorder=6, label="LPCodec2 (1T: ●, 18T: ◆)",
         )
         ax.plot(
             [p[spd_k] for p in lp_ll_mt],
@@ -139,33 +139,11 @@ def main() -> None:
         ("ZFP-Rev* (37)", "zfp-rev-1t", "#16a34a", "X", "1t", False),
     ]
 
-    # Connect 1T -> 18T lines for Blosc & Falcons
-    for k1, km, col in [
-        ("blosc-byteshf-1t", "blosc-byteshf-mt", "#475569"),
-        ("blosc-bitshf-1t", "blosc-bitshf-mt", "#64748b"),
-        ("falcons-1t", "falcons-mt", "#059669"),
-    ]:
-        for ax, spd_k in [(ax_le, "enc_mb_s"), (ax_ld, "dec_mb_s")]:
-            ax.plot(
-                [ext_ll[k1][spd_k], ext_ll[km][spd_k]],
-                [ext_ll[k1]["gvol_cr"], ext_ll[km]["gvol_cr"]],
-                color=col, ls=":", lw=0.95, alpha=0.65, zorder=3,
-            )
-
     for lbl, k, col, mk, th_kind, _all73 in ll_ext_specs:
         d = ext_ll[k]
         fc = col if th_kind == "1t" else "#ffffff"
         for ax, spd_k in [(ax_le, "enc_mb_s"), (ax_ld, "dec_mb_s")]:
             ax.scatter([d[spd_k]], [d["gvol_cr"]], color=fc, edgecolors=col, marker=mk, s=50, linewidths=1.1, zorder=6)
-
-    # All-73/73 Pareto frontier (1T + 18T)
-    for ax, spd_k in [(ax_le, "enc_mb_s"), (ax_ld, "dec_mb_s")]:
-        univ_pts = (
-            [(p[spd_k], p["gvol_cr"]) for p in lp_ll_1t + lp_ll_mt]
-            + [(ext_ll[k][spd_k], ext_ll[k]["gvol_cr"]) for _, k, _, _, _, all73 in ll_ext_specs if all73]
-        )
-        front = _compute_pareto_frontier(univ_pts)
-        ax.plot([x for x, _ in front], [y for _, y in front], color="#0b6e4f", ls=":", lw=1.1, alpha=0.55, zorder=2)
 
     # Crisp non-overlapping annotations for Panel (a) Lossless Encode
     ax_le.annotate("LPCodec2 (1T)\nBest / Def / Fast", xy=(lp_ll_1t[1]["enc_mb_s"], lp_ll_1t[1]["gvol_cr"]), xytext=(10.5, 2.54), fontsize=6.8, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
@@ -174,18 +152,18 @@ def main() -> None:
     ax_le.text(lp1_pts["mt"]["enc_mb_s"] * 1.06, 2.31, "LPCodec1 (18T)", fontsize=6.3, color="#94a3b8")
     ax_le.text(ext_ll["openzl-generic-1t"]["enc_mb_s"] * 1.08, ext_ll["openzl-generic-1t"]["gvol_cr"] + 0.015, "OpenZL-Gen", fontsize=6.6, color="#b45309")
     ax_le.text(ext_ll["geozl-med-entropy-1t"]["enc_mb_s"] * 1.06, ext_ll["geozl-med-entropy-1t"]["gvol_cr"] + 0.02, "GeoZL-MED* (60)", fontsize=6.5, color="#1d4ed8")
-    ax_le.text(ext_ll["geozl-planar-pivco-1t"]["enc_mb_s"] * 1.07, ext_ll["geozl-planar-pivco-1t"]["gvol_cr"] - 0.045, "GeoZL-Planar* (60)", fontsize=6.4, color="#2563eb")
+    ax_le.text(ext_ll["geozl-planar-pivco-1t"]["enc_mb_s"] * 1.07, ext_ll["geozl-planar-pivco-1t"]["gvol_cr"] + 0.005, "GeoZL-Planar* (60)", fontsize=6.4, color="#2563eb")
     ax_le.text(ext_ll["pcodec-8-1t"]["enc_mb_s"] * 0.92, ext_ll["pcodec-8-1t"]["gvol_cr"] + 0.04, "Pcodec-8* (65)", fontsize=6.5, ha="right", color="#6d28d9")
-    ax_le.text(ext_ll["blosc-byteshf-1t"]["enc_mb_s"] * 0.92, ext_ll["blosc-byteshf-1t"]["gvol_cr"] + 0.025, "ByteShf+Zstd (1T→18T)", fontsize=6.4, ha="right", color="#334155")
-    ax_le.text(ext_ll["blosc-bitshf-mt"]["enc_mb_s"] * 1.05, ext_ll["blosc-bitshf-mt"]["gvol_cr"] - 0.02, "Blosc+BitShf (18T)", fontsize=6.3, color="#475569")
-    ax_le.text(ext_ll["zstd-3-1t"]["enc_mb_s"] * 1.06, ext_ll["zstd-3-1t"]["gvol_cr"] - 0.035, "Zstd-3", fontsize=6.4, color="#64748b")
+    ax_le.text(ext_ll["blosc-byteshf-1t"]["enc_mb_s"] * 0.92, ext_ll["blosc-byteshf-1t"]["gvol_cr"] - 0.005, "ByteShf+Zstd (1T, 18T)", fontsize=6.4, ha="right", color="#334155")
+    ax_le.text(ext_ll["blosc-bitshf-mt"]["enc_mb_s"] * 1.05, ext_ll["blosc-bitshf-mt"]["gvol_cr"] - 0.02, "Blosc+BitShf (1T, 18T)", fontsize=6.3, color="#475569")
+    ax_le.text(ext_ll["zstd-3-1t"]["enc_mb_s"] * 1.06, ext_ll["zstd-3-1t"]["gvol_cr"] - 0.045, "Zstd-3", fontsize=6.4, color="#64748b")
     ax_le.text(ext_ll["falcons-1t"]["enc_mb_s"] * 1.07, ext_ll["falcons-1t"]["gvol_cr"] - 0.06, "Falcons 1.1* (72)", fontsize=6.4, color="#047857")
     ax_le.text(ext_ll["lerc-1t"]["enc_mb_s"] * 0.92, ext_ll["lerc-1t"]["gvol_cr"] - 0.06, "LERC* (42)", fontsize=6.3, ha="right", color="#92400e")
     ax_le.text(ext_ll["zfp-rev-1t"]["enc_mb_s"] * 1.08, ext_ll["zfp-rev-1t"]["gvol_cr"] + 0.01, "ZFP-Rev* (37)", fontsize=6.3, color="#15803d")
 
     # Crisp annotations for Panel (b) Lossless Decode
-    ax_ld.annotate("LPCodec2 (1T)\n~145–148 MB/s", xy=(lp_ll_1t[1]["dec_mb_s"], lp_ll_1t[1]["gvol_cr"]), xytext=(86.0, 2.55), fontsize=6.8, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
-    ax_ld.annotate("LPCodec2 (18T)\n~822–834 MB/s", xy=(lp_ll_mt[1]["dec_mb_s"], lp_ll_mt[1]["gvol_cr"]), xytext=(430.0, 2.55), fontsize=6.8, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
+    ax_ld.annotate("LPCodec2 (1T)\n~143–148 MB/s", xy=(lp_ll_1t[1]["dec_mb_s"], lp_ll_1t[1]["gvol_cr"]), xytext=(86.0, 2.55), fontsize=6.8, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
+    ax_ld.annotate("LPCodec2 (18T)\n~822–823 MB/s", xy=(lp_ll_mt[1]["dec_mb_s"], lp_ll_mt[1]["gvol_cr"]), xytext=(430.0, 2.55), fontsize=6.8, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
     ax_ld.text(lp1_pts["1t"]["dec_mb_s"] * 1.06, 2.31, "LPCodec1 (1T)", fontsize=6.3, color="#94a3b8")
     ax_ld.text(lp1_pts["mt"]["dec_mb_s"] * 1.05, 2.31, "LPCodec1 (18T)", fontsize=6.3, color="#94a3b8")
     ax_ld.text(ext_ll["openzl-generic-1t"]["dec_mb_s"] * 0.93, ext_ll["openzl-generic-1t"]["gvol_cr"] + 0.025, "OpenZL-Gen", fontsize=6.6, ha="right", color="#b45309")
@@ -202,15 +180,17 @@ def main() -> None:
     _style_log_speed_axis(
         ax_le, (8.0, 2600.0), (1.10, 2.74),
         "Compression Throughput (MB/s, log scale — right is faster)",
-        "Archive-Weighted Lossless Ratio (×)",
+        "Archive-Weighted Lossless Ratio (× — up is better)",
         "(a) Lossless Compression Speed vs. Ratio (73 Scalar Arrays)",
     )
     _style_log_speed_axis(
         ax_ld, (70.0, 7500.0), (1.10, 2.74),
         "Decompression Throughput (MB/s, log scale — right is faster)",
-        "Archive-Weighted Lossless Ratio (×)",
+        "Archive-Weighted Lossless Ratio (× — up is better)",
         "(b) Lossless Decompression Speed vs. Ratio (73 Scalar Arrays)",
     )
+    ax_le.legend(loc="upper right", fontsize=6.9, framealpha=0.92)
+    ax_ld.legend(loc="upper right", fontsize=6.9, framealpha=0.92)
 
     # =========================================================================
     # BOTTOM ROW: ERROR-BOUNDED ±0.25σ (+1% RMS noise, 69 Additive/Exact Arrays)
@@ -278,13 +258,13 @@ def main() -> None:
     _style_log_speed_axis(
         ax_be, (3.2, 1100.0), (2.4, 8.35),
         "Compression Throughput (MB/s, log scale — right is faster)",
-        "Archive-Weighted ±0.25σ Ratio (×)",
+        "Archive-Weighted ±0.25σ Ratio (× — up is better)",
         "(c) Calibrated ±0.25σ (+1% Noise) Compression Speed vs. Ratio",
     )
     _style_log_speed_axis(
         ax_bd, (25.0, 2600.0), (2.4, 8.35),
         "Decompression Throughput (MB/s, log scale — right is faster)",
-        "Archive-Weighted ±0.25σ Ratio (×)",
+        "Archive-Weighted ±0.25σ Ratio (× — up is better)",
         "(d) Calibrated ±0.25σ (+1% Noise) Decompression Speed vs. Ratio",
     )
     ax_be.legend(loc="upper right", fontsize=6.9, framealpha=0.92)

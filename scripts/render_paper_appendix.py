@@ -414,9 +414,13 @@ def _populate_sigma_log_axis(
         ax.set_xlim(*shared_xlim)
 
     if show_xlabel:
-        xlab = "Average bits / element (log scale)" if log_x else "Average bits / element"
-        ax.set_xlabel(xlab, fontsize=7.5, labelpad=2.2)
-    ax.set_ylabel(ylab, fontsize=7.4, labelpad=2.8)
+        xlab = (
+            "Average bits / element (log — left is smaller)"
+            if log_x
+            else "Average bits / element (left is smaller)"
+        )
+        ax.set_xlabel(xlab, fontsize=7.4, labelpad=2.2)
+    ax.set_ylabel(f"{ylab} (down is lower)", fontsize=7.2, labelpad=2.8)
     ax.set_title(title, fontsize=7.9, fontweight="bold", pad=3.2)
     ax.tick_params(axis="x", labelsize=6.9)
     ax.grid(True, which="major", linestyle=":", linewidth=0.55, alpha=0.55)
@@ -536,7 +540,7 @@ def render_lossless_bar_pdf(ds: dict[str, Any], out_pdf: Path, *, discrete_only:
             fontweight="bold" if is_lpc else "normal",
         )
 
-    ax.set_xlabel("Lossless bits / element", fontsize=7.3, labelpad=2.2)
+    ax.set_xlabel("Lossless bits / element (left is smaller)", fontsize=7.3, labelpad=2.2)
     title_s = (
         "Lossless Codec Comparison (Discrete / Clock)"
         if discrete_only

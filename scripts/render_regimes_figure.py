@@ -96,8 +96,8 @@ def main() -> None:
 
 \draw[-{{Stealth[length=4.5pt]}}, line width=0.75pt, lpink] (0.9, 0.9) -- (8.45, 0.9);
 \draw[-{{Stealth[length=4.5pt]}}, line width=0.75pt, lpink] (0.9, 0.9) -- (0.9, 5.05);
-\node[text=lpink] at (4.6, 0.30) {{Compressed size (bits per value; lower is smaller)}};
-\node[text=lpink, rotate=90] at (0.22, 2.9) {{Peak error / $e_{{\max}}$}};
+\node[text=lpink] at (4.6, 0.30) {{Compressed size (bits per value — left is smaller)}};
+\node[text=lpink, rotate=90] at (0.22, 2.9) {{Peak error / $e_{{\max}}$ (down is lower)}};
 
 \foreach \bv in {{1, 2, 3, 4}} {{
   \pgfmathsetmacro{{\xx}}{{0.9 + (\bv - 0.3) / 4.3 * 7.4}}
@@ -154,7 +154,7 @@ def main() -> None:
 \draw[-{{Stealth[length=4.5pt]}}, line width=0.75pt, lpink] (10.8, 0.9) -- (18.4, 0.9);
 \draw[-{{Stealth[length=4.5pt]}}, line width=0.75pt, lpink] (10.8, 0.9) -- (10.8, 5.05);
 \node[text=lpink] at (14.5, 0.30) {{Re-encoding generation $G$ (changing tile shape \& axis order every step)}};
-\node[text=lpink, rotate=90] at (10.12, 2.9) {{Peak error / $e_{{\max}}$}};
+\node[text=lpink, rotate=90] at (10.12, 2.9) {{Peak error / $e_{{\max}}$ (down is lower)}};
 
 \foreach \g in {{1, 2, 4, 6, 8, 10}} {{
   \pgfmathsetmacro{{\xx}}{{10.8 + (\g - 1) / 9.0 * 7.4}}
