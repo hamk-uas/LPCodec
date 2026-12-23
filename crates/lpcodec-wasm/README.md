@@ -84,6 +84,14 @@ cp target/wasm32-unknown-unknown/release/lpcodec_wasm.wasm crates/lpcodec-wasm/p
 
 Prebuilt packages are published to npm (`npm install lpcodec-wasm`). For `lpcodec-wasm-<version>.tgz` tarballs, see [HAMK's releases](https://github.com/hamk-uas/LPCodec/releases) for follow-up releases or the [original LPCodec1 v0.5.0 release](https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.5.0) for legacy packages.
 
+### First npm release (maintainers)
+
+In GitHub, run [Publish first npm release](../../.github/workflows/npm-bootstrap.yml) from `main`. Leave **Publish to npm** unchecked to preview the files in the checksum-verified `v2.0.0` release tarball. No npm token is needed for the preview.
+
+To publish, create a short-lived [granular npm access token](https://docs.npmjs.com/creating-and-viewing-access-tokens/) with **Read and write (publish and stage)** and **Bypass two-factor authentication**. Because `lpcodec-wasm` is a new unscoped package, select **All Packages**. Give the token no organization permissions. Save it as the `NPM_BOOTSTRAP_TOKEN` secret in the `npm-bootstrap` GitHub environment, then run the workflow with **Publish to npm** checked.
+
+After confirming `npm view lpcodec-wasm@latest version` reports `2.0.0`, revoke the token and remove the secret. For subsequent releases, configure [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/) for `hamk-uas/LPCodec`, workflow `release.yml`, with no environment and `npm publish` allowed. Set the GitHub Actions repository variable `ENABLE_NPM_PUBLISH` to `true` and leave `NPM_TOKEN` unset. Do not republish `2.0.0`.
+
 ## License
 
 Licensed under the [Apache License, Version 2.0](https://github.com/hamk-uas/LPCodec/blob/main/LICENSE).
