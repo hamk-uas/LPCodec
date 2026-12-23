@@ -17,29 +17,11 @@ Reproducible head-to-head evaluation of formally verified **`LPCodec2`** (`crate
 
 Host specifications: `Intel(R) Core(TM) Ultra 5 125H (18 logical CPUs, x86_64) | Ubuntu 26.04.1 LTS (kernel 7.0.0-43-generic) | 61 GiB RAM` (`OMP_NUM_THREADS=1` and `nthreads=1` for all single-threaded columns). Raw measurements are saved in [earthcompress_and_hpc_codecs.json](./earthcompress_and_hpc_codecs.json) and [error_bounded_codecs.json](./error_bounded_codecs.json) and reproduced by [scripts/exp_earthcompress_and_hpc_codecs.py](../../scripts/exp_earthcompress_and_hpc_codecs.py), [scripts/augment_dev_falcons_and_preproc.py](../../scripts/augment_dev_falcons_and_preproc.py), and [scripts/render_global_vol_summary.py](../../scripts/render_global_vol_summary.py).
 
-<a href="../images/global_vol_summary.svg">
-  <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../images/global_vol_summary-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="../images/global_vol_summary.svg">
-  <img alt="Worldwide archive-volume-weighted storage compression (GLOBAL-VOL across 13 modality strata)" src="../images/global_vol_summary.svg">
-  </picture>
-</a>
+![Worldwide archive-volume-weighted storage compression (GLOBAL-VOL across 13 modality strata)](../images/global_vol_summary.svg)
 
-<a href="../images/speed_pareto.svg">
-  <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../images/speed_pareto-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="../images/speed_pareto.svg">
-  <img alt="Development-corpus compression and decompression throughput vs. archive-weighted ratio" src="../images/speed_pareto.svg">
-  </picture>
-</a>
+![Development-corpus compression and decompression throughput vs. archive-weighted ratio](../images/speed_pareto.svg)
 
-<a href="../images/error_bounded_vs_competitors.svg">
-  <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../images/error_bounded_vs_competitors-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="../images/error_bounded_vs_competitors.svg">
-  <img alt="LPCodec2 vs. Earth-Observation & HPC Compressors" src="../images/error_bounded_vs_competitors.svg">
-  </picture>
-</a>
+![LPCodec2 vs. Earth-Observation & HPC Compressors](../images/error_bounded_vs_competitors.svg)
 
 ---
 

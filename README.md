@@ -13,13 +13,7 @@ LPCodec supports both **exact lossless compression** (recovering every bit of th
 
 ## Core Design Principles
 
-<a href="docs/images/lpcodec_signal_flow.svg">
-  <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/lpcodec_signal_flow-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/lpcodec_signal_flow.svg">
-  <img alt="LPCodec 1D lossless and closed-loop subtractively dithered lossy signal flow" src="docs/images/lpcodec_signal_flow.svg">
-  </picture>
-</a>
+![LPCodec 1D lossless and closed-loop subtractively dithered lossy signal flow](docs/images/lpcodec_signal_flow.svg)
 
 1. **Multi-dimensional prediction with fast partial reads (`0D`–`15D`):**
    Cloud storage chunks are often megabytes in size, which is convenient for object storage but too coarse when a user only needs a small geographic region, time window, or subset of wavelengths. LPCodec divides each chunk into small, independently addressable multi-dimensional tiles (*sub-chunks*, typically a few kilobytes each) listed in a compact byte-length directory. Within each tile, values are predicted from nearby neighbors along space, time, and spectral bands—taking differences at most once along each path so random measurement noise is not amplified—and only the small remaining prediction errors are stored using compact variable-length bit codes. Missing values (`NaN` or fill values), constant backgrounds, unordered categorical labels (such as land-cover class maps), and integer columns scaled by a constant factor (such as millisecond timestamps stored as nanoseconds) are handled directly without external lookup tables.
@@ -46,21 +40,9 @@ All algorithm design, tuning, and speed benchmarking on `main` use an open, chec
 
 To prevent arbitrary local crop sizes from skewing aggregate metrics, [scripts/volume_weights.py](scripts/volume_weights.py) weights all 77 datasets across **13 modality strata calibrated to over one exabyte (`>1,000 PB`) of published worldwide scientific archive volumes** (`GLOBAL-VOL`: weather/climate grids `27.5%`, SAR `15.5%`, optical/geostationary EO `15.0%`, medical CT/MRI/segmentation `11.0%`, radio interferometry `9.0%`, HPC simulations `7.0%`, bioimaging/XFEL/segmentation `5.0%`, hyperspectral/sounders `3.0%`, optical/IR/solar astronomy `3.0%`, geophysics/DAS `2.0%`, biodiversity passive acoustic monitoring & ecoacoustics `1.0%`, geospatial embeddings `0.5%`, environmental telemetry `0.5%`). Across this worldwide archive mix, `LPCodec2` achieves **`<!-- m:gvol77.lp2.ll -->2.25×` lossless compression** (`<!-- m:gvol77.lp2.ll_saved_pct -->55.6%` raw volume reduction; **`<!-- m:gvol77.lp2.ll_preproc -->2.31×`** with raw-sensor and clock hygiene) and **`<!-- m:gvol77.lp2.025s -->6.72×` at `±0.25σ`** (`+1.04%` root-mean-square noise) — **cutting uncompressed archive volume by `<!-- m:gvol77.lp2.025s_saved_pct -->85.1%` and shrinking already `Blosc`/`Zstd`-compressed archives by `~23%–27%` losslessly and `~73%–75%` at `±0.25σ` (hundreds of petabytes per exabyte)**. Single-pass post-freeze generalization across **<!-- m:hv2.total_arrays -->600 unseen scientific arrays (`<!-- m:hv2.total_gb -->4.70 GB`)**—combining all 27 corpora of [`earth-compress/benchmark`](https://github.com/earth-compress/benchmark) (`585` samples) with 15 unseen non-Earth scientific datasets across all 8 non-Earth strata (`<!-- m:hv2.comb13.lp2 -->2.16×` combined 13-stratum lossless `GLOBAL-VOL`)—is documented in [docs/experiments/heldout_v2_evaluation.md](docs/experiments/heldout_v2_evaluation.md).
 
-<a href="docs/images/global_vol_summary.svg">
-  <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/global_vol_summary-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/global_vol_summary.svg">
-  <img alt="Worldwide archive-volume-weighted storage compression (GLOBAL-VOL across 13 modality strata)" src="docs/images/global_vol_summary.svg">
-  </picture>
-</a>
+![Worldwide archive-volume-weighted storage compression (GLOBAL-VOL across 13 modality strata)](docs/images/global_vol_summary.svg)
 
-<a href="docs/images/speed_pareto.svg">
-  <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/speed_pareto-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/speed_pareto.svg">
-  <img alt="Development-corpus compression and decompression throughput vs. archive-weighted ratio" src="docs/images/speed_pareto.svg">
-  </picture>
-</a>
+![Development-corpus compression and decompression throughput vs. archive-weighted ratio](docs/images/speed_pareto.svg)
 
 | Domain (`--domain` flag) | Arrays (`native σ`) | Uncompressed Size | Plain-Language Overview of Included Data |
 | :--- | ---: | ---: | :--- |

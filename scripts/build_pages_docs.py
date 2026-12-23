@@ -545,28 +545,6 @@ def page_shell(title: str, root_rel: str, version: str, active: str, body: str, 
     scripts = extra_js
     if 'class="tex-math' in body:
         scripts += MATHJAX_JS
-    if "<picture>" in body:
-        scripts += """
-<script>
-(function() {
-  document.querySelectorAll('a > picture').forEach(function(pic) {
-    var link = pic.parentElement;
-    var darkSrc = pic.querySelector('source[media*="dark"]');
-    if (!link || !darkSrc) return;
-    var darkHref = darkSrc.getAttribute('srcset');
-    var lightHref = link.getAttribute('href');
-    function sync() {
-      var isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-      link.setAttribute('href', isDark && darkHref ? darkHref : lightHref);
-    }
-    sync();
-    if (window.matchMedia) {
-      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', sync);
-    }
-  });
-})();
-</script>
-"""
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>

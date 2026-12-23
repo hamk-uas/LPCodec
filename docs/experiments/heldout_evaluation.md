@@ -33,21 +33,9 @@ Full raw measurements and host metadata are archived in [heldout_results.json](.
 
 ## 2. Visual Summary
 
-<a href="../images/heldout/heldout_ratios_by_domain.svg">
-  <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../images/heldout/heldout_ratios_by_domain-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="../images/heldout/heldout_ratios_by_domain.svg">
-  <img alt="Held-out lossless compression ratios across 5 codec publication domains" src="../images/heldout/heldout_ratios_by_domain.svg">
-  </picture>
-</a>
+![Held-out lossless compression ratios across 5 codec publication domains](../images/heldout/heldout_ratios_by_domain.svg)
 
-<a href="../images/heldout/heldout_pareto.svg">
-  <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../images/heldout/heldout_pareto-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="../images/heldout/heldout_pareto.svg">
-  <img alt="Held-out compression ratio vs. decode throughput Pareto frontier" src="../images/heldout/heldout_pareto.svg">
-  </picture>
-</a>
+![Held-out compression ratio vs. decode throughput Pareto frontier](../images/heldout/heldout_pareto.svg)
 
 ---
 

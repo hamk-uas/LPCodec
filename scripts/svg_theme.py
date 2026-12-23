@@ -185,15 +185,6 @@ def save_light_and_dark_svg(fig: plt.Figure, base_path: Path) -> tuple[Path, Pat
 
 
 def picture_markdown(rel_light_svg: str, alt: str) -> str:
-    """Return a clickable GitHub-flavored Markdown `<a><picture>` block preferring dark/light SVGs."""
+    """Return a standard Markdown image embed using the light-mode SVG (keeping `-dark.svg` on disk for future use)."""
     assert rel_light_svg.endswith(".svg")
-    rel_dark_svg = rel_light_svg[:-4] + "-dark.svg"
-    return (
-        f'<a href="{rel_light_svg}">\n'
-        "  <picture>\n"
-        f'    <source media="(prefers-color-scheme: dark)" srcset="{rel_dark_svg}">\n'
-        f'    <source media="(prefers-color-scheme: light)" srcset="{rel_light_svg}">\n'
-        f'    <img alt="{alt}" src="{rel_light_svg}">\n'
-        "  </picture>\n"
-        "</a>"
-    )
+    return f"![{alt}]({rel_light_svg})"
