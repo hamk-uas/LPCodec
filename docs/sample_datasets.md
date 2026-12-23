@@ -966,7 +966,7 @@ Two-channel stereo (`2,880,000 × 2` `[sample, channel]`, `int16`) version of th
 
 ## 12. Stratified Global Scientific Array Volume Weighting (`GLOBAL-VOL`)
 
-Because local sample crops vary in file size for convenience (from `80 KB` light curves to `45 MB` hyperspectral cubes), [scripts/volume_weights.py](../scripts/volume_weights.py) partitions worldwide scientific regular-array storage into **12 mutually exclusive modality strata** with published archive shares $W_s$ ($\sum_{s=1}^{12} W_s = 1.00$), split equally across each stratum's $n_s$ corpus datasets ($w_i = W_{s(i)} / n_{s(i)}$) over size-normalized compression fractions $c_i = \text{comp}_i / \text{raw}_i$ (`GLOBAL-VOL (storage)` $= (\sum_i w_i c_i)^{-1}$, `GLOBAL-VOL (geomean)` $= \exp(\sum_i w_i \ln c_i^{-1})$):
+Because local sample crops vary in file size for convenience (from `80 KB` light curves to `45 MB` hyperspectral cubes), [scripts/volume_weights.py](../scripts/volume_weights.py) partitions worldwide scientific regular-array storage into **13 mutually exclusive modality strata** with published archive shares $W_s$ ($\sum_{s=1}^{13} W_s = 1.00$), split equally across each stratum's $n_s$ corpus datasets ($w_i = W_{s(i)} / n_{s(i)}$) over size-normalized compression fractions $c_i = \text{comp}_i / \text{raw}_i$ (`GLOBAL-VOL` $= (\sum_i w_i c_i)^{-1}$):
 
 | # | Scientific Modality Stratum | Share $W_s$ | Published Global Archive & Ingest Evidence |
 | :---: | :--- | :---: | :--- |

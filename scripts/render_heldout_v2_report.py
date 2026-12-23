@@ -166,22 +166,32 @@ def load_ec_corpora() -> dict[str, dict[str, Any]]:
 def summarize_ec_subset(ec_data: dict[str, Any], cids: list[str], cfgs: list[str]) -> dict[str, Any]:
     res: dict[str, Any] = {}
     for cfg in cfgs:
-        present = [ec_data[cid]["configurations"][cfg] for cid in cids if cfg in ec_data[cid]["configurations"]]
-        if not present:
+        present_pairs = [(cid, ec_data[cid]["configurations"][cfg]) for cid in cids if cfg in ec_data[cid]["configurations"]]
+        if not present_pairs:
             continue
+        present = [x for _, x in present_pairs]
         clean = [x for x in present if x["fidelity_ok"]]
         hm_all = len(present) / sum(1.0 / x["ratio"] for x in present)
-        gm_all = math.exp(sum(math.log(x["ratio"]) for x in present) / len(present))
         hm_clean = (len(clean) / sum(1.0 / x["ratio"] for x in clean)) if clean else 0.0
-        gm_clean = math.exp(sum(math.log(x["ratio"]) for x in clean) / len(clean)) if clean else 0.0
+
+        # Stratum-weighted Earth volume storage ratio (EARTH-VOL)
+        by_st: dict[str, list[float]] = {}
+        st_w: dict[str, float] = {}
+        for cid, x in present_pairs:
+            sid = ec_data[cid]["stratum_id"]
+            st_w[sid] = float(ec_data[cid]["stratum_share"])
+            by_st.setdefault(sid, []).append(1.0 / x["ratio"])
+        tot_sw = sum(st_w.values())
+        earth_vol_cr = tot_sw / sum(st_w[sid] * (sum(fs) / len(fs)) for sid, fs in by_st.items())
+
         lags = [x["mean_abs_lag1"] for x in present if x["mean_abs_lag1"] is not None]
         res[cfg] = {
             "eligible_corpora": len(present),
             "promise_clean_corpora": len(clean),
             "equal_corpus_cr": round(hm_all, 4),
-            "geomean_cr": round(gm_all, 4),
+            "earth_vol_cr": round(earth_vol_cr, 4),
+            "bytes_saved_pct": round(100.0 * (1.0 - 1.0 / hm_all), 2),
             "clean_equal_corpus_cr": round(hm_clean, 4),
-            "clean_geomean_cr": round(gm_clean, 4),
             "mean_abs_lag1": round(sum(lags) / len(lags), 4) if lags else None,
         }
     return res
@@ -265,7 +275,7 @@ def render_ec_figure(ec_summary: dict[str, Any]) -> None:
     ax1.set_title("(a) Lossless Compression (0 Post-Freeze Tuning)", fontweight="bold", fontsize=9.3)
     ax1.legend(loc="upper right", fontsize=6.8, framealpha=0.92)
 
-    # Panel (b): Near-Lossless 'matched' Budget (Geomean CR + Promise Compliance)
+    # Panel (b): Near-Lossless 'matched' Budget (Equal-Corpus Storage CR + Promise Compliance)
     nl_src = ec_summary["near_matched_all"]
     nl_dis = ec_summary["near_matched_disjoint"]
     nl_items = [
@@ -279,8 +289,8 @@ def render_ec_figure(ec_summary: dict[str, Any]) -> None:
         ("LERC\nNative", "lerc-matched", "#64748b"),
     ]
     x2 = np.arange(len(nl_items))
-    v_dis = [nl_dis[k]["geomean_cr"] for _, k, _ in nl_items]
-    v_all = [nl_src[k]["geomean_cr"] for _, k, _ in nl_items]
+    v_dis = [nl_dis[k]["equal_corpus_cr"] for _, k, _ in nl_items]
+    v_all = [nl_src[k]["equal_corpus_cr"] for _, k, _ in nl_items]
     ax2.grid(True, axis="y", ls="--", lw=0.55, alpha=0.36, color="#94a3b8")
     ax2.spines["top"].set_visible(False)
     ax2.spines["right"].set_visible(False)
@@ -290,17 +300,17 @@ def render_ec_figure(ec_summary: dict[str, Any]) -> None:
         vd, va = v_dis[xi], v_all[xi]
         ok_n = nl_src[k]["promise_clean_corpora"]
         el_n = nl_src[k]["eligible_corpora"]
-        ax2.text(xi - w / 2, vd + 0.14, f"{vd:.2f}", ha="center", fontsize=6.1, fontweight="bold" if xi <= 1 else "normal", color="#0f172a")
+        ax2.text(xi - w / 2, vd + 0.11, f"{vd:.2f}", ha="center", fontsize=6.1, fontweight="bold" if xi <= 1 else "normal", color="#0f172a")
         badge = f"{va:.2f}" if ok_n == el_n else f"{va:.2f}\n({ok_n}/{el_n})"
-        ax2.text(xi + w / 2, va + 0.14, badge, ha="center", fontsize=5.8, color="#b91c1c" if ok_n < el_n else "#334155")
+        ax2.text(xi + w / 2, va + 0.11, badge, ha="center", fontsize=5.8, color="#b91c1c" if ok_n < el_n else "#334155")
     ax2.set_xticks(x2)
     ax2.set_xticklabels([lbl.replace("\n", " ") for lbl, _, _ in nl_items], rotation=26, ha="right", fontsize=7.4)
     ax2.set_ylim(0, max(max(v_dis), max(v_all)) * 1.27)
-    ax2.set_ylabel("Geomean Compression Ratio (×, |x̂ − x| ≤ τ)")
+    ax2.set_ylabel("Equal-Corpus Compression Ratio (×, |x̂ − x| ≤ τ)")
     ax2.set_title("(b) Near-Lossless Matched Budget (Clean/Total)", fontweight="bold", fontsize=9.3)
     ax2.legend(loc="upper right", fontsize=6.8, framealpha=0.92)
 
-    # Panel (c): Error Autocorrelation |lag1| vs Geomean CR (Statistical Integrity)
+    # Panel (c): Error Autocorrelation |lag1| vs Equal-Corpus CR (Statistical Integrity)
     ax3.grid(True, which="both", ls="--", lw=0.55, alpha=0.36, color="#94a3b8")
     ax3.spines["top"].set_visible(False)
     ax3.spines["right"].set_visible(False)
@@ -319,24 +329,32 @@ def render_ec_figure(ec_summary: dict[str, Any]) -> None:
         if k not in nl_dis:
             continue
         xv = nl_dis[k]["mean_abs_lag1"]
-        yv = nl_dis[k]["geomean_cr"]
+        yv = nl_dis[k]["equal_corpus_cr"]
         ax3.scatter([xv], [yv], color=col, marker=mk, s=sz, edgecolors="#ffffff", linewidths=0.8, zorder=4)
         if "Dithered" in lbl:
-            dx, dy, ha = 0.004, -0.28, "left"
+            dx, dy, ha = 0.004, -0.22, "left"
+        elif "Undithered" in lbl:
+            dx, dy, ha = 0.004, 0.11, "left"
         elif "JPEG" in lbl:
-            dx, dy, ha = 0.0, 0.24, "center"
+            dx, dy, ha = 0.0, 0.22, "center"
         elif "Quant" in lbl:
-            dx, dy, ha = 0.004, 0.04, "left"
+            dx, dy, ha = 0.004, -0.02, "left"
         elif "GeoZL-Linear" in lbl:
-            dx, dy, ha = -0.004, -0.04, "right"
+            dx, dy, ha = -0.004, 0.11, "right"
+        elif "Falcons" in lbl:
+            dx, dy, ha = 0.004, -0.05, "left"
+        elif "SZ3" in lbl:
+            dx, dy, ha = -0.004, 0.06, "right"
+        elif "SPERR" in lbl:
+            dx, dy, ha = 0.004, -0.05, "left"
         else:
-            dx, dy, ha = 0.004, 0.08, "left"
+            dx, dy, ha = 0.004, 0.06, "left"
         ax3.text(xv + dx, yv + dy, lbl, fontsize=6.7, ha=ha, va="center", color="#0f172a", fontweight="bold" if "Dithered" in lbl else "normal")
     ax3.axvline(0.0, color="#10b981", ls=":", lw=1.1)
     ax3.set_xlim(-0.008, 0.165)
-    ax3.set_ylim(2.8, max(v_dis) * 1.16)
+    ax3.set_ylim(2.4, max(v_dis) * 1.18)
     ax3.set_xlabel("Mean Spatial Error Autocorrelation |lag-1| (0.00 = white noise)")
-    ax3.set_ylabel("Mission-Disjoint Geomean Compression Ratio")
+    ax3.set_ylabel("Mission-Disjoint Equal-Corpus Compression Ratio (×)")
     ax3.set_title("(c) Error Autocorrelation vs. Ratio (* = breaks promise)", fontweight="bold", fontsize=9.3)
 
     IMG_EC.parent.mkdir(parents=True, exist_ok=True)
@@ -479,10 +497,10 @@ def write_markdown(full_json: dict[str, Any]) -> None:
         "",
         "### 2.1 Lossless Compression Summary",
         "",
-        "Following `earth-compress/benchmark` Section 8, each corpus's compression ratio is total uncompressed bytes divided by total compressed bytes across all samples in that corpus. Across corpora, we report both the **equal-corpus storage ratio** $(\\frac{1}{N}\\sum_{c=1}^N r_c^{-1})^{-1}$ (reciprocal of mean compressed-byte fraction, weighting each corpus equally regardless of tile dimensions) and the **geometric mean** $(\\prod_{c=1}^N r_c)^{1/N}$:",
+        "Following `earth-compress/benchmark` Section 8, each corpus's compression ratio is total uncompressed bytes divided by total compressed bytes across all samples in that corpus. Across corpora, we report the **equal-corpus compression ratio** $(\\frac{1}{N}\\sum_{c=1}^N r_c^{-1})^{-1}$ (weighting each corpus equally regardless of tile dimensions) alongside the **Earth-stratum volume-weighted compression ratio** (`EARTH-VOL`, $(\\sum_s W_s \\bar{c}_s / \\sum_s W_s)^{-1}$ across the 5 Earth/embedding strata):",
         "",
-        "| Codec Configuration | `14` Mission-Disjoint Corpora (`275` samples) Equal-Corpus CR | `14` Mission-Disjoint Geomean CR | All `27` Corpora (`585` samples) Equal-Corpus CR | All `27` Corpora Geomean CR | Promise Violations |",
-        "| :--- | :---: | :---: | :---: | :---: | :---: |",
+        "| Codec Configuration | `14` Mission-Disjoint (`275` samples) Equal-Corpus CR | All `27` Corpora (`585` samples) Equal-Corpus CR | All `27` Corpora `EARTH-VOL` CR | Promise Violations |",
+        "| :--- | :---: | :---: | :---: | :---: |",
     ]
 
     ll_table_order = [
@@ -501,22 +519,23 @@ def write_markdown(full_json: dict[str, Any]) -> None:
         d14 = ld14[k]
         a27 = la27[k]
         note27 = "" if a27["eligible_corpora"] == 27 else f" *({a27['eligible_corpora']}/27)*"
+        ev_str = f"`{a27['earth_vol_cr']:.3f}×`{note27}"
         lines.append(
-            f"| {label} | **`{d14['equal_corpus_cr']:.3f}×`** | `{d14['geomean_cr']:.3f}×` | "
-            f"**`{a27['equal_corpus_cr']:.3f}×`**{note27} | `{a27['geomean_cr']:.3f}×` | `0` |"
+            f"| {label} | **`{d14['equal_corpus_cr']:.3f}×`** | "
+            f"**`{a27['equal_corpus_cr']:.3f}×`**{note27} | {ev_str} | `0` |"
         )
 
     lines.extend([
         "",
         "**Key lossless takeaways:**",
-        f"- **Zero overfitting on unseen missions:** On the `14` strictly mission-disjoint corpora (`275` samples from sensors never seen during `LPCodec2` development), frozen `LPCodec2` ranks **`#1` (`{ld14['lpcodec']['equal_corpus_cr']:.3f}×` equal-corpus CR / `{ld14['lpcodec']['geomean_cr']:.3f}×` geomean)** ahead of `GeoZL-MED-Entropy` (`{ld14['geozl-med-entropy']['equal_corpus_cr']:.3f}×` / `{ld14['geozl-med-entropy']['geomean_cr']:.3f}×`), `Pcodec` (`{ld14['pco']['equal_corpus_cr']:.3f}×` / `{ld14['pco']['geomean_cr']:.3f}×`), and `OpenZL-Generic` (`{ld14['openzl-generic']['equal_corpus_cr']:.3f}×` / `{ld14['openzl-generic']['geomean_cr']:.3f}×`). Even `lpcodec-fast` (`{ld14['lpcodec-fast']['equal_corpus_cr']:.3f}×`) outperforms every external general-purpose and geospatial codec on the mission-disjoint split.",
+        f"- **Zero overfitting on unseen missions:** On the `14` strictly mission-disjoint corpora (`275` samples from sensors never seen during `LPCodec2` development), frozen `LPCodec2` ranks **`#1` (`{ld14['lpcodec']['equal_corpus_cr']:.3f}×` equal-corpus CR)** ahead of `LPCodec2-Fast` (`{ld14['lpcodec-fast']['equal_corpus_cr']:.3f}×`), `GeoZL-MED-Entropy` (`{ld14['geozl-med-entropy']['equal_corpus_cr']:.3f}×`), `Pcodec` (`{ld14['pco']['equal_corpus_cr']:.3f}×`), and `OpenZL-Generic` (`{ld14['openzl-generic']['equal_corpus_cr']:.3f}×`).",
         "- **Broad dimensionality (`1D`–`15D`):** Unlike `GeoZL` (which cannot encode 1D arrays such as `tessera-v2-scales`), `LPCodec2` handles all `27/27` corpora natively with `0` promise violations.",
         "",
         "### 2.2 Near-Lossless (`|x̂ − x| ≤ τ`) & Statistical Error Integrity (`matched` Budget)",
         "",
         "In `earth-compress/benchmark`, a **near-lossless** codec promises four machine-checked properties on every sample: (1) **deterministic encoding/decoding**, (2) **strict pointwise error** $|x_i - \\hat{x}_i| \\le \\tau$ in physical units on every valid value, (3) **missing-data (`sentinel`) preservation** with zero false missing pixels created, and (4) **exact physical zero preservation** (`x = 0` stays `0`, critical for zero-rainfall and calm-wind masks). In addition, `earthcompress` measures **`error_lag1`**—the correlation between errors on neighboring pixels (`0.00` = ideal independent white noise):",
         "",
-        "| Near-Lossless Configuration (`matched` tier) | Disjoint Clean Corpora | Disjoint Geomean CR | All Matched Clean Corpora | All Matched Geomean CR | Mean Spatial `|error_lag1|` |",
+        "| Near-Lossless Configuration (`matched` tier) | Disjoint Clean Corpora | Disjoint Equal-Corpus CR | All Matched Clean Corpora | All Matched Equal-Corpus CR | Mean Spatial `|error_lag1|` |",
         "| :--- | :---: | :---: | :---: | :---: | :---: |",
     ])
 
@@ -541,14 +560,14 @@ def write_markdown(full_json: dict[str, Any]) -> None:
         d = nd10[k]
         a = na_all[k]
         lines.append(
-            f"| {label} | `{d['promise_clean_corpora']}/{d['eligible_corpora']}` | **`{d['geomean_cr']:.3f}×`** | "
-            f"`{a['promise_clean_corpora']}/{a['eligible_corpora']}` | **`{a['geomean_cr']:.3f}×`** | `{a['mean_abs_lag1']:.4f}` |"
+            f"| {label} | `{d['promise_clean_corpora']}/{d['eligible_corpora']}` | **`{d['equal_corpus_cr']:.3f}×`** | "
+            f"`{a['promise_clean_corpora']}/{a['eligible_corpora']}` | **`{a['equal_corpus_cr']:.3f}×`** | `{a['mean_abs_lag1']:.4f}` |"
         )
 
     lines.extend([
         "",
-        "- **100% native promise compliance without external wrapper patches:** Raw `SZ3`, `SPERR`, `JPEG-LS`, `LERC`, and `ZFP` violate `sentinel`, `zero`, or integer-rounding `bound` promises across multiple corpora unless wrapped in `Compression Safeguards` (`sg-*`), which costs `15%–25%` compression ratio in escape patches. `LPCodec2` satisfies **100% of `bound`, `sentinel`, `zero`, and `determinism` promises natively across every sample of every corpus (`0` violations)** via verified integer bounds, decoupled `nodata` masks, collision-protected `pt_words`, and `preserve_zero_in_lossy` / `categorical_values`.",
-        f"- **Highest near-lossless compression *and* `30×–60×` whiter errors:** Subtractively dithered `LPCodec2` achieves **`{nd10['lpcodec-dither-matched']['geomean_cr']:.2f}×`** on the mission-disjoint corpora (`{na_all['lpcodec-dither-matched']['geomean_cr']:.2f}×` across all matched corpora)—beating `GeoZL-Linear`, `Quant+GeoZL`, `Safeguarded SZ3`, and `Safeguarded SPERR`—while reducing spatial error autocorrelation from `|lag1| ≈ 0.07–0.13` down to **`{na_all['lpcodec-dither-matched']['mean_abs_lag1']:.4f}`** (statistically indistinguishable from independent white measurement noise).",
+        "- **100% native promise compliance without external wrapper patches:** Raw `Falcons 1.1`, `SZ3`, `SPERR`, `JPEG-LS`, `LERC`, and `ZFP` violate `sentinel`, `zero`, or integer-rounding `bound` promises across multiple corpora unless wrapped in `Compression Safeguards` (`sg-*`), which costs `15%–25%` compression ratio in escape patches. `LPCodec2` satisfies **100% of `bound`, `sentinel`, `zero`, and `determinism` promises natively across every sample of every corpus (`0` violations)** via verified integer bounds, decoupled `nodata` masks, collision-protected `pt_words`, and `preserve_zero_in_lossy` / `categorical_values`.",
+        f"- **Highest near-lossless compression *and* `30×–60×` whiter errors:** Subtractively dithered `LPCodec2` achieves **`{nd10['lpcodec-dither-matched']['equal_corpus_cr']:.2f}×`** equal-corpus CR on the mission-disjoint corpora (`{na_all['lpcodec-dither-matched']['equal_corpus_cr']:.2f}×` across all matched corpora)—beating `Quant+GeoZL` (`{nd10['quant-geozl-med-entropy-matched']['equal_corpus_cr']:.2f}×`), `GeoZL-Linear` (`{nd10['geozl-med-entropy-linear-matched']['equal_corpus_cr']:.2f}×`), `Safeguarded Falcons 1.1` (`{nd10['sg-falcons-abs-matched']['equal_corpus_cr']:.2f}×`), `Safeguarded SZ3` (`{nd10['sg-sz3-abs-matched']['equal_corpus_cr']:.2f}×`), and `Safeguarded SPERR` (`{nd10['sg-sperr-pwe-matched']['equal_corpus_cr']:.2f}×`)—while reducing spatial error autocorrelation from `|lag1| ≈ 0.07–0.19` down to **`{na_all['lpcodec-dither-matched']['mean_abs_lag1']:.4f}`** (statistically indistinguishable from independent white measurement noise).",
         "",
         "### 2.3 Per-Corpus Breakdown Across All `27` `earth-compress/benchmark` Corpora",
         "",
