@@ -59,6 +59,14 @@ On smooth Gaussian or Laplace sensor noise, dividing unsigned zig-zag magnitude 
 - If $q < 16$: write $q$ `1` bits, a `0` stop bit, and the $k$-bit remainder $r$.
 - If $q \ge 16$ (outlier spike): write sixteen `1` bits followed by the remaining high bits using `unsigned_subexp(q - 16, k = 0, W_q)` and the $k$-bit remainder $r$, preventing unary length blowup on sharp physical edges.
 
+### 2.4 Multi-Dimensional Binary Mask Coding (`decode_mask`)
+Boolean masks (missing-data `nodata_valid`, background `dominant_bg`, `sparse_zero`, lossy `outlier_mask`, Gray bit-planes, and categorical `same_left` runs) share one `2`-bit mode prefix for a mask of $n$ elements with effective shape `eff_shape`:
+
+- `0` (`Raw`): $n$ raw 1-bit flags in flat row-major order.
+- `1` (`RLC`): `1`-bit `first_bit`, `5`-bit scale $`k \in [0, 31]`$, followed by alternating run lengths summing to $n$, each written as `unsigned_subexp(run - 1, k, W = 32)`.
+- `2` (`Stride-XOR + RLC`): `3`-bit stride index selecting one of up to `8` candidate suffix strides (collected right-to-left over `eff_shape` axes with `dim > 1` and `suffix > 1`), followed by an `RLC` payload (`mode = 1` body) that is unfiltered causally via $`\text{out}[i] = \text{bits}[i] \oplus \text{out}[i - \text{stride}]`$ for $i \ge \text{stride}$ (`out[i] = bits[i]` for $i < \text{stride}$), collapsing 2D/3D mask interiors to long zero runs.
+- `3`: reserved (rejected).
+
 ---
 
 ## 3. Chunk Container Layout
@@ -86,7 +94,7 @@ An `LPCodec2` chunk represents one $m$-dimensional array (`0 <= m <= 15`) of ele
 ### 3.1 Data Type Header (`dtype`)
 After the 8-byte magic `"LPCodec2"`, `dtype` is encoded as:
 
-- `0..=10` (`4` bits): standard power-of-two types:
+- `0..=11` (`4` bits): standard power-of-two types:
   `0 = int8`, `1 = uint8`, `2 = int16`, `3 = uint16`, `4 = int32`, `5 = uint32`, `6 = int64`, `7 = uint64`, `8 = float32`, `9 = float64`, `10 = float16` (IEEE 754 binary16), `11 = bfloat16`.
 - `12` (`4` bits) + `6`-bit `w - 1`: signed narrow integer `IntBits(w)` (`w in 1..=63`, e.g., `int4`, `int12`, `int24`; canonicalized to `int8/16/32` if `w in {8, 16, 32}`).
 - `13` (`4` bits) + `6`-bit `w - 1`: unsigned narrow integer `UintBits(w)` (`w in 1..=63`, e.g., `uint1`, `uint4`, `uint12`).
@@ -126,10 +134,14 @@ When `chunk_is_raw == 0`:
 4. **`ChunkLossySpec` (present iff `lossy_enabled == 1` and `lossy_is_exact == 0`, `3`-bit tag):**
     - `0` (`IntUniform`): uniform odd integer step `step = 2 * (unsigned_subexp(k = 2, W = 63) + 1) + 1` (`|x̂ - x| <= (step - 1)/2`).
     - `1` (`FloatAbsUniform`): dyadic float sub-step `scale_sub_bits` (`bit_width` bits) + `4`-bit `b_bits - 1` (`step = 2^{b_bits + 1} * scale_sub`).
-    - `2` (`FloatRel`): `6`-bit `keepbits` + `1`-bit `unsigned_zero` (`|x̂ - x| <= |x| / (2^{keepbits + 1} + 1)`).
-    - `3` (`FloatShotCompand`): continuous $C^0$ read-plus-shot-noise companding (`scale_sub_bits`, `b_bits`, `keepbits`, `q_knee`).
+    - `2` (`FloatRel`): `6`-bit `keepbits` + `1`-bit `unsigned_zero` ($`|\hat{x} - x| \le |x| / (2^{\text{keepbits} + 1} + 1)`$). By default, `DitherMode::Auto` writes `has_chunk_key = 0` on `FloatRel` (clean trailing mantissa zeros, coded via lossless `Lp` on pre-rounded floats); `DitherMode::AutoWithRelative` / `SeededWithRelative` sets `has_chunk_key = 1` and applies pure-integer significand subtractive dither (`drop = m - keepbits` low bits + 1-bit random tie-breaker $`\text{tie}_b = (r_{64} \gg 56) \mathbin{\&} 1`$, carrying/borrowing across power-of-two exponent binades and bypassing subnormal/overflow-adjacent exponents `exp < 2` or `exp >= exp_mask - 1`, with rare binade-edge bound violations routed through `pt_words`).
+    - `3` (`FloatShotCompand`): continuous $C^0$ read-plus-shot-noise companding (`scale_sub_bits`, `b_bits`, `keepbits`, `q_knee`). With $`u_{\text{odd}} = 2(r_{64} \gg (64 - b)) + 1 - 2^b`$ (`0` if undithered), $`\text{num} = (q \ll (b + 1)) - u_{\text{odd}}`$, $`\text{knee\_num} = q_{\text{knee}} \ll (b + 1)`$, and $`x_{\text{knee\_raw}} = \text{soft\_ieee\_mul\_i64}(\text{knee\_num}, \text{scale\_sub\_bits}) \mathbin{\&} \text{mag\_mask}`$:
+        - Inside the uniform read-noise region ($`|\text{num}| \le \text{knee\_num}`$): reconstruct via `soft_ieee_mul_i64(num, scale_sub_bits)`.
+        - Above the knee ($`|\text{num}| > \text{knee\_num}`$, logarithmic shot-noise region): shift $`\text{excess} = |\text{num}| - \text{knee\_num}`$ by $`\text{drop} - (b + 1)`$ (`drop = m - keepbits`, left if positive, right if negative), add directly onto the IEEE 754 unsigned magnitude bits `x_knee_raw` (clamping at `max_finite_mag`), and restore the sign of `num`.
     - `4` / `5` (`ExactSlicesInt` / `ExactSlicesFloat`): exact per-band/per-channel 1D step table along one axis (such as multi-band instruments or `TESSERA v2` Matryoshka prefixes).
-    - `6` / `7` (`SmoothKnotInt` / `SmoothKnotFloat`): continuous $C^0$ multilinear `1/16`-octave (`Q4`) knot grid whose knot values are stored in a nested lossless `uint8` `LPCodec2` packet (`knot_pkt`, forbidden from setting `lossy_enabled = 1` so nesting depth is at most `1`) immediately after the aligned chunk header.
+    - `6` / `7` (`SmoothKnotInt` / `SmoothKnotFloat`): continuous $C^0$ multilinear `1/16`-octave (`Q4`) knot grid whose `uint8` knot levels are stored in a nested lossless `uint8` `LPCodec2` packet (`knot_pkt`, forbidden from setting `lossy_enabled = 1` so nesting depth is at most `1`) immediately after the aligned chunk header. Each axis selects a `2`-bit `AxisKnotMode` (`0` = `Broadcast` (`1` knot), `1` = `ExactSlice` (`D_d` knots), `2` = `SmoothM8` (knot every `8` samples), `3` = `SmoothM16` (knot every `16` samples)), evaluating local level $`L(\mathbf{i}) = \lfloor (\sum \text{weighted corner knots}) / 2^{\text{total\_shift}} \rfloor`$. Integer steps map $L$ monotonically via piecewise `int_q4_step` (`1` at $L = 0$, linear odd steps below $L = 32$ when `base_half <= 1`, and `1/16`-octave scaling above); floating-point sub-steps map $L$ with zero floating-point ops via IEEE 754 bit addition:
+
+      $`\displaystyle \text{float\_q4\_sbits}(\text{base\_sbits}, L) = \min\!\left(\text{base\_sbits} + (L \ll (m - 4)),\; \text{max\_normal}\right).`$
 5. **`ChunkCategoricalDict` (`1` bit):**
     - `0`: None.
     - `1`: `is_semantic_protected` (`1` bit) + `dict_len = unsigned_subexp(k = 4, W = 12) + 1` (`1..=4,096`) + `dict_len` strictly ascending raw values, allowing multi-tile segmentation maps (such as the 671-region Allen Mouse Brain atlas) to store unordered ontology IDs once per chunk and protecting categorical codes from lossy rounding collisions.
@@ -156,6 +168,18 @@ Because impossible modes (`AllNodata` on a chunk with `nodata = None`) should ne
 
 Whenever `chunk_has_nodata` is `false`, per-tile `has_nodata` flags inside `Constant`, `Palette`, and `Lp` are **omitted (`0` bits)**.
 
+### 4.1.1 `Palette` Sub-Chunk & Ordered Dictionary Subset Coding (`rev0_categorical`)
+A `Palette` tile encodes $`K \in \{2, \dots, 256\}`$ unordered active symbols:
+
+1. **Optional `nodata_valid` mask** (iff `chunk_has_nodata`, via §2.4).
+2. **Active symbol table:** Either $K$ inline raw values (when no `ChunkCategoricalDict` is present) or an ordered subset of `ChunkCategoricalDict` (`decode_ordered_dict_subset`):
+    - For $K = 1$: one truncated-binary index in `0..dict_len`.
+    - For $K \ge 2$: first index + $K - 1$ strictly ascending gap deltas (`unsigned_subexp`), followed by `1`-bit `is_identity_order` (`1` = keep sorted dictionary order; `0` = decode a **Lehmer-code permutation** via `truncated_binary` picks from the shrinking sorted pool to restore frequency-sorted rank order).
+3. **N-D index grid (`decode_nd_index_grid`):**
+    - When $`K \le 32`$, a `1`-bit flag selects between **Gray-coded bit-planes** (`0`) and **3D causal neighbor-match coding** (`1`); for $K > 32$, 3D neighbor-match is implicit (`0` bits).
+    - **Gray bit-plane mode:** Reads $`\lceil \log_2 K \rceil`$ boolean planes via §2.4 (`decode_mask`, letting stride-XOR + RLC exploit spatial runs) and un-Grays each valid element via $`g \oplus (g \gg 1) \oplus (g \gg 2) \oplus (g \gg 3) \oplus (g \gg 4)`$.
+    - **3D causal neighbor-match mode:** Reads a horizontal `same_left` run mask via §2.4 (carrying runs across row starts and missing-data holes). At every valid element not copied from `left`, emits `1`-bit match flags against distinct causal `above` and `prev_slice` neighbors when present; on a mismatch, excludes the `1`–`3` distinct causal neighbor symbols from the remaining alphabet $`\text{rem\_alpha} = K - n_{\text{excl}}`$ (`0` bits when `rem_alpha == 1`), coding the residual rank in `0..rem_alpha` via either `truncated_binary` or frequency-sorted `Dual(Subexp | UnsignedRice+Esc16)`.
+
 ### 4.2 Lossless `Lp` Sub-Chunk (`decode_subchunk_lp_body`)
 1. Optional `has_nodata` + 2D/N-D run-length/XOR validity mask (`nodata_valid`, iff `chunk_has_nodata`), plus optional semantic categorical overlay mask/indices (iff `cat_dict` has `is_semantic_protected = true`).
 2. `has_bg` (`1` bit): if `1`, reads a dominant or exact-zero background raw value (`bit_width` bits) and foreground mask.
@@ -163,7 +187,7 @@ Whenever `chunk_has_nodata` is `false`, per-tile `has_nodata` flags inside `Cons
     - **Floating-point types (`FloatTransformMeta`):**
         - `0` (`1` bit): order-preserving sign-magnitude map with `1`-bit `has_tz` (trailing-zero strip count `tz - 1` if `1`) and `1`-bit `has_emin` (minimum nonzero exponent squeeze if `1`) — **`3` bits total** on standard floats!
         - `10` (`2` bits): sign-split median-centered magnitude (`SignSplitCenteredMag`) for speckle/bipolar fields.
-        - `110` (`3` bits): integer-emulated decimal scaling (`DecimalScale`, `soft_ieee_mul_i64` + exact ULP residual stream).
+        - `110` (`3` bits): integer-emulated decimal scaling (`DecimalScale`, reading `scale_bits`, `eff_width`, `all_ulp_zero`, and reconstructing each sample via `soft_ieee_mul_i64(q, scale_bits)` — exact 128-bit integer significand multiplication with IEEE 754 round-ties-to-even — plus a signed ULP-difference residual stream when `all_ulp_zero == 0`).
     - **Integer types (`IntMult`):** `has_gcd` (`1` bit): if `1`, reads `base = vals[first_valid]` (`eff_width` bits), `q_width - 2 = unsigned_subexp(k = 3, W = 6)`, and either `1`-bit `use_chunk_mult = 1` (when `chunk_int_mult` is present and matches) or `mult - 2 = unsigned_subexp(k = 4, W = 64)`. When `eff_valid[0]` is `true`, `q[0] == 0` identically so the `0D` corner anchor is omitted (`0` bits).
 4. Optional `1`-bit `ShortGapKalman` flag (present iff the tile contains missing/categorical holes; `0` = `ZeroReset` resets predictor lag history to `0` at physical boundaries such as coastlines and swaths, `1` = `ShortGapKalman` bridges isolated `1`–`2`-sample detector dropouts without running an online covariance matrix):
     - **During a short gap ($`G \in \{1, 2\}`$ missing samples):** Both differenced (`DeltaAr2Rev0State`) and non-differenced (`Ar2Rev0State`) passes coast forward open-loop using a truncating-toward-zero `Q4` prediction (damping the unit root `(16, 0)` to $`c_{1,\text{eff}} = 15`$):
@@ -188,12 +212,14 @@ Whenever `chunk_has_nodata` is `false`, per-tile `has_nodata` flags inside `Cons
 Whether an `Lp` tile inside a lossy chunk uses the lossy lattice decoder is **100% determined by the chunk header** (`0` per-tile mode bits: `true` for all `ChunkLossySpec` modes except undithered `FloatRel` bit-rounding, which uses lossless `Lp` on pre-rounded floats):
 
 1. Optional `has_nodata` (iff `chunk_has_nodata`), optional `has_bg` (iff `allow_lossy_bg` in chunk header — **`0` bits on standard dithered chunks**), and `1`-bit `has_outliers` (mask + raw `pt_words` for `±Inf`, out-of-range spikes, or collisions with `nodata`/categorical codes).
-2. **`Threefry-4x32-12` chunk-global subtractive dither:** For each element with chunk-global flat index $I_{\text{global}}$, counter block `(I_global >> 1)` generates two 64-bit random words via 12 rounds of `Threefry-4x32` keyed by `chunk_key`, yielding independent uniform dither $U_i \in [-\Delta/2, +\Delta/2)$ added before rounding and subtracted on integer-only reconstruction.
+2. **`Threefry-4x32-12` chunk-global subtractive dither:** For each element with chunk-global flat index $I_{\text{global}}$, counter block `(I_global >> 1)` generates two 64-bit random words `r64` via 12 rounds of `Threefry-4x32` keyed by `chunk_key`:
+    - **Odd-step integer dither (`IntUniform` / `ExactSlicesInt` / `SmoothKnotInt`, step $`s = 2k + 1 \ge 3`$):** Division-free `mulhi64` mapping $`d = \lfloor (r_{64} \cdot s) / 2^{64} \rfloor - k \in [-k, +k]`$, giving exact discrete uniform zero-bias dither on the integer grid.
+    - **Dyadic float dither (`FloatAbsUniform` / `FloatShotCompand` / `ExactSlicesFloat` / `SmoothKnotFloat`):** Uses odd numerators $`u_{\text{odd}} = 2 d + 1 - 2^b \in [-(2^b - 1),\, +(2^b - 1)]`$ (`1 <= b <= 16`) so complementing all random bits ($`r_{64} \leftrightarrow \lnot r_{64}`$) negates $U_i$ identically (**exact antithetic symmetry** and exact zero mean).
 3. **`is_dither_cond` (`1` bit):**
     - `0`: `6`-bit `q_width - 2` + integer LP cascade (§4.2.5) on quantized indices $q$.
     - `1`: **Closed-loop `Q8` N-D dither-conditioned predictor (`decode_dither_cond_payload`):**
         - **DC offset:** `dc_is_perslice` (`1` bit, omitted on `1D`/tiny tiles) + `scalar_dc` (`0` = `1` bit when `dc == 0`, else `1` + `signed_subexp(shifted_dc, k = 4, W = 64)`).
-        - **Per-axis product predictor (`Q8` = $1/256$-step precision, single final rounding):** `1`-bit `has_any_ext` + per-axis `Zero` (`0`), `Q4 AR(2)` (`c2`-first Schur–Cohn including `(32, -16)`), or `EMA(m)` ($`m \in \{1, 2, 3\}`$: fixed-gain steady-state 1D local-level Kalman smoother $`s_t = s_{t-1} + \lfloor(\tilde{y}_t - s_{t-1} + 2^{m-1}) / 2^m\rfloor`$, saturating in 64-bit integers) evaluated on dither-subtracted reconstructions $`\tilde{y}_{<i} = 256 q_{<i} - u_{Q8,<i}`$.
+        - **Per-axis product predictor (`Q8` = $1/256$-step precision, single final rounding):** `1`-bit `has_any_ext` + per-axis `Zero` (`0`), `Q4 AR(2)` (`c2`-first Schur–Cohn including `(32, -16)`), or `EMA(m)` ($`m \in \{1, 2, 3\}`$: fixed-gain steady-state 1D local-level Kalman smoother $`s_t = s_{t-1} + \lfloor(\tilde{y}_t - s_{t-1} + 2^{m-1}) / 2^m\rfloor`$, saturating in 64-bit integers) evaluated on dither-subtracted reconstructions $`\tilde{y}_{<i} = 256 q_{<i} - u_{Q8,<i}`$. On variable-step `Q4` float chunks (`ExactSlicesFloat` / `SmoothKnotFloat`), prediction runs in a shared fine base-step coordinate frame and converts back to each element's local step $`(k, r) = (u \gg 4,\; u \mathbin{\&} 15)`$ without integer division via a 16-entry `Q24` reciprocal table (`inv_16_plus_r_q24[r] = round(2^{24} / (16 + r))`) and arithmetic right shift by `24 + k`.
         - **Conditional `r_mode` prefix (before `eff_w`):**
             - `0` (`1` bit): `Dense` (`1`-bit `use_rice` + `unsigned_subexp(eff_w - 2, k = 2, W = 6)` + `k_dense` + residuals).
             - `10` (`2` bits): **`PIPE` 3-band dither-distance conditional coder** (`unsigned_subexp(pipe_eff_w - 2, 2, 6)`, `1`-bit `tau == 128` or `1 + 7`-bit `tau`, three `1`-bit-empty-gated band bit lengths with adaptive `k_len`, and three boundary-distance bands `d_bound in [0..8]`, `[9..32]`, `[33..128]` with nearest-boundary sign orientation).
@@ -201,7 +227,7 @@ Whether an `Lp` tile inside a lossy chunk uses the lossy lattice decoder is **10
 4. **Foreground range clamping, 1-unit undithered `nodata` / `categorical_values` non-collision nudge, and reader-side `out_dtype` `nodata` preservation:**
     - Every decoded foreground sample (`!outlier_mask[i]`) is clamped into `valid_range` using integer comparisons (`clamp_raw_to_valid_range`).
     - When `has_chunk_key == 0` (undithered lossy mode, where unshifted lattice points such as `q = 0` can coincide with an in-band scalar `nodata` or semantic-protected `categorical_values` code), if the clamped foreground value collides with `nodata` or a semantic-protected `categorical_values` entry, the decoder deterministically nudges it to the nearest non-colliding representable value inside `valid_range` (`+1` / `+1 ULP` first, then `-1` / `-1 ULP`, stepping past any adjacent protected categorical codes, never emitting `-0.0`). On the encoder side, `choose_int_lattice_q` and `choose_float_lattice_q` evaluate the exact post-nudge reconstruction against `max_error`, routing any rare boundary sample where the nudged level would exceed `max_error` via `pt_words` so strict `|x_hat - x| <= max_error`, bidirectional `nodata`/`categorical_values` isolation, and `0.000000`-drift `reencode_preserving_dither` all hold simultaneously with zero step-shrinking or `pt_words` dead-zone overhead.
-    - When converting to a caller-requested `out_dtype` on the fly (`decode_array_as`, `cast_raw_element`), if `nodata = Bits(nd_raw)` and `!(nodata_to_nan && out_dtype.is_float())` with `src_dtype != out_dtype`, `nodata` maps deterministically to `dst_nd` (using `Truncate` when `rounding == Truncate` and `NearestEven` otherwise, so `RoundingMode::Stochastic` never jitters missing-data masks), while any finite non-`nodata` element whose converted value collides with non-`NaN` `dst_nd` (including `-0.0` vs. `+0.0` when `dst_nd == +0.0`) steps 1 LSB / 1 ULP away (`nodata -> dst_nd` and `other -> != dst_nd`).
+    - When converting to a caller-requested `out_dtype` on the fly (`decode_array_as`, `cast_raw_element`), if `nodata = Bits(nd_raw)` and `!(nodata_to_nan && out_dtype.is_float())` with `src_dtype != out_dtype`, `nodata` maps deterministically to `dst_nd` (using `Truncate` when `rounding == Truncate` and `NearestEven` otherwise, so `RoundingMode::Stochastic` never jitters missing-data masks), while any finite non-`nodata` element whose converted value collides with non-`NaN` `dst_nd` (including `-0.0` vs. `+0.0` when `dst_nd == +0.0`) steps 1 LSB / 1 ULP away (`nodata -> dst_nd` and `other -> != dst_nd`). When `RoundingMode::Stochastic { seed }` is used, each tile derives its deterministic `Threefry-4x32-12` key via `derive_subchunk_key(seed, tile_id)` (with domain separator `0x4C50_4431` `"LPD1"`) and tile-local element index — guaranteeing bit-for-bit identity between full-chunk and partial box reads on a fixed chunk tiling (note that unlike write-time chunk-global dither, re-tiling a chunk changes `tile_id` and therefore the reader-side stochastic rounding stream).
 
 ---
 
