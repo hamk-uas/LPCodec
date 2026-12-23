@@ -2,11 +2,11 @@
 
 aiXiv series page: <https://aixiv.science/abs/aixiv.261209.000004>
 
-On the `main` branch, `paper/main.tex` and `paper/main.pdf` are written **from scratch as a completely standalone work** with **zero exposition dependencies** on the earlier `LPCodec1` manuscript (`aixiv.261209.000004` `v1.0`–`v1.7`; final `LPCodec1` repository commit `7d9fe95fb8fd2be2cdaf255e55f33503fce1348f` on `lpcodec1`). Once the next-generation format freezes and completes deductive Verus verification and unseen held-out evaluation, the finished standalone paper may be published as a new version (`v2.0`) under `aixiv.261209.000004` while citing `v1.7` purely for historical baseline comparison.
+On the `main` branch, `paper/main.tex` and `paper/main.pdf` are written **from scratch as a completely standalone work** with **zero exposition dependencies** on the earlier `LPCodec1` manuscript (`aixiv.261209.000004` `v1.0`–`v1.7`; final `LPCodec1` repository commit `7d9fe95fb8fd2be2cdaf255e55f33503fce1348f` on `lpcodec1`), published as the next series version (`v1.8`) on `aixiv.261209.000004` accompanying the frozen `LPCodec v2.0.0` (`LPCodec2`) software release while citing `v1.7` purely for historical baseline comparison.
 
 ---
 
-## Unreleased (`v2.0` Working Draft — `LPCodecD` Pre-Freeze Phase)
+## Unreleased (`v1.8` Working Draft — `LPCodec v2.0.0` / Frozen `LPCodec2` Release)
 
 - **Clean-slate, multidisciplinary mathematical exposition (`paper/main.tex`, `paper/metadata.json`, `scripts/render_exposition_diagrams.py`):**
   - Authored `paper/main.tex` from scratch with `\paperdrafttrue` active (preventing premature submission via `scripts/submit-aixiv`) and zero exposition dependencies on `aixiv.261209.000004 v1.7`.

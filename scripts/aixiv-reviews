@@ -31,7 +31,7 @@ def curl_json(args: list[str]) -> object | None:
 def list_reviews(aixiv_id: str) -> list[tuple[str, int, list[int]]]:
     found: list[tuple[str, int, list[int]]] = []
     empty_streak = 0
-    for minor in range(0, 50):
+    for minor in range(0, 30):
         ver = f"1.{minor}"
         data = curl_json(
             [
@@ -47,7 +47,7 @@ def list_reviews(aixiv_id: str) -> list[tuple[str, int, list[int]]]:
         rlist = data.get("review_list", []) if isinstance(data, dict) else []
         if not rlist:
             empty_streak += 1
-            if empty_streak >= 3:
+            if minor >= 10 and empty_streak >= 6:
                 break
             continue
         empty_streak = 0
