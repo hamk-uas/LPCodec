@@ -88,6 +88,8 @@ Prebuilt packages are published to npm (`npm install lpcodec-wasm`). For `lpcode
 
 The [tagged release workflow](../../.github/workflows/release.yml) can publish `lpcodec-wasm` without a stored token. Configure [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/) for `hamk-uas/LPCodec`, workflow `release.yml`, with no environment and `npm publish` allowed. Set the GitHub Actions repository variable `ENABLE_NPM_PUBLISH` to `true` and leave `NPM_TOKEN` unset.
 
+If the GitHub release already exists but its npm publish failed, go to **Actions → Release → Run workflow**, select `main`, and enter the existing version tag (for example, `v2.0.1`) in `npm_release_tag`. This verifies the release tarball against `SHA256SUMS.txt` and publishes it using Trusted Publishing without rebuilding or rerunning the other registry jobs. The recovery run does not attach build provenance because it did not build the tarball.
+
 ## License
 
 Licensed under the [Apache License, Version 2.0](https://github.com/hamk-uas/LPCodec/blob/main/LICENSE).

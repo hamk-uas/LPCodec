@@ -5,6 +5,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      npm_release_tag:
+        description: Existing stable release tag to publish to npm only (e.g. v2.0.1); leave blank for the normal workflow
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -17,6 +22,7 @@ env:
 jobs:
   verify-gate:
     name: Verus Proof, Tests & Packaging Gate
+    if: github.event_name != 'workflow_dispatch' || inputs.npm_release_tag == ''
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
@@ -461,17 +467,49 @@ jobs:
 
   publish-npm:
     name: Publish lpcodec-wasm to npm
-    if: startsWith(github.ref, 'refs/tags/v') && vars.ENABLE_NPM_PUBLISH == 'true'
+    if: >-
+      !cancelled() && vars.ENABLE_NPM_PUBLISH == 'true' &&
+      ((inputs.npm_release_tag == '' && startsWith(github.ref, 'refs/tags/v') && needs.github-release.result == 'success') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.npm_release_tag != ''))
     needs: github-release
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       id-token: write
     steps:
       - name: Download built lpcodec-wasm npm tarball
+        if: inputs.npm_release_tag == ''
         uses: actions/download-artifact@v4
         with:
           name: wasm-npm-package
           path: npm-dist
+
+      - name: Download and verify the npm tarball from the GitHub release
+        if: inputs.npm_release_tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.npm_release_tag }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Enter a stable release tag such as v2.0.1."
+            exit 1
+          fi
+          release_state="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')"
+          if [[ "$release_state" != false ]]; then
+            echo "::error::The GitHub release must not be a draft or prerelease."
+            exit 1
+          fi
+
+          version="${RELEASE_TAG#v}"
+          tarball="lpcodec-wasm-${version}.tgz"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$tarball" --pattern SHA256SUMS.txt --dir npm-dist
+          cd npm-dist
+          awk -v file="$tarball" '$0 == $1 "  " file' SHA256SUMS.txt | sha256sum --strict --check
+          tar -xOzf "$tarball" package/package.json \
+            | jq -e --arg version "$version" '.name == "lpcodec-wasm" and .version == $version'
 
       - name: Set up Node.js for npm registry publishing
         uses: actions/setup-node@v4
@@ -483,19 +521,25 @@ jobs:
 
       - name: Publish lpcodec-wasm to registry.npmjs.org
         env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ inputs.npm_release_tag == '' && secrets.NPM_TOKEN || '' }}
+          RELEASE_TAG: ${{ inputs.npm_release_tag }}
         run: |
           shopt -s nullglob
-          balls=(npm-dist/lpcodec-wasm-*.tgz)
+          balls=(./npm-dist/lpcodec-wasm-*.tgz)
           if (( ${#balls[@]} != 1 )); then
             echo "Expected exactly 1 lpcodec-wasm-*.tgz tarball, found ${#balls[@]}" >&2
             exit 1
           fi
-          if [[ -n "${NPM_TOKEN:-}" ]]; then
+          provenance=(--provenance)
+          if [[ -n "${RELEASE_TAG:-}" ]]; then
+            echo "Publishing the existing GitHub release tarball via npm OIDC Trusted Publishing..."
+            # The recovery run did not build this tarball.
+            provenance=(--provenance=false)
+          elif [[ -n "${NPM_TOKEN:-}" ]]; then
             echo "Publishing lpcodec-wasm to npm using NPM_TOKEN..."
             npm config set //registry.npmjs.org/:_authToken "${NPM_TOKEN}"
           else
             echo "NPM_TOKEN is not configured; publishing lpcodec-wasm via npm OIDC Trusted Publishing..."
           fi
-          npm publish "${balls[0]}" --registry https://registry.npmjs.org --provenance --access public
+          npm publish "${balls[0]}" --registry https://registry.npmjs.org "${provenance[@]}" --access public
 
