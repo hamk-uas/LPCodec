@@ -10,11 +10,13 @@ tmp/heldout_venv/bin/python scripts/exp_heteroscedastic_seams_and_v2.py
 tmp/heldout_venv/bin/python scripts/plot_error_bounded_and_seams.py
 ```
 
-<picture>
+<a href="../images/heteroscedastic_seams_and_v2.svg">
+  <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/heteroscedastic_seams_and_v2-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="../images/heteroscedastic_seams_and_v2.svg">
   <img alt="Per-(sub-)chunk error seams and LPCodec2 decode-blind smooth-knot per-element tolerances" src="../images/heteroscedastic_seams_and_v2.svg">
-</picture>
+  </picture>
+</a>
 
 ---
 

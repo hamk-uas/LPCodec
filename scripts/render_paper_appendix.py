@@ -514,30 +514,36 @@ def render_lossless_bar_pdf(ds: dict[str, Any], out_pdf: Path, *, discrete_only:
             )
             has_pre_markers = True
 
-    xmax = max_x_val * 1.48
+    xmax = max_x_val * (1.68 if has_pre_markers else 1.48)
     ax.set_xlim(0.0, xmax)
     for yp, (k, _, v, _, is_lpc) in zip(y_pos, bars):
         cr = raw_bpe / v if v > 0.0 else 0.0
-        txt = f"{fmt_bpe(v)} b/el ({fmt_ratio_plain(cr)})"
-        txt_x = max(v, float(pre_map[k]["bpe"]) if k in pre_map else 0.0) + xmax * 0.016
+        if k in pre_map and pre_map[k].get("bpe", 0.0) > 0.0:
+            pv = float(pre_map[k]["bpe"])
+            pcr = raw_bpe / pv
+            txt = f"{fmt_bpe(v)} b/el, {fmt_ratio_plain(cr)} ({fmt_ratio_plain(pcr)})"
+            txt_x = max(v, pv) + xmax * 0.015
+        else:
+            txt = f"{fmt_bpe(v)} b/el, {fmt_ratio_plain(cr)}"
+            txt_x = v + xmax * 0.015
         ax.text(
             txt_x,
             yp,
             txt,
             va="center",
             ha="left",
-            fontsize=6.3,
+            fontsize=6.0 if has_pre_markers else 6.3,
             fontweight="bold" if is_lpc else "normal",
         )
 
-    ax.set_xlabel("Lossless bits / element (compression ratio)", fontsize=7.3, labelpad=2.2)
+    ax.set_xlabel("Lossless bits / element", fontsize=7.3, labelpad=2.2)
     title_s = (
         "Lossless Codec Comparison (Discrete / Clock)"
         if discrete_only
         else "Lossless Codec Comparison"
     )
     if has_pre_markers:
-        title_s += "  [ | = raw-sensor / clock pre-proc ]"
+        title_s += "  [ | = w/ pre-proc (CR) ]"
     ax.set_title(title_s, fontsize=7.3 if has_pre_markers else 7.9, fontweight="bold", pad=3.2)
     ax.tick_params(axis="x", labelsize=6.8)
     ax.grid(True, which="major", linestyle=":", linewidth=0.55, alpha=0.55)
@@ -880,6 +886,7 @@ def main() -> None:
             axes_str = ", ".join(tex_escape(str(a)) for a in ds.get("axes", []))
             axes_part = f" ({axes_str})" if axes_str else ""
 
+            pre_ll = ds.get("lossless_preprocessed") or {}
             ll_parts: list[str] = []
             shown_ll = [ll[k]["bpe"] for k, _ in LL_DISPLAY_NAMES if k in ll and ll[k].get("bpe", 0.0) > 0.0]
             best_ll = min(shown_ll, default=0.0)
@@ -888,10 +895,14 @@ def main() -> None:
                     bv = float(ll[lkey]["bpe"])
                     b_s = fmt_bpe(bv)
                     cr_s = fmt_ratio(raw_bpe / bv)
+                    pre_suf = ""
+                    if lkey in pre_ll and pre_ll[lkey].get("bpe", 0.0) > 0.0:
+                        pcr_s = fmt_ratio(raw_bpe / float(pre_ll[lkey]["bpe"]))
+                        pre_suf = f" ({pcr_s})"
                     if bv <= best_ll * 1.002:
-                        ll_parts.append(f"{ldisp}~\\textbf{{{b_s}}} (\\textbf{{{cr_s}}})")
+                        ll_parts.append(f"{ldisp}~\\textbf{{{b_s}}}, \\textbf{{{cr_s}}}{pre_suf}")
                     else:
-                        ll_parts.append(f"{ldisp}~{b_s} ({cr_s})")
+                        ll_parts.append(f"{ldisp}~{b_s}, {cr_s}{pre_suf}")
 
             d_rat = ds["tolerance_tiers"].get("lpcodecd_ratios") or []
             u_rat = ds["tolerance_tiers"].get("lpcodecd_undith_ratios") or []

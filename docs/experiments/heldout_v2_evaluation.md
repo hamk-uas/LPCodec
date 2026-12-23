@@ -2,11 +2,13 @@
 
 *Single-pass, zero-tuning evaluation of frozen **`LPCodec2` (`v2.0.0`, wire header `b"LPCodec2"`, Zarr v3 / Python codec `"lpcodec"`)** locked at freeze commit [`540fafa4e3`](https://github.com/hamk-uas/LPCodec/commit/540fafa4e344d91b843710a5c4384a9d92645dee), following the pre-registered protocol in [`heldout_v2_protocol.md`](./heldout_v2_protocol.md). Raw per-corpus and per-dataset measurements are archived in [`heldout_v2_results.json`](./heldout_v2_results.json).*
 
-<picture>
+<a href="../images/heldout_v2_earthcompress.svg">
+  <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/heldout_v2_earthcompress-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="../images/heldout_v2_earthcompress.svg">
   <img alt="Unseen post-freeze validation on external earth-compress/benchmark (585 samples across 27 corpora)" src="../images/heldout_v2_earthcompress.svg">
-</picture>
+  </picture>
+</a>
 
 ---
 
@@ -107,11 +109,13 @@ In `earth-compress/benchmark`, a **near-lossless** codec promises four machine-c
 
 ## 3. Part B Results: `15` Unseen Non-Earth Scientific Datasets (`256.6 MB`)
 
-<picture>
+<a href="../images/heldout_v2_nonearth.svg">
+  <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/heldout_v2_nonearth-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="../images/heldout_v2_nonearth.svg">
   <img alt="Unseen post-freeze validation on 15 non-Earth scientific datasets across all 8 non-Earth strata" src="../images/heldout_v2_nonearth.svg">
-</picture>
+  </picture>
+</a>
 
 ### 3.1 Per-Dataset Compression & Error-Integrity Results
 

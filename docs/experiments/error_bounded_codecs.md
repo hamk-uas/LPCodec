@@ -17,45 +17,57 @@ Reproducible head-to-head evaluation of formally verified **`LPCodec2`** (`crate
 
 Host specifications: `Intel(R) Core(TM) Ultra 5 125H (18 logical CPUs, x86_64) | Ubuntu 26.04.1 LTS (kernel 7.0.0-43-generic) | 61 GiB RAM` (`OMP_NUM_THREADS=1` and `nthreads=1` for all single-threaded columns). Raw measurements are saved in [earthcompress_and_hpc_codecs.json](./earthcompress_and_hpc_codecs.json) and [error_bounded_codecs.json](./error_bounded_codecs.json) and reproduced by [scripts/exp_earthcompress_and_hpc_codecs.py](../../scripts/exp_earthcompress_and_hpc_codecs.py), [scripts/augment_dev_falcons_and_preproc.py](../../scripts/augment_dev_falcons_and_preproc.py), and [scripts/render_global_vol_summary.py](../../scripts/render_global_vol_summary.py).
 
-<picture>
+<a href="../images/global_vol_summary.svg">
+  <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/global_vol_summary-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="../images/global_vol_summary.svg">
-  <img alt="Worldwide scientific archive storage compression (GLOBAL-VOL across 13 modality strata)" src="../images/global_vol_summary.svg">
-</picture>
+  <img alt="Worldwide archive-volume-weighted storage compression (GLOBAL-VOL across 13 modality strata)" src="../images/global_vol_summary.svg">
+  </picture>
+</a>
 
-<picture>
+<a href="../images/speed_pareto.svg">
+  <picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/speed_pareto-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../images/speed_pareto.svg">
+  <img alt="Development-corpus compression and decompression throughput vs. archive-weighted ratio" src="../images/speed_pareto.svg">
+  </picture>
+</a>
+
+<a href="../images/error_bounded_vs_competitors.svg">
+  <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/error_bounded_vs_competitors-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="../images/error_bounded_vs_competitors.svg">
   <img alt="LPCodec2 vs. Earth-Observation & HPC Compressors" src="../images/error_bounded_vs_competitors.svg">
-</picture>
+  </picture>
+</a>
 
 ---
 
 ## 1. Lossless Mode Across All 73 Scalar Arrays (`598.0 MB`, 13-Stratum `GLOBAL-VOL`)
 
-Because several competitor codecs restrict dimensionality (e.g., `GeoZL` requires `>= 2D`, `LERC` requires `2D/3D`, `ZFP` requires `1D–4D`) or data types (e.g., `Pcodec` excludes `8`-bit types, `JPEG-LS` supports `2D/3D` `uint8`/`uint16`), every row below reports **both** the codec's 13-stratum worldwide scientific archive storage compression (`GLOBAL-VOL`) on its eligible arrays **and** `LPCodecD`'s `GLOBAL-VOL` compression on **that exact same subset**:
+Because several competitor codecs restrict dimensionality (e.g., `GeoZL` requires `>= 2D`, `LERC` requires `2D/3D`, `ZFP` requires `1D–4D`) or data types (e.g., `Pcodec` excludes `8`-bit types, `JPEG-LS` supports `2D/3D` `uint8`/`uint16`), every row below reports **both** the codec's 13-stratum worldwide scientific archive storage compression (`GLOBAL-VOL`) on its eligible arrays **and** `LPCodec2`'s `GLOBAL-VOL` compression on **that exact same subset**:
 
-| Codec | Eligible Arrays (`Raw MB`) | Codec `GLOBAL-VOL` | **`LPCodecD` Matched Subset** | Worldwide Bytes Saved (Codec vs. `LPCodecD`) | Throughput (`Enc / Dec MB/s`) |
+| Codec | Eligible Arrays (`Raw MB`) | Codec `GLOBAL-VOL` | **`LPCodec2` Matched Subset** | Worldwide Bytes Saved (Codec vs. `LPCodec2`) | Throughput (`Enc / Dec MB/s`) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`LPCodecD` Default (`crates/lpcodec` MT)** | **73 / 73 (`598.0 MB`)** | **`2.45x`** | **`2.45x`** | **`59.1%` vs. `59.1%`** | `95.3 / 931.6` *(Rust 18T; `107.8 / 896.2` Fast)* |
-| **`LPCodecD` Default (`1T`)** | **73 / 73 (`598.0 MB`)** | **`2.45x`** | **`2.45x`** | **`59.1%` vs. `59.1%`** | `17.0 / 149.9` |
-| `LPCodec1 v0.5.0` (`MT`, retired baseline) | 73 / 73 (`598.0 MB`) | `2.30x`* | **`2.45x`** | `-13.24 MB` corpus savings in `LPCodecD` | `246.3 / 951.6` |
-| **Meta `OpenZL-Generic` (`0.3.0`, level 7)** | **73 / 73 (`598.0 MB`)** | `2.14x` | **`2.45x`** (`+14.5%`) | `53.3%` vs. **`59.1%`** | `47.0 / 853.0` (`1T`) |
+| **`LPCodec2` Default (`MT`, 18 threads)** | **73 / 73 (`598.0 MB`)** | **`2.45x`** | **`2.45x`** | **`59.1%` vs. `59.1%`** | `91.3 / 822.9` *(Python; `93.6 / 902.1` native Rust; `155.5 / 821.6` Fast)* |
+| **`LPCodec2` Default (`1T`)** | **73 / 73 (`598.0 MB`)** | **`2.45x`** | **`2.45x`** | **`59.1%` vs. `59.1%`** | `16.8 / 144.8` *(Python; `17.0 / 148.8` native Rust; `26.5 / 147.6` Fast)* |
+| *(Retired `LPCodec1 v0.5.0`, historical baseline)* | *73 / 73 (`598.0 MB`)* | *`2.33x`* | *`2.45x`* | *`-13.24 MB` corpus savings in `LPCodec2`* | *`42.2 / 181.7` (`1T`), `271.1 / 1050.7` (`18T`)* |
+| **Meta `OpenZL-Generic` (`0.3.0`, level 7)** | **73 / 73 (`598.0 MB`)** | `2.14x` | **`2.45x`** (`+14.5%`) | `53.2%` vs. **`59.1%`** | `47.0 / 853.0` (`1T`) |
 | `ByteShuf + Zstd-3` | 73 / 73 (`598.0 MB`) | `1.88x` | **`2.45x`** (`+30.3%`) | `46.8%` vs. **`59.1%`** | `239.8 / 1654.4` (`1T`) |
-| `Blosc-Zstd3-Bitshuffle` (EOPF Zarr std) | 73 / 73 (`598.0 MB`) | `1.80x` | **`2.45x`** (`+36.1%`) | `44.4%` vs. **`59.1%`** | `338.8 / 1410.2` (`1T`) |
+| `Blosc-Zstd3-Bitshuffle` (EOPF Zarr std) | 73 / 73 (`598.0 MB`) | `1.80x` | **`2.45x`** (`+36.1%`) | `44.5%` vs. **`59.1%`** | `338.8 / 1410.2` (`1T`) |
 | `Zstd-3` | 73 / 73 (`598.0 MB`) | `1.73x` | **`2.45x`** (`+41.6%`) | `42.2%` vs. **`59.1%`** | `344.6 / 1284.7` (`1T`) |
-| **`Pcodec-8` (`1.1.0`)** | 65 / 73 (`553.1 MB`) | `2.01x` | **`2.30x`** (`+14.4%`) | `50.2%` vs. **`56.5%`** | `182.5 / 1648.1` (`1T`) |
+| **`Pcodec-8` (`1.1.0`)** | 65 / 73 (`553.1 MB`) | `2.01x` | **`2.30x`** (`+14.4%`) | `50.3%` vs. **`56.5%`** | `182.5 / 1648.1` (`1T`) |
 | **`GeoZL-Med-Entropy` (`0.31.0`, `>= 2D`)** | 60 / 73 (`545.6 MB`) | `2.02x` | **`2.46x`** (`+21.8%`) | `50.5%` vs. **`59.3%`** | `611.4 / 621.1` (`1T`) |
-| `GeoZL-Med-Pivco` (`>= 2D`) | 60 / 73 (`545.6 MB`) | `1.98x` | **`2.46x`** (`+24.2%`) | `49.5%` vs. **`59.3%`** | `296.3 / 1020.0` (`1T`) |
+| `GeoZL-Med-Pivco` (`>= 2D`) | 60 / 73 (`545.6 MB`) | `1.98x` | **`2.46x`** (`+24.2%`) | `49.6%` vs. **`59.3%`** | `296.3 / 1020.0` (`1T`) |
 | `GeoZL-Planar-Pivco` (`>= 2D`) | 60 / 73 (`545.6 MB`) | `1.94x` | **`2.46x`** (`+26.8%`) | `48.5%` vs. **`59.3%`** | `312.1 / 1923.6` (`1T`) |
 | `GeoZL-Planar-Pfor` (`>= 2D`) | 60 / 73 (`545.6 MB`) | `1.80x` | **`2.46x`** (`+36.7%`) | `44.4%` vs. **`59.3%`** | `602.6 / 3153.4` (`1T`) |
 | `OpenZL-Delta-FieldLZ` (`integers`) | 41 / 73 (`365.1 MB`) | `2.40x` | **`3.14x`** (`+30.8%`) | `58.3%` vs. **`68.2%`** | `39.9 / 732.7` (`1T`) |
 | `OpenZL-Delta-Pivco` (`>=16-bit ints`) | 33 / 73 (`320.2 MB`) | `2.05x` | **`2.74x`** (`+33.7%`) | `51.2%` vs. **`63.5%`** | `691.0 / 1614.1` (`1T`) |
 | `HDiff + Zstd-9` (`>= 2D integers`) | 31 / 73 (`321.2 MB`) | `2.27x` | **`3.15x`** (`+38.8%`) | `55.9%` vs. **`68.3%`** | `68.9 / 500.8` (`1T`) |
-| `Falcons 1.1.0` Lossless (`1D–4D i8..f64`) | 72 / 73 (`589.6 MB`) | `1.65x` | **`2.47x`** (`+49.7%`) | `39.4%` vs. **`59.6%`** | `230.2 / 890.8` (`1T`; `232.7 / 902.7` `MT`) |
-| `LERC 4.0` lossless (`2D/3D`) | 42 / 73 (`389.4 MB`) | `1.64x` | **`2.74x`** (`+67.1%`) | `39.0%` vs. **`63.5%`** | `208.9 / 795.9` (`1T`) |
-| `JPEG-LS / CharLS` lossless (`2D/3D u8/u16`) | 12 / 73 (`112.4 MB`) | `3.54x` | **`4.34x`** (`+22.6%`) | `71.8%` vs. **`77.0%`** | `115.6 / 122.1` (`1T`) |
-| `ZFP 1.0.1` Reversible (`1D–4D i32..f64`) | 37 / 73 (`248.0 MB`) | `1.20x` | **`2.16x`** (`+80.0%`) | `16.7%` vs. **`53.7%`** | `142.5 / 104.7` (`1T`) |
+| `Falcons 1.1.0` Lossless (`1D–4D i8..f64`) | 72 / 73 (`589.6 MB`) | `1.65x` | **`2.50x`** (`+51.5%`) | `39.4%` vs. **`60.0%`** | `238.6 / 889.8` (`1T`; `237.6 / 897.6` `MT`) |
+| `LERC 4.0` lossless (`2D/3D`) | 42 / 73 (`389.4 MB`) | `1.64x` | **`2.74x`** (`+67.1%`) | `39.1%` vs. **`63.5%`** | `208.9 / 795.9` (`1T`) |
+| `JPEG-LS / CharLS` lossless (`2D/3D u8/u16`) | 12 / 73 (`112.4 MB`) | `3.54x` | **`4.34x`** (`+22.6%`) | `71.7%` vs. **`77.0%`** | `115.6 / 122.1` (`1T`) |
+| `ZFP 1.0.1` Reversible (`1D–4D i32..f64`) | 37 / 73 (`248.0 MB`) | `1.20x` | **`2.16x`** (`+80.0%`) | `17.0%` vs. **`53.7%`** | `142.5 / 104.7` (`1T`) |
 
 *(\*Weighted corpus ratio on all 73 scalar arrays; `LPCodecD` beats every universal and domain-specialized lossless baseline on its own supported subset while remaining 100% integer-decoded and Verus-verified.)*
 
@@ -93,22 +105,22 @@ Evaluating all bounded-error families at the same pointwise error ceiling $|\hat
 
 ## 3. Pointwise Bounded-Error Performance & `NaN`/`nodata` Safety on 15 Real Scientific & EO Arrays
 
-| Dataset (`dtype`, `nodata`, `τ`) | **`LPCodecD` SubDith** (`CR` / `AC₁`) | `GeoZL-Linear` (`CR` / `AC₁`) | `LERC 4.0` (`CR` / `AC₁`) | `Quant+Pco` (`CR` / `AC₁`) | `SPERR` `PWE` (`CR` / `AC₁`) | `SZ3` / `JPEG-LS` (`CR` / `AC₁`) | `ZFP 1.0` (`CR` / `AC₁`) |
+| Dataset (`dtype`, `nodata`, `τ`) | **`LPCodec2` SubDith** (`CR` / `AC₁`) | `GeoZL-Linear` (`CR` / `AC₁`) | `LERC 4.0` (`CR` / `AC₁`) | `Quant+Pco` (`CR` / `AC₁`) | `SPERR` `PWE` (`CR` / `AC₁`) | `SZ3` / `JPEG-LS` (`CR` / `AC₁`) | `ZFP 1.0` (`CR` / `AC₁`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `era5_mslp_3d` (`f32`, `1.0 Pa`) | **`7.15x` / `-0.001`** | `5.59x` / `+0.000` | `3.40x` / `+0.000` | `4.93x` / `+0.000` | `6.95x` / `+0.040` | `5.71x` (`SZ3`) | `2.96x` / `+0.106` |
+| `era5_mslp_3d` (`f32`, `1.0 Pa`) | **`7.50x` / `-0.001`** | `5.59x` / `+0.000` | `3.40x` / `+0.000` | `4.93x` / `+0.000` | `6.95x` / `+0.040` | `5.71x` (`SZ3`) | `2.96x` / `+0.106` |
 | `era5_u10_wind_3d` (`f32`, `0.02 m/s`) | **`6.51x` / `+0.000`** | `5.56x` / `-0.000` | `3.73x` / `-0.001` | `4.70x` / `-0.001` | `5.78x` / `+0.034` | `5.43x` (`SZ3`) | `2.91x` / `+0.127` |
-| `era5_sst_3d` (`f32`, `NaN`, `0.01 K`) | **`26.45x` / `+0.000`** | `7.78x` / `+0.042` | `6.32x` / `+0.006` | `4.36x` / `+0.011` | `17.08x`* / `+0.201` | `15.19x` (`SZ3`) | `5.11x`* / `+0.102` |
+| `era5_sst_3d` (`f32`, `NaN`, `0.01 K`) | **`26.36x` / `+0.000`** | `7.78x` / `+0.042` | `6.32x` / `+0.006` | `4.36x` / `+0.011` | `17.08x`* / `+0.201` | `15.19x` (`SZ3`) | `5.11x`* / `+0.102` |
 | `cmip6_ocean_thetao_4d` (`f32`, `NaN`, `2 mK`) | **`12.49x` / `-0.001`** | `7.00x` / `+0.005` | `4.42x` / `+0.005` | `3.75x` / `+0.005` | *(no 4D)* | `5.44x` (`SZ3`) | `3.44x`* / `+0.127` |
 | `jwst_smacs0723_nircam_3d` (`f32`, `NaN`, `5e-4`) | **`8.06x` / `-0.002`** | `7.85x` / `-0.002` | `5.63x` / `+0.000` | `7.41x` / `+0.001` | `7.42x`* / `+0.028` | `7.34x` (`SZ3`) | `2.31x`* / `+0.123` |
-| `tropomi_co_qa_2d` (`f32`, `NaN`, `0.01`) | **`32.93x` / `-0.001`** | `20.84x` / `+0.176` | `20.78x` / `+0.159` | `5.34x` / `+0.176` | `339.3x`* / `+0.038` | `5.34x` / `+0.682` | `10.28x`* / `+0.110` |
-| `emdb_cryoem_map_3d` (`f32`, `0.012`) | `34.29x` / **`-0.000`** | `35.62x` / `+0.129` | `14.72x` / `+0.124` | `35.74x` / `+0.129` | **`47.04x`** / **`+0.227`** | — | `5.96x` / `+0.124` |
-| `nyx_baryon_density_3d` (`f32`, `0.05`) | `15.50x` / **`+0.000`** | `16.76x` / `+0.171` | `7.81x` / `+0.145` | `14.15x` / `+0.177` | **`25.33x`** / **`+0.360`** | — | `6.80x` / `+0.143` |
-| `porotomo_das_2d` (`f32`, `2e-4`) | **`8.32x` / `+0.001`** | `6.83x` / `-0.001` | `4.68x` / `+0.001` | `6.69x` / `-0.001` | `6.38x` / `+0.027` | — | `3.38x` / `+0.122` |
+| `tropomi_co_qa_2d` (`f32`, `NaN`, `0.01`) | **`32.93x` / `-0.001`** | `20.84x` / `+0.176` | `20.78x` / `+0.159` | `5.34x` / `+0.176` | `339.3x`* / `+0.038` | `5.34x` (`SZ3`) | `10.28x`* / `+0.110` |
+| `emdb_cryoem_map_3d` (`f32`, `0.012`) | `34.29x` / **`-0.000`** | `35.62x` / `+0.129` | `14.72x` / `+0.124` | `35.74x` / `+0.129` | `47.04x` / `+0.227` | **`50.64x`** (`SZ3`) | `5.96x` / `+0.124` |
+| `nyx_baryon_density_3d` (`f32`, `0.05`) | `15.50x` / **`+0.000`** | `16.76x` / `+0.171` | `7.81x` / `+0.145` | `14.15x` / `+0.177` | `25.33x` / `+0.360` | **`32.02x`** (`SZ3`) | `6.80x` / `+0.143` |
+| `porotomo_das_2d` (`f32`, `2e-4`) | **`8.32x` / `+0.001`** | `6.83x` / `-0.001` | `4.68x` / `+0.001` | `6.69x` / `-0.001` | `6.38x` / `+0.027` | `6.94x` (`SZ3`) | `3.38x` / `+0.122` |
 | `silesia_xray_2d` (`u16`, `τ = 2`) | `3.55x` / **`+0.000`** | `3.19x` / `+0.000` | `2.54x` / `+0.000` | `3.36x` / `-0.000` | *(float only)* | **`3.58x`** (`JPEG-LS`) | *(no u16)* |
 | `goes18_abi_limb_3d` (`u16`, `nd=65535`, `τ=16`) | **`2.76x` / `-0.001`** | `2.10x` / `+0.006` | `1.97x` / `+0.004` | `1.82x` / `+0.015` | *(float only)* | `2.34x`† / `2.21x` (`sg`) | *(no u16)* |
 | `hsi_paviau_3d` (`u16`, `103` bands, `τ=6`) | **`4.90x` / `+0.000`** | `2.62x` / `-0.000` | `2.06x` / `-0.000` | `2.57x` / `-0.000` | *(float only)* | `2.86x` (`JPEG-LS`) | *(no u16)* |
 | `sentinel2_l2a_4d` (`u16`, `nd=0`, `τ=5`) | **`3.44x` / `+0.002`** | `3.12x` / `+0.009` | `2.27x` / `+0.011` | `2.88x` / `+0.009` | *(float only)* | `3.21x`† / `3.21x` (`sg`) | *(no u16)* |
-| `noaa_oisst_3d` (`i16`, `nd=-999`, `τ=2`) | **`9.71x` / `+0.000`** | `4.88x` / `+0.123` | `3.70x` / `+0.029` | `2.57x` / `+0.025` | *(float only)* | *(u8/u16 only)* | *(no i16)* |
+| `noaa_oisst_3d` (`i16`, `nd=-999`, `τ=2`) | **`9.76x` / `+0.000`** | `4.88x` / `+0.123` | `3.70x` / `+0.029` | `2.57x` / `+0.025` | *(float only)* | *(u8/u16 only)* | *(no i16)* |
 | `medical_ct_abdo_3d` (`i16`, `nd=-1024`, `τ=8`) | **`10.61x` / `-0.001`** | `7.38x` / `+0.133` | `5.10x` / `+0.114` | `2.62x` / `+0.135` | *(float only)* | *(u8/u16 only)* | *(no i16)* |
 
 Key findings across real datasets:

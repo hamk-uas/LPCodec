@@ -451,11 +451,11 @@ class _NumcodecsWrap(numcodecs.abc.Codec):
 def run_safeguarded(arr: np.ndarray, enc_fn, dec_fn, max_error: float, nodata, preserve_zero: bool = True):
     eb = int(math.floor(max_error)) if arr.dtype.kind in ("i", "u") else float(max_error)
     rules: list[dict[str, Any]] = [{"kind": "eb", "type": "abs", "eb": eb}]
-    if nodata == "nan":
-        rules.append({"kind": "same", "value": "NaN", "exclusive": True})
+    if isinstance(nodata, str) and nodata.lower() == "nan":
+        rules.append({"kind": "same", "value": float("nan"), "exclusive": True})
     elif nodata is not None:
         rules.append({"kind": "same", "value": int(nodata), "exclusive": True})
-    if preserve_zero and (nodata is None or nodata == "nan" or int(nodata) != 0):
+    if preserve_zero and (nodata is None or (isinstance(nodata, str) and nodata.lower() == "nan") or int(nodata) != 0):
         rules.append({"kind": "same", "value": 0 if arr.dtype.kind in ("i", "u") else 0.0})
     sg = SafeguardedCodec(codec=_NumcodecsWrap(enc_fn, dec_fn, arr.shape, arr.dtype), safeguards=rules)
     t0 = time.perf_counter()

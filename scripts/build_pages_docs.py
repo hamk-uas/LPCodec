@@ -545,6 +545,28 @@ def page_shell(title: str, root_rel: str, version: str, active: str, body: str, 
     scripts = extra_js
     if 'class="tex-math' in body:
         scripts += MATHJAX_JS
+    if "<picture>" in body:
+        scripts += """
+<script>
+(function() {
+  document.querySelectorAll('a > picture').forEach(function(pic) {
+    var link = pic.parentElement;
+    var darkSrc = pic.querySelector('source[media*="dark"]');
+    if (!link || !darkSrc) return;
+    var darkHref = darkSrc.getAttribute('srcset');
+    var lightHref = link.getAttribute('href');
+    function sync() {
+      var isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      link.setAttribute('href', isDark && darkHref ? darkHref : lightHref);
+    }
+    sync();
+    if (window.matchMedia) {
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', sync);
+    }
+  });
+})();
+</script>
+"""
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1250,7 +1272,25 @@ def verify_internal_links(out_dir: Path) -> None:
     if broken:
         details = "\n".join(f"  - {src}: {href} ({why})" for src, href, why in broken[:25])
         raise RuntimeError(f"Broken internal documentation links ({len(broken)}):\n{details}")
-    print(f"[docs] Verified all internal links and anchors across {len(pages)} top-level pages (0 broken).")
+
+    # Verify every `<picture>` across repository Markdown files is wrapped in a clickable `<a href="...">`
+    md_files = [REPO_ROOT / "README.md"] + sorted((REPO_ROOT / "docs").rglob("*.md")) + sorted((REPO_ROOT / "crates").rglob("*.md"))
+    unclickable: list[str] = []
+    for mp in md_files:
+        txt = mp.read_text(encoding="utf-8")
+        # Strip fenced code blocks before checking `<picture>`
+        no_code = re.sub(r"```[\s\S]*?```", "", txt)
+        for pm in re.finditer(r"<picture>", no_code):
+            prefix = no_code[max(0, pm.start() - 160) : pm.start()]
+            if not re.search(r'<a\s+href="[^"]+"\s*>\s*$', prefix):
+                ln = no_code.count("\n", 0, pm.start()) + 1
+                unclickable.append(f"{mp.relative_to(REPO_ROOT)}:{ln}")
+    if unclickable:
+        raise RuntimeError(
+            "Found unclickable <picture> blocks (wrap in <a href=\"...\">...</a>): " + ", ".join(unclickable)
+        )
+
+    print(f"[docs] Verified all internal links, anchors, and clickable <picture> images across {len(pages)} top-level pages (0 broken).")
 
 
 def main() -> None:

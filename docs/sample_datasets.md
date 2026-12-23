@@ -29,11 +29,13 @@ python3 scripts/render_corpus_gallery.py
 
 ## Corpus Overview (`77` Arrays Across 10 Domains)
 
-<picture>
+<a href="images/samples/corpus_overview.svg">
+  <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/samples/corpus_overview-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="images/samples/corpus_overview.svg">
   <img alt="Corpus overview of sparsity and directional correlation" src="images/samples/corpus_overview.svg">
-</picture>
+  </picture>
+</a>
 
 | Domain | Dim | Dataset | Shape | Dtype | Size | `nodata` | Exact `0` | Lag-1 $\rho$ (per axis) |
 | :--- | :---: | :--- | :--- | :---: | ---: | ---: | ---: | :--- |

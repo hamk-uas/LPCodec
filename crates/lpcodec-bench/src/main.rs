@@ -4539,7 +4539,7 @@ fn run_tolerance_benchmark(datasets: &[LoadedDataset], json_out: Option<&Path>) 
         cont_bpe_vq,
     );
     println!(
-        "LPCodecD throughput (1T MB/s): Lossless {:.1} enc / {:.1} dec | ±0.25σ {:.1} enc / {:.1} dec | ±1.00σ {:.1} enc / {:.1} dec | VQ-Xovr {:.1} enc / {:.1} dec",
+        "LPCodec2 throughput (Auto-MT MB/s): Lossless {:.1} enc / {:.1} dec | ±0.25σ {:.1} enc / {:.1} dec | ±1.00σ {:.1} enc / {:.1} dec | VQ-Xovr {:.1} enc / {:.1} dec",
         mb / d_enc_s[0].max(1e-9),
         mb / d_dec_s[0].max(1e-9),
         mb / d_enc_s[1].max(1e-9),
@@ -4550,7 +4550,7 @@ fn run_tolerance_benchmark(datasets: &[LoadedDataset], json_out: Option<&Path>) 
         mb / d_dec_s[4].max(1e-9),
     );
     println!(
-        "LPCodec1 throughput (1T MB/s): Lossless {:.1} enc / {:.1} dec | ±0.25σ {:.1} enc / {:.1} dec | ±1.00σ {:.1} enc / {:.1} dec | VQ-Xovr {:.1} enc / {:.1} dec",
+        "LPCodec1 throughput (Auto-MT MB/s): Lossless {:.1} enc / {:.1} dec | ±0.25σ {:.1} enc / {:.1} dec | ±1.00σ {:.1} enc / {:.1} dec | VQ-Xovr {:.1} enc / {:.1} dec",
         mb / v1_enc_s[0].max(1e-9),
         mb / v1_dec_s[0].max(1e-9),
         mb / v1_enc_s[1].max(1e-9),

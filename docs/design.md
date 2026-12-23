@@ -23,11 +23,13 @@ Each element is either a **valid value** (an integer or finite IEEE 754 floating
 
 ## 2. Starting in 1D: Lossless Integer Prediction & Signal Flow
 
-<picture>
+<a href="images/lpcodec_signal_flow.svg">
+  <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/lpcodec_signal_flow-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="images/lpcodec_signal_flow.svg">
   <img alt="LPCodec 1D lossless and closed-loop subtractively dithered lossy signal flow" src="images/lpcodec_signal_flow.svg">
-</picture>
+  </picture>
+</a>
 
 Before considering 2D images or 4D climate cubes, Figure 1(a) traces how LPCodec compresses a **1D sequence** of $W$-bit signed integers $x[0], x[1], \dots, x[L-1]$ using **only exact integer arithmetic**.
 
@@ -62,11 +64,13 @@ Four of the five differences collapse to `±1`, and the decoder recovers every i
 
 ## 3. Moving to 2D Grids & $n$-D Sub-Chunks: Taking Differences at Most Once
 
-<picture>
+<a href="images/lpcodec_2d_cascade.svg">
+  <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/lpcodec_2d_cascade-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="images/lpcodec_2d_cascade.svg">
   <img alt="Two-pass 2D prediction cascade and sub-chunk byte-range partial reads" src="images/lpcodec_2d_cascade.svg">
-</picture>
+  </picture>
+</a>
 
 Flattening a 2D image into a 1D row scan throws away vertical continuity between row $y$ and row $y - 1$. Instead, LPCodec processes a 2D tile through **two sequential 1D passes** — first across rows ($x$), then down columns ($y$) — while obeying one crucial rule illustrated in Figure 2(a): **take differences at most once along every path**.
 

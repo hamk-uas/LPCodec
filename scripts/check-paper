@@ -19,6 +19,7 @@ def fail(msg: str) -> None:
 
 def normalize_tex_abstract(tex_abs: str) -> str:
     s = tex_abs.strip()
+    s = re.sub(r"\\mval\{[A-Za-z0-9_.-]+\}\{((?:[^{}]|\{[^{}]*\})*)\}", r"\1", s)
     repls = [
         (r"\Delta", "Delta"),
         (r"\sigma", "sigma"),
@@ -205,6 +206,13 @@ def check_guidance_number_free() -> None:
 def main() -> None:
     tex = load_expanded_tex(REPO / "paper" / "main.tex")
     check_guidance_number_free()
+    sys.path.insert(0, str(REPO / "scripts"))
+    import check_numbers  # type: ignore
+
+    try:
+        n_tex_m, n_md_m = check_numbers.verify_all(write_manifest=False)
+    except Exception as exc:
+        fail(str(exc))
     pages, pdf_text = check_clean_tectonic_and_fresh_pdf()
     check_pdf_text_layer(pdf_text)
     nbib = check_citations_and_labels(tex)
@@ -212,7 +220,7 @@ def main() -> None:
     check_metadata_sync(tex)
     print(
         f"check-paper OK: {pages} pages, 0 final-pass warnings, Unicode math intact, "
-        f"{nids} repo identifiers & {nbib} citations verified, metadata synced"
+        f"{nids} repo identifiers, {nbib} citations & {n_tex_m}+{n_md_m} version-tagged metrics verified, metadata synced"
     )
 
 
