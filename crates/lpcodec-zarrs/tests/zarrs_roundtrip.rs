@@ -1745,8 +1745,8 @@ fn zarrs_v3_complex_zero_fill_value_and_high_u64_hex_categorical_values() {
         .unwrap()
         .into_fixed()
         .unwrap();
-    for (idx, chunk4) in got_c_bytes.chunks_exact(4).enumerate() {
-        let got_v = f32::from_ne_bytes([chunk4[0], chunk4[1], chunk4[2], chunk4[3]]);
+    for (idx, chunk4) in got_c_bytes.as_chunks::<4>().0.iter().enumerate() {
+        let got_v = f32::from_ne_bytes(*chunk4);
         assert!(got_v.is_finite(), "unexpected NaN/Inf at component {idx}");
         assert!(
             (got_v - c_pairs[idx]).abs() <= 0.050001,

@@ -1026,8 +1026,8 @@ int main(int argc, char **argv) {
     assert!(Command::new(&c_bin).arg(&tmp_dir).status().unwrap().success());
 
     let c_u8 = decode_array(&std::fs::read(tmp_dir.join("u8_85.lpc")).unwrap(), 128).unwrap();
-    for i in 0..128 {
-        assert!((c_u8.data[i] as i32 - ((i * 2) & 0xFF) as i32).abs() <= 42);
+    for (i, &b) in c_u8.data.iter().enumerate().take(128) {
+        assert!((b as i32 - ((i * 2) & 0xFF) as i32).abs() <= 42);
     }
     let c_u32 = decode_array(&std::fs::read(tmp_dir.join("u32_i32.lpc")).unwrap(), 64).unwrap();
     for i in 0..64 {
