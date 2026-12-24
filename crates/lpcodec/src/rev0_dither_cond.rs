@@ -4407,6 +4407,1386 @@ impl DitherWavefront {
             a += 1;
         }
     }
+
+    spec fn wf_outer_meta(
+        &self,
+        eff_shape: Seq<usize>,
+        strides: Seq<usize>,
+        preds: Seq<DitherAxisPred>,
+        outer_m: usize,
+        row_base: nat,
+    ) -> bool {
+        &&& self.ring@.len() <= usize::MAX
+        &&& self.ring_off@.len() >= outer_m
+        &&& self.ring_len@.len() >= outer_m
+        &&& self.ring_pos@.len() >= outer_m
+        &&& forall|a: int| 0 <= a < outer_m ==> ({
+            let rl = #[trigger] self.ring_len@[a];
+            let ro = self.ring_off@[a];
+            let rp = self.ring_pos@[a];
+            let st = strides[a];
+            &&& (ro as nat) + (rl as nat) <= self.ring@.len()
+            &&& match preds[a] {
+                DitherAxisPred::Zero => rl == 0,
+                DitherAxisPred::Ema(_) => if eff_shape[a] < 2 { rl == 0 } else { rl == st },
+                DitherAxisPred::Ar2(_) => if eff_shape[a] < 2 { rl == 0 } else { rl as nat == 2 * (st as nat) },
+            }
+            &&& (rl > 0 ==> (rp < rl && (rp as int) == (row_base as int) % (rl as int)))
+        })
+        &&& forall|a1: int, a2: int|
+            0 <= a1 < a2 < outer_m ==> (self.ring_off@[a1] as nat) + (self.ring_len@[a1] as nat) <= (self.ring_off@[a2] as nat)
+    }
+
+    spec fn matches_outer_stages(
+        &self,
+        flat_stages: Seq<i64>,
+        row_base: nat,
+        n: usize,
+        outer_m: usize,
+    ) -> bool {
+        forall|a: int, t: int|
+            0 <= a < outer_m && self.ring_len@[a] > 0 && 0 <= t < row_base && (row_base as int) - t <= self.ring_len@[a] as int
+                ==> #[trigger] self.ring@[(self.ring_off@[a] as int) + (t % (self.ring_len@[a] as int))]
+                    == flat_stages[a * (n as int) + t]
+    }
+
+    /// Precompute outer-axis predictions (`0..outer_m`) for an entire row `row_base..row_base+row_len`
+    /// in contiguous, branch-free, vectorizable loops (one `match preds[a]` per row instead of per sample!).
+    #[cfg_attr(verus_only, verifier::rlimit(120))]
+    fn eval_outer_row_exec(
+        &self,
+        eff_shape: &[usize],
+        strides: &[usize],
+        preds: &[DitherAxisPred],
+        a1s: &[i32],
+        coord: &[usize],
+        row_base: usize,
+        row_len: usize,
+        outer_m: usize,
+        n: usize,
+        row_outer_sum: &mut Vec<i64>,
+        row_outer_sp: &mut Vec<i64>,
+        Ghost(flat_stages): Ghost<Seq<i64>>,
+    ) -> (row_safe: bool)
+        requires
+            row_len >= 1,
+            row_base + row_len <= n,
+            n <= (usize::MAX / 32),
+            outer_m + 1 == eff_shape@.len(),
+            eff_shape@.len() <= 15,
+            strides@.len() == eff_shape@.len(),
+            preds@.len() == eff_shape@.len(),
+            a1s@.len() == eff_shape@.len(),
+            coord@.len() == eff_shape@.len(),
+            old(row_outer_sum)@.len() == row_len,
+            old(row_outer_sp)@.len() == (outer_m as nat) * (row_len as nat),
+            flat_stages.len() == (n as nat) * (eff_shape@.len() as nat),
+            (row_base as nat) % (row_len as nat) == 0,
+            forall|a: int| 0 <= a < outer_m ==> (
+                1 <= (#[trigger] strides@[a] as nat) <= (n as nat) + 1
+                && (strides@[a] as nat) % (row_len as nat) == 0
+            ),
+            forall|k: int| 0 <= k < eff_shape@.len() ==> -15 <= #[trigger] a1s@[k] <= 16,
+            forall|k: int| 0 <= k < eff_shape@.len() ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+            self.wf_outer_meta(eff_shape@, strides@, preds@, outer_m, row_base as nat),
+            self.matches_outer_stages(flat_stages, row_base as nat, n, outer_m),
+        ensures
+            final(row_outer_sum)@.len() == row_len,
+            final(row_outer_sp)@.len() == (outer_m as nat) * (row_len as nat),
+            forall|c: int| 0 <= c < row_len ==>
+                #[trigger] final(row_outer_sum)@[c]
+                    == sum_outer_sp_spec(final(row_outer_sp)@, row_len as int, outer_m as int, c),
+            row_safe ==> (forall|a: int, c: int|
+                0 <= a < outer_m && 0 <= c < row_len ==> (
+                    -0x000F_FFFF_FFFF_FFFFi64 <= #[trigger] final(row_outer_sp)@[a * (row_len as int) + c]
+                    && final(row_outer_sp)@[a * (row_len as int) + c] <= 0x000F_FFFF_FFFF_FFFFi64
+                )),
+            forall|c: int| 0 <= c < row_len ==> ({
+                let sp_c = Seq::new(outer_m as nat, |a: int| final(row_outer_sp)@[a * (row_len as int) + c]);
+                let coord_c = coord@.update(outer_m as int, c as usize);
+                let all_true = Seq::new(n as nat, |_k: int| true);
+                eval_dither_stage_preds_loop_spec(
+                    eff_shape@, strides@, preds@, a1s@, coord_c, all_true,
+                    flat_stages, (row_base + c) as usize, n, outer_m,
+                    0, Seq::empty(), 0i64,
+                ) == (sp_c, #[trigger] final(row_outer_sum)@[c])
+            }),
+    {
+        let m = outer_m + 1;
+        let ghost all_true = Seq::new(n as nat, |_k: int| true);
+        let mut ci0: usize = 0;
+        while ci0 < row_len
+            invariant
+                0 <= ci0 <= row_len,
+                row_outer_sum@.len() == row_len,
+                forall|c: int| 0 <= c < ci0 ==> row_outer_sum@[c] == 0i64,
+            decreases row_len - ci0,
+        {
+            row_outer_sum.set(ci0, 0i64);
+            ci0 += 1;
+        }
+        proof {
+            assert forall|c: int| 0 <= c < row_len implies ({
+                let sp_c = Seq::new(0nat, |k: int| row_outer_sp@[k * (row_len as int) + c]);
+                let coord_c = coord@.update(outer_m as int, c as usize);
+                eval_dither_stage_preds_loop_spec(
+                    eff_shape@, strides@, preds@, a1s@, coord_c, all_true,
+                    flat_stages, (row_base + c) as usize, n, outer_m,
+                    0, Seq::empty(), 0i64,
+                ) == eval_dither_stage_preds_loop_spec(
+                    eff_shape@, strides@, preds@, a1s@, coord_c, all_true,
+                    flat_stages, (row_base + c) as usize, n, outer_m,
+                    0nat, sp_c, #[trigger] row_outer_sum@[c],
+                )
+            }) by {
+                assert(Seq::new(0nat, |k: int| row_outer_sp@[k * (row_len as int) + c]) =~= Seq::<i64>::empty());
+            };
+        }
+        let mut row_safe = true;
+        let mut a: usize = 0;
+        while a < outer_m
+            invariant
+                0 <= a <= outer_m,
+                m == outer_m + 1,
+                m == eff_shape@.len(),
+                m <= 15,
+                row_len >= 1,
+                row_base + row_len <= n,
+                n <= (usize::MAX / 32),
+                strides@.len() == m,
+                preds@.len() == m,
+                a1s@.len() == m,
+                coord@.len() == m,
+                row_outer_sum@.len() == row_len,
+                row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
+                flat_stages.len() == (n as nat) * (m as nat),
+                all_true == Seq::new(n as nat, |_k: int| true),
+                (row_base as nat) % (row_len as nat) == 0,
+                forall|k: int| 0 <= k < outer_m ==> (
+                    1 <= (#[trigger] strides@[k] as nat) <= (n as nat) + 1
+                    && (strides@[k] as nat) % (row_len as nat) == 0
+                ),
+                forall|k: int| 0 <= k < m ==> -15 <= #[trigger] a1s@[k] <= 16,
+                forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+                self.wf_outer_meta(eff_shape@, strides@, preds@, outer_m, row_base as nat),
+                self.matches_outer_stages(flat_stages, row_base as nat, n, outer_m),
+                forall|c: int| 0 <= c < row_len ==>
+                    #[trigger] row_outer_sum@[c]
+                        == sum_outer_sp_spec(row_outer_sp@, row_len as int, a as int, c),
+                row_safe ==> (forall|k: int, c: int|
+                    0 <= k < a && 0 <= c < row_len ==> (
+                        -0x000F_FFFF_FFFF_FFFFi64 <= #[trigger] row_outer_sp@[k * (row_len as int) + c]
+                        && row_outer_sp@[k * (row_len as int) + c] <= 0x000F_FFFF_FFFF_FFFFi64
+                    )),
+                forall|c: int| 0 <= c < row_len ==> ({
+                    let sp_c = Seq::new(a as nat, |k: int| row_outer_sp@[k * (row_len as int) + c]);
+                    let coord_c = coord@.update(outer_m as int, c as usize);
+                    eval_dither_stage_preds_loop_spec(
+                        eff_shape@, strides@, preds@, a1s@, coord_c, all_true,
+                        flat_stages, (row_base + c) as usize, n, outer_m,
+                        0, Seq::empty(), 0i64,
+                    ) == eval_dither_stage_preds_loop_spec(
+                        eff_shape@, strides@, preds@, a1s@, coord_c, all_true,
+                        flat_stages, (row_base + c) as usize, n, outer_m,
+                        a as nat, sp_c, #[trigger] row_outer_sum@[c],
+                    )
+                }),
+            decreases outer_m - a,
+        {
+            let rlen = self.ring_len[a];
+            proof {
+                assert((a as nat) * (row_len as nat) + (row_len as nat) <= (outer_m as nat) * (row_len as nat))
+                    by (nonlinear_arith)
+                    requires a < outer_m;
+                assert((outer_m as nat) * (row_len as nat) <= usize::MAX as nat) by (nonlinear_arith)
+                    requires outer_m <= 14, row_len <= n, n <= (usize::MAX / 32);
+            }
+            let a_off = a * row_len;
+            if rlen == 0 {
+                let mut c: usize = 0;
+                while c < row_len
+                    invariant
+                        0 <= c <= row_len,
+                        a < outer_m,
+                        rlen == 0,
+                        rlen == self.ring_len@[a as int],
+                        a_off == a * row_len,
+                        (a_off as nat) + (row_len as nat) <= row_outer_sp@.len(),
+                        row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
+                        row_outer_sp@.len() <= usize::MAX as nat,
+                        row_outer_sum@.len() == row_len,
+                        forall|cc: int| 0 <= cc < row_len ==>
+                            #[trigger] row_outer_sum@[cc]
+                                == sum_outer_sp_spec(row_outer_sp@, row_len as int, a as int, cc),
+                        row_safe ==> (forall|k: int, cc: int|
+                            0 <= k < a && 0 <= cc < row_len ==> (
+                                -0x000F_FFFF_FFFF_FFFFi64 <= #[trigger] row_outer_sp@[k * (row_len as int) + cc]
+                                && row_outer_sp@[k * (row_len as int) + cc] <= 0x000F_FFFF_FFFF_FFFFi64
+                            )),
+                        forall|cc: int| 0 <= cc < c ==> #[trigger] row_outer_sp@[(a_off as int) + cc] == 0i64,
+                        forall|cc: int| 0 <= cc < row_len ==> ({
+                            let sp_c = Seq::new(a as nat, |k: int| row_outer_sp@[k * (row_len as int) + cc]);
+                            let coord_c = coord@.update(outer_m as int, cc as usize);
+                            eval_dither_stage_preds_loop_spec(
+                                eff_shape@, strides@, preds@, a1s@, coord_c, all_true,
+                                flat_stages, (row_base + cc) as usize, n, outer_m,
+                                0, Seq::empty(), 0i64,
+                            ) == eval_dither_stage_preds_loop_spec(
+                                eff_shape@, strides@, preds@, a1s@, coord_c, all_true,
+                                flat_stages, (row_base + cc) as usize, n, outer_m,
+                                a as nat, sp_c, #[trigger] row_outer_sum@[cc],
+                            )
+                        }),
+                    decreases row_len - c,
+                {
+                    let ghost pre_sp = row_outer_sp@;
+                    row_outer_sp.set(a_off + c, 0i64);
+                    proof {
+                        assert(row_outer_sp@[(a_off as int) + (c as int)] == 0i64);
+                        assert forall|k: int, cc: int| #![trigger row_outer_sp@[k * (row_len as int) + cc]]
+                            0 <= k < a && 0 <= cc < row_len implies
+                            k * (row_len as int) + cc != (a_off as int) + (c as int)
+                        by {
+                            assert(k * (row_len as int) + cc < (a as int) * (row_len as int)) by (nonlinear_arith)
+                                requires 0 <= k < a, 0 <= cc < row_len;
+                        };
+                        assert forall|cc: int| #![trigger row_outer_sum@[cc]] 0 <= cc < row_len implies
+                            Seq::new(a as nat, |k: int| row_outer_sp@[k * (row_len as int) + cc])
+                                =~= Seq::new(a as nat, |k: int| pre_sp[k * (row_len as int) + cc])
+                            && sum_outer_sp_spec(row_outer_sp@, row_len as int, a as int, cc)
+                                == sum_outer_sp_spec(pre_sp, row_len as int, a as int, cc)
+                        by {
+                            lemma_sum_outer_sp_ext(row_outer_sp@, pre_sp, row_len as int, a as int, cc);
+                        };
+                    }
+                    c += 1;
+                }
+                proof {
+                    assert forall|cc: int| 0 <= cc < row_len implies ({
+                        let sp_next = Seq::new((a + 1) as nat, |k: int| row_outer_sp@[k * (row_len as int) + cc]);
+                        let coord_c = coord@.update(outer_m as int, cc as usize);
+                        eval_dither_stage_preds_loop_spec(
+                            eff_shape@, strides@, preds@, a1s@, coord_c, all_true,
+                            flat_stages, (row_base + cc) as usize, n, outer_m,
+                            0, Seq::empty(), 0i64,
+                        ) == eval_dither_stage_preds_loop_spec(
+                            eff_shape@, strides@, preds@, a1s@, coord_c, all_true,
+                            flat_stages, (row_base + cc) as usize, n, outer_m,
+                            (a + 1) as nat, sp_next, #[trigger] row_outer_sum@[cc],
+                        )
+                    }) by {
+                        reveal_with_fuel(eval_dither_stage_preds_loop_spec, 1);
+                        let sp_prev = Seq::new(a as nat, |k: int| row_outer_sp@[k * (row_len as int) + cc]);
+                        let sp_next = Seq::new((a + 1) as nat, |k: int| row_outer_sp@[k * (row_len as int) + cc]);
+                        assert(sp_prev.push(0i64) =~= sp_next);
+                        assert(sat_add_i64_spec(row_outer_sum@[cc], 0i64) == row_outer_sum@[cc]) by {
+                            reveal(crate::predictor::sat_signed_spec);
+                        };
+                    };
+                }
+                a += 1;
+                continue;
+            }
+            let off = self.ring_off[a];
+            let pos = self.ring_pos[a];
+            let st_a = strides[a];
+            let ca = coord[a];
+            proof {
+                lemma_ring_row_slice_bounds(row_base as int, row_len as int, st_a as int, rlen as int, pos as int);
+            }
+            let p1_base: usize = if rlen == 2 * st_a {
+                if pos >= st_a { pos - st_a } else { pos + st_a }
+            } else {
+                pos
+            };
+            let mode_tag: u8 = match preds[a] {
+                DitherAxisPred::Zero => 0u8,
+                DitherAxisPred::Ema(_) => if ca >= 1 && row_base >= st_a { 1u8 } else { 0u8 },
+                DitherAxisPred::Ar2(c_ar) => {
+                    if ca >= 2 && row_base >= 2 * st_a {
+                        if c_ar.c1 == 0 && c_ar.c2 == 0 { 0u8 } else { 2u8 }
+                    } else if ca >= 1 && row_base >= st_a {
+                        if a1s[a] == 0 { 0u8 } else { 3u8 }
+                    } else {
+                        0u8
+                    }
+                }
+            };
+            let (c1_a, c2_a): (i32, i32) = match preds[a] {
+                DitherAxisPred::Ar2(c_ar) => (c_ar.c1, c_ar.c2),
+                _ => (0, 0),
+            };
+            let a1_a = a1s[a];
+            let mut c: usize = 0;
+            while c < row_len
+                invariant
+                    0 <= c <= row_len,
+                    a < outer_m,
+                    m == outer_m + 1,
+                    m == eff_shape@.len(),
+                    m <= 15,
+                    row_len >= 1,
+                    row_base + row_len <= n,
+                    n <= (usize::MAX / 32),
+                    rlen > 0,
+                    rlen == self.ring_len@[a as int],
+                    off == self.ring_off@[a as int],
+                    pos == self.ring_pos@[a as int],
+                    st_a == strides@[a as int],
+                    ca == coord@[a as int],
+                    a_off == a * row_len,
+                    (a_off as nat) + (row_len as nat) <= row_outer_sp@.len(),
+                    row_outer_sp@.len() <= usize::MAX as nat,
+                    (off as nat) + (rlen as nat) <= self.ring@.len(),
+                    (pos as nat) + (row_len as nat) <= (rlen as nat),
+                    (p1_base as nat) + (row_len as nat) <= (rlen as nat),
+                    rlen == st_a || rlen as nat == 2 * (st_a as nat),
+                    (p1_base as int) == (if rlen as nat == 2 * (st_a as nat) {
+                        if pos >= st_a { (pos as int) - (st_a as int) } else { (pos as int) + (st_a as int) }
+                    } else { pos as int }),
+                    (row_base as nat) % (row_len as nat) == 0,
+                    (st_a as nat) % (row_len as nat) == 0,
+                    (pos as int) == (row_base as int) % (rlen as int),
+                    mode_tag == match preds@[a as int] {
+                        DitherAxisPred::Zero => 0u8,
+                        DitherAxisPred::Ema(_) => if ca >= 1 && row_base >= st_a { 1u8 } else { 0u8 },
+                        DitherAxisPred::Ar2(c_ar) =>
+                            if ca >= 2 && row_base >= 2 * st_a {
+                                if c_ar.c1 == 0 && c_ar.c2 == 0 { 0u8 } else { 2u8 }
+                            } else if ca >= 1 && row_base >= st_a {
+                                if a1_a == 0 { 0u8 } else { 3u8 }
+                            } else { 0u8 },
+                    },
+                    match preds@[a as int] {
+                        DitherAxisPred::Ar2(c_ar) => c1_a == c_ar.c1 && c2_a == c_ar.c2,
+                        _ => true,
+                    },
+                    a1_a == a1s@[a as int],
+                    -15 <= a1_a <= 16,
+                    dither_axis_pred_wf_spec(preds@[a as int]),
+                    strides@.len() == m,
+                    preds@.len() == m,
+                    a1s@.len() == m,
+                    coord@.len() == m,
+                    row_outer_sum@.len() == row_len,
+                    row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
+                    flat_stages.len() == (n as nat) * (m as nat),
+                    all_true == Seq::new(n as nat, |_k: int| true),
+                    self.wf_outer_meta(eff_shape@, strides@, preds@, outer_m, row_base as nat),
+                    self.matches_outer_stages(flat_stages, row_base as nat, n, outer_m),
+                    forall|cc: int| 0 <= cc < c ==>
+                        #[trigger] row_outer_sum@[cc]
+                            == sum_outer_sp_spec(row_outer_sp@, row_len as int, (a + 1) as int, cc),
+                    forall|cc: int| c <= cc < row_len ==>
+                        #[trigger] row_outer_sum@[cc]
+                            == sum_outer_sp_spec(row_outer_sp@, row_len as int, a as int, cc),
+                    row_safe ==> (forall|k: int, cc: int|
+                        ((0 <= k < a && 0 <= cc < row_len) || (k == a as int && 0 <= cc < c)) ==> (
+                            -0x000F_FFFF_FFFF_FFFFi64 <= #[trigger] row_outer_sp@[k * (row_len as int) + cc]
+                            && row_outer_sp@[k * (row_len as int) + cc] <= 0x000F_FFFF_FFFF_FFFFi64
+                        )),
+                    forall|cc: int| 0 <= cc < c ==> ({
+                        let sp_next = Seq::new((a + 1) as nat, |k: int| row_outer_sp@[k * (row_len as int) + cc]);
+                        let coord_c = coord@.update(outer_m as int, cc as usize);
+                        eval_dither_stage_preds_loop_spec(
+                            eff_shape@, strides@, preds@, a1s@, coord_c, all_true,
+                            flat_stages, (row_base + cc) as usize, n, outer_m,
+                            0, Seq::empty(), 0i64,
+                        ) == eval_dither_stage_preds_loop_spec(
+                            eff_shape@, strides@, preds@, a1s@, coord_c, all_true,
+                            flat_stages, (row_base + cc) as usize, n, outer_m,
+                            (a + 1) as nat, sp_next, #[trigger] row_outer_sum@[cc],
+                        )
+                    }),
+                    forall|cc: int| c <= cc < row_len ==> ({
+                        let sp_prev = Seq::new(a as nat, |k: int| row_outer_sp@[k * (row_len as int) + cc]);
+                        let coord_c = coord@.update(outer_m as int, cc as usize);
+                        eval_dither_stage_preds_loop_spec(
+                            eff_shape@, strides@, preds@, a1s@, coord_c, all_true,
+                            flat_stages, (row_base + cc) as usize, n, outer_m,
+                            0, Seq::empty(), 0i64,
+                        ) == eval_dither_stage_preds_loop_spec(
+                            eff_shape@, strides@, preds@, a1s@, coord_c, all_true,
+                            flat_stages, (row_base + cc) as usize, n, outer_m,
+                            a as nat, sp_prev, #[trigger] row_outer_sum@[cc],
+                        )
+                    }),
+                decreases row_len - c,
+            {
+                let p_a: i64 = if mode_tag == 0 {
+                    0i64
+                } else if mode_tag == 1 {
+                    self.ring[off + pos + c]
+                } else if mode_tag == 2 {
+                    eval_q4_pair_sat64(self.ring[off + p1_base + c], self.ring[off + pos + c], c1_a, c2_a)
+                } else {
+                    eval_q4_1lag_sat64(self.ring[off + p1_base + c], a1_a)
+                };
+                if p_a < -0x000F_FFFF_FFFF_FFFFi64 || p_a > 0x000F_FFFF_FFFF_FFFFi64 {
+                    row_safe = false;
+                }
+                let prev_sum = row_outer_sum[c];
+                let ghost pre_sp = row_outer_sp@;
+                row_outer_sp.set(a_off + c, p_a);
+                row_outer_sum.set(c, sat_add_i64(prev_sum, p_a));
+                proof {
+                    lemma_ring_row_elem_lags(
+                        row_base as int, row_len as int, c as int, st_a as int, rlen as int, pos as int, p1_base as int,
+                    );
+                    assert(st_a >= row_len) by {
+                        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(st_a as int, row_len as int);
+                        assert((st_a as int) / (row_len as int) >= 1) by (nonlinear_arith)
+                            requires (st_a as int) == (row_len as int) * ((st_a as int) / (row_len as int)), st_a >= 1, row_len >= 1;
+                    };
+                    assert forall|k: int, cc: int| #![trigger row_outer_sp@[k * (row_len as int) + cc]]
+                        0 <= k < a && 0 <= cc < row_len implies
+                        k * (row_len as int) + cc != (a_off as int) + (c as int)
+                    by {
+                        assert(k * (row_len as int) + cc < (a as int) * (row_len as int)) by (nonlinear_arith)
+                            requires 0 <= k < a, 0 <= cc < row_len;
+                    };
+                    assert forall|cc: int| #![trigger row_outer_sum@[cc]] 0 <= cc < c implies
+                        Seq::new((a + 1) as nat, |k: int| row_outer_sp@[k * (row_len as int) + cc])
+                            =~= Seq::new((a + 1) as nat, |k: int| pre_sp[k * (row_len as int) + cc])
+                        && sum_outer_sp_spec(row_outer_sp@, row_len as int, (a + 1) as int, cc)
+                            == sum_outer_sp_spec(pre_sp, row_len as int, (a + 1) as int, cc)
+                    by {
+                        lemma_sum_outer_sp_ext(row_outer_sp@, pre_sp, row_len as int, (a + 1) as int, cc);
+                    };
+                    assert forall|cc: int| #![trigger row_outer_sum@[cc]] c < cc < row_len implies
+                        Seq::new(a as nat, |k: int| row_outer_sp@[k * (row_len as int) + cc])
+                            =~= Seq::new(a as nat, |k: int| pre_sp[k * (row_len as int) + cc])
+                        && sum_outer_sp_spec(row_outer_sp@, row_len as int, a as int, cc)
+                            == sum_outer_sp_spec(pre_sp, row_len as int, a as int, cc)
+                    by {
+                        lemma_sum_outer_sp_ext(row_outer_sp@, pre_sp, row_len as int, a as int, cc);
+                    };
+                    lemma_sum_outer_sp_ext(row_outer_sp@, pre_sp, row_len as int, a as int, c as int);
+                    reveal_with_fuel(eval_dither_stage_preds_loop_spec, 1);
+                    let coord_c = coord@.update(outer_m as int, c as usize);
+                    let sp_prev = Seq::new(a as nat, |k: int| pre_sp[k * (row_len as int) + (c as int)]);
+                    let sp_next = Seq::new((a + 1) as nat, |k: int| row_outer_sp@[k * (row_len as int) + (c as int)]);
+                    assert(sp_prev.push(p_a) =~= sp_next);
+                    if mode_tag == 1 {
+                        let t1: int = (row_base + c - st_a) as int;
+                        assert(t1 < row_base as int && (row_base as int) - t1 <= rlen as int);
+                        assert(t1 % (rlen as int) == (pos + c) as int);
+                        assert(self.ring@[(self.ring_off@[a as int] as int) + (t1 % (self.ring_len@[a as int] as int))]
+                            == flat_stages[(a as int) * (n as int) + t1]);
+                    } else if mode_tag == 2 {
+                        let t1: int = (row_base + c - st_a) as int;
+                        let t2: int = (row_base + c - 2 * st_a) as int;
+                        assert(t1 < row_base as int && (row_base as int) - t1 <= rlen as int);
+                        assert(t2 < row_base as int && (row_base as int) - t2 <= rlen as int);
+                        assert(t1 % (rlen as int) == (p1_base + c) as int);
+                        assert(t2 % (rlen as int) == (pos + c) as int);
+                        assert(self.ring@[(self.ring_off@[a as int] as int) + (t1 % (self.ring_len@[a as int] as int))]
+                            == flat_stages[(a as int) * (n as int) + t1]);
+                        assert(self.ring@[(self.ring_off@[a as int] as int) + (t2 % (self.ring_len@[a as int] as int))]
+                            == flat_stages[(a as int) * (n as int) + t2]);
+                    } else if mode_tag == 3 {
+                        let t1: int = (row_base + c - st_a) as int;
+                        assert(t1 < row_base as int && (row_base as int) - t1 <= rlen as int);
+                        assert(t1 % (rlen as int) == (p1_base + c) as int);
+                        assert(self.ring@[(self.ring_off@[a as int] as int) + (t1 % (self.ring_len@[a as int] as int))]
+                            == flat_stages[(a as int) * (n as int) + t1]);
+                    }
+                    if row_base < st_a {
+                        assert((row_base as int) + (c as int) < (st_a as int)) by {
+                            lemma_div_lt_plus_rem(row_base as int, st_a as int, row_len as int, c as int);
+                        };
+                    }
+                    if row_base < 2 * st_a {
+                        assert((row_base as int) + (c as int) < 2 * (st_a as int)) by {
+                            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(st_a as int, row_len as int);
+                            let qst = (st_a as int) / (row_len as int);
+                            assert(2 * (st_a as int) == (2 * qst) * (row_len as int)) by (nonlinear_arith)
+                                requires (st_a as int) == (row_len as int) * qst;
+                            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                                2 * (st_a as int), row_len as int, 2 * qst, 0,
+                            );
+                            lemma_div_lt_plus_rem(row_base as int, 2 * (st_a as int), row_len as int, c as int);
+                        };
+                    }
+                }
+                c += 1;
+            }
+            a += 1;
+        }
+        proof {
+            reveal_with_fuel(eval_dither_stage_preds_loop_spec, 1);
+        }
+        row_safe
+    }
+
+    /// Update outer-axis ring slices (`0..outer_m`) for an entire row `row_base..row_base+row_len`
+    /// in tight contiguous loops and advance `ring_pos[a]` once per row.
+    #[cfg_attr(verus_only, verifier::rlimit(120))]
+    fn update_outer_row_exec(
+        &mut self,
+        eff_shape: &[usize],
+        strides: &[usize],
+        preds: &[DitherAxisPred],
+        coord: &[usize],
+        row_cur: &[i64],
+        row_outer_sp: &[i64],
+        row_base: usize,
+        row_len: usize,
+        outer_m: usize,
+        n: usize,
+        Ghost(flat_stages): Ghost<Seq<i64>>,
+    )
+        requires
+            row_len >= 1,
+            row_base + row_len <= n,
+            n <= (usize::MAX / 32),
+            outer_m + 1 == eff_shape@.len(),
+            eff_shape@.len() <= 15,
+            strides@.len() == eff_shape@.len(),
+            preds@.len() == eff_shape@.len(),
+            coord@.len() == eff_shape@.len(),
+            row_cur@.len() == row_len,
+            row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
+            flat_stages.len() == (n as nat) * (eff_shape@.len() as nat),
+            (row_base as nat) % (row_len as nat) == 0,
+            forall|a: int| 0 <= a < outer_m ==> (
+                1 <= (#[trigger] strides@[a] as nat) <= (n as nat) + 1
+                && (strides@[a] as nat) % (row_len as nat) == 0
+            ),
+            forall|k: int| 0 <= k < eff_shape@.len() ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+            old(self).wf_outer_meta(eff_shape@, strides@, preds@, outer_m, row_base as nat),
+            old(self).matches_outer_stages(flat_stages, row_base as nat, n, outer_m),
+            forall|a: int, c: int| #![trigger flat_stages[a * (n as int) + (row_base as int) + c]]
+                0 <= a < outer_m && 0 <= c < row_len ==> ({
+                let cur_a = sat_sub_chain_spec(row_cur@[c], row_outer_sp@, row_len as int, a, c);
+                let sp_a = row_outer_sp@[a * (row_len as int) + c];
+                let st_a = strides@[a];
+                let stored = match preds@[a] {
+                    DitherAxisPred::Ema(m_sh) =>
+                        if coord@[a] >= 1 && (row_base + c) >= st_a {
+                            ema_round_step_sat64_spec(sp_a, cur_a, m_sh)
+                        } else {
+                            cur_a
+                        },
+                    _ => cur_a,
+                };
+                flat_stages[a * (n as int) + (row_base as int) + c] == stored
+            }),
+        ensures
+            final(self).wf_outer_meta(eff_shape@, strides@, preds@, outer_m, (row_base + row_len) as nat),
+            final(self).matches_outer_stages(flat_stages, (row_base + row_len) as nat, n, outer_m),
+    {
+        let mut cur_buf = make_zero_i64_vec_dither(row_len);
+        let mut ci: usize = 0;
+        while ci < row_len
+            invariant
+                0 <= ci <= row_len,
+                cur_buf@.len() == row_len,
+                row_cur@.len() == row_len,
+                forall|c: int| 0 <= c < ci ==> cur_buf@[c] == row_cur@[c],
+            decreases row_len - ci,
+        {
+            cur_buf.set(ci, row_cur[ci]);
+            ci += 1;
+        }
+        let mut a: usize = 0;
+        while a < outer_m
+            invariant
+                0 <= a <= outer_m,
+                outer_m + 1 == eff_shape@.len(),
+                eff_shape@.len() <= 15,
+                row_len >= 1,
+                row_base + row_len <= n,
+                n <= (usize::MAX / 32),
+                strides@.len() == eff_shape@.len(),
+                preds@.len() == eff_shape@.len(),
+                coord@.len() == eff_shape@.len(),
+                row_cur@.len() == row_len,
+                cur_buf@.len() == row_len,
+                row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
+                flat_stages.len() == (n as nat) * (eff_shape@.len() as nat),
+                (row_base as nat) % (row_len as nat) == 0,
+                forall|k: int| 0 <= k < outer_m ==> (
+                    1 <= (#[trigger] strides@[k] as nat) <= (n as nat) + 1
+                    && (strides@[k] as nat) % (row_len as nat) == 0
+                ),
+                forall|k: int| 0 <= k < eff_shape@.len() ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+                forall|c: int| 0 <= c < row_len ==>
+                    cur_buf@[c] == sat_sub_chain_spec(row_cur@[c], row_outer_sp@, row_len as int, a as int, c),
+                self.ring_off@ == old(self).ring_off@,
+                self.ring_len@ == old(self).ring_len@,
+                self.ring@.len() == old(self).ring@.len(),
+                self.ring@.len() <= usize::MAX as nat,
+                self.ring_off@.len() >= outer_m,
+                self.ring_len@.len() >= outer_m,
+                self.ring_pos@.len() >= outer_m,
+                forall|k: int| 0 <= k < outer_m ==> ({
+                    let rl = #[trigger] self.ring_len@[k];
+                    let ro = self.ring_off@[k];
+                    let rp = self.ring_pos@[k];
+                    let st = strides@[k];
+                    &&& (ro as nat) + (rl as nat) <= self.ring@.len()
+                    &&& match preds@[k] {
+                        DitherAxisPred::Zero => rl == 0,
+                        DitherAxisPred::Ema(_) => if eff_shape@[k] < 2 { rl == 0 } else { rl == st },
+                        DitherAxisPred::Ar2(_) => if eff_shape@[k] < 2 { rl == 0 } else { rl as nat == 2 * (st as nat) },
+                    }
+                    &&& (rl > 0 && k < a ==> (rp < rl && (rp as int) == ((row_base + row_len) as int) % (rl as int)))
+                    &&& (rl > 0 && k >= a ==> (rp < rl && (rp as int) == (row_base as int) % (rl as int)))
+                }),
+                forall|a1: int, a2: int|
+                    0 <= a1 < a2 < outer_m ==> (self.ring_off@[a1] as nat) + (self.ring_len@[a1] as nat) <= (self.ring_off@[a2] as nat),
+                forall|k: int, t: int|
+                    0 <= k < a && self.ring_len@[k] > 0 && 0 <= t < row_base + row_len
+                    && ((row_base + row_len) as int) - t <= self.ring_len@[k] as int
+                        ==> #[trigger] self.ring@[(self.ring_off@[k] as int) + (t % (self.ring_len@[k] as int))]
+                            == flat_stages[k * (n as int) + t],
+                forall|k: int, t: int|
+                    a <= k < outer_m && self.ring_len@[k] > 0 && 0 <= t < row_base
+                    && (row_base as int) - t <= self.ring_len@[k] as int
+                        ==> #[trigger] self.ring@[(self.ring_off@[k] as int) + (t % (self.ring_len@[k] as int))]
+                            == flat_stages[k * (n as int) + t],
+                forall|k: int, c: int| #![trigger flat_stages[k * (n as int) + (row_base as int) + c]]
+                    0 <= k < outer_m && 0 <= c < row_len ==> ({
+                    let cur_k = sat_sub_chain_spec(row_cur@[c], row_outer_sp@, row_len as int, k, c);
+                    let sp_k = row_outer_sp@[k * (row_len as int) + c];
+                    let st_k = strides@[k];
+                    let stored = match preds@[k] {
+                        DitherAxisPred::Ema(m_sh) =>
+                            if coord@[k] >= 1 && (row_base + c) >= st_k {
+                                ema_round_step_sat64_spec(sp_k, cur_k, m_sh)
+                            } else {
+                                cur_k
+                            },
+                        _ => cur_k,
+                    };
+                    flat_stages[k * (n as int) + (row_base as int) + c] == stored
+                }),
+            decreases outer_m - a,
+        {
+            let rlen = self.ring_len[a];
+            proof {
+                assert((a as nat) * (row_len as nat) + (row_len as nat) <= (outer_m as nat) * (row_len as nat))
+                    by (nonlinear_arith)
+                    requires a < outer_m;
+                assert((outer_m as nat) * (row_len as nat) <= usize::MAX as nat) by (nonlinear_arith)
+                    requires outer_m <= 14, row_len <= n, n <= (usize::MAX / 32);
+            }
+            let a_off = a * row_len;
+            if rlen > 0 {
+                let off = self.ring_off[a];
+                let pos = self.ring_pos[a];
+                let st_a = strides[a];
+                let ca = coord[a];
+                proof {
+                    lemma_ring_row_slice_bounds(row_base as int, row_len as int, st_a as int, rlen as int, pos as int);
+                }
+                let ema_shift_opt: Option<u8> = match preds[a] {
+                    DitherAxisPred::Ema(m_sh) => if ca >= 1 && row_base >= st_a { Some(m_sh) } else { None },
+                    _ => None,
+                };
+                let mut c: usize = 0;
+                while c < row_len
+                    invariant
+                        0 <= c <= row_len,
+                        a < outer_m,
+                        rlen > 0,
+                        rlen == self.ring_len@[a as int],
+                        off == self.ring_off@[a as int],
+                        pos == self.ring_pos@[a as int],
+                        st_a == strides@[a as int],
+                        ca == coord@[a as int],
+                        a_off == a * row_len,
+                        (a_off as nat) + (row_len as nat) <= row_outer_sp@.len(),
+                        row_outer_sp@.len() <= usize::MAX as nat,
+                        (off as nat) + (rlen as nat) <= self.ring@.len(),
+                        self.ring@.len() <= usize::MAX as nat,
+                        (pos as nat) + (row_len as nat) <= (rlen as nat),
+                        (row_base as nat) % (row_len as nat) == 0,
+                        (st_a as nat) % (row_len as nat) == 0,
+                        (pos as int) == (row_base as int) % (rlen as int),
+                        rlen == st_a || rlen as nat == 2 * (st_a as nat),
+                        ema_shift_opt == match preds@[a as int] {
+                            DitherAxisPred::Ema(m_sh) => if ca >= 1 && row_base >= st_a { Some(m_sh) } else { None },
+                            _ => None,
+                        },
+                        dither_axis_pred_wf_spec(preds@[a as int]),
+                        self.ring_off@ == old(self).ring_off@,
+                        self.ring_len@ == old(self).ring_len@,
+                        self.ring@.len() == old(self).ring@.len(),
+                        cur_buf@.len() == row_len,
+                        row_cur@.len() == row_len,
+                        row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
+                        forall|cc: int| 0 <= cc < c ==>
+                            cur_buf@[cc] == sat_sub_chain_spec(row_cur@[cc], row_outer_sp@, row_len as int, (a + 1) as int, cc),
+                        forall|cc: int| c <= cc < row_len ==>
+                            cur_buf@[cc] == sat_sub_chain_spec(row_cur@[cc], row_outer_sp@, row_len as int, a as int, cc),
+                        forall|a1: int, a2: int|
+                            0 <= a1 < a2 < outer_m ==> (self.ring_off@[a1] as nat) + (self.ring_len@[a1] as nat) <= (self.ring_off@[a2] as nat),
+                        forall|k: int, t: int|
+                            0 <= k < a && self.ring_len@[k] > 0 && 0 <= t < row_base + row_len
+                            && ((row_base + row_len) as int) - t <= self.ring_len@[k] as int
+                                ==> #[trigger] self.ring@[(self.ring_off@[k] as int) + (t % (self.ring_len@[k] as int))]
+                                    == flat_stages[k * (n as int) + t],
+                        forall|k: int, t: int|
+                            (a + 1) as int <= k < outer_m && self.ring_len@[k] > 0 && 0 <= t < row_base
+                            && (row_base as int) - t <= self.ring_len@[k] as int
+                                ==> #[trigger] self.ring@[(self.ring_off@[k] as int) + (t % (self.ring_len@[k] as int))]
+                                    == flat_stages[k * (n as int) + t],
+                        forall|t: int|
+                            0 <= t < row_base + c && ((row_base + c) as int) - t <= rlen as int
+                                ==> #[trigger] self.ring@[(off as int) + (t % (rlen as int))]
+                                    == flat_stages[(a as int) * (n as int) + t],
+                        forall|cc: int| #![trigger flat_stages[(a as int) * (n as int) + (row_base as int) + cc]]
+                            0 <= cc < row_len ==> ({
+                            let cur_k = sat_sub_chain_spec(row_cur@[cc], row_outer_sp@, row_len as int, a as int, cc);
+                            let sp_k = row_outer_sp@[a * (row_len as int) + cc];
+                            let stored = match preds@[a as int] {
+                                DitherAxisPred::Ema(m_sh) =>
+                                    if ca >= 1 && (row_base + cc) >= st_a {
+                                        ema_round_step_sat64_spec(sp_k, cur_k, m_sh)
+                                    } else { cur_k },
+                                _ => cur_k,
+                            };
+                            flat_stages[(a as int) * (n as int) + (row_base as int) + cc] == stored
+                        }),
+                    decreases row_len - c,
+                {
+                    let cur_a = cur_buf[c];
+                    let sp_a = row_outer_sp[a_off + c];
+                    let stored = match ema_shift_opt {
+                        Some(m_sh) => ema_round_step_sat64(sp_a, cur_a, m_sh),
+                        None => cur_a,
+                    };
+                    self.ring.set(off + pos + c, stored);
+                    cur_buf.set(c, sat_sub_i64(cur_a, sp_a));
+                    proof {
+                        if row_base < st_a {
+                            lemma_div_lt_plus_rem(row_base as int, st_a as int, row_len as int, c as int);
+                        }
+                        let p1_g: int = if (rlen as int) == 2 * (st_a as int) {
+                            if pos >= st_a { (pos as int) - (st_a as int) } else { (pos as int) + (st_a as int) }
+                        } else { pos as int };
+                        lemma_ring_row_elem_lags(
+                            row_base as int, row_len as int, c as int, st_a as int, rlen as int, pos as int, p1_g,
+                        );
+                        assert(((row_base + c) as int) % (rlen as int) == (pos + c) as int);
+                        assert forall|t: int|
+                            0 <= t < row_base + c + 1 && ((row_base + c + 1) as int) - t <= rlen as int
+                        implies #[trigger] self.ring@[(off as int) + (t % (rlen as int))]
+                            == flat_stages[(a as int) * (n as int) + t]
+                        by {
+                            if t == (row_base + c) as int {
+                                assert((off as int) + (t % (rlen as int)) == (off + pos + c) as int);
+                                assert(self.ring@[(off + pos + c) as int] == stored);
+                                assert(flat_stages[(a as int) * (n as int) + (row_base as int) + (c as int)] == stored);
+                            } else {
+                                lemma_ring_mod_distinct(t, (row_base + c) as int, rlen as int);
+                            }
+                        };
+                    }
+                    c += 1;
+                }
+                let next_pos = if pos + row_len == rlen { 0 } else { pos + row_len };
+                self.ring_pos.set(a, next_pos);
+                proof {
+                    lemma_ring_row_next_pos(row_base as int, row_len as int, rlen as int, pos as int);
+                }
+            } else {
+                let mut c: usize = 0;
+                while c < row_len
+                    invariant
+                        0 <= c <= row_len,
+                        a < outer_m,
+                        a_off == a * row_len,
+                        (a_off as nat) + (row_len as nat) <= row_outer_sp@.len(),
+                        row_outer_sp@.len() <= usize::MAX as nat,
+                        cur_buf@.len() == row_len,
+                        row_cur@.len() == row_len,
+                        row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
+                        forall|cc: int| 0 <= cc < c ==>
+                            cur_buf@[cc] == sat_sub_chain_spec(row_cur@[cc], row_outer_sp@, row_len as int, (a + 1) as int, cc),
+                        forall|cc: int| c <= cc < row_len ==>
+                            cur_buf@[cc] == sat_sub_chain_spec(row_cur@[cc], row_outer_sp@, row_len as int, a as int, cc),
+                    decreases row_len - c,
+                {
+                    let cur_a = cur_buf[c];
+                    let sp_a = row_outer_sp[a_off + c];
+                    cur_buf.set(c, sat_sub_i64(cur_a, sp_a));
+                    c += 1;
+                }
+            }
+            a += 1;
+        }
+    }
+}
+
+pub open spec fn sat_sub_chain_spec(
+    cur_init: i64,
+    row_outer_sp: Seq<i64>,
+    row_len: int,
+    a: int,
+    c: int,
+) -> i64
+    decreases a,
+{
+    if a <= 0 {
+        cur_init
+    } else {
+        sat_sub_i64_spec(
+            sat_sub_chain_spec(cur_init, row_outer_sp, row_len, a - 1, c),
+            row_outer_sp[(a - 1) * row_len + c],
+        )
+    }
+}
+
+proof fn lemma_div_lt_plus_rem(a: int, b: int, rl: int, c: int)
+    requires
+        rl >= 1,
+        0 <= c < rl,
+        a < b,
+        a % rl == 0,
+        b % rl == 0,
+    ensures
+        a + c < b,
+{
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(a, rl);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(b, rl);
+    let qa = a / rl;
+    let qb = b / rl;
+    assert(qa < qb) by (nonlinear_arith)
+        requires a == rl * qa, b == rl * qb, a < b, rl >= 1;
+    assert(a + c < b) by (nonlinear_arith)
+        requires a == rl * qa, b == rl * qb, qa + 1 <= qb, c < rl, rl >= 1;
+}
+
+proof fn lemma_ring_row_slice_bounds(row_base: int, row_len: int, st_a: int, rlen: int, pos: int)
+    requires
+        row_len >= 1,
+        st_a >= 1,
+        row_base >= 0,
+        row_base % row_len == 0,
+        st_a % row_len == 0,
+        rlen == st_a || rlen == 2 * st_a,
+        pos == row_base % rlen,
+    ensures
+        pos + row_len <= rlen,
+        pos % row_len == 0,
+        rlen % row_len == 0,
+        rlen == 2 * st_a ==> (if pos >= st_a { pos - st_a } else { pos + st_a }) + row_len <= rlen,
+{
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(row_base, row_len);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(st_a, row_len);
+    let q_st = st_a / row_len;
+    let q_rl = if rlen == st_a { q_st } else { 2 * q_st };
+    assert(st_a == row_len * q_st);
+    assert(rlen == row_len * q_rl) by (nonlinear_arith)
+        requires st_a == row_len * q_st, q_rl == (if rlen == st_a { q_st } else { 2 * q_st }), rlen == st_a || rlen == 2 * st_a;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(rlen, row_len, q_rl, 0);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(row_base, rlen);
+    let qr = row_base / rlen;
+    let qb = row_base / row_len;
+    assert(pos == row_len * (qb - qr * q_rl)) by (nonlinear_arith)
+        requires row_base == row_len * qb, row_base == rlen * qr + pos, rlen == row_len * q_rl;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(pos, row_len, qb - qr * q_rl, 0);
+    vstd::arithmetic::div_mod::lemma_mod_bound(row_base, rlen);
+    lemma_div_lt_plus_rem(pos, rlen, row_len, row_len - 1);
+    if rlen == 2 * st_a {
+        if pos >= st_a {
+            assert((pos - st_a) + row_len <= rlen);
+        } else {
+            lemma_div_lt_plus_rem(pos, st_a, row_len, row_len - 1);
+            assert((pos + st_a) + row_len <= rlen);
+        }
+    }
+}
+
+proof fn lemma_ring_row_elem_lags(
+    row_base: int,
+    row_len: int,
+    c: int,
+    st_a: int,
+    rlen: int,
+    pos: int,
+    p1_base: int,
+)
+    requires
+        row_len >= 1,
+        0 <= c < row_len,
+        st_a >= 1,
+        row_base >= 0,
+        row_base % row_len == 0,
+        st_a % row_len == 0,
+        rlen == st_a || rlen == 2 * st_a,
+        pos == row_base % rlen,
+        p1_base == (if rlen == 2 * st_a {
+            if pos >= st_a { pos - st_a } else { pos + st_a }
+        } else { pos }),
+    ensures
+        (row_base + c) % rlen == pos + c,
+        row_base >= st_a ==> (row_base + c - st_a) % rlen == p1_base + c,
+        (rlen == 2 * st_a && row_base >= 2 * st_a) ==> (row_base + c - 2 * st_a) % rlen == pos + c,
+{
+    lemma_ring_row_slice_bounds(row_base, row_len, st_a, rlen, pos);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(row_base, rlen);
+    let q = row_base / rlen;
+    assert(row_base == q * rlen + pos) by (nonlinear_arith)
+        requires row_base == rlen * q + pos;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(row_base + c, rlen, q, pos + c);
+    if row_base >= st_a {
+        if rlen == st_a {
+            assert(row_base + c - st_a == (q - 1) * rlen + (pos + c)) by (nonlinear_arith)
+                requires row_base == q * rlen + pos, rlen == st_a;
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                row_base + c - st_a, rlen, q - 1, pos + c,
+            );
+        } else if pos >= st_a {
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                row_base + c - st_a, rlen, q, pos - st_a + c,
+            );
+        } else {
+            assert(row_base + c - st_a == (q - 1) * rlen + (pos + st_a + c)) by (nonlinear_arith)
+                requires row_base == q * rlen + pos, rlen == 2 * st_a;
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                row_base + c - st_a, rlen, q - 1, pos + st_a + c,
+            );
+        }
+    }
+    if rlen == 2 * st_a && row_base >= 2 * st_a {
+        assert(row_base + c - 2 * st_a == (q - 1) * rlen + (pos + c)) by (nonlinear_arith)
+            requires row_base == q * rlen + pos, rlen == 2 * st_a;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+            row_base + c - 2 * st_a, rlen, q - 1, pos + c,
+        );
+    }
+}
+
+proof fn lemma_ring_row_next_pos(row_base: int, row_len: int, rlen: int, pos: int)
+    requires
+        row_len >= 1,
+        rlen >= 1,
+        row_base >= 0,
+        pos == row_base % rlen,
+        pos + row_len <= rlen,
+    ensures
+        (if pos + row_len == rlen { 0int } else { pos + row_len }) == (row_base + row_len) % rlen,
+{
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(row_base, rlen);
+    let q = row_base / rlen;
+    if pos + row_len == rlen {
+        assert(row_base + row_len == (q + 1) * rlen) by (nonlinear_arith)
+            requires row_base == rlen * q + pos, pos + row_len == rlen;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(row_base + row_len, rlen, q + 1, 0);
+    } else {
+        assert(row_base + row_len == q * rlen + (pos + row_len)) by (nonlinear_arith)
+            requires row_base == rlen * q + pos;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(row_base + row_len, rlen, q, pos + row_len);
+    }
+}
+
+proof fn lemma_eval_outer_preds_frame(
+    eff_shape: Seq<usize>,
+    strides: Seq<usize>,
+    preds: Seq<DitherAxisPred>,
+    a1s: Seq<i32>,
+    coord_c: Seq<usize>,
+    all_true: Seq<bool>,
+    stages_a: Seq<i64>,
+    stages_b: Seq<i64>,
+    row_base: usize,
+    row_len: usize,
+    c: usize,
+    n: usize,
+    outer_m: usize,
+    a: nat,
+    sp_acc: Seq<i64>,
+    y_acc: i64,
+    sp_end: Seq<i64>,
+    y_end: i64,
+)
+    requires
+        row_len >= 1,
+        c < row_len,
+        row_base + row_len <= n,
+        outer_m < 15,
+        outer_m + 1 == eff_shape.len(),
+        a <= outer_m,
+        strides.len() == eff_shape.len(),
+        preds.len() == eff_shape.len(),
+        a1s.len() == eff_shape.len(),
+        coord_c.len() == eff_shape.len(),
+        all_true.len() == n,
+        stages_a.len() == (n as nat) * (eff_shape.len() as nat),
+        stages_b.len() == stages_a.len(),
+        (row_base as nat) % (row_len as nat) == 0,
+        forall|k: int| 0 <= k < outer_m ==> (
+            1 <= (#[trigger] strides[k] as nat) <= (n as nat) + 1
+            && (strides[k] as nat) % (row_len as nat) == 0
+        ),
+        forall|k: int, t: int| 0 <= k < outer_m && 0 <= t < row_base ==>
+            #[trigger] stages_b[k * (n as int) + t] == stages_a[k * (n as int) + t],
+        eval_dither_stage_preds_loop_spec(
+            eff_shape, strides, preds, a1s, coord_c, all_true,
+            stages_a, (row_base + c) as usize, n, outer_m,
+            a, sp_acc, y_acc,
+        ) == (sp_end, y_end),
+    ensures
+        eval_dither_stage_preds_loop_spec(
+            eff_shape, strides, preds, a1s, coord_c, all_true,
+            stages_b, (row_base + c) as usize, n, (outer_m + 1) as usize,
+            a, sp_acc, y_acc,
+        ) == eval_dither_stage_preds_loop_spec(
+            eff_shape, strides, preds, a1s, coord_c, all_true,
+            stages_b, (row_base + c) as usize, n, (outer_m + 1) as usize,
+            outer_m as nat, sp_end, y_end,
+        ),
+    decreases (outer_m as nat) - a,
+{
+    reveal_with_fuel(eval_dither_stage_preds_loop_spec, 1);
+    if a < outer_m as nat {
+        let st_a = strides[a as int];
+        assert(1 <= (st_a as nat) && (st_a as nat) % (row_len as nat) == 0);
+        assert(st_a >= row_len) by {
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(st_a as int, row_len as int);
+            let qst = (st_a as int) / (row_len as int);
+            assert((st_a as int) == (row_len as int) * qst);
+            assert(qst >= 1) by (nonlinear_arith)
+                requires (st_a as int) == (row_len as int) * qst, st_a >= 1, row_len >= 1;
+            assert((st_a as int) >= (row_len as int)) by (nonlinear_arith)
+                requires (st_a as int) == (row_len as int) * qst, qst >= 1, row_len >= 1;
+        };
+        let idx = (row_base + c) as usize;
+        if idx >= st_a {
+            let t1: int = (idx - st_a) as int;
+            assert(0 <= t1 < row_base as int);
+            assert(stages_b[(a as int) * (n as int) + t1] == stages_a[(a as int) * (n as int) + t1]);
+        }
+        if idx >= 2 * st_a {
+            let t2: int = (idx - 2 * st_a) as int;
+            assert(0 <= t2 < row_base as int);
+            assert(stages_b[(a as int) * (n as int) + t2] == stages_a[(a as int) * (n as int) + t2]);
+        }
+        let p_a = eval_dither_axis_pred_spec(
+            eff_shape, strides, preds, a1s, coord_c, all_true, stages_a, a as usize, idx, n,
+        );
+        assert(eval_dither_axis_pred_spec(
+            eff_shape, strides, preds, a1s, coord_c, all_true, stages_b, a as usize, idx, n,
+        ) == p_a);
+        lemma_eval_outer_preds_frame(
+            eff_shape, strides, preds, a1s, coord_c, all_true,
+            stages_a, stages_b, row_base, row_len, c, n, outer_m,
+            a + 1, sp_acc.push(p_a), sat_add_i64_spec(y_acc, p_a), sp_end, y_end,
+        );
+    }
+}
+
+proof fn lemma_update_row_elem_props(
+    strides: Seq<usize>,
+    preds: Seq<DitherAxisPred>,
+    coord_c: Seq<usize>,
+    all_true: Seq<bool>,
+    sp_full: Seq<i64>,
+    row_outer_sp: Seq<i64>,
+    stages: Seq<i64>,
+    cur_init: i64,
+    row_base: usize,
+    row_len: usize,
+    c: usize,
+    n: usize,
+    outer_m: usize,
+    ua: nat,
+)
+    requires
+        row_len >= 1,
+        c < row_len,
+        row_base + row_len <= n,
+        outer_m < 15,
+        outer_m + 1 == strides.len(),
+        ua <= outer_m,
+        preds.len() == outer_m + 1,
+        coord_c.len() == outer_m + 1,
+        all_true.len() == n,
+        forall|k: int| 0 <= k < n ==> all_true[k],
+        sp_full.len() == outer_m + 1,
+        row_outer_sp.len() == (outer_m as nat) * (row_len as nat),
+        forall|k: int| 0 <= k < outer_m ==> sp_full[k] == row_outer_sp[k * (row_len as int) + (c as int)],
+        stages.len() == (n as nat) * ((outer_m + 1) as nat),
+        coord_c[outer_m as int] == c,
+        strides[outer_m as int] == 1,
+    ensures
+        ({
+            let idx = (row_base + c) as usize;
+            let cur_ua = sat_sub_chain_spec(cur_init, row_outer_sp, row_len as int, ua as int, c as int);
+            let out_s = update_dither_stages_loop_spec(
+                strides, preds, coord_c, all_true, sp_full, stages, cur_ua, idx, n, (outer_m + 1) as usize, ua,
+            );
+            out_s.len() == stages.len()
+            && (forall|k: int, t: int|
+                0 <= k < outer_m + 1 && 0 <= t < n && (t != idx as int || k < ua as int) ==>
+                    #[trigger] out_s[k * (n as int) + t] == stages[k * (n as int) + t])
+            && (forall|k: int| #![trigger out_s[k * (n as int) + (idx as int)]]
+                (ua as int) <= k < outer_m ==> ({
+                let cur_k = sat_sub_chain_spec(cur_init, row_outer_sp, row_len as int, k, c as int);
+                let sp_k = row_outer_sp[k * (row_len as int) + (c as int)];
+                let st_k = strides[k];
+                let stored = match preds[k] {
+                    DitherAxisPred::Ema(m_sh) =>
+                        if coord_c[k] >= 1 && idx >= st_k {
+                            ema_round_step_sat64_spec(sp_k, cur_k, m_sh)
+                        } else { cur_k },
+                    _ => cur_k,
+                };
+                out_s[k * (n as int) + (idx as int)] == stored
+            }))
+            && ({
+                let last_in = sat_sub_chain_spec(cur_init, row_outer_sp, row_len as int, outer_m as int, c as int);
+                let stored_last = match preds[outer_m as int] {
+                    DitherAxisPred::Ema(m_sh) =>
+                        if c >= 1 { ema_round_step_sat64_spec(sp_full[outer_m as int], last_in, m_sh) } else { last_in },
+                    _ => last_in,
+                };
+                out_s[(outer_m as int) * (n as int) + (idx as int)] == stored_last
+            })
+        }),
+    decreases (outer_m as nat) - ua,
+{
+    reveal_with_fuel(update_dither_stages_loop_spec, 1);
+    let idx = (row_base + c) as usize;
+    let cur_ua = sat_sub_chain_spec(cur_init, row_outer_sp, row_len as int, ua as int, c as int);
+    let st_a = strides[ua as int];
+    if idx >= st_a {
+        assert(0 <= (idx - st_a) as int && ((idx - st_a) as int) < n as int);
+        assert(all_true[(idx - st_a) as int]);
+    }
+    let stored: i64 = match preds[ua as int] {
+        DitherAxisPred::Ema(m_sh) => {
+            if coord_c[ua as int] >= 1 && idx >= st_a && all_true[(idx - st_a) as int] {
+                ema_round_step_sat64_spec(sp_full[ua as int], cur_ua, m_sh)
+            } else {
+                cur_ua
+            }
+        }
+        _ => cur_ua,
+    };
+    let dst_off: int = ((ua as nat) * (n as nat) + (idx as nat)) as int;
+    assert(dst_off == (ua as int) * (n as int) + (idx as int));
+    assert(0 <= dst_off < stages.len()) by (nonlinear_arith)
+        requires ua <= outer_m, idx < n, stages.len() == (n as nat) * ((outer_m + 1) as nat),
+                 dst_off == (ua as int) * (n as int) + (idx as int);
+    let next_s = stages.update(dst_off, stored);
+    assert forall|k: int, t: int| #![trigger next_s[k * (n as int) + t]]
+        0 <= k < outer_m + 1 && 0 <= t < n && (t != idx as int || k != ua as int)
+    implies k * (n as int) + t != dst_off by {
+        if k < ua as int {
+            assert(k * (n as int) + t < dst_off) by (nonlinear_arith)
+                requires 0 <= k < ua, 0 <= t < n, dst_off == (ua as int) * (n as int) + (idx as int), idx >= 0;
+        } else if k > ua as int {
+            assert(k * (n as int) + t > dst_off) by (nonlinear_arith)
+                requires ua < k, 0 <= t < n, 0 <= idx < n, dst_off == (ua as int) * (n as int) + (idx as int);
+        } else {
+            assert(k == ua as int && t != idx as int);
+            assert(k * (n as int) == (ua as int) * (n as int));
+            assert(k * (n as int) + t != dst_off);
+        }
+    };
+    if ua < outer_m as nat {
+        let cur_next = sat_sub_chain_spec(cur_init, row_outer_sp, row_len as int, (ua + 1) as int, c as int);
+        assert(cur_next == sat_sub_i64_spec(cur_ua, sp_full[ua as int]));
+        let out_s = update_dither_stages_loop_spec(
+            strides, preds, coord_c, all_true, sp_full, stages, cur_ua, idx, n, (outer_m + 1) as usize, ua,
+        );
+        let rec_s = update_dither_stages_loop_spec(
+            strides, preds, coord_c, all_true, sp_full, next_s, cur_next, idx, n, (outer_m + 1) as usize, ua + 1,
+        );
+        assert(out_s == rec_s);
+        lemma_update_row_elem_props(
+            strides, preds, coord_c, all_true, sp_full, row_outer_sp,
+            next_s, cur_init, row_base, row_len, c, n, outer_m, ua + 1,
+        );
+        assert(rec_s[(ua as int) * (n as int) + (idx as int)] == next_s[(ua as int) * (n as int) + (idx as int)]);
+        assert(next_s[dst_off] == stored);
+    } else {
+        assert(ua == outer_m as nat);
+        reveal_with_fuel(update_dither_stages_loop_spec, 2);
+        let out_s = update_dither_stages_loop_spec(
+            strides, preds, coord_c, all_true, sp_full, stages, cur_ua, idx, n, (outer_m + 1) as usize, ua,
+        );
+        assert(out_s == next_s);
+        assert(next_s[dst_off] == stored);
+    }
+}
+
+/// Compute `sat_sub_chain_spec(cur_r, row_outer_sp, row_len, outer_m, c)` in O(1) when
+/// `row_safe` holds and `|cur_r| <= 0x00FF_FFFF_FFFF_FFFFi64`, with exact loop fallback.
+#[inline(always)]
+fn eval_last_in_row_exec(
+    cur_r: i64,
+    row_outer_sum_c: i64,
+    row_outer_sp: &[i64],
+    row_len: usize,
+    outer_m: usize,
+    c: usize,
+    row_safe: bool,
+) -> (last_in: i64)
+    requires
+        outer_m <= 14,
+        row_len >= 1,
+        c < row_len,
+        row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
+        row_outer_sp@.len() <= usize::MAX as nat,
+        row_safe ==> (
+            (forall|a: int| 0 <= a < outer_m ==> (
+                -0x000F_FFFF_FFFF_FFFFi64 <= #[trigger] row_outer_sp@[a * (row_len as int) + (c as int)]
+                && row_outer_sp@[a * (row_len as int) + (c as int)] <= 0x000F_FFFF_FFFF_FFFFi64
+            ))
+            && row_outer_sum_c == sum_outer_sp_spec(row_outer_sp@, row_len as int, outer_m as int, c as int)
+        ),
+    ensures
+        last_in == sat_sub_chain_spec(cur_r, row_outer_sp@, row_len as int, outer_m as int, c as int),
+{
+    if row_safe && cur_r >= -0x00FF_FFFF_FFFF_FFFFi64 && cur_r <= 0x00FF_FFFF_FFFF_FFFFi64 {
+        proof {
+            lemma_sat_sub_chain_eq_sub_sum(cur_r, row_outer_sp@, row_len as int, outer_m as int, c as int);
+            let s = sum_outer_sp_spec(row_outer_sp@, row_len as int, outer_m as int, c as int);
+            assert(row_outer_sum_c == s);
+            assert(-0x0E00_0000_0000_0000i64 <= s && s <= 0x0E00_0000_0000_0000i64) by (nonlinear_arith)
+                requires 0 <= outer_m <= 14, -(outer_m * 0x000F_FFFF_FFFF_FFFFint) <= (s as int) <= outer_m * 0x000F_FFFF_FFFF_FFFFint;
+        }
+        return cur_r - row_outer_sum_c;
+    }
+    let mut acc = cur_r;
+    let mut a: usize = 0;
+    while a < outer_m
+        invariant
+            0 <= a <= outer_m <= 14,
+            row_len >= 1,
+            c < row_len,
+            row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
+            row_outer_sp@.len() <= usize::MAX as nat,
+            acc == sat_sub_chain_spec(cur_r, row_outer_sp@, row_len as int, a as int, c as int),
+        decreases outer_m - a,
+    {
+        proof {
+            assert((a as nat) * (row_len as nat) + (c as nat) < (outer_m as nat) * (row_len as nat))
+                by (nonlinear_arith)
+                requires a < outer_m, c < row_len;
+        }
+        acc = sat_sub_i64(acc, row_outer_sp[a * row_len + c]);
+        a += 1;
+    }
+    acc
+}
+
+pub open spec fn sum_outer_sp_spec(
+    row_outer_sp: Seq<i64>,
+    row_len: int,
+    a: int,
+    c: int,
+) -> i64
+    decreases a,
+{
+    if a <= 0 {
+        0i64
+    } else {
+        sat_add_i64_spec(
+            sum_outer_sp_spec(row_outer_sp, row_len, a - 1, c),
+            row_outer_sp[(a - 1) * row_len + c],
+        )
+    }
+}
+
+proof fn lemma_sum_outer_sp_ext(s1: Seq<i64>, s2: Seq<i64>, row_len: int, a: int, c: int)
+    requires
+        0 <= a,
+        forall|k: int| 0 <= k < a ==> #[trigger] s1[k * row_len + c] == s2[k * row_len + c],
+    ensures
+        sum_outer_sp_spec(s1, row_len, a, c) == sum_outer_sp_spec(s2, row_len, a, c),
+    decreases a,
+{
+    if a > 0 {
+        lemma_sum_outer_sp_ext(s1, s2, row_len, a - 1, c);
+    }
+}
+
+proof fn lemma_sat_sub_chain_eq_sub_sum(
+    cur_r: i64,
+    row_outer_sp: Seq<i64>,
+    row_len: int,
+    a: int,
+    c: int,
+)
+    requires
+        0 <= a <= 14,
+        -0x00FF_FFFF_FFFF_FFFFi64 <= cur_r <= 0x00FF_FFFF_FFFF_FFFFi64,
+        forall|k: int| 0 <= k < a ==> (
+            -0x000F_FFFF_FFFF_FFFFi64 <= #[trigger] row_outer_sp[k * row_len + c]
+            && row_outer_sp[k * row_len + c] <= 0x000F_FFFF_FFFF_FFFFi64
+        ),
+    ensures
+        ({
+            let s = sum_outer_sp_spec(row_outer_sp, row_len, a, c);
+            -(a * 0x000F_FFFF_FFFF_FFFFint) <= (s as int) <= a * 0x000F_FFFF_FFFF_FFFFint
+            && sat_sub_chain_spec(cur_r, row_outer_sp, row_len, a, c) as int == (cur_r as int) - (s as int)
+        }),
+    decreases a,
+{
+    reveal(crate::predictor::sat_signed_spec);
+    if a > 0 {
+        lemma_sat_sub_chain_eq_sub_sum(cur_r, row_outer_sp, row_len, a - 1, c);
+    }
+}
+
+/// Check if row-structured `Uniform` + `all_valid` fast path applies.
+fn can_use_row_uniform_fast_exec(
+    eff_shape: &[usize],
+    strides: &[usize],
+    n: usize,
+    all_valid: bool,
+    scale: Rev0DitherScale<'_>,
+) -> (ok: bool)
+    requires
+        eff_shape@.len() == strides@.len(),
+        eff_shape@.len() <= 15,
+    ensures
+        ok ==> (
+            all_valid
+            && matches!(scale, Rev0DitherScale::Uniform)
+            && eff_shape@.len() >= 1
+            && eff_shape@[eff_shape@.len() - 1] >= 1
+            && strides@[eff_shape@.len() - 1] == 1
+            && (n as nat) % (eff_shape@[eff_shape@.len() - 1] as nat) == 0
+            && forall|a: int| 0 <= a < eff_shape@.len() - 1 ==>
+                (#[trigger] strides@[a] as nat) % (eff_shape@[eff_shape@.len() - 1] as nat) == 0
+        ),
+{
+    if !all_valid || !matches!(scale, Rev0DitherScale::Uniform) {
+        return false;
+    }
+    let m = eff_shape.len();
+    if m == 0 || eff_shape[m - 1] == 0 || strides[m - 1] != 1 {
+        return false;
+    }
+    let row_len = eff_shape[m - 1];
+    if n % row_len != 0 {
+        return false;
+    }
+    let mut a: usize = 0;
+    while a < m - 1
+        invariant
+            0 <= a <= m - 1,
+            m == eff_shape@.len(),
+            m == strides@.len(),
+            row_len == eff_shape@[m - 1],
+            row_len >= 1,
+            forall|k: int| 0 <= k < a ==> (#[trigger] strides@[k] as nat) % (row_len as nat) == 0,
+        decreases (m - 1) - a,
+    {
+        if strides[a] % row_len != 0 {
+            return false;
+        }
+        a += 1;
+    }
+    true
 }
 
 #[verifier::opaque]
@@ -4604,6 +5984,568 @@ pub open spec fn decode_dither_pipe_run_spec(
     )
 }
 
+proof fn lemma_advance_coord_loop_frame(
+    eff_shape: Seq<usize>,
+    coord: Seq<usize>,
+    ca_rev: nat,
+    k: int,
+)
+    requires
+        eff_shape.len() == coord.len(),
+        ca_rev <= coord.len(),
+        (ca_rev as int) <= k < coord.len(),
+    ensures
+        advance_dither_coord_loop_spec(eff_shape, coord, ca_rev).len() == coord.len(),
+        advance_dither_coord_loop_spec(eff_shape, coord, ca_rev)[k] == coord[k],
+    decreases ca_rev,
+{
+    reveal_with_fuel(advance_dither_coord_loop_spec, 1);
+    if ca_rev > 0 {
+        let d_idx: int = (ca_rev - 1) as int;
+        let c_cur: usize = coord[d_idx];
+        let next_c: usize = if c_cur < usize::MAX { (c_cur + 1) as usize } else { 0usize };
+        if next_c < eff_shape[d_idx] {
+            assert(d_idx != k);
+        } else {
+            lemma_advance_coord_loop_frame(eff_shape, coord.update(d_idx, 0usize), (ca_rev - 1) as nat, k);
+        }
+    }
+}
+
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(120))]
+fn decode_dither_pipe_run_uniform_row_exec<'r>(
+    d0_init: PipeBandDecoderRev0<'r>,
+    d1_init: PipeBandDecoderRev0<'r>,
+    d2_init: PipeBandDecoderRev0<'r>,
+    tau: u8,
+    u_q8_perm: &[i64],
+    fg_valid: &[bool],
+    eff_shape: &[usize],
+    strides: &[usize],
+    dc: &DitherDcRev0,
+    preds: &[DitherAxisPred],
+    a1s: &[i32],
+    Ghost(data): Ghost<Seq<u8>>,
+) -> (res: Result<Vec<i64>, LpcodecError>)
+    requires
+        d0_init.wf_for(data),
+        d1_init.wf_for(data),
+        d2_init.wf_for(data),
+        u_q8_perm@.len() == fg_valid@.len(),
+        forall|k: int| 0 <= k < fg_valid@.len() ==> #[trigger] fg_valid@[k],
+        eff_shape@.len() == strides@.len(),
+        preds@.len() == eff_shape@.len(),
+        a1s@.len() == eff_shape@.len(),
+        1 <= eff_shape@.len() <= 15,
+        u_q8_perm@.len() <= (usize::MAX / 32),
+        dc.wf(eff_shape@),
+        eff_shape@[eff_shape@.len() - 1] >= 1,
+        strides@[eff_shape@.len() - 1] == 1,
+        (u_q8_perm@.len() as nat) % (eff_shape@[eff_shape@.len() - 1] as nat) == 0,
+        forall|a: int| 0 <= a < eff_shape@.len() - 1 ==>
+            (#[trigger] strides@[a] as nat) % (eff_shape@[eff_shape@.len() - 1] as nat) == 0,
+        forall|a: int| 0 <= a < strides@.len() ==> 1 <= (#[trigger] strides@[a] as nat) <= u_q8_perm@.len() + 1,
+        forall|k: int| 0 <= k < a1s@.len() ==> -15 <= #[trigger] a1s@[k] <= 16,
+        forall|k: int| 0 <= k < preds@.len() ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+    ensures
+        match res {
+            Ok(qv) => {
+                qv@.len() == u_q8_perm@.len()
+                && decode_dither_pipe_run_spec(
+                    bytes_bits(data),
+                    d0_init.spec_view(),
+                    d1_init.spec_view(),
+                    d2_init.spec_view(),
+                    tau,
+                    u_q8_perm@,
+                    fg_valid@,
+                    eff_shape@,
+                    strides@,
+                    Rev0DitherScaleSpec::Uniform,
+                    dc.spec_view(),
+                    preds@,
+                    a1s@,
+                    u_q8_perm@.len() as usize,
+                    eff_shape@.len() as usize,
+                ) == Some(qv@)
+            }
+            Err(_) => {
+                decode_dither_pipe_run_spec(
+                    bytes_bits(data),
+                    d0_init.spec_view(),
+                    d1_init.spec_view(),
+                    d2_init.spec_view(),
+                    tau,
+                    u_q8_perm@,
+                    fg_valid@,
+                    eff_shape@,
+                    strides@,
+                    Rev0DitherScaleSpec::Uniform,
+                    dc.spec_view(),
+                    preds@,
+                    a1s@,
+                    u_q8_perm@.len() as usize,
+                    eff_shape@.len() as usize,
+                ).is_none()
+            }
+        },
+{
+    proof { reveal(decode_dither_pipe_run_spec); }
+    let ghost bb = bytes_bits(data);
+    let ghost st0_0 = d0_init.spec_view();
+    let ghost st1_0 = d1_init.spec_view();
+    let ghost st2_0 = d2_init.spec_view();
+    let mut d0 = d0_init;
+    let mut d1 = d1_init;
+    let mut d2 = d2_init;
+    let n = u_q8_perm.len();
+    let m = eff_shape.len();
+    let outer_m = m - 1;
+    let row_len = eff_shape[outer_m];
+    let ghost all_true = Seq::new(n as nat, |_k: int| true);
+    proof {
+        assert(fg_valid@ =~= all_true);
+        assert((n as nat) * (m as nat) <= usize::MAX as nat) by (nonlinear_arith)
+            requires n <= (usize::MAX / 32), m <= 15;
+    }
+    if n == 0 {
+        let q_vals = make_zero_i64_vec_dither(0);
+        if let Err(e) = d0.finish_exact(Ghost(data)) {
+            proof { reveal_with_fuel(decode_dither_pipe_loop_spec, 1); }
+            return Err(e);
+        }
+        if let Err(e) = d1.finish_exact(Ghost(data)) {
+            proof { reveal_with_fuel(decode_dither_pipe_loop_spec, 1); }
+            return Err(e);
+        }
+        if let Err(e) = d2.finish_exact(Ghost(data)) {
+            proof { reveal_with_fuel(decode_dither_pipe_loop_spec, 1); }
+            return Err(e);
+        }
+        proof {
+            reveal_with_fuel(decode_dither_pipe_loop_spec, 1);
+            assert(q_vals@ =~= Seq::new(0nat, |_i: int| 0i64));
+        }
+        return Ok(q_vals);
+    }
+    proof {
+        assert(row_len <= n) by {
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(n as int, row_len as int);
+            assert((n as int) / (row_len as int) >= 1) by (nonlinear_arith)
+                requires (n as int) == (row_len as int) * ((n as int) / (row_len as int)), n >= 1, row_len >= 1;
+            assert((n as int) >= (row_len as int)) by (nonlinear_arith)
+                requires (n as int) == (row_len as int) * ((n as int) / (row_len as int)), (n as int) / (row_len as int) >= 1, row_len >= 1;
+        };
+        assert((outer_m as nat) * (row_len as nat) <= usize::MAX as nat) by (nonlinear_arith)
+            requires outer_m < 15, row_len <= n, n <= usize::MAX / 32;
+    }
+    let mut q_vals = make_zero_i64_vec_dither(n);
+    let mut wf = DitherWavefront::new(eff_shape, strides, preds, n, m);
+    let mut flat_stages: Ghost<Seq<i64>> = Ghost(Seq::new((n as nat) * (m as nat), |_i: int| 0i64));
+    let mut coord = make_zero_usize_vec_dither(m);
+    let mut row_outer_sp = make_zero_i64_vec_dither(outer_m * row_len);
+    let mut row_outer_sum = make_zero_i64_vec_dither(row_len);
+    let mut row_cur_r = make_zero_i64_vec_dither(row_len);
+
+    let last_pred = preds[outer_m];
+    let last_a1 = a1s[outer_m];
+    let last_mode_tag: u8 = match last_pred {
+        DitherAxisPred::Zero => 0u8,
+        DitherAxisPred::Ema(_) => 1u8,
+        DitherAxisPred::Ar2(_) => 2u8,
+    };
+    let (last_c1, last_c2): (i32, i32) = match last_pred {
+        DitherAxisPred::Ar2(c_ar) => (c_ar.c1, c_ar.c2),
+        _ => (0i32, 0i32),
+    };
+    let last_m_sh: u8 = match last_pred {
+        DitherAxisPred::Ema(m_sh) => m_sh,
+        _ => 1u8,
+    };
+
+    let mut row_base: usize = 0;
+    while row_base < n
+        invariant
+            d0.wf_for(data),
+            d1.wf_for(data),
+            d2.wf_for(data),
+            bb == bytes_bits(data),
+            st0_0 == d0_init.spec_view(),
+            st1_0 == d1_init.spec_view(),
+            st2_0 == d2_init.spec_view(),
+            0 <= row_base <= n,
+            (row_base as nat) % (row_len as nat) == 0,
+            1 <= row_len <= n,
+            (n as nat) % (row_len as nat) == 0,
+            n == u_q8_perm@.len(),
+            n <= (usize::MAX / 32),
+            m == eff_shape@.len(),
+            1 <= m <= 15,
+            outer_m + 1 == m,
+            row_len == eff_shape@[outer_m as int],
+            strides@[outer_m as int] == 1,
+            dc.wf(eff_shape@),
+            fg_valid@ == all_true,
+            all_true == Seq::new(n as nat, |_k: int| true),
+            strides@.len() == m,
+            preds@.len() == m,
+            a1s@.len() == m,
+            q_vals@.len() == n,
+            coord@.len() == m,
+            coord@[outer_m as int] == 0,
+            row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
+            row_outer_sum@.len() == row_len,
+            row_cur_r@.len() == row_len,
+            flat_stages@.len() == (n as nat) * (m as nat),
+            wf.wf_outer_meta(eff_shape@, strides@, preds@, outer_m, row_base as nat),
+            wf.matches_outer_stages(flat_stages@, row_base as nat, n, outer_m),
+            last_pred == preds@[outer_m as int],
+            last_a1 == a1s@[outer_m as int],
+            last_mode_tag == match last_pred {
+                DitherAxisPred::Zero => 0u8,
+                DitherAxisPred::Ema(_) => 1u8,
+                DitherAxisPred::Ar2(_) => 2u8,
+            },
+            match last_pred {
+                DitherAxisPred::Ar2(c_ar) => last_c1 == c_ar.c1 && last_c2 == c_ar.c2,
+                _ => true,
+            },
+            match last_pred {
+                DitherAxisPred::Ema(m_sh) => last_m_sh == m_sh,
+                _ => true,
+            },
+            forall|a: int| 0 <= a < outer_m ==>
+                (#[trigger] strides@[a] as nat) % (row_len as nat) == 0,
+            forall|a: int| 0 <= a < m ==> 1 <= (#[trigger] strides@[a] as nat) <= (n as nat) + 1,
+            forall|k: int| 0 <= k < m ==> -15 <= #[trigger] a1s@[k] <= 16,
+            forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+            decode_dither_pipe_run_spec(
+                bb, st0_0, st1_0, st2_0, tau, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@, n, m,
+            ) == decode_dither_pipe_loop_spec(
+                bb, d0.spec_view(), d1.spec_view(), d2.spec_view(), tau,
+                u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
+                row_base as nat, n, m, coord@, flat_stages@, q_vals@,
+            ),
+        decreases n - row_base,
+    {
+        proof {
+            assert(row_base + row_len <= n) by {
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod(row_base as int, row_len as int);
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod(n as int, row_len as int);
+                let qb = (row_base as int) / (row_len as int);
+                let qn = (n as int) / (row_len as int);
+                assert(qb < qn) by (nonlinear_arith)
+                    requires (row_base as int) == (row_len as int) * qb,
+                             (n as int) == (row_len as int) * qn,
+                             row_base < n, row_len >= 1;
+                assert((row_base as int) + (row_len as int) <= (n as int)) by (nonlinear_arith)
+                    requires (row_base as int) == (row_len as int) * qb,
+                             (n as int) == (row_len as int) * qn,
+                             qb + 1 <= qn, row_len >= 1;
+            };
+        }
+        let ghost row_start_stages = flat_stages@;
+        let row_safe = wf.eval_outer_row_exec(
+            eff_shape, strides, preds, a1s, &coord,
+            row_base, row_len, outer_m, n,
+            &mut row_outer_sum, &mut row_outer_sp,
+            Ghost(row_start_stages),
+        );
+        let mut last_s1: i64 = 0;
+        let mut last_s2: i64 = 0;
+        let mut c: usize = 0;
+        proof {
+            assert(coord@.update(outer_m as int, 0usize) =~= coord@);
+            assert(row_outer_sp@.len() <= usize::MAX as nat) by (nonlinear_arith)
+                requires row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
+                         outer_m < 15, row_len <= n, n <= usize::MAX / 32;
+        }
+        while c < row_len
+            invariant
+                d0.wf_for(data),
+                d1.wf_for(data),
+                d2.wf_for(data),
+                bb == bytes_bits(data),
+                st0_0 == d0_init.spec_view(),
+                st1_0 == d1_init.spec_view(),
+                st2_0 == d2_init.spec_view(),
+                0 <= c <= row_len,
+                1 <= row_len <= n,
+                row_base + row_len <= n,
+                (row_base as nat) % (row_len as nat) == 0,
+                n == u_q8_perm@.len(),
+                n <= (usize::MAX / 32),
+                m == eff_shape@.len(),
+                1 <= m <= 15,
+                outer_m + 1 == m,
+                row_len == eff_shape@[outer_m as int],
+                strides@[outer_m as int] == 1,
+                dc.wf(eff_shape@),
+                fg_valid@ == all_true,
+                all_true == Seq::new(n as nat, |_k: int| true),
+                strides@.len() == m,
+                preds@.len() == m,
+                a1s@.len() == m,
+                q_vals@.len() == n,
+                coord@.len() == m,
+                coord@[outer_m as int] == 0,
+                row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
+                row_outer_sp@.len() <= usize::MAX as nat,
+                row_outer_sum@.len() == row_len,
+                row_cur_r@.len() == row_len,
+                flat_stages@.len() == (n as nat) * (m as nat),
+                row_start_stages.len() == (n as nat) * (m as nat),
+                last_pred == preds@[outer_m as int],
+                last_a1 == a1s@[outer_m as int],
+                last_mode_tag == match last_pred {
+                    DitherAxisPred::Zero => 0u8,
+                    DitherAxisPred::Ema(_) => 1u8,
+                    DitherAxisPred::Ar2(_) => 2u8,
+                },
+                match last_pred {
+                    DitherAxisPred::Ar2(c_ar) => last_c1 == c_ar.c1 && last_c2 == c_ar.c2,
+                    _ => true,
+                },
+                match last_pred {
+                    DitherAxisPred::Ema(m_sh) => last_m_sh == m_sh,
+                    _ => true,
+                },
+                forall|a: int| 0 <= a < outer_m ==>
+                    (#[trigger] strides@[a] as nat) % (row_len as nat) == 0,
+                forall|a: int| 0 <= a < m ==> 1 <= (#[trigger] strides@[a] as nat) <= (n as nat) + 1,
+                forall|k: int| 0 <= k < m ==> -15 <= #[trigger] a1s@[k] <= 16,
+                forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+                c >= 1 ==> last_s1 == flat_stages@[(outer_m as int) * (n as int) + (row_base + c - 1) as int],
+                c >= 2 ==> last_s2 == flat_stages@[(outer_m as int) * (n as int) + (row_base + c - 2) as int],
+                forall|k: int, t: int| 0 <= k < outer_m && 0 <= t < row_base ==>
+                    #[trigger] flat_stages@[k * (n as int) + t] == row_start_stages[k * (n as int) + t],
+                forall|k: int, cc: int| 0 <= k < outer_m && 0 <= cc < c ==> ({
+                    let cur_k = sat_sub_chain_spec(row_cur_r@[cc], row_outer_sp@, row_len as int, k, cc);
+                    let sp_k = row_outer_sp@[k * (row_len as int) + cc];
+                    let st_k = strides@[k];
+                    let stored = match preds@[k] {
+                        DitherAxisPred::Ema(m_sh) =>
+                            if coord@[k] >= 1 && row_base + cc >= st_k {
+                                ema_round_step_sat64_spec(sp_k, cur_k, m_sh)
+                            } else { cur_k },
+                        _ => cur_k,
+                    };
+                    #[trigger] flat_stages@[k * (n as int) + (row_base as int) + cc] == stored
+                }),
+                forall|cc: int| 0 <= cc < row_len ==>
+                    #[trigger] row_outer_sum@[cc] == sum_outer_sp_spec(row_outer_sp@, row_len as int, outer_m as int, cc),
+                row_safe ==> (forall|k: int, cc: int|
+                    0 <= k < outer_m && 0 <= cc < row_len ==> (
+                        -0x000F_FFFF_FFFF_FFFFi64 <= #[trigger] row_outer_sp@[k * (row_len as int) + cc]
+                        && row_outer_sp@[k * (row_len as int) + cc] <= 0x000F_FFFF_FFFF_FFFFi64
+                    )),
+                forall|cc: int| 0 <= cc < row_len ==> ({
+                    let sp_c = Seq::new(outer_m as nat, |a: int| row_outer_sp@[a * (row_len as int) + cc]);
+                    let coord_cc = coord@.update(outer_m as int, cc as usize);
+                    eval_dither_stage_preds_loop_spec(
+                        eff_shape@, strides@, preds@, a1s@, coord_cc, all_true,
+                        row_start_stages, (row_base + cc) as usize, n, outer_m,
+                        0, Seq::empty(), 0i64,
+                    ) == (sp_c, #[trigger] row_outer_sum@[cc])
+                }),
+                c < row_len ==> decode_dither_pipe_run_spec(
+                    bb, st0_0, st1_0, st2_0, tau, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@, n, m,
+                ) == decode_dither_pipe_loop_spec(
+                    bb, d0.spec_view(), d1.spec_view(), d2.spec_view(), tau,
+                    u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
+                    (row_base + c) as nat, n, m, coord@.update(outer_m as int, c), flat_stages@, q_vals@,
+                ),
+                c == row_len ==> decode_dither_pipe_run_spec(
+                    bb, st0_0, st1_0, st2_0, tau, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@, n, m,
+                ) == decode_dither_pipe_loop_spec(
+                    bb, d0.spec_view(), d1.spec_view(), d2.spec_view(), tau,
+                    u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
+                    (row_base + row_len) as nat, n, m,
+                    advance_dither_coord_spec(eff_shape@, coord@.update(outer_m as int, (row_len - 1) as usize), m),
+                    flat_stages@, q_vals@,
+                ),
+            decreases row_len - c,
+        {
+            let idx = row_base + c;
+            let p_last: i64 = if last_mode_tag == 0 {
+                0i64
+            } else if last_mode_tag == 1 {
+                if c >= 1 { last_s1 } else { 0i64 }
+            } else if c >= 2 {
+                if last_c1 == 0 && last_c2 == 0 {
+                    0i64
+                } else {
+                    eval_q4_pair_sat64(last_s1, last_s2, last_c1, last_c2)
+                }
+            } else if c >= 1 {
+                if last_a1 == 0 {
+                    0i64
+                } else {
+                    eval_q4_1lag_sat64(last_s1, last_a1)
+                }
+            } else {
+                0i64
+            };
+            let outer_sum_c = row_outer_sum[c];
+            let y_hat_q8 = sat_add_i64(outer_sum_c, p_last);
+            let u_q8_i = u_q8_perm[idx];
+            let (q_hat, dist, fn_b) = uniform_q8_predict_q(y_hat_q8, u_q8_i);
+            let ghost coord_c = coord@.update(outer_m as int, c);
+            let ghost sp_outer = Seq::new(outer_m as nat, |a: int| row_outer_sp@[a * (row_len as int) + (c as int)]);
+            let ghost sp_full = sp_outer.push(p_last);
+            proof {
+                reveal_with_fuel(decode_dither_pipe_loop_spec, 1);
+                reveal(eval_dither_stage_preds_spec);
+                reveal(eval_scale_predict_q_rev0_spec);
+                reveal(eval_scale_recon_y_q8_rev0_spec);
+                lemma_eval_outer_preds_frame(
+                    eff_shape@, strides@, preds@, a1s@, coord_c, all_true,
+                    row_start_stages, flat_stages@, row_base, row_len, c, n, outer_m,
+                    0, Seq::empty(), 0i64, sp_outer, outer_sum_c,
+                );
+                reveal_with_fuel(eval_dither_stage_preds_loop_spec, 2);
+                if c >= 1 {
+                    assert(idx >= 1 && all_true[(idx - 1) as int]);
+                }
+                if c >= 2 {
+                    assert(idx >= 2 && all_true[(idx - 2) as int]);
+                }
+                assert(eval_dither_axis_pred_spec(
+                    eff_shape@, strides@, preds@, a1s@, coord_c, all_true, flat_stages@, outer_m, idx, n,
+                ) == p_last);
+                assert(eval_dither_stage_preds_spec(
+                    eff_shape@, strides@, preds@, a1s@, coord_c, all_true, flat_stages@, idx, n, m,
+                ) == (sp_full, y_hat_q8));
+            }
+            let r_i: i64 = if dist > tau {
+                0i64
+            } else {
+                let bi = pipe_band_index(dist);
+                let r_res = if bi == 0 {
+                    d0.next_residual(fn_b, Ghost(data))
+                } else if bi == 1 {
+                    d1.next_residual(fn_b, Ghost(data))
+                } else {
+                    d2.next_residual(fn_b, Ghost(data))
+                };
+                match r_res {
+                    Ok(v) => v,
+                    Err(e) => {
+                        proof { reveal_with_fuel(decode_dither_pipe_loop_spec, 1); }
+                        return Err(e);
+                    }
+                }
+            };
+            let qi = wrapping_add_i64_exec(q_hat, r_i);
+            q_vals.set(idx, qi);
+            let cur_r = sat_sub_i64(sat_mul_256_i64(qi), u_q8_i);
+            row_cur_r.set(c, cur_r);
+            let last_in = eval_last_in_row_exec(
+                cur_r, outer_sum_c, &row_outer_sp, row_len, outer_m, c, row_safe,
+            );
+            let stored_last = if last_mode_tag == 1 && c >= 1 {
+                ema_round_step_sat64(p_last, last_in, last_m_sh)
+            } else {
+                last_in
+            };
+            last_s2 = last_s1;
+            last_s1 = stored_last;
+            let ghost next_stages = update_dither_stages_spec(
+                strides@, preds@, coord_c, all_true, sp_full, flat_stages@, cur_r, idx, n, m,
+            );
+            proof {
+                reveal(update_dither_stages_spec);
+                lemma_update_row_elem_props(
+                    strides@, preds@, coord_c, all_true, sp_full, row_outer_sp@,
+                    flat_stages@, cur_r, row_base, row_len, c, n, outer_m, 0,
+                );
+                assert forall|k: int, cc: int| 0 <= k < outer_m && 0 <= cc < (c + 1) as int implies ({
+                    let cur_k = sat_sub_chain_spec(row_cur_r@[cc], row_outer_sp@, row_len as int, k, cc);
+                    let sp_k = row_outer_sp@[k * (row_len as int) + cc];
+                    let st_k = strides@[k];
+                    let stored = match preds@[k] {
+                        DitherAxisPred::Ema(m_sh) =>
+                            if coord@[k] >= 1 && row_base + cc >= st_k {
+                                ema_round_step_sat64_spec(sp_k, cur_k, m_sh)
+                            } else { cur_k },
+                        _ => cur_k,
+                    };
+                    #[trigger] next_stages[k * (n as int) + (row_base as int) + cc] == stored
+                }) by {
+                    let t_cc: int = (row_base as int) + cc;
+                    assert(k * (n as int) + (row_base as int) + cc == k * (n as int) + t_cc);
+                    if cc < c as int {
+                        assert(t_cc != idx as int);
+                        assert(next_stages[k * (n as int) + t_cc] == flat_stages@[k * (n as int) + t_cc]);
+                    } else {
+                        assert(cc == c as int && t_cc == idx as int);
+                        assert(coord_c[k] == coord@[k]);
+                        assert(row_cur_r@[cc] == cur_r);
+                    }
+                };
+                if c + 1 < row_len {
+                    reveal(advance_dither_coord_spec);
+                    reveal_with_fuel(advance_dither_coord_loop_spec, 1);
+                    assert(advance_dither_coord_spec(eff_shape@, coord_c, m)
+                        =~= coord@.update(outer_m as int, (c + 1) as usize));
+                } else {
+                    assert(c + 1 == row_len);
+                    assert(coord_c =~= coord@.update(outer_m as int, (row_len - 1) as usize));
+                }
+            }
+            flat_stages = Ghost(next_stages);
+            c += 1;
+        }
+        wf.update_outer_row_exec(
+            eff_shape, strides, preds, &coord, &row_cur_r, &row_outer_sp,
+            row_base, row_len, outer_m, n, Ghost(flat_stages@),
+        );
+        let ghost pre_coord = coord@;
+        coord.set(outer_m, row_len - 1);
+        advance_dither_coord_exec(eff_shape, &mut coord, m);
+        proof {
+            reveal(advance_dither_coord_spec);
+            reveal_with_fuel(advance_dither_coord_loop_spec, 1);
+            let c_end = pre_coord.update(outer_m as int, (row_len - 1) as usize);
+            assert(c_end.update(outer_m as int, 0usize) =~= pre_coord);
+            assert(coord@ == advance_dither_coord_loop_spec(eff_shape@, pre_coord, outer_m as nat));
+            lemma_advance_coord_loop_frame(eff_shape@, pre_coord, outer_m as nat, outer_m as int);
+            assert(coord@[outer_m as int] == 0usize);
+            assert(coord@.update(outer_m as int, 0usize) =~= coord@);
+            // Update row_base mod row_len:
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(row_base as int, row_len as int);
+            let qb = (row_base as int) / (row_len as int);
+            assert((row_base as int) + (row_len as int) == (qb + 1) * (row_len as int) + 0) by (nonlinear_arith)
+                requires (row_base as int) == (row_len as int) * qb;
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                (row_base as int) + (row_len as int), row_len as int, qb + 1, 0,
+            );
+        }
+        row_base += row_len;
+    }
+    if let Err(e) = d0.finish_exact(Ghost(data)) {
+        proof { reveal_with_fuel(decode_dither_pipe_loop_spec, 1); }
+        return Err(e);
+    }
+    if let Err(e) = d1.finish_exact(Ghost(data)) {
+        proof { reveal_with_fuel(decode_dither_pipe_loop_spec, 1); }
+        return Err(e);
+    }
+    if let Err(e) = d2.finish_exact(Ghost(data)) {
+        proof { reveal_with_fuel(decode_dither_pipe_loop_spec, 1); }
+        return Err(e);
+    }
+    proof { reveal_with_fuel(decode_dither_pipe_loop_spec, 1); }
+    Ok(q_vals)
+}
+
 #[cfg_attr(verus_only, verifier::spinoff_prover)]
 #[cfg_attr(verus_only, verifier::rlimit(80))]
 fn decode_dither_pipe_run_exec<'r, 'a>(
@@ -4693,11 +6635,6 @@ fn decode_dither_pipe_run_exec<'r, 'a>(
         assert((n as nat) * (m as nat) <= usize::MAX as nat) by (nonlinear_arith)
             requires n <= (usize::MAX / 32), m <= 15;
     }
-    let mut q_vals = make_zero_i64_vec_dither(n);
-    let mut wf = DitherWavefront::new(eff_shape, strides, preds, n, m);
-    let mut flat_stages: Ghost<Seq<i64>> = Ghost(Seq::new((n as nat) * (m as nat), |_i: int| 0i64));
-    let mut coord = make_zero_usize_vec_dither(m);
-    let mut stage_preds = make_zero_i64_vec_dither(m);
     let mut all_valid = true;
     let mut vi: usize = 0;
     while vi < n && all_valid
@@ -4712,6 +6649,16 @@ fn decode_dither_pipe_run_exec<'r, 'a>(
         }
         vi += 1;
     }
+    if can_use_row_uniform_fast_exec(eff_shape, strides, n, all_valid, scale) {
+        return decode_dither_pipe_run_uniform_row_exec(
+            d0, d1, d2, tau, u_q8_perm, fg_valid, eff_shape, strides, dc, preds, a1s, Ghost(data),
+        );
+    }
+    let mut q_vals = make_zero_i64_vec_dither(n);
+    let mut wf = DitherWavefront::new(eff_shape, strides, preds, n, m);
+    let mut flat_stages: Ghost<Seq<i64>> = Ghost(Seq::new((n as nat) * (m as nat), |_i: int| 0i64));
+    let mut coord = make_zero_usize_vec_dither(m);
+    let mut stage_preds = make_zero_i64_vec_dither(m);
 
     let mut idx: usize = 0;
     while idx < n
@@ -6278,6 +8225,435 @@ pub open spec fn reconstruct_dither_nonpipe_rev0_spec(
 }
 
 #[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(120))]
+fn reconstruct_dither_nonpipe_uniform_row_exec(
+    res_vec: &[i64],
+    u_q8_perm: &[i64],
+    fg_valid: &[bool],
+    eff_shape: &[usize],
+    strides: &[usize],
+    dc: &DitherDcRev0,
+    preds: &[DitherAxisPred],
+    a1s: &[i32],
+) -> (qv: Vec<i64>)
+    requires
+        res_vec@.len() == u_q8_perm@.len(),
+        u_q8_perm@.len() == fg_valid@.len(),
+        forall|k: int| 0 <= k < fg_valid@.len() ==> #[trigger] fg_valid@[k],
+        eff_shape@.len() == strides@.len(),
+        preds@.len() == eff_shape@.len(),
+        a1s@.len() == eff_shape@.len(),
+        1 <= eff_shape@.len() <= 15,
+        u_q8_perm@.len() <= (usize::MAX / 32),
+        dc.wf(eff_shape@),
+        eff_shape@[eff_shape@.len() - 1] >= 1,
+        strides@[eff_shape@.len() - 1] == 1,
+        (u_q8_perm@.len() as nat) % (eff_shape@[eff_shape@.len() - 1] as nat) == 0,
+        forall|a: int| 0 <= a < eff_shape@.len() - 1 ==>
+            (#[trigger] strides@[a] as nat) % (eff_shape@[eff_shape@.len() - 1] as nat) == 0,
+        forall|a: int| 0 <= a < strides@.len() ==> 1 <= (#[trigger] strides@[a] as nat) <= u_q8_perm@.len() + 1,
+        forall|k: int| 0 <= k < a1s@.len() ==> -15 <= #[trigger] a1s@[k] <= 16,
+        forall|k: int| 0 <= k < preds@.len() ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+    ensures
+        qv@.len() == u_q8_perm@.len(),
+        qv@ == reconstruct_dither_nonpipe_rev0_spec(
+            res_vec@,
+            u_q8_perm@,
+            fg_valid@,
+            eff_shape@,
+            strides@,
+            Rev0DitherScaleSpec::Uniform,
+            dc.spec_view(),
+            preds@,
+            a1s@,
+        ),
+{
+    proof { reveal(reconstruct_dither_nonpipe_rev0_spec); }
+    let n = u_q8_perm.len();
+    let m = eff_shape.len();
+    let outer_m = m - 1;
+    let row_len = eff_shape[outer_m];
+    let ghost all_true = Seq::new(n as nat, |_k: int| true);
+    proof {
+        assert(fg_valid@ =~= all_true);
+        assert((n as nat) * (m as nat) <= usize::MAX as nat) by (nonlinear_arith)
+            requires n <= (usize::MAX / 32), m <= 15;
+    }
+    if n == 0 {
+        proof { reveal_with_fuel(reconstruct_dither_nonpipe_loop_spec, 1); }
+        return make_zero_i64_vec_dither(0);
+    }
+    proof {
+        assert(row_len <= n) by {
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(n as int, row_len as int);
+            assert((n as int) / (row_len as int) >= 1) by (nonlinear_arith)
+                requires (n as int) == (row_len as int) * ((n as int) / (row_len as int)), n >= 1, row_len >= 1;
+            assert((n as int) >= (row_len as int)) by (nonlinear_arith)
+                requires (n as int) == (row_len as int) * ((n as int) / (row_len as int)), (n as int) / (row_len as int) >= 1, row_len >= 1;
+        };
+        assert((outer_m as nat) * (row_len as nat) <= usize::MAX as nat) by (nonlinear_arith)
+            requires outer_m < 15, row_len <= n, n <= usize::MAX / 32;
+    }
+    let mut q_vals = make_zero_i64_vec_dither(n);
+    let mut wf = DitherWavefront::new(eff_shape, strides, preds, n, m);
+    let mut flat_stages: Ghost<Seq<i64>> = Ghost(Seq::new((n as nat) * (m as nat), |_i: int| 0i64));
+    let mut coord = make_zero_usize_vec_dither(m);
+    let mut row_outer_sp = make_zero_i64_vec_dither(outer_m * row_len);
+    let mut row_outer_sum = make_zero_i64_vec_dither(row_len);
+    let mut row_cur_r = make_zero_i64_vec_dither(row_len);
+
+    let last_pred = preds[outer_m];
+    let last_a1 = a1s[outer_m];
+    let last_mode_tag: u8 = match last_pred {
+        DitherAxisPred::Zero => 0u8,
+        DitherAxisPred::Ema(_) => 1u8,
+        DitherAxisPred::Ar2(_) => 2u8,
+    };
+    let (last_c1, last_c2): (i32, i32) = match last_pred {
+        DitherAxisPred::Ar2(c_ar) => (c_ar.c1, c_ar.c2),
+        _ => (0i32, 0i32),
+    };
+    let last_m_sh: u8 = match last_pred {
+        DitherAxisPred::Ema(m_sh) => m_sh,
+        _ => 1u8,
+    };
+
+    let mut row_base: usize = 0;
+    while row_base < n
+        invariant
+            0 <= row_base <= n,
+            (row_base as nat) % (row_len as nat) == 0,
+            1 <= row_len <= n,
+            (n as nat) % (row_len as nat) == 0,
+            n == u_q8_perm@.len(),
+            n <= (usize::MAX / 32),
+            m == eff_shape@.len(),
+            1 <= m <= 15,
+            outer_m + 1 == m,
+            row_len == eff_shape@[outer_m as int],
+            strides@[outer_m as int] == 1,
+            dc.wf(eff_shape@),
+            res_vec@.len() == n,
+            fg_valid@ == all_true,
+            all_true == Seq::new(n as nat, |_k: int| true),
+            strides@.len() == m,
+            preds@.len() == m,
+            a1s@.len() == m,
+            q_vals@.len() == n,
+            coord@.len() == m,
+            coord@[outer_m as int] == 0,
+            row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
+            row_outer_sum@.len() == row_len,
+            row_cur_r@.len() == row_len,
+            flat_stages@.len() == (n as nat) * (m as nat),
+            wf.wf_outer_meta(eff_shape@, strides@, preds@, outer_m, row_base as nat),
+            wf.matches_outer_stages(flat_stages@, row_base as nat, n, outer_m),
+            last_pred == preds@[outer_m as int],
+            last_a1 == a1s@[outer_m as int],
+            last_mode_tag == match last_pred {
+                DitherAxisPred::Zero => 0u8,
+                DitherAxisPred::Ema(_) => 1u8,
+                DitherAxisPred::Ar2(_) => 2u8,
+            },
+            match last_pred {
+                DitherAxisPred::Ar2(c_ar) => last_c1 == c_ar.c1 && last_c2 == c_ar.c2,
+                _ => true,
+            },
+            match last_pred {
+                DitherAxisPred::Ema(m_sh) => last_m_sh == m_sh,
+                _ => true,
+            },
+            forall|a: int| 0 <= a < outer_m ==>
+                (#[trigger] strides@[a] as nat) % (row_len as nat) == 0,
+            forall|a: int| 0 <= a < m ==> 1 <= (#[trigger] strides@[a] as nat) <= (n as nat) + 1,
+            forall|k: int| 0 <= k < m ==> -15 <= #[trigger] a1s@[k] <= 16,
+            forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+            reconstruct_dither_nonpipe_rev0_spec(
+                res_vec@, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
+            ) == reconstruct_dither_nonpipe_loop_spec(
+                res_vec@, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
+                row_base as nat, n, m, coord@, flat_stages@, q_vals@,
+            ),
+        decreases n - row_base,
+    {
+        proof {
+            assert(row_base + row_len <= n) by {
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod(row_base as int, row_len as int);
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod(n as int, row_len as int);
+                let qb = (row_base as int) / (row_len as int);
+                let qn = (n as int) / (row_len as int);
+                assert(qb < qn) by (nonlinear_arith)
+                    requires (row_base as int) == (row_len as int) * qb,
+                             (n as int) == (row_len as int) * qn,
+                             row_base < n, row_len >= 1;
+                assert((row_base as int) + (row_len as int) <= (n as int)) by (nonlinear_arith)
+                    requires (row_base as int) == (row_len as int) * qb,
+                             (n as int) == (row_len as int) * qn,
+                             qb + 1 <= qn, row_len >= 1;
+            };
+        }
+        let ghost row_start_stages = flat_stages@;
+        let row_safe = wf.eval_outer_row_exec(
+            eff_shape, strides, preds, a1s, &coord,
+            row_base, row_len, outer_m, n,
+            &mut row_outer_sum, &mut row_outer_sp,
+            Ghost(row_start_stages),
+        );
+        let mut last_s1: i64 = 0;
+        let mut last_s2: i64 = 0;
+        let mut c: usize = 0;
+        proof {
+            assert(coord@.update(outer_m as int, 0usize) =~= coord@);
+            assert(row_outer_sp@.len() <= usize::MAX as nat) by (nonlinear_arith)
+                requires row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
+                         outer_m < 15, row_len <= n, n <= usize::MAX / 32;
+        }
+        while c < row_len
+            invariant
+                0 <= c <= row_len,
+                1 <= row_len <= n,
+                row_base + row_len <= n,
+                (row_base as nat) % (row_len as nat) == 0,
+                n == u_q8_perm@.len(),
+                n <= (usize::MAX / 32),
+                m == eff_shape@.len(),
+                1 <= m <= 15,
+                outer_m + 1 == m,
+                row_len == eff_shape@[outer_m as int],
+                strides@[outer_m as int] == 1,
+                dc.wf(eff_shape@),
+                res_vec@.len() == n,
+                fg_valid@ == all_true,
+                all_true == Seq::new(n as nat, |_k: int| true),
+                strides@.len() == m,
+                preds@.len() == m,
+                a1s@.len() == m,
+                q_vals@.len() == n,
+                coord@.len() == m,
+                coord@[outer_m as int] == 0,
+                row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
+                row_outer_sp@.len() <= usize::MAX as nat,
+                row_outer_sum@.len() == row_len,
+                row_cur_r@.len() == row_len,
+                flat_stages@.len() == (n as nat) * (m as nat),
+                row_start_stages.len() == (n as nat) * (m as nat),
+                last_pred == preds@[outer_m as int],
+                last_a1 == a1s@[outer_m as int],
+                last_mode_tag == match last_pred {
+                    DitherAxisPred::Zero => 0u8,
+                    DitherAxisPred::Ema(_) => 1u8,
+                    DitherAxisPred::Ar2(_) => 2u8,
+                },
+                match last_pred {
+                    DitherAxisPred::Ar2(c_ar) => last_c1 == c_ar.c1 && last_c2 == c_ar.c2,
+                    _ => true,
+                },
+                match last_pred {
+                    DitherAxisPred::Ema(m_sh) => last_m_sh == m_sh,
+                    _ => true,
+                },
+                forall|a: int| 0 <= a < outer_m ==>
+                    (#[trigger] strides@[a] as nat) % (row_len as nat) == 0,
+                forall|a: int| 0 <= a < m ==> 1 <= (#[trigger] strides@[a] as nat) <= (n as nat) + 1,
+                forall|k: int| 0 <= k < m ==> -15 <= #[trigger] a1s@[k] <= 16,
+                forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+                c >= 1 ==> last_s1 == flat_stages@[(outer_m as int) * (n as int) + (row_base + c - 1) as int],
+                c >= 2 ==> last_s2 == flat_stages@[(outer_m as int) * (n as int) + (row_base + c - 2) as int],
+                forall|k: int, t: int| 0 <= k < outer_m && 0 <= t < row_base ==>
+                    #[trigger] flat_stages@[k * (n as int) + t] == row_start_stages[k * (n as int) + t],
+                forall|k: int, cc: int| 0 <= k < outer_m && 0 <= cc < c ==> ({
+                    let cur_k = sat_sub_chain_spec(row_cur_r@[cc], row_outer_sp@, row_len as int, k, cc);
+                    let sp_k = row_outer_sp@[k * (row_len as int) + cc];
+                    let st_k = strides@[k];
+                    let stored = match preds@[k] {
+                        DitherAxisPred::Ema(m_sh) =>
+                            if coord@[k] >= 1 && row_base + cc >= st_k {
+                                ema_round_step_sat64_spec(sp_k, cur_k, m_sh)
+                            } else { cur_k },
+                        _ => cur_k,
+                    };
+                    #[trigger] flat_stages@[k * (n as int) + (row_base as int) + cc] == stored
+                }),
+                forall|cc: int| 0 <= cc < row_len ==>
+                    #[trigger] row_outer_sum@[cc] == sum_outer_sp_spec(row_outer_sp@, row_len as int, outer_m as int, cc),
+                row_safe ==> (forall|k: int, cc: int|
+                    0 <= k < outer_m && 0 <= cc < row_len ==> (
+                        -0x000F_FFFF_FFFF_FFFFi64 <= #[trigger] row_outer_sp@[k * (row_len as int) + cc]
+                        && row_outer_sp@[k * (row_len as int) + cc] <= 0x000F_FFFF_FFFF_FFFFi64
+                    )),
+                forall|cc: int| 0 <= cc < row_len ==> ({
+                    let sp_c = Seq::new(outer_m as nat, |a: int| row_outer_sp@[a * (row_len as int) + cc]);
+                    let coord_cc = coord@.update(outer_m as int, cc as usize);
+                    eval_dither_stage_preds_loop_spec(
+                        eff_shape@, strides@, preds@, a1s@, coord_cc, all_true,
+                        row_start_stages, (row_base + cc) as usize, n, outer_m,
+                        0, Seq::empty(), 0i64,
+                    ) == (sp_c, #[trigger] row_outer_sum@[cc])
+                }),
+                c < row_len ==> reconstruct_dither_nonpipe_rev0_spec(
+                    res_vec@, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
+                ) == reconstruct_dither_nonpipe_loop_spec(
+                    res_vec@, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
+                    (row_base + c) as nat, n, m, coord@.update(outer_m as int, c), flat_stages@, q_vals@,
+                ),
+                c == row_len ==> reconstruct_dither_nonpipe_rev0_spec(
+                    res_vec@, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
+                ) == reconstruct_dither_nonpipe_loop_spec(
+                    res_vec@, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
+                    (row_base + row_len) as nat, n, m,
+                    advance_dither_coord_spec(eff_shape@, coord@.update(outer_m as int, (row_len - 1) as usize), m),
+                    flat_stages@, q_vals@,
+                ),
+            decreases row_len - c,
+        {
+            let idx = row_base + c;
+            let p_last: i64 = if last_mode_tag == 0 {
+                0i64
+            } else if last_mode_tag == 1 {
+                if c >= 1 { last_s1 } else { 0i64 }
+            } else if c >= 2 {
+                if last_c1 == 0 && last_c2 == 0 {
+                    0i64
+                } else {
+                    eval_q4_pair_sat64(last_s1, last_s2, last_c1, last_c2)
+                }
+            } else if c >= 1 {
+                if last_a1 == 0 {
+                    0i64
+                } else {
+                    eval_q4_1lag_sat64(last_s1, last_a1)
+                }
+            } else {
+                0i64
+            };
+            let outer_sum_c = row_outer_sum[c];
+            let y_hat_q8 = sat_add_i64(outer_sum_c, p_last);
+            let u_q8_i = u_q8_perm[idx];
+            let (q_hat, _dist, _fn_b) = uniform_q8_predict_q(y_hat_q8, u_q8_i);
+            let ghost coord_c = coord@.update(outer_m as int, c);
+            let ghost sp_outer = Seq::new(outer_m as nat, |a: int| row_outer_sp@[a * (row_len as int) + (c as int)]);
+            let ghost sp_full = sp_outer.push(p_last);
+            proof {
+                reveal_with_fuel(reconstruct_dither_nonpipe_loop_spec, 1);
+                reveal(eval_dither_stage_preds_spec);
+                reveal(eval_scale_predict_q_rev0_spec);
+                reveal(eval_scale_recon_y_q8_rev0_spec);
+                lemma_eval_outer_preds_frame(
+                    eff_shape@, strides@, preds@, a1s@, coord_c, all_true,
+                    row_start_stages, flat_stages@, row_base, row_len, c, n, outer_m,
+                    0, Seq::empty(), 0i64, sp_outer, outer_sum_c,
+                );
+                reveal_with_fuel(eval_dither_stage_preds_loop_spec, 2);
+                if c >= 1 {
+                    assert(idx >= 1 && all_true[(idx - 1) as int]);
+                }
+                if c >= 2 {
+                    assert(idx >= 2 && all_true[(idx - 2) as int]);
+                }
+                assert(eval_dither_axis_pred_spec(
+                    eff_shape@, strides@, preds@, a1s@, coord_c, all_true, flat_stages@, outer_m, idx, n,
+                ) == p_last);
+                assert(eval_dither_stage_preds_spec(
+                    eff_shape@, strides@, preds@, a1s@, coord_c, all_true, flat_stages@, idx, n, m,
+                ) == (sp_full, y_hat_q8));
+            }
+            let qi = wrapping_add_i64_exec(q_hat, res_vec[idx]);
+            q_vals.set(idx, qi);
+            let cur_r = sat_sub_i64(sat_mul_256_i64(qi), u_q8_i);
+            row_cur_r.set(c, cur_r);
+            let last_in = eval_last_in_row_exec(
+                cur_r, outer_sum_c, &row_outer_sp, row_len, outer_m, c, row_safe,
+            );
+            let stored_last = if last_mode_tag == 1 && c >= 1 {
+                ema_round_step_sat64(p_last, last_in, last_m_sh)
+            } else {
+                last_in
+            };
+            last_s2 = last_s1;
+            last_s1 = stored_last;
+            let ghost next_stages = update_dither_stages_spec(
+                strides@, preds@, coord_c, all_true, sp_full, flat_stages@, cur_r, idx, n, m,
+            );
+            proof {
+                reveal(update_dither_stages_spec);
+                lemma_update_row_elem_props(
+                    strides@, preds@, coord_c, all_true, sp_full, row_outer_sp@,
+                    flat_stages@, cur_r, row_base, row_len, c, n, outer_m, 0,
+                );
+                assert forall|k: int, cc: int| 0 <= k < outer_m && 0 <= cc < (c + 1) as int implies ({
+                    let cur_k = sat_sub_chain_spec(row_cur_r@[cc], row_outer_sp@, row_len as int, k, cc);
+                    let sp_k = row_outer_sp@[k * (row_len as int) + cc];
+                    let st_k = strides@[k];
+                    let stored = match preds@[k] {
+                        DitherAxisPred::Ema(m_sh) =>
+                            if coord@[k] >= 1 && row_base + cc >= st_k {
+                                ema_round_step_sat64_spec(sp_k, cur_k, m_sh)
+                            } else { cur_k },
+                        _ => cur_k,
+                    };
+                    #[trigger] next_stages[k * (n as int) + (row_base as int) + cc] == stored
+                }) by {
+                    let t_cc: int = (row_base as int) + cc;
+                    assert(k * (n as int) + (row_base as int) + cc == k * (n as int) + t_cc);
+                    if cc < c as int {
+                        assert(t_cc != idx as int);
+                        assert(next_stages[k * (n as int) + t_cc] == flat_stages@[k * (n as int) + t_cc]);
+                    } else {
+                        assert(cc == c as int && t_cc == idx as int);
+                        assert(coord_c[k] == coord@[k]);
+                        assert(row_cur_r@[cc] == cur_r);
+                    }
+                };
+                if c + 1 < row_len {
+                    reveal(advance_dither_coord_spec);
+                    reveal_with_fuel(advance_dither_coord_loop_spec, 1);
+                    assert(advance_dither_coord_spec(eff_shape@, coord_c, m)
+                        =~= coord@.update(outer_m as int, (c + 1) as usize));
+                } else {
+                    assert(c + 1 == row_len);
+                    assert(coord_c =~= coord@.update(outer_m as int, (row_len - 1) as usize));
+                }
+            }
+            flat_stages = Ghost(next_stages);
+            c += 1;
+        }
+        wf.update_outer_row_exec(
+            eff_shape, strides, preds, &coord, &row_cur_r, &row_outer_sp,
+            row_base, row_len, outer_m, n, Ghost(flat_stages@),
+        );
+        let ghost pre_coord = coord@;
+        coord.set(outer_m, row_len - 1);
+        advance_dither_coord_exec(eff_shape, &mut coord, m);
+        proof {
+            reveal(advance_dither_coord_spec);
+            reveal_with_fuel(advance_dither_coord_loop_spec, 1);
+            let c_end = pre_coord.update(outer_m as int, (row_len - 1) as usize);
+            assert(c_end.update(outer_m as int, 0usize) =~= pre_coord);
+            assert(coord@ == advance_dither_coord_loop_spec(eff_shape@, pre_coord, outer_m as nat));
+            lemma_advance_coord_loop_frame(eff_shape@, pre_coord, outer_m as nat, outer_m as int);
+            assert(coord@[outer_m as int] == 0usize);
+            assert(coord@.update(outer_m as int, 0usize) =~= coord@);
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(row_base as int, row_len as int);
+            let qb = (row_base as int) / (row_len as int);
+            assert((row_base as int) + (row_len as int) == (qb + 1) * (row_len as int) + 0) by (nonlinear_arith)
+                requires (row_base as int) == (row_len as int) * qb;
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                (row_base as int) + (row_len as int), row_len as int, qb + 1, 0,
+            );
+        }
+        row_base += row_len;
+    }
+    proof { reveal_with_fuel(reconstruct_dither_nonpipe_loop_spec, 1); }
+    q_vals
+}
+
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
 #[cfg_attr(verus_only, verifier::rlimit(80))]
 fn reconstruct_dither_nonpipe_rev0_exec<'a>(
     res_vec: &[i64],
@@ -6324,11 +8700,6 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
         assert((n as nat) * (m as nat) <= usize::MAX as nat) by (nonlinear_arith)
             requires n <= (usize::MAX / 32), m <= 15;
     }
-    let mut q_vals = make_zero_i64_vec_dither(n);
-    let mut wf = DitherWavefront::new(eff_shape, strides, preds, n, m);
-    let mut flat_stages: Ghost<Seq<i64>> = Ghost(Seq::new((n as nat) * (m as nat), |_i: int| 0i64));
-    let mut coord = make_zero_usize_vec_dither(m);
-    let mut stage_preds = make_zero_i64_vec_dither(m);
     let mut all_valid = true;
     let mut vi: usize = 0;
     while vi < n && all_valid
@@ -6343,6 +8714,16 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
         }
         vi += 1;
     }
+    if can_use_row_uniform_fast_exec(eff_shape, strides, n, all_valid, scale) {
+        return reconstruct_dither_nonpipe_uniform_row_exec(
+            res_vec, u_q8_perm, fg_valid, eff_shape, strides, dc, preds, a1s,
+        );
+    }
+    let mut q_vals = make_zero_i64_vec_dither(n);
+    let mut wf = DitherWavefront::new(eff_shape, strides, preds, n, m);
+    let mut flat_stages: Ghost<Seq<i64>> = Ghost(Seq::new((n as nat) * (m as nat), |_i: int| 0i64));
+    let mut coord = make_zero_usize_vec_dither(m);
+    let mut stage_preds = make_zero_i64_vec_dither(m);
 
     let mut idx: usize = 0;
     while idx < n
