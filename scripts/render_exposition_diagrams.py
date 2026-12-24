@@ -48,7 +48,7 @@ DARK_PALETTE = r"""
 SIGNAL_FLOW_PREAMBLE = r"""\documentclass[tikz,border=-1pt]{standalone}
 \usepackage{amsmath,mathtools}
 \usepackage{unicode-math}
-\setmathfont[FakeBold=1.0]{latinmodern-math.otf}
+__MATHFONT__
 \usetikzlibrary{arrows.meta,positioning,calc,backgrounds}
 __PALETTE__
 \pagecolor{lpbg}
@@ -330,7 +330,7 @@ SIGNAL_FLOW_B_VERT_BODY = SIGNAL_FLOW_PREAMBLE + r"""
 CASCADE_2D_PREAMBLE = r"""\documentclass[tikz,border=-1pt]{standalone}
 \usepackage{amsmath,mathtools}
 \usepackage{unicode-math}
-\setmathfont[FakeBold=1.0]{latinmodern-math.otf}
+__MATHFONT__
 \usetikzlibrary{arrows.meta,positioning,calc,backgrounds}
 __PALETTE__
 \pagecolor{lpbg}
@@ -473,7 +473,8 @@ def render_paper_pdf(name: str, body_tpl: str, paper_pdf_name: str) -> None:
         subprocess.run([str(REPO / "scripts" / "build-paper")], cwd=REPO, check=True)
     tex_path = SCRATCH / f"{name}.tex"
     pdf_path = SCRATCH / f"{name}.pdf"
-    tex_path.write_text(body_tpl.replace("__PALETTE__", LIGHT_PALETTE), encoding="utf-8")
+    tex_src = body_tpl.replace("__PALETTE__", LIGHT_PALETTE).replace("__MATHFONT__", "")
+    tex_path.write_text(tex_src, encoding="utf-8")
     subprocess.run(
         [str(tectonic), "-X", "compile", str(tex_path), "--outdir", str(SCRATCH)],
         cwd=REPO,
@@ -501,7 +502,10 @@ def render_one(
         stem = f"{name}{suffix}"
         tex_path = SCRATCH / f"{stem}.tex"
         pdf_path = SCRATCH / f"{stem}.pdf"
-        tex_path.write_text(body_tpl.replace("__PALETTE__", palette), encoding="utf-8")
+        tex_src = body_tpl.replace("__PALETTE__", palette).replace(
+            "__MATHFONT__", r"\setmathfont[FakeBold=1.0]{latinmodern-math.otf}"
+        )
+        tex_path.write_text(tex_src, encoding="utf-8")
         subprocess.run(
             [str(tectonic), "-X", "compile", str(tex_path), "--outdir", str(SCRATCH)],
             cwd=REPO,
