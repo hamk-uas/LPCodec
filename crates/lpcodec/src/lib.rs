@@ -39,6 +39,7 @@ pub(crate) mod rev0_dither_cond;
 pub(crate) mod rev0_enc_engine;
 pub(crate) mod rev0_encode;
 pub(crate) mod rev0_framing;
+pub(crate) mod rev0_lossless_enc;
 pub(crate) mod rev0_lp_cascade;
 pub(crate) mod rev0_prim;
 pub(crate) mod rev0_step_map;

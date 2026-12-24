@@ -759,7 +759,7 @@ pub open spec fn channel_ref_idx_bits_rev0_spec(c: usize) -> u32 {
 }
 
 #[inline]
-const fn channel_ref_idx_bits_rev0(c: usize) -> (nb: u32)
+pub(crate) const fn channel_ref_idx_bits_rev0(c: usize) -> (nb: u32)
     requires
         c <= MAX_CHANNEL_SLICES_REV0,
     ensures

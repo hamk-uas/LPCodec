@@ -16762,14 +16762,56 @@ pub(crate) mod nd {
                     let vals = &mut layer.vals[base + t0 * inner..base + block];
                     let len_t = axis_len - t0;
                     if inner >= 2 {
-                        for t in (2..len_t).rev() {
-                            let t_off = t * inner;
-                            let p1_off = (t - 1) * inner;
-                            let p2_off = (t - 2) * inner;
-                            for i in 0..inner {
-                                let pred =
-                                    predict_ar2(vals[p1_off + i], vals[p2_off + i], coefs, shift, eff_width);
-                                vals[t_off + i] = wrap_sub(vals[t_off + i], pred, eff_width);
+                        if eff_width + shift <= 28 {
+                            let half = 1i32 << (shift - 1);
+                            let half_w = 1i32 << (eff_width - 1);
+                            let lo_w = -half_w;
+                            let hi_w = half_w - 1;
+                            let c1 = coefs.c1;
+                            let c2 = coefs.c2;
+                            let sh32 = 32 - eff_width;
+                            for t in (2..len_t).rev() {
+                                let t_off = t * inner;
+                                let (prev_rows, cur_tail) = vals.split_at_mut(t_off);
+                                let row0 = &mut cur_tail[..inner];
+                                let row1 = &prev_rows[(t - 1) * inner..t * inner];
+                                let row2 = &prev_rows[(t - 2) * inner..(t - 1) * inner];
+                                for i in 0..inner {
+                                    let pred = ((c1 * (row1[i] as i32) + c2 * (row2[i] as i32) + half) >> shift)
+                                        .clamp(lo_w, hi_w);
+                                    row0[i] = ((row0[i] as i32).wrapping_sub(pred).wrapping_shl(sh32) >> sh32) as i64;
+                                }
+                            }
+                        } else if eff_width + shift <= 58 {
+                            let half = 1i64 << (shift - 1);
+                            let half_w = 1i64 << (eff_width - 1);
+                            let lo_w = -half_w;
+                            let hi_w = half_w - 1;
+                            let c1 = coefs.c1 as i64;
+                            let c2 = coefs.c2 as i64;
+                            let sh64 = 64 - eff_width;
+                            for t in (2..len_t).rev() {
+                                let t_off = t * inner;
+                                let (prev_rows, cur_tail) = vals.split_at_mut(t_off);
+                                let row0 = &mut cur_tail[..inner];
+                                let row1 = &prev_rows[(t - 1) * inner..t * inner];
+                                let row2 = &prev_rows[(t - 2) * inner..(t - 1) * inner];
+                                for i in 0..inner {
+                                    let pred = ((c1 * row1[i] + c2 * row2[i] + half) >> shift)
+                                        .clamp(lo_w, hi_w);
+                                    row0[i] = row0[i].wrapping_sub(pred).wrapping_shl(sh64) >> sh64;
+                                }
+                            }
+                        } else {
+                            for t in (2..len_t).rev() {
+                                let t_off = t * inner;
+                                let p1_off = (t - 1) * inner;
+                                let p2_off = (t - 2) * inner;
+                                for i in 0..inner {
+                                    let pred =
+                                        predict_ar2(vals[p1_off + i], vals[p2_off + i], coefs, shift, eff_width);
+                                    vals[t_off + i] = wrap_sub(vals[t_off + i], pred, eff_width);
+                                }
                             }
                         }
                         if len_t >= 2 {
@@ -17616,18 +17658,72 @@ pub(crate) mod nd {
                         }
                     }
                 }
-                for t in 3..axis_len {
-                    let t0 = t * tail_len;
-                    let t1 = (t - 1) * tail_len;
-                    let t2 = (t - 2) * tail_len;
-                    let t3 = (t - 3) * tail_len;
-                    let dst_row = &mut body_vals[t0..t0 + tail_len];
-                    for i in 0..tail_len {
-                        let d1 = wrap_sub(src[t1 + i], src[t2 + i], eff_width);
-                        let d2 = wrap_sub(src[t2 + i], src[t3 + i], eff_width);
-                        let pd = predict_ar2(d1, d2, coefs, shift, eff_width);
-                        let pl = wrap_add(src[t1 + i], pd, eff_width);
-                        dst_row[i] = wrap_sub(src[t0 + i], pl, eff_width);
+                if eff_width + shift <= 28 {
+                    let half = 1i32 << (shift - 1);
+                    let half_w = 1i32 << (eff_width - 1);
+                    let lo_w = -half_w;
+                    let hi_w = half_w - 1;
+                    let c1 = coefs.c1;
+                    let c2 = coefs.c2;
+                    let sh32 = 32 - eff_width;
+                    for t in 3..axis_len {
+                        let s0 = &src[t * tail_len..(t + 1) * tail_len];
+                        let s1 = &src[(t - 1) * tail_len..t * tail_len];
+                        let s2 = &src[(t - 2) * tail_len..(t - 1) * tail_len];
+                        let s3 = &src[(t - 3) * tail_len..(t - 2) * tail_len];
+                        let dst_row = &mut body_vals[t * tail_len..(t + 1) * tail_len];
+                        for i in 0..tail_len {
+                            let x0 = s0[i] as i32;
+                            let x1 = s1[i] as i32;
+                            let x2 = s2[i] as i32;
+                            let x3 = s3[i] as i32;
+                            let d1 = x1.wrapping_sub(x2).wrapping_shl(sh32) >> sh32;
+                            let d2 = x2.wrapping_sub(x3).wrapping_shl(sh32) >> sh32;
+                            let pd = ((c1 * d1 + c2 * d2 + half) >> shift).clamp(lo_w, hi_w);
+                            let pl = x1.wrapping_add(pd).wrapping_shl(sh32) >> sh32;
+                            dst_row[i] = (x0.wrapping_sub(pl).wrapping_shl(sh32) >> sh32) as i64;
+                        }
+                    }
+                } else if eff_width + shift <= 58 {
+                    let half = 1i64 << (shift - 1);
+                    let half_w = 1i64 << (eff_width - 1);
+                    let lo_w = -half_w;
+                    let hi_w = half_w - 1;
+                    let c1 = coefs.c1 as i64;
+                    let c2 = coefs.c2 as i64;
+                    let sh64 = 64 - eff_width;
+                    for t in 3..axis_len {
+                        let s0 = &src[t * tail_len..(t + 1) * tail_len];
+                        let s1 = &src[(t - 1) * tail_len..t * tail_len];
+                        let s2 = &src[(t - 2) * tail_len..(t - 1) * tail_len];
+                        let s3 = &src[(t - 3) * tail_len..(t - 2) * tail_len];
+                        let dst_row = &mut body_vals[t * tail_len..(t + 1) * tail_len];
+                        for i in 0..tail_len {
+                            let x0 = s0[i];
+                            let x1 = s1[i];
+                            let x2 = s2[i];
+                            let x3 = s3[i];
+                            let d1 = x1.wrapping_sub(x2).wrapping_shl(sh64) >> sh64;
+                            let d2 = x2.wrapping_sub(x3).wrapping_shl(sh64) >> sh64;
+                            let pd = ((c1 * d1 + c2 * d2 + half) >> shift).clamp(lo_w, hi_w);
+                            let pl = x1.wrapping_add(pd).wrapping_shl(sh64) >> sh64;
+                            dst_row[i] = x0.wrapping_sub(pl).wrapping_shl(sh64) >> sh64;
+                        }
+                    }
+                } else {
+                    for t in 3..axis_len {
+                        let t0 = t * tail_len;
+                        let t1 = (t - 1) * tail_len;
+                        let t2 = (t - 2) * tail_len;
+                        let t3 = (t - 3) * tail_len;
+                        let dst_row = &mut body_vals[t0..t0 + tail_len];
+                        for i in 0..tail_len {
+                            let d1 = wrap_sub(src[t1 + i], src[t2 + i], eff_width);
+                            let d2 = wrap_sub(src[t2 + i], src[t3 + i], eff_width);
+                            let pd = predict_ar2(d1, d2, coefs, shift, eff_width);
+                            let pl = wrap_add(src[t1 + i], pd, eff_width);
+                            dst_row[i] = wrap_sub(src[t0 + i], pl, eff_width);
+                        }
                     }
                 }
             }

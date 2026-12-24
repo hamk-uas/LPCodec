@@ -346,7 +346,7 @@ pub proof fn lemma_pow2_eq_u64_shift(n: u32)
     }
 }
 
-proof fn lemma_u64_mask_mod(val: u64, n: u32)
+pub(crate) proof fn lemma_u64_mask_mod(val: u64, n: u32)
     requires
         1 <= n <= 63,
     ensures
