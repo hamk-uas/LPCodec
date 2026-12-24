@@ -398,100 +398,100 @@
       "tex": "238.6"
     },
     "spd77.025.def1t.dec": {
-      "md": "52.9",
-      "tex": "52.9"
+      "md": "57.2",
+      "tex": "57.2"
     },
     "spd77.025.def1t.enc": {
-      "md": "6.8",
-      "tex": "6.8"
+      "md": "7.1",
+      "tex": "7.1"
     },
     "spd77.025.defmt.dec": {
-      "md": "364.5",
-      "tex": "364.5"
+      "md": "398.1",
+      "tex": "398.1"
     },
     "spd77.025.defmt.enc": {
-      "md": "41.8",
-      "tex": "41.8"
+      "md": "49.4",
+      "tex": "49.4"
     },
     "spd77.025.fast1t.dec": {
-      "md": "45.2",
-      "tex": "45.2"
+      "md": "51.1",
+      "tex": "51.1"
     },
     "spd77.025.fast1t.enc": {
-      "md": "10.2",
-      "tex": "10.2"
+      "md": "10.7",
+      "tex": "10.7"
     },
     "spd77.025.fastmt.dec": {
-      "md": "318.6",
-      "tex": "318.6"
+      "md": "361.7",
+      "tex": "361.7"
     },
     "spd77.025.fastmt.enc": {
-      "md": "63.3",
-      "tex": "63.3"
+      "md": "71.8",
+      "tex": "71.8"
     },
     "spd77.025u.def1t.dec": {
-      "md": "66.0",
-      "tex": "66.0"
+      "md": "69.8",
+      "tex": "69.8"
     },
     "spd77.025u.def1t.enc": {
-      "md": "7.4",
-      "tex": "7.4"
+      "md": "7.7",
+      "tex": "7.7"
     },
     "spd77.025u.defmt.dec": {
-      "md": "443.4",
-      "tex": "443.4"
+      "md": "481.4",
+      "tex": "481.4"
     },
     "spd77.025u.defmt.enc": {
-      "md": "44.5",
-      "tex": "44.5"
+      "md": "54.2",
+      "tex": "54.2"
     },
     "spd77.025u.fast1t.dec": {
-      "md": "89.3",
-      "tex": "89.3"
+      "md": "92.1",
+      "tex": "92.1"
     },
     "spd77.025u.fast1t.enc": {
-      "md": "12.3",
-      "tex": "12.3"
+      "md": "12.8",
+      "tex": "12.8"
     },
     "spd77.025u.fastmt.dec": {
-      "md": "579.6",
-      "tex": "579.6"
+      "md": "609.2",
+      "tex": "609.2"
     },
     "spd77.025u.fastmt.enc": {
-      "md": "73.3",
-      "tex": "73.3"
+      "md": "86.0",
+      "tex": "86.0"
     },
     "spd77.ll.def1t.dec": {
-      "md": "159.2",
-      "tex": "159.2"
+      "md": "161.5",
+      "tex": "161.5"
     },
     "spd77.ll.def1t.enc": {
-      "md": "22.5",
-      "tex": "22.5"
+      "md": "24.4",
+      "tex": "24.4"
     },
     "spd77.ll.defmt.dec": {
-      "md": "883.5",
-      "tex": "883.5"
+      "md": "831.9",
+      "tex": "831.9"
     },
     "spd77.ll.defmt.enc": {
-      "md": "113.3",
-      "tex": "113.3"
+      "md": "161.3",
+      "tex": "161.3"
     },
     "spd77.ll.fast1t.dec": {
-      "md": "164.3",
-      "tex": "164.3"
+      "md": "164.9",
+      "tex": "164.9"
     },
     "spd77.ll.fast1t.enc": {
-      "md": "29.1",
-      "tex": "29.1"
+      "md": "32.4",
+      "tex": "32.4"
     },
     "spd77.ll.fastmt.dec": {
-      "md": "897.5",
-      "tex": "897.5"
+      "md": "842.2",
+      "tex": "842.2"
     },
     "spd77.ll.fastmt.enc": {
-      "md": "164.0",
-      "tex": "164.0"
+      "md": "211.8",
+      "tex": "211.8"
     },
     "spd77.rust_mt.ll.dec": {
       "md": "892.2",
@@ -510,18 +510,18 @@
       "tex": "19"
     },
     "verus.verified": {
-      "md": "4,119",
-      "tex": "4{,}119"
+      "md": "4,504",
+      "tex": "4{,}504"
     },
     "verus.verified_plain": {
-      "md": "4,119",
-      "tex": "4,119"
+      "md": "4,504",
+      "tex": "4,504"
     }
   },
   "source_sha256": {
     "docs/experiments/corpus_appendix_rd.json": "46c724c9425e3b05964d8a640fc0ea7084af7eef036f7153f2d9c5c0959f3617",
     "docs/experiments/corpus_tolerance_results.json": "949c28a661f2d17cc4baf4fd25c56e1d69471475a1c2198fa0fa14714ef9028e",
-    "docs/experiments/dev_speed_pareto.json": "557cb09b000ceb443a1931777232ed87f33449b22e34ff82bcd68d9a2d6ad89c",
+    "docs/experiments/dev_speed_pareto.json": "136d96fed64873cf0c693df410e60f389a0d43815fbd287b6ca65f913ec42e19",
     "docs/experiments/earthcompress_and_hpc_codecs.json": "cc6b2cfacfe4c3746121ea70e1c6075bcdb8d67e02466225711243ca4a74227d",
     "docs/experiments/heldout_v2_results.json": "09edfaac2987c91a8d07325d212b0ea7a26f4f2cb9ff8938d4d0c9551480277c",
     "docs/experiments/lpcodec_micro_results.json": "84d4f7919b2837a439eba52393cea87a1bacfb118222c503a130a966597becb4"
