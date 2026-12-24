@@ -48,6 +48,7 @@ DARK_PALETTE = r"""
 SIGNAL_FLOW_PREAMBLE = r"""\documentclass[tikz,border=-1pt]{standalone}
 \usepackage{amsmath,mathtools}
 \usepackage{unicode-math}
+\setmathfont[FakeBold=1.0]{latinmodern-math.otf}
 \usetikzlibrary{arrows.meta,positioning,calc,backgrounds}
 __PALETTE__
 \pagecolor{lpbg}
@@ -200,12 +201,136 @@ TIKZ_POSTAMBLE = r"""
 """
 
 SIGNAL_FLOW_BODY = SIGNAL_FLOW_PREAMBLE + SIGNAL_FLOW_PANEL_A + SIGNAL_FLOW_PANEL_B + TIKZ_POSTAMBLE
-SIGNAL_FLOW_A_BODY = SIGNAL_FLOW_PREAMBLE + SIGNAL_FLOW_PANEL_A + TIKZ_POSTAMBLE
-SIGNAL_FLOW_B_BODY = SIGNAL_FLOW_PREAMBLE + SIGNAL_FLOW_PANEL_B + TIKZ_POSTAMBLE
+SIGNAL_FLOW_A_VERT_BODY = SIGNAL_FLOW_PREAMBLE + r"""
+% =========================================================================
+% VERTICAL PANEL (A): 1D LOSSLESS PREDICTION & RECONSTRUCTION SIGNAL FLOW
+% =========================================================================
+\node[panelhdr, align=left] at (0, 7.15) {(a) 1D Lossless Integer Prediction \& Exact Mirror Reconstruction\\[-1pt]\scriptsize\mdseries ($W$-bit wrapping arithmetic $\oplus_W, \ominus_W$)};
+
+\fill[lpcard, rounded corners=5pt, draw=lpborder, line width=0.6pt] (0, 2.85) rectangle (10.05, 6.55);
+\fill[lpcard, rounded corners=5pt, draw=lpborder, line width=0.6pt] (0, -2.15) rectangle (10.05, 1.55);
+
+\node[font=\footnotesize\sffamily\bfseries, text=lpblue] at (5.025, 6.20) {ENCODER};
+\node[font=\footnotesize\sffamily\bfseries, text=lpteal] at (5.025, 1.20) {DECODER (100\% integer-only, zero drift)};
+
+% Encoder nodes
+\node[sig] (xin) at (0.55, 5.30) {$x[t]$};
+\node[blk] (diff1) at (2.48, 5.30) {1st Difference\\[-1pt]\scriptsize $d[t] = x[t] \ominus_W x[t{-}1]$};
+\node[sumj] (esum) at (5.55, 5.30) {$\ominus_W$};
+\node[codeblk] (ecoder) at (8.50, 5.30) {Variable-Length\\[-1pt]Bit Coder ($k$)};
+\node[predblk] (epred) at (5.45, 3.62) {Neighbor Guess ($\div 16$ integer weights)\\[-1pt]\scriptsize $\hat{d}[t] = \lfloor (c_1 d[t{-}1] + c_2 d[t{-}2] + 8) / 16 \rfloor$};
+
+\coordinate (etap) at (4.45, 5.30);
+\node[dotj] at (etap) {};
+\draw[flowarrow] (xin) -- (diff1.west);
+\draw[flowarrow] (diff1.east) -- node[above, sig, pos=0.40] {$d[t]$} (esum.west);
+\draw[flowarrow] (esum.east) -- node[above, sig] {$r[t]$} node[below, lbl] {small\\errors} (ecoder.west);
+\draw[flowarrow] (etap) -- ++(0, -0.82) -| ([xshift=-7pt]epred.west) -- (epred.west);
+\draw[flowarrow] (epred.north -| esum) -- node[right, sig, pos=0.52] {$\hat{d}[t]$} (esum.south);
+\node[lbl] at (1.25, 3.62) {Anchor $a = x[0]$\\[-1pt]stored once};
+
+% Decoder nodes (shifted from x=11.55..21.60 to x=0..10.05, y=-2.15..1.55)
+\node[codeblk] (dcoder) at (1.30, 0.30) {Bit\\[-1pt]Decoder};
+\node[sumj] (dsum) at (3.50, 0.30) {$\oplus_W$};
+\node[blk] (csum) at (7.10, 0.30) {Cumulative Sum\\[-1pt]\scriptsize $x[t] = x[t{-}1] \oplus_W d[t]$};
+\node[sig] (xout) at (9.43, 0.30) {$x[t]$};
+\node[predblk] (dpred) at (3.60, -1.38) {Identical Neighbor Guess ($\div 16$)\\[-1pt]\scriptsize $\hat{d}[t] = \lfloor (c_1 d[t{-}1] + c_2 d[t{-}2] + 8) / 16 \rfloor$};
+
+\coordinate (dtap) at (4.77, 0.30);
+\node[dotj] at (dtap) {};
+\draw[flowarrow] (dcoder.east) -- node[above, sig] {$r[t]$} (dsum.west);
+\draw[flowarrow] (dsum.east) -- node[above, sig, pos=0.38] {$d[t]$} (csum.west);
+\draw[flowarrow] (csum.east) -- (xout);
+\draw[flowarrow] (dtap) -- ++(0, -0.82) -| ([xshift=7pt]dpred.east) -- (dpred.east);
+\draw[flowarrow] (dpred.north -| dsum) -- node[left, sig, pos=0.52] {$\hat{d}[t]$} (dsum.south);
+
+% Vertical bitstream bridge between Encoder and Decoder
+\draw[flowarrow, line width=1.05pt, draw=lpteal] (ecoder.south) -- ++(0, -2.55) -| (dcoder.north);
+\node[fill=lpbg, inner sep=2.5pt, font=\scriptsize\sffamily\bfseries, text=lpteal, align=center] at (5.02, 2.20) {Compressed Bytes\\[-1pt]\normalfont\scriptsize\color{lpgray}$a, c_1, c_2, k + \text{bits}(r)$};
+""" + TIKZ_POSTAMBLE
+
+SIGNAL_FLOW_B_VERT_BODY = SIGNAL_FLOW_PREAMBLE + r"""
+% =========================================================================
+% VERTICAL PANEL (B): CLOSED-LOOP SUBTRACTIVELY DITHERED LOSSY SIGNAL FLOW
+% =========================================================================
+\node[panelhdr, align=left] at (0, 8.75) {(b) Closed-Loop Subtractively Dithered Lossy Mode\\[-1pt]\scriptsize\mdseries (Step $\Delta = 2 e_{\max}$: strict $|\hat{x}[i]-x[i]| \le \Delta/2$, unbiased white error)};
+
+% Shared PRNG banner at top feeding both Encoder and Decoder
+\node[dithblk] (prng) at (5.02, 7.65) {Shared Random Offset Generator (\texttt{Threefry-4x32-12})\\[-1pt]\scriptsize keyed by $(\text{chunk\_key},\, \text{global index } i) \;\Longrightarrow\; u[i] \in [-\Delta/2, +\Delta/2)$};
+
+\fill[lpcard, rounded corners=5pt, draw=lpborder, line width=0.6pt] (0, 1.35) rectangle (10.05, 6.72);
+\fill[lpcard, rounded corners=5pt, draw=lpborder, line width=0.6pt] (0, -5.40) rectangle (10.05, -0.03);
+
+\node[font=\footnotesize\sffamily\bfseries, text=lpblue] at (5.025, 6.40) {ENCODER};
+\node[font=\footnotesize\sffamily\bfseries, text=lpteal] at (5.025, -0.35) {DECODER};
+
+% Encoder nodes (y shifted +4.90 vs horizontal panel B)
+\node[sig] (lx) at (0.64, 4.98) {$x[i]$};
+\node[sumj, draw=lpamber, fill=lpdith] (eadd) at (1.68, 4.98) {$+$};
+\node[blk] (eround) at (3.68, 4.98) {Round to Step $\Delta$\\[-1pt]\scriptsize $\mathrm{round}(\cdot / \Delta)$};
+\node[sumj] (eqsub) at (6.12, 4.98) {$-$};
+\node[codeblk] (lecoder) at (8.58, 4.98) {Conditioned\\[-1pt]Bit Coder};
+
+\node[blk, inner sep=3.2pt] (escale) at (3.25, 3.88) {\scriptsize $\times \Delta$};
+\node[sumj, draw=lpamber, fill=lpdith] (edsub) at (1.20, 2.80) {$-$};
+\node[predblk] (egss) at (3.35, 2.80) {Neighbor Guess\\[-1pt]\scriptsize $\hat{y}[i] = P(\hat{x}[{<}i])$};
+\node[sumj, draw=lpamber, fill=lpdith] (epadd) at (5.20, 2.80) {$+$};
+\node[blk] (epround) at (6.95, 2.80) {Round\\[-1pt]\scriptsize $\mathrm{round}(\cdot / \Delta)$};
+
+\coordinate (eqtap) at (5.16, 4.98);
+\node[dotj] at (eqtap) {};
+\draw[flowarrow] (lx) -- (eadd.west);
+\draw[flowarrow] (eadd.east) -- (eround.west);
+\draw[flowarrow] (eround.east) -- node[above, sig, pos=0.40] {$q[i]$} (eqsub.west);
+\draw[flowarrow] (eqsub.east) -- node[above, sig] {$r[i]$} (lecoder.west);
+\draw[flowarrow] (eqtap) |- (escale.east);
+\draw[flowarrow] (escale.west) -| (edsub.north);
+\draw[flowarrow] (edsub.east) -- node[above, sig] {$\hat{x}[{<}i]$} (egss.west);
+\draw[flowarrow] (egss.east) -- (epadd.west);
+\draw[flowarrow] (epadd.east) -- (epround.west);
+\draw[flowarrow] (epround.north) -- ++(0, 0.65) -| node[pos=0.78, right, sig] {$\hat{q}[i]$} (eqsub.south);
+
+% Decoder nodes (x shifted -11.55, y shifted -1.85 vs horizontal panel B)
+\node[codeblk] (ldcoder) at (1.25, -1.77) {Bit\\[-1pt]Decoder};
+\node[sumj] (dqadd) at (3.25, -1.77) {$+$};
+\node[blk, inner sep=4pt] (dscale) at (5.13, -1.77) {Step Scale\\[-1pt]\scriptsize $\times \Delta$};
+\node[sumj, draw=lpamber, fill=lpdith] (ddsub) at (6.97, -1.77) {$-$};
+\node[sig] (lxout) at (9.40, -1.77) {$\hat{x}[i]$};
+
+\node[predblk] (dgss) at (6.87, -3.95) {Neighbor Guess\\[-1pt]\scriptsize $\hat{y}[i] = P(\hat{x}[{<}i])$};
+\node[sumj, draw=lpamber, fill=lpdith] (dpadd) at (4.90, -3.95) {$+$};
+\node[blk] (dpround) at (3.25, -3.95) {Round\\[-1pt]\scriptsize $\mathrm{round}(\cdot / \Delta)$};
+
+\coordinate (dxtap) at (8.63, -1.77);
+\node[dotj] at (dxtap) {};
+\draw[flowarrow] (ldcoder.east) -- node[above, sig] {$r[i]$} (dqadd.west);
+\draw[flowarrow] (dqadd.east) -- node[above, sig] {$q[i]$} (dscale.west);
+\draw[flowarrow] (dscale.east) -- (ddsub.west);
+\draw[flowarrow] (ddsub.east) -- (lxout);
+\draw[flowarrow] (dxtap) |- (dgss.east);
+\draw[flowarrow] (dgss.west) -- (dpadd.east);
+\draw[flowarrow] (dpadd.west) -- (dpround.east);
+\draw[flowarrow] (dpround.north) -- node[left, sig, pos=0.50] {$\hat{q}[i]$} (dqadd.south);
+
+% Vertical bitstream bridge between Encoder and Decoder
+\draw[flowarrow, line width=1.05pt, draw=lpteal] (lecoder.south) -- (8.58, 0.66) -| (ldcoder.north);
+\node[fill=lpbg, inner sep=2.5pt, font=\scriptsize\sffamily\bfseries, text=lpteal, align=center] at (5.02, 0.66) {Compressed Bytes\\[-1pt]\normalfont\scriptsize\color{lpgray}$\text{chunk\_key} + \text{bits}(r)$};
+
+% Perimeter dither u[i] routing: direct drop from prng.south -> eadd.north, left bus -> edsub/epadd, right bus -> Decoder
+\draw[ditharrow] (prng.south -| eadd.north) -- node[pos=0.62, right, font=\scriptsize, text=lpamber] {$u[i]$} (eadd.north);
+\draw[ditharrow] (prng.west) -- (-0.28, 7.65) -- (-0.28, 1.74) -| node[pos=0.80, right, font=\scriptsize, text=lpamber] {$u[i]$} (edsub.south);
+\draw[ditharrow] (1.20, 1.74) -| node[pos=0.80, right, font=\scriptsize, text=lpamber] {$u[i]$} (epadd.south);
+
+\draw[ditharrow] (prng.east) -- (10.35, 7.65) -- (10.35, -0.58) -| node[pos=0.78, left, font=\scriptsize, text=lpamber] {$u[i]$} (ddsub.north);
+\draw[ditharrow] (10.35, -0.58) -- (10.35, -5.01) -| node[pos=0.80, right, font=\scriptsize, text=lpamber] {$u[i]$} (dpadd.south);
+
+\node[lbl, align=center] at (5.02, -5.92) {Amber $+$ and $-$ nodes add $u[i]$ before rounding and subtract the exact same $u[i]$ on decode\\($\hat{x}[i] = q[i]\Delta - u[i]$), eliminating bias while keeping $|\hat{x}[i]-x[i]| \le \Delta/2$.};
+""" + TIKZ_POSTAMBLE
 
 CASCADE_2D_PREAMBLE = r"""\documentclass[tikz,border=-1pt]{standalone}
 \usepackage{amsmath,mathtools}
 \usepackage{unicode-math}
+\setmathfont[FakeBold=1.0]{latinmodern-math.otf}
 \usetikzlibrary{arrows.meta,positioning,calc,backgrounds}
 __PALETTE__
 \pagecolor{lpbg}
@@ -301,28 +426,30 @@ CASCADE_2D_PANEL_B = r"""
 \fill[lpbox, draw=lpborder] (16.12, 3.92) rectangle (16.58, 4.48); \node[font=\tiny, text=lpgray] at (16.35,4.20) {$T_1$};
 \fill[lpbox, draw=lpborder] (16.58, 3.92) rectangle (17.04, 4.48); \node[font=\tiny, text=lpgray] at (16.81,4.20) {$T_2$};
 \fill[lpbox, draw=lpborder] (17.04, 3.92) rectangle (17.50, 4.48); \node[font=\tiny, text=lpgray] at (17.27,4.20) {$T_3$};
-\fill[lptealfill, draw=lpteal, line width=0.8pt] (17.50, 3.92) rectangle (18.08, 4.48); \node[font=\tiny\bfseries, text=lpink] at (17.79,4.20) {$T_4$};
-\fill[lptealfill, draw=lpteal, line width=0.8pt] (18.08, 3.92) rectangle (18.66, 4.48); \node[font=\tiny\bfseries, text=lpink] at (18.37,4.20) {$T_5$};
 \fill[lpbox, draw=lpborder] (18.66, 3.92) rectangle (19.12, 4.48); \node[font=\tiny, text=lpgray] at (18.89,4.20) {$T_6$};
 \fill[lpbox, draw=lpborder] (19.12, 3.92) rectangle (19.58, 4.48); \node[font=\tiny, text=lpgray] at (19.35,4.20) {$T_7$};
 \fill[lpbox, draw=lpborder] (19.58, 3.92) rectangle (20.04, 4.48); \node[font=\tiny, text=lpgray] at (19.81,4.20) {$T_8$};
+\fill[lptealfill, draw=lpteal, line width=0.8pt] (17.50, 3.92) rectangle (18.08, 4.48); \node[font=\tiny\bfseries, text=lpink] at (17.79,4.20) {$T_4$};
+\fill[lptealfill, draw=lpteal, line width=0.8pt] (18.08, 3.92) rectangle (18.66, 4.48); \node[font=\tiny\bfseries, text=lpink] at (18.37,4.20) {$T_5$};
 
-% 3x3 subchunk grid below
+% 3x3 subchunk grid below (draw non-highlighted cells first, highlighted T4 & T5 last)
 \node[font=\scriptsize\sffamily\bfseries, text=lpink, anchor=west] at (12.90, 3.30) {3$\times$3 Sub-Chunk Grid};
 \foreach \tr in {0,1,2} {
   \foreach \tc in {0,1,2} {
     \pgfmathtruncatemacro{\tid}{\tr*3 + \tc}
     \pgfmathsetmacro{\gx}{13.00 + \tc*0.82}
     \pgfmathsetmacro{\gy}{2.28 - \tr*0.72}
-    \ifnum\tid=4
-      \fill[lptealfill, draw=lpteal, line width=0.75pt] (\gx,\gy) rectangle ++(0.82,0.72);
-    \else\ifnum\tid=5
-      \fill[lptealfill, draw=lpteal, line width=0.75pt] (\gx,\gy) rectangle ++(0.82,0.72);
-    \else
+    \ifnum\tid=4\else\ifnum\tid=5\else
       \fill[lpbox, draw=lpborder, line width=0.5pt] (\gx,\gy) rectangle ++(0.82,0.72);
+      \node[font=\scriptsize\sffamily, text=lpink] at (\gx+0.41, \gy+0.36) {$T_{\tid}$};
     \fi\fi
-    \node[font=\scriptsize\sffamily, text=lpink] at (\gx+0.41, \gy+0.36) {$T_{\tid}$};
   }
+}
+\foreach \tc/\tid in {1/4, 2/5} {
+  \pgfmathsetmacro{\gx}{13.00 + \tc*0.82}
+  \pgfmathsetmacro{\gy}{2.28 - 1*0.72}
+  \fill[lptealfill, draw=lpteal, line width=0.75pt] (\gx,\gy) rectangle ++(0.82,0.72);
+  \node[font=\scriptsize\sffamily, text=lpink] at (\gx+0.41, \gy+0.36) {$T_{\tid}$};
 }
 % Query window dashed box overlapping T4 and T5
 \draw[lpamber, line width=1.15pt, densely dashed, rounded corners=1.5pt] (14.08, 1.70) rectangle (15.26, 2.15);
@@ -402,8 +529,10 @@ def render_one(
 
 def main() -> None:
     render_paper_pdf("lpcodec_signal_flow", SIGNAL_FLOW_BODY, "fig_signal_flow.pdf")
-    render_one("lpcodec_signal_flow_lossless", SIGNAL_FLOW_A_BODY, emit_svg=True, dpi=240)
-    render_one("lpcodec_signal_flow_lossy", SIGNAL_FLOW_B_BODY, emit_svg=True, dpi=240)
+    render_one("lpcodec_signal_flow_lossless", SIGNAL_FLOW_PREAMBLE + SIGNAL_FLOW_PANEL_A + TIKZ_POSTAMBLE, emit_svg=True, dpi=240)
+    render_one("lpcodec_signal_flow_lossy", SIGNAL_FLOW_PREAMBLE + SIGNAL_FLOW_PANEL_B + TIKZ_POSTAMBLE, emit_svg=True, dpi=240)
+    render_one("lpcodec_signal_flow_lossless_vertical", SIGNAL_FLOW_A_VERT_BODY, emit_svg=True, dpi=240)
+    render_one("lpcodec_signal_flow_lossy_vertical", SIGNAL_FLOW_B_VERT_BODY, emit_svg=True, dpi=240)
 
     render_paper_pdf("lpcodec_2d_cascade", CASCADE_2D_BODY, "fig_2d_cascade.pdf")
     render_one("lpcodec_2d_cascade_prediction", CASCADE_2D_A_BODY, emit_svg=True, dpi=240)

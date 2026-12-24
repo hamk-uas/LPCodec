@@ -243,7 +243,16 @@ def _draw_panel_c(
         fontsize=10.4 if standalone else 9.2,
         pad=8 if standalone else 6,
     )
-    ax3.legend(loc="lower right", fontsize=7.9 if standalone else 7.1, framealpha=0.94)
+    if standalone:
+        ax3.legend(
+            loc="upper center",
+            bbox_to_anchor=(0.5, -0.085),
+            ncol=2,
+            fontsize=8.0,
+            framealpha=0.94,
+        )
+    else:
+        ax3.legend(loc="lower right", fontsize=7.1, framealpha=0.94)
 
 
 def main() -> None:

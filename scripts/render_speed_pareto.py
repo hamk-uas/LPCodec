@@ -19,6 +19,7 @@ from typing import Any
 
 import matplotlib
 matplotlib.use("Agg")
+from matplotlib.lines import Line2D
 import matplotlib.pyplot as plt
 from matplotlib.ticker import FixedLocator, NullLocator
 
@@ -91,7 +92,7 @@ def _draw_lossless_panel(
     ax.plot(
         [p[spd_k] for p in lp_ll_1t],
         [p["gvol_cr"] for p in lp_ll_1t],
-        color="#0b6e4f", ls="-", lw=1.6 if standalone else 1.4, zorder=6, label="LPCodec2 (1T: ●, 18T: ◆)",
+        color="#0b6e4f", ls="-", lw=1.6 if standalone else 1.4, zorder=6,
     )
     ax.plot(
         [p[spd_k] for p in lp_ll_mt],
@@ -112,8 +113,8 @@ def _draw_lossless_panel(
         ax.scatter([d[spd_k]], [d["gvol_cr"]], color=fc, edgecolors=col, marker=mk, s=58 if standalone else 50, linewidths=1.1, zorder=6)
 
     if spd_k == "enc_mb_s":
-        ax.annotate("LPCodec2 (1T)\nBest / Def / Fast", xy=(lp_ll_1t[1]["enc_mb_s"], lp_ll_1t[1]["gvol_cr"]), xytext=(10.5, 2.54), fontsize=fs_ann, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
-        ax.annotate("LPCodec2 (18T)\nBest / Def / Fast", xy=(lp_ll_mt[2]["enc_mb_s"], lp_ll_mt[2]["gvol_cr"]), xytext=(86.0, 2.55), fontsize=fs_ann, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
+        ax.annotate("LPCodec2 (1T)\nBest / Def / Fast", xy=(lp_ll_1t[1]["enc_mb_s"], lp_ll_1t[1]["gvol_cr"]), xytext=(10.5, 2.54), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
+        ax.annotate("LPCodec2 (18T)\nBest / Def / Fast", xy=(lp_ll_mt[2]["enc_mb_s"], lp_ll_mt[2]["gvol_cr"]), xytext=(86.0, 2.55), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
         ax.text(lp1_pts["1t"]["enc_mb_s"] * 1.07, 2.31, "LPCodec1 (1T)", fontsize=fs_sm, color="#94a3b8")
         ax.text(lp1_pts["mt"]["enc_mb_s"] * 1.06, 2.31, "LPCodec1 (18T)", fontsize=fs_sm, color="#94a3b8")
         ax.text(ext_ll["openzl-generic-1t"]["enc_mb_s"] * 1.08, ext_ll["openzl-generic-1t"]["gvol_cr"] + 0.015, "OpenZL-Gen", fontsize=fs_lbl, color="#b45309")
@@ -138,8 +139,8 @@ def _draw_lossless_panel(
         ll_1t_hi = round(max(p["dec_mb_s"] for p in lp_ll_1t))
         ll_mt_lo = round(min(p["dec_mb_s"] for p in lp_ll_mt))
         ll_mt_hi = round(max(p["dec_mb_s"] for p in lp_ll_mt))
-        ax.annotate(f"LPCodec2 (1T)\n~{ll_1t_lo}–{ll_1t_hi} MB/s", xy=(lp_ll_1t[1]["dec_mb_s"], lp_ll_1t[1]["gvol_cr"]), xytext=(86.0, 2.55), fontsize=fs_ann, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
-        ax.annotate(f"LPCodec2 (18T)\n~{ll_mt_lo}–{ll_mt_hi} MB/s", xy=(lp_ll_mt[1]["dec_mb_s"], lp_ll_mt[1]["gvol_cr"]), xytext=(430.0, 2.55), fontsize=fs_ann, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
+        ax.annotate(f"LPCodec2 (1T)\n~{ll_1t_lo}–{ll_1t_hi} MB/s", xy=(lp_ll_1t[1]["dec_mb_s"], lp_ll_1t[1]["gvol_cr"]), xytext=(86.0, 2.55), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
+        ax.annotate(f"LPCodec2 (18T)\n~{ll_mt_lo}–{ll_mt_hi} MB/s", xy=(lp_ll_mt[1]["dec_mb_s"], lp_ll_mt[1]["gvol_cr"]), xytext=(430.0, 2.55), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
         ax.text(lp1_pts["1t"]["dec_mb_s"] * 1.06, 2.31, "LPCodec1 (1T)", fontsize=fs_sm, color="#94a3b8")
         ax.text(lp1_pts["mt"]["dec_mb_s"] * 1.05, 2.31, "LPCodec1 (18T)", fontsize=fs_sm, color="#94a3b8")
         ax.text(ext_ll["openzl-generic-1t"]["dec_mb_s"] * 0.93, ext_ll["openzl-generic-1t"]["gvol_cr"] + 0.025, "OpenZL-Gen", fontsize=fs_lbl, ha="right", color="#b45309")
@@ -159,7 +160,11 @@ def _draw_lossless_panel(
             "Lossless Decompression Speed vs. Ratio (73 Scalar Arrays)" if standalone else "(b) Lossless Decompression Speed vs. Ratio (73 Scalar Arrays)",
             standalone=standalone,
         )
-    ax.legend(loc="upper right", fontsize=8.0 if standalone else 6.9, framealpha=0.92)
+    ll_handles = [
+        Line2D([0], [0], color="#0b6e4f", ls="-", lw=1.6 if standalone else 1.4, marker="o", ms=6.2 if standalone else 5.5, markerfacecolor="#0b6e4f", markeredgecolor="#ffffff", markeredgewidth=0.7, label="LPCodec2 (1T)"),
+        Line2D([0], [0], color="#0b6e4f", ls="--", lw=1.6 if standalone else 1.4, marker="D", ms=5.8 if standalone else 5.2, markerfacecolor="#10b981", markeredgecolor="#0b6e4f", markeredgewidth=0.9, label="LPCodec2 (18T)"),
+    ]
+    ax.legend(handles=ll_handles, loc="upper right", fontsize=8.0 if standalone else 6.9, framealpha=0.92)
 
 
 def _draw_lossy_panel(
@@ -177,9 +182,9 @@ def _draw_lossy_panel(
     fs_ann = 8.0 if standalone else 6.8
     fs_lbl = 7.7 if standalone else 6.5
     fs_sm = 7.5 if standalone else 6.3
-    ax.plot([p[spd_k] for p in dith_1t], [p["gvol_cr"] for p in dith_1t], color="#0b6e4f", ls="-", lw=1.7 if standalone else 1.5, zorder=7, label="LPCodec2 dithered (1T: ●, 18T: ◆)")
+    ax.plot([p[spd_k] for p in dith_1t], [p["gvol_cr"] for p in dith_1t], color="#0b6e4f", ls="-", lw=1.7 if standalone else 1.5, zorder=7)
     ax.plot([p[spd_k] for p in dith_mt], [p["gvol_cr"] for p in dith_mt], color="#0b6e4f", ls="--", lw=1.7 if standalone else 1.5, zorder=7)
-    ax.plot([p[spd_k] for p in und_1t], [p["gvol_cr"] for p in und_1t], color="#0284c7", ls=":", lw=1.5 if standalone else 1.3, zorder=6, label="LPCodec2 undithered (1T: ○, 18T: ◇)")
+    ax.plot([p[spd_k] for p in und_1t], [p["gvol_cr"] for p in und_1t], color="#0284c7", ls=":", lw=1.5 if standalone else 1.3, zorder=6)
     ax.plot([p[spd_k] for p in und_mt], [p["gvol_cr"] for p in und_mt], color="#0284c7", ls="-.", lw=1.5 if standalone else 1.3, zorder=6)
 
     for eff_lbl, pd1, pdm, pu1, pum in zip(["Fast", "Default", "Best"], dith_1t, dith_mt, und_1t, und_mt):
@@ -194,8 +199,8 @@ def _draw_lossy_panel(
         ax.scatter([d[spd_k]], [d["gvol_cr"]], color=col, edgecolors="#ffffff", marker=mk, s=66 if standalone else 58, linewidths=0.6, zorder=6)
 
     if spd_k == "enc_mb_s":
-        ax.annotate("LPCodec2 (1T)\nBest / Def / Fast", xy=(dith_1t[1]["enc_mb_s"], dith_1t[1]["gvol_cr"]), xytext=(4.3, 7.62), fontsize=fs_ann, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
-        ax.annotate("LPCodec2 (18T)\nBest / Def / Fast", xy=(dith_mt[1]["enc_mb_s"], dith_mt[1]["gvol_cr"]), xytext=(26.0, 7.62), fontsize=fs_ann, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
+        ax.annotate("LPCodec2 (1T)\nBest / Def / Fast", xy=(dith_1t[1]["enc_mb_s"], dith_1t[1]["gvol_cr"]), xytext=(4.3, 7.62), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
+        ax.annotate("LPCodec2 (18T)\nBest / Def / Fast", xy=(dith_mt[1]["enc_mb_s"], dith_mt[1]["gvol_cr"]), xytext=(26.0, 7.62), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
         ax.text(ext_025["geozl-med-linear-1t"]["enc_mb_s"] * 1.07, ext_025["geozl-med-linear-1t"]["gvol_cr"] + 0.12, "GeoZL-MED-Lin* (56)", fontsize=fs_lbl, color="#1d4ed8")
         ax.text(ext_025["geozl-planar-linear-1t"]["enc_mb_s"] * 1.07, ext_025["geozl-planar-linear-1t"]["gvol_cr"] - 0.15, "GeoZL-Planar-Lin* (56)", fontsize=fs_sm, color="#2563eb")
         ax.text(ext_025["lerc-1t"]["enc_mb_s"] * 0.90, ext_025["lerc-1t"]["gvol_cr"] + 0.12, "LERC* (35)", fontsize=fs_sm, ha="right", color="#92400e")
@@ -215,8 +220,8 @@ def _draw_lossy_panel(
     else:
         bd_mt_lo = round(min(p["dec_mb_s"] for p in dith_mt + und_mt))
         bd_mt_hi = round(max(p["dec_mb_s"] for p in dith_mt + und_mt))
-        ax.annotate("LPCodec2 (1T)", xy=(dith_1t[1]["dec_mb_s"], dith_1t[1]["gvol_cr"]), xytext=(32.0, 7.60), fontsize=fs_ann, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
-        ax.annotate(f"LPCodec2 (18T)\n{bd_mt_lo}–{bd_mt_hi} MB/s", xy=(dith_mt[1]["dec_mb_s"], dith_mt[1]["gvol_cr"]), xytext=(190.0, 7.58), fontsize=fs_ann, fontweight="bold", color="#0b6e4f", arrowprops=dict(arrowstyle="-", lw=0.6, color="#0b6e4f"))
+        ax.annotate("LPCodec2 (1T)", xy=(dith_1t[1]["dec_mb_s"], dith_1t[1]["gvol_cr"]), xytext=(32.0, 7.60), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
+        ax.annotate(f"LPCodec2 (18T)\n{bd_mt_lo}–{bd_mt_hi} MB/s", xy=(dith_mt[1]["dec_mb_s"], dith_mt[1]["gvol_cr"]), xytext=(190.0, 7.58), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
         ax.text(ext_025["geozl-med-linear-1t"]["dec_mb_s"] * 1.06, ext_025["geozl-med-linear-1t"]["gvol_cr"] + 0.12, "GeoZL-MED-Lin* (56)", fontsize=fs_lbl, color="#1d4ed8")
         ax.text(ext_025["geozl-planar-linear-1t"]["dec_mb_s"] * 0.95, ext_025["geozl-planar-linear-1t"]["gvol_cr"] + 0.20, "GeoZL-Planar-Lin* (56)", fontsize=fs_sm, ha="center", color="#2563eb")
         ax.text(ext_025["lerc-1t"]["dec_mb_s"] * 0.93, ext_025["lerc-1t"]["gvol_cr"] - 0.08, "LERC* (35)", fontsize=fs_sm, ha="right", color="#92400e")
@@ -233,7 +238,13 @@ def _draw_lossy_panel(
             "Calibrated ±0.25σ (+1% Noise) Decompression Speed vs. Ratio" if standalone else "(d) Calibrated ±0.25σ (+1% Noise) Decompression Speed vs. Ratio",
             standalone=standalone,
         )
-    ax.legend(loc="upper right", fontsize=8.0 if standalone else 6.9, framealpha=0.92)
+    lossy_handles = [
+        Line2D([0], [0], color="#0b6e4f", ls="-", lw=1.7 if standalone else 1.5, marker="o", ms=6.2 if standalone else 5.5, markerfacecolor="#0b6e4f", markeredgecolor="#ffffff", markeredgewidth=0.7, label="LPCodec2 dithered (1T)"),
+        Line2D([0], [0], color="#0b6e4f", ls="--", lw=1.7 if standalone else 1.5, marker="D", ms=5.8 if standalone else 5.2, markerfacecolor="#10b981", markeredgecolor="#0b6e4f", markeredgewidth=0.9, label="LPCodec2 dithered (18T)"),
+        Line2D([0], [0], color="#0284c7", ls=":", lw=1.5 if standalone else 1.3, marker="o", ms=5.8 if standalone else 5.2, markerfacecolor="#ffffff", markeredgecolor="#0284c7", markeredgewidth=1.1, label="LPCodec2 undithered (1T)"),
+        Line2D([0], [0], color="#0284c7", ls="-.", lw=1.5 if standalone else 1.3, marker="D", ms=5.5 if standalone else 4.9, markerfacecolor="#e0f2fe", markeredgecolor="#0284c7", markeredgewidth=1.1, label="LPCodec2 undithered (18T)"),
+    ]
+    ax.legend(handles=lossy_handles, loc="upper right", fontsize=8.0 if standalone else 6.9, framealpha=0.92)
 
 
 def main() -> None:

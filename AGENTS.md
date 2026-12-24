@@ -21,6 +21,7 @@ This document covers the **`main`** branch of [HAMK's LPCodec repository](https:
      - **Pedagogical mathematical structure (definitions + signal-flow diagrams + 1D/2D worked examples):** Build mathematical expositions around explicit definitions, encoder/decoder signal-flow block diagrams (e.g., `scripts/render_exposition_diagrams.py`), and concrete worked numerical examples starting with **1D sequences and 2D grids** before generalizing to $n$ dimensions (see [docs/design.md](./docs/design.md) and [paper/main.tex](./paper/main.tex)).
    - **GitHub Markdown (including generated reports):**
      - Don't put equations inside ordinary code spans. Use `` $`x_i`$ `` for math in italics or with Markdown-sensitive characters. Keep `math` fences at the top level; inside lists use `` $`\displaystyle x_i`$ `` on its own line instead.
+     - Avoid wide `\xrightarrow{...}` / `\xleftarrow{...}` labels between matrices or long expressions in `math` blocks (GitHub's MathJax renderer can overlap long arrow labels onto adjacent terms); put step descriptions in prose between separate `math` blocks instead.
      - Don't rely on backticks to protect table cells. Escape literal pipes as `\|` even inside code spans.
      - Put hidden metric comments immediately **before** the value's opening backtick, never inside the code span where GitHub displays them.
      - For GitHub Pages guides, leave a blank line before lists and indent nested items by four spaces per level so they don't collapse into paragraphs or flat lists.

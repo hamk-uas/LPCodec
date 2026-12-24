@@ -25,7 +25,7 @@ Each element is either a **valid value** (an integer or finite IEEE 754 floating
 
 ## 2. Starting in 1D: Lossless Integer Prediction & Signal Flow
 
-![1D lossless integer prediction and exact mirror reconstruction signal flow](images/lpcodec_signal_flow_lossless-dark.png)
+![1D lossless integer prediction and exact mirror reconstruction signal flow](images/lpcodec_signal_flow_lossless_vertical-dark.png)
 
 Before considering 2D images or 4D climate cubes, Figure 1(a) traces how LPCodec compresses a **1D sequence** of $W$-bit signed integers $x[0], x[1], \dots, x[L-1]$ using **only exact integer arithmetic**.
 
@@ -72,7 +72,13 @@ Flattening a 2D image into a 1D row scan throws away vertical continuity between
 Consider a $4 \times 4$ temperature or elevation tile $X[y, x] = 200 + 10y + 4x + \varepsilon_{y,x}$ with small sensor fluctuations $`\varepsilon_{y,x} \in \{-1, 0, +1\}`$:
 
 ```math
-X = \begin{bmatrix} 200 & 204 & 209 & 212 \\ 210 & 214 & 218 & 223 \\ 221 & 225 & 229 & 233 \\ 230 & 234 & 238 & 242 \end{bmatrix} \;\xrightarrow{\text{Pass 0 (rows } x,\ c_1=16,c_2=0\text{)}}\; A = \begin{bmatrix} 200 \\ 210 \\ 221 \\ 230 \end{bmatrix},\quad R^{(0)} = \begin{bmatrix} 4 & +1 & -1 \\ 4 & 0 & +1 \\ 4 & 0 & -1 \\ 4 & 0 & 0 \end{bmatrix}.
+X = \begin{bmatrix} 200 & 204 & 209 & 212 \\ 210 & 214 & 218 & 223 \\ 221 & 225 & 229 & 233 \\ 230 & 234 & 238 & 242 \end{bmatrix}.
+```
+
+Applying **Pass 0** along rows $x$ with $(c_1, c_2) = (16, 0)$ yields the left anchor column $A$ and zero-centered row residuals $R^{(0)}$:
+
+```math
+A = \begin{bmatrix} 200 \\ 210 \\ 221 \\ 230 \end{bmatrix},\qquad R^{(0)} = \begin{bmatrix} 4 & +1 & -1 \\ 4 & 0 & +1 \\ 4 & 0 & -1 \\ 4 & 0 & 0 \end{bmatrix}.
 ```
 
 Now **Pass 1** runs vertically along columns $y$:
@@ -99,7 +105,7 @@ As Figure 2(b) shows, dividing a large chunk into byte-aligned sub-chunks (`~2â€
 
 ## 4. Closed-Loop Subtractive Dithering: Unbiased White Error in Lossy Mode
 
-![Closed-loop subtractively dithered lossy signal flow](images/lpcodec_signal_flow_lossy-dark.png)
+![Closed-loop subtractively dithered lossy signal flow](images/lpcodec_signal_flow_lossy_vertical-dark.png)
 
 Suppose a scientist allows a maximum pointwise error $e_{\max} = \Delta / 2$ (step size $\Delta = 2 e_{\max}$). Why not simply round every number to the nearest multiple of $\Delta$, $\hat{x}_{\text{round}}[i] = \Delta \cdot \mathrm{round}(x[i]/\Delta)$?
 

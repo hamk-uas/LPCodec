@@ -7,15 +7,15 @@ LPCodec supports both **exact lossless compression** (recovering every bit of th
 > [!NOTE]
 > **Format Status (`"LPCodec2"` Frozen Wire Specification):**
 > - [HAMK's LPCodec repository](https://github.com/hamk-uas/LPCodec) implements the frozen, deductively verified **`"LPCodec2"`** bitstream format (`b"LPCodec2"`, Zarr v3 / Python / `numcodecs` codec name `"lpcodec"`, URI `"https://github.com/hamk-uas/LPCodec#lpcodec-v2"`) with permanent reader backward compatibility.
-> - `main` no longer supports the earlier evaluation-only **`LPCodec1` (`b"LPCodec1"`)** format (or pre-freeze `"LPCodecD"` test streams). For historical `LPCodec1` benchmarking, see the [`v0.5.0` release](https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.5.0) and reference commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) in Olli Niemitalo's original repository, or migrate existing stores via [`scripts/transcode_archive.py`](scripts/transcode_archive.py).
+> - `main` no longer supports the earlier evaluation-only **`LPCodec1` (`b"LPCodec1"`)** format. For historical `LPCodec1` benchmarking, see the [`v0.5.0` release](https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.5.0) and reference commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) in Olli Niemitalo's original repository, or migrate existing stores via [`scripts/transcode_archive.py`](scripts/transcode_archive.py).
 
 ---
 
 ## Core Design Principles
 
-![LPCodec 1D lossless integer prediction and exact mirror reconstruction signal flow](docs/images/lpcodec_signal_flow_lossless-dark.png)
+![LPCodec 1D lossless integer prediction and exact mirror reconstruction signal flow](docs/images/lpcodec_signal_flow_lossless_vertical-dark.png)
 
-![LPCodec closed-loop subtractively dithered lossy signal flow](docs/images/lpcodec_signal_flow_lossy-dark.png)
+![LPCodec closed-loop subtractively dithered lossy signal flow](docs/images/lpcodec_signal_flow_lossy_vertical-dark.png)
 
 1. **Multi-dimensional prediction with fast partial reads (`0D`–`15D`):**
    Cloud storage chunks are often megabytes in size, which is convenient for object storage but too coarse when a user only needs a small geographic region, time window, or subset of wavelengths. LPCodec divides each chunk into small, independently addressable multi-dimensional tiles (*sub-chunks*, typically a few kilobytes each) listed in a compact byte-length directory. Within each tile, values are predicted from nearby neighbors along space, time, and spectral bands—taking differences at most once along each path so random measurement noise is not amplified—and only the small remaining prediction errors are stored using compact variable-length bit codes. Missing values (`NaN` or fill values), constant backgrounds, unordered categorical labels (such as land-cover class maps), and integer columns scaled by a constant factor (such as millisecond timestamps stored as nanoseconds) are handled directly without external lookup tables.
@@ -296,7 +296,9 @@ Because `LPCodec2` (`b"LPCodec2"`) is defined strictly by its verified decoder s
 
 ## Provenance & License
 
-- Evolved from the lossless mode of [MLAC](https://github.com/OlliNiemitalo/mlac); variable-length subexponential bit coding builds on P. G. Howard and J. S. Vitter, *Proc. IS&T/SPIE Vol. 2186* (1994); reproducible counter-based random offsets use `Threefry-4x32-12` (J. K. Salmon et al., *SC '11*, 2011).
+- Evolved from the lossless mode of Olli Niemitalo's [MLAC](https://github.com/OlliNiemitalo/mlac) audio codec.
+- Variable-length subexponential bit coding builds on P. G. Howard and J. S. Vitter, *Proc. IS&T/SPIE Vol. 2186* (1994).
+- Reproducible counter-based random offsets use `Threefry-4x32-12` (J. K. Salmon et al., *SC '11*, 2011).
 - Commits until 7899d18 (16 December 2026) inclusive are in the public domain (CC0 1.0 Universal) and were produced by Olli Niemitalo on free time and personal AI expense (~2400 USD). Commits thereafter are owned by HAMK Häme University of Applied Sciences.
 - Dataset sources and third-party data licenses are credited in [docs/sample_datasets.md](docs/sample_datasets.md).
 - Licensed under the **Apache License, Version 2.0** ([LICENSE](LICENSE)).

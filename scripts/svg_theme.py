@@ -83,9 +83,20 @@ def _restyle_legend(leg) -> None:
                 pass
         if hasattr(h, "get_markerfacecolor") and hasattr(h, "set_markerfacecolor"):
             try:
-                mfc = h.get_markerfacecolor()
-                if _hex_lower(mfc) == "#ffffff":
+                mfc = _hex_lower(h.get_markerfacecolor())
+                if mfc == "#ffffff":
                     h.set_markerfacecolor("#161b22")
+                elif mfc not in ("", "none"):
+                    h.set_markerfacecolor(_map_series_or_text_color(h.get_markerfacecolor(), is_text=False))
+            except Exception:
+                pass
+        if hasattr(h, "get_markeredgecolor") and hasattr(h, "set_markeredgecolor"):
+            try:
+                mec = _hex_lower(h.get_markeredgecolor())
+                if mec == "#ffffff":
+                    h.set_markeredgecolor("#0d1117")
+                elif mec not in ("", "none"):
+                    h.set_markeredgecolor(_map_series_or_text_color(h.get_markeredgecolor(), is_text=False))
             except Exception:
                 pass
 
