@@ -12,7 +12,10 @@ use crate::bitstream::{
     lemma_wbits_bound, lemma_wbits_split, wbits,
 };
 use crate::decoder::{make_bool_vec, make_u64_vec};
-use crate::dither::{dither_int_mulhi64, dither_u64_at, dither_u64_x16, float_rel_dither_recon};
+use crate::dither::{
+    dither_int_mulhi64, dither_u64_at, dither_u64_strided_x8, dither_u64_x16,
+    float_rel_dither_recon,
+};
 #[cfg(verus_only)]
 use crate::dither::{dither_int_mulhi64_spec, dither_u64_at_spec, float_rel_dither_recon_spec};
 use crate::dtype::{Dtype, NodataValue};
@@ -407,6 +410,32 @@ pub open spec fn compute_positive_strides_loop_spec(
     }
 }
 
+proof fn lemma_shape_prod_subrange_eq_suffix(shape: Seq<usize>, start: int)
+    requires
+        0 <= start <= shape.len(),
+    ensures
+        shape_prod_spec(shape.subrange(start, shape.len() as int), (shape.len() - start) as int)
+            == crate::order::shape_suffix_prod(shape, start),
+{
+    let sub = shape.subrange(start, shape.len() as int);
+    crate::order::lemma_shape_prod_eq_suffix_prod(sub);
+    lemma_suffix_prod_subrange(shape, start, 0);
+}
+
+proof fn lemma_suffix_prod_subrange(shape: Seq<usize>, start: int, off: int)
+    requires
+        0 <= start <= shape.len(),
+        0 <= off <= shape.len() - start,
+    ensures
+        crate::order::shape_suffix_prod(shape.subrange(start, shape.len() as int), off)
+            == crate::order::shape_suffix_prod(shape, start + off),
+    decreases (shape.len() - start) - off,
+{
+    if off < shape.len() - start {
+        lemma_suffix_prod_subrange(shape, start, off + 1);
+    }
+}
+
 #[verifier::opaque]
 pub open spec fn compute_positive_strides_rev0_spec(
     shape: Seq<usize>,
@@ -424,7 +453,8 @@ pub(crate) fn compute_positive_strides_rev0(
             Ok(st) => {
                 st@.len() == shape@.len()
                 && (forall|a: int| #![trigger st@[a]] 0 <= a < st@.len() ==>
-                    1 <= (st@[a] as nat) <= (n as nat) + 1)
+                    1 <= (st@[a] as nat) <= (n as nat) + 1
+                    && st@[a] as nat == crate::order::shape_suffix_prod(shape@, a + 1))
                 && compute_positive_strides_rev0_spec(shape@, n) == Some(st@)
             }
             Err(_) => compute_positive_strides_rev0_spec(shape@, n).is_none(),
@@ -441,14 +471,18 @@ pub(crate) fn compute_positive_strides_rev0(
             m == shape@.len(),
             st@.len() == a,
             forall|k: int| #![trigger st@[k]] 0 <= k < a ==>
-                1 <= (st@[k] as nat) <= (n as nat) + 1,
+                1 <= (st@[k] as nat) <= (n as nat) + 1
+                && st@[k] as nat == crate::order::shape_suffix_prod(shape@, k + 1),
             compute_positive_strides_rev0_spec(shape@, n)
                 == compute_positive_strides_loop_spec(shape@, n, a as nat, st@),
         decreases m - a,
     {
         proof { reveal(compute_positive_strides_loop_spec); }
         let tail = &shape[(a + 1)..];
-        proof { assert(tail@ =~= shape@.subrange((a + 1) as int, m as int)); }
+        proof {
+            assert(tail@ =~= shape@.subrange((a + 1) as int, m as int));
+            lemma_shape_prod_subrange_eq_suffix(shape@, (a + 1) as int);
+        }
         let s_a = checked_shape_product_rev0(tail)?;
         if s_a == 0 || s_a > n {
             return Err(LpcodecError::InvalidHeader("invalid zero or oversized axis stride"));
@@ -760,6 +794,186 @@ pub open spec fn fill_subchunk_global_r64_perm_rev0_spec(
     }
 }
 
+proof fn lemma_compute_global_idx_eq_dot_safe(
+    idx: usize,
+    origin: Seq<usize>,
+    clipped: Seq<usize>,
+    clip_strides: Seq<usize>,
+    full_strides: Seq<usize>,
+    d: nat,
+    g_acc: usize,
+)
+    requires
+        clipped.len() >= 1,
+        origin.len() == clipped.len(),
+        clip_strides.len() == clipped.len(),
+        full_strides.len() == clipped.len(),
+        d <= clipped.len(),
+        forall|k: int| 0 <= k < clipped.len() ==> clipped[k] >= 1 && (origin[k] as nat) + ((clipped[k] - 1) as nat) <= usize::MAX as nat,
+        forall|k: int| 0 <= k < clipped.len() ==>
+            clip_strides[k] as nat == crate::order::shape_suffix_prod(clipped, k + 1),
+        ({
+            let max_c = Seq::new(clipped.len(), |k: int| (origin[k] as nat) + ((clipped[k] - 1) as nat));
+            let f_nat = Seq::new(clipped.len(), |k: int| full_strides[k] as nat);
+            (g_acc as nat) + crate::order::dot_from(max_c, f_nat, d as int) <= usize::MAX as nat
+        }),
+    ensures
+        ({
+            let c_nat = Seq::new(clipped.len(), |k: int| (origin[k] as nat) + crate::order::coord_at(idx as nat, clipped, k));
+            let f_nat = Seq::new(clipped.len(), |k: int| full_strides[k] as nat);
+            compute_elem_global_idx_loop_spec(idx, origin, clipped, clip_strides, full_strides, d, g_acc)
+                == Some(((g_acc as nat) + crate::order::dot_from(c_nat, f_nat, d as int)) as usize)
+        }),
+    decreases clipped.len() - d,
+{
+    reveal_with_fuel(compute_elem_global_idx_loop_spec, 2);
+    let n_d = clipped.len();
+    let max_c = Seq::new(n_d, |k: int| (origin[k] as nat) + ((clipped[k] - 1) as nat));
+    let c_nat = Seq::new(n_d, |k: int| (origin[k] as nat) + crate::order::coord_at(idx as nat, clipped, k));
+    let f_nat = Seq::new(n_d, |k: int| full_strides[k] as nat);
+    if d < n_d {
+        let cd = clipped[d as int];
+        crate::order::lemma_suffix_prod_pos(clipped, d as int + 1);
+        let st = clip_strides[d as int];
+        let lc: usize = ((idx / st) % cd) as usize;
+        assert(lc as nat == crate::order::coord_at(idx as nat, clipped, d as int));
+        assert(lc < cd);
+        let gc_nat: nat = (origin[d as int] as nat) + (lc as nat);
+        let term_nat: nat = gc_nat * (full_strides[d as int] as nat);
+        let max_term: nat = max_c[d as int] * f_nat[d as int];
+        assert(gc_nat <= max_c[d as int]);
+        assert(term_nat <= max_term) by (nonlinear_arith)
+            requires gc_nat <= max_c[d as int], term_nat == gc_nat * f_nat[d as int], max_term == max_c[d as int] * f_nat[d as int];
+        let next_nat: nat = (g_acc as nat) + term_nat;
+        assert(next_nat + crate::order::dot_from(max_c, f_nat, (d + 1) as int) <= usize::MAX as nat);
+        lemma_compute_global_idx_eq_dot_safe(
+            idx, origin, clipped, clip_strides, full_strides, d + 1, next_nat as usize,
+        );
+    }
+}
+
+proof fn lemma_fill_r64_orig_loop_eq_seq(
+    chunk_key: [u32; 4],
+    full_strides: Seq<usize>,
+    origin: Seq<usize>,
+    clipped: Seq<usize>,
+    clip_strides: Seq<usize>,
+    idx: nat,
+    n: usize,
+    acc: Seq<u64>,
+)
+    requires
+        clipped.len() >= 1,
+        origin.len() == clipped.len(),
+        clip_strides.len() == clipped.len(),
+        full_strides.len() == clipped.len(),
+        idx <= n,
+        acc.len() == idx,
+        forall|k: int| 0 <= k < clipped.len() ==> clipped[k] >= 1 && (origin[k] as nat) + ((clipped[k] - 1) as nat) <= usize::MAX as nat,
+        forall|k: int| 0 <= k < clipped.len() ==>
+            clip_strides[k] as nat == crate::order::shape_suffix_prod(clipped, k + 1),
+        ({
+            let max_c = Seq::new(clipped.len(), |k: int| (origin[k] as nat) + ((clipped[k] - 1) as nat));
+            let f_nat = Seq::new(clipped.len(), |k: int| full_strides[k] as nat);
+            crate::order::dot_from(max_c, f_nat, 0) <= usize::MAX as nat
+        }),
+        forall|i: int| 0 <= i < idx ==> ({
+            let c_nat = Seq::new(clipped.len(), |k: int| (origin[k] as nat) + crate::order::coord_at(i as nat, clipped, k));
+            let f_nat = Seq::new(clipped.len(), |k: int| full_strides[k] as nat);
+            #[trigger] acc[i] == dither_u64_at_spec(chunk_key, crate::order::dot_from(c_nat, f_nat, 0))
+        }),
+    ensures
+        fill_r64_orig_loop_spec(chunk_key, full_strides, origin, clipped, clip_strides, idx, n, acc)
+            == Some(Seq::new(n as nat, |i: int| {
+                let c_nat = Seq::new(clipped.len(), |k: int| (origin[k] as nat) + crate::order::coord_at(i as nat, clipped, k));
+                let f_nat = Seq::new(clipped.len(), |k: int| full_strides[k] as nat);
+                dither_u64_at_spec(chunk_key, crate::order::dot_from(c_nat, f_nat, 0))
+            })),
+    decreases (n as nat) - idx,
+{
+    reveal_with_fuel(fill_r64_orig_loop_spec, 2);
+    let target = Seq::new(n as nat, |i: int| {
+        let c_nat = Seq::new(clipped.len(), |k: int| (origin[k] as nat) + crate::order::coord_at(i as nat, clipped, k));
+        let f_nat = Seq::new(clipped.len(), |k: int| full_strides[k] as nat);
+        dither_u64_at_spec(chunk_key, crate::order::dot_from(c_nat, f_nat, 0))
+    });
+    if idx >= n as nat {
+        assert(acc =~= target);
+    } else {
+        reveal(compute_elem_global_idx_rev0_spec);
+        lemma_compute_global_idx_eq_dot_safe(
+            idx as usize, origin, clipped, clip_strides, full_strides, 0, 0,
+        );
+        let c_nat = Seq::new(clipped.len(), |k: int| (origin[k] as nat) + crate::order::coord_at(idx, clipped, k));
+        let max_c = Seq::new(clipped.len(), |k: int| (origin[k] as nat) + ((clipped[k] - 1) as nat));
+        let f_nat = Seq::new(clipped.len(), |k: int| full_strides[k] as nat);
+        assert forall|k: int| 0 <= k < clipped.len() implies c_nat[k] <= max_c[k] by {
+            crate::order::lemma_suffix_prod_pos(clipped, k + 1);
+        };
+        lemma_dot_from_le_mono(c_nat, max_c, f_nat, 0);
+        let g = crate::order::dot_from(c_nat, f_nat, 0);
+        assert((g as usize) as nat == g);
+        let next_acc = acc.push(dither_u64_at_spec(chunk_key, g));
+        lemma_fill_r64_orig_loop_eq_seq(
+            chunk_key, full_strides, origin, clipped, clip_strides, idx + 1, n, next_acc,
+        );
+    }
+}
+
+proof fn lemma_perm_global_idx_eq_orig(
+    origin: Seq<usize>,
+    clipped: Seq<usize>,
+    full_strides: Seq<usize>,
+    perm: Seq<usize>,
+    j: nat,
+)
+    requires
+        clipped.len() >= 1,
+        origin.len() == clipped.len(),
+        full_strides.len() == clipped.len(),
+        crate::order::is_valid_perm(perm, clipped.len()),
+        forall|k: int| 0 <= k < clipped.len() ==> clipped[k] >= 1,
+        j < crate::order::shape_suffix_prod(clipped, 0),
+    ensures
+        ({
+            let orig_i = crate::order::perm_to_orig_flat(clipped, perm, j);
+            let pshape = crate::order::perm_shape_spec(clipped, perm);
+            let oc = Seq::new(clipped.len(), |k: int| (origin[k] as nat) + crate::order::coord_at(orig_i, clipped, k));
+            let of = Seq::new(clipped.len(), |k: int| full_strides[k] as nat);
+            let pc = Seq::new(clipped.len(), |d: int| (origin[perm[d] as int] as nat) + crate::order::coord_at(j, pshape, d));
+            let pf = Seq::new(clipped.len(), |d: int| full_strides[perm[d] as int] as nat);
+            crate::order::dot_from(oc, of, 0) == crate::order::dot_from(pc, pf, 0)
+        }),
+{
+    let n_d = clipped.len();
+    let orig_i = crate::order::perm_to_orig_flat(clipped, perm, j);
+    let pshape = crate::order::perm_shape_spec(clipped, perm);
+    let oc = Seq::new(n_d, |k: int| (origin[k] as nat) + crate::order::coord_at(orig_i, clipped, k));
+    let of = Seq::new(n_d, |k: int| full_strides[k] as nat);
+    let pc = Seq::new(n_d, |d: int| (origin[perm[d] as int] as nat) + crate::order::coord_at(j, pshape, d));
+    let pf = Seq::new(n_d, |d: int| full_strides[perm[d] as int] as nat);
+    assert(Seq::new(n_d, |d: int| oc[perm[d] as int]) =~= pc) by {
+        assert forall|d: int| 0 <= d < n_d implies oc[perm[d] as int] == pc[d] by {
+            crate::order::lemma_perm_to_orig_coord(clipped, perm, j, d);
+        };
+    };
+    assert(Seq::new(n_d, |d: int| of[perm[d] as int]) =~= pf);
+    crate::order::lemma_dot_sum_perm_invariant(oc, of, perm, n_d);
+}
+
+pub open spec fn perm_global_idx_spec(
+    p_origin: Seq<usize>,
+    pshape: Seq<usize>,
+    p_fstrides: Seq<usize>,
+    j: nat,
+) -> nat {
+    let pc = Seq::new(pshape.len(), |k: int| (p_origin[k] as nat) + crate::order::coord_at(j, pshape, k));
+    let pf_nat = Seq::new(pshape.len(), |k: int| p_fstrides[k] as nat);
+    crate::order::dot_from(pc, pf_nat, 0)
+}
+
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(80))]
 pub(crate) fn fill_subchunk_global_r64_perm_rev0(
     chunk_key: [u32; 4],
     full_strides: &[usize],
@@ -817,38 +1031,843 @@ pub(crate) fn fill_subchunk_global_r64_perm_rev0(
         return Ok(v);
     }
     let clip_strides = compute_positive_strides_rev0(clipped, n)?;
-    let r64_orig = fill_r64_orig_loop_exec(
-        chunk_key,
-        full_strides,
-        origin,
-        clipped,
-        clip_strides.as_slice(),
-        n,
-    )?;
-    let mut is_id = true;
-    let mut pd: usize = 0;
-    while pd < ndim && is_id
+    proof {
+        crate::decoder::lemma_shape_prod_nonzero_all_pos_pub(clipped@, ndim as int);
+        crate::order::lemma_shape_prod_eq_suffix_prod(clipped@);
+        crate::order::lemma_perm_shape_prod_eq(clipped@, perm@);
+    }
+
+    // Check upfront in O(ndim) if the tile's max corner global index fits in `usize::MAX`.
+    // When it fits (100% of valid chunks), fill `r64_perm` directly in permuted order using
+    // 16-lane `dither_u64_x16` (unit-stride rows) or 8-lane `dither_u64_strided_x8` (strided rows)
+    // with ZERO `r64_orig` allocation and ZERO N-D transpose!
+    let mut corner_ok = true;
+    let mut max_g: usize = 0;
+    let mut cd_i: usize = ndim;
+    while cd_i > 0 && corner_ok
         invariant
-            0 <= pd <= ndim,
-            ndim == perm@.len(),
-            is_id ==> forall|k: int| 0 <= k < pd ==> #[trigger] perm@[k] == k as usize,
-        decreases ndim - pd,
+            0 <= cd_i <= ndim,
+            ndim == clipped@.len(),
+            origin@.len() == ndim,
+            full_strides@.len() == ndim,
+            forall|k: int| 0 <= k < ndim ==> clipped@[k] >= 1,
+            corner_ok ==> ({
+                let max_c = Seq::new(ndim as nat, |k: int| (origin@[k] as nat) + ((clipped@[k] - 1) as nat));
+                let f_nat = Seq::new(ndim as nat, |k: int| full_strides@[k] as nat);
+                (forall|k: int| cd_i <= k < ndim ==> (origin@[k] as nat) + ((clipped@[k] - 1) as nat) <= usize::MAX as nat)
+                && (max_g as nat) == crate::order::dot_from(max_c, f_nat, cd_i as int)
+            }),
+        decreases cd_i,
     {
-        if perm[pd] != pd {
-            is_id = false;
+        cd_i -= 1;
+        let mc = match origin[cd_i].checked_add(clipped[cd_i] - 1) {
+            Some(v) => v,
+            None => { corner_ok = false; 0 }
+        };
+        if corner_ok {
+            let term = match mc.checked_mul(full_strides[cd_i]) {
+                Some(v) => v,
+                None => { corner_ok = false; 0 }
+            };
+            if corner_ok {
+                match max_g.checked_add(term) {
+                    Some(v) => { max_g = v; }
+                    None => { corner_ok = false; }
+                }
+            }
         }
-        pd += 1;
     }
-    if is_id {
+
+    if !corner_ok {
+        let r64_orig = fill_r64_orig_loop_exec(
+            chunk_key,
+            full_strides,
+            origin,
+            clipped,
+            clip_strides.as_slice(),
+            n,
+        )?;
+        return Ok(permute_tile_u64_rev0(r64_orig.as_slice(), clipped, perm));
+    }
+
+    let mut p_origin: Vec<usize> = Vec::with_capacity(ndim);
+    let mut p_clipped: Vec<usize> = Vec::with_capacity(ndim);
+    let mut p_fstrides: Vec<usize> = Vec::with_capacity(ndim);
+    let mut d: usize = 0;
+    while d < ndim
+        invariant
+            0 <= d <= ndim,
+            ndim == clipped@.len(),
+            origin@.len() == ndim,
+            full_strides@.len() == ndim,
+            perm@.len() == ndim,
+            crate::order::is_valid_perm(perm@, ndim as nat),
+            p_origin@.len() == d,
+            p_clipped@.len() == d,
+            p_fstrides@.len() == d,
+            forall|k: int| 0 <= k < d ==> (
+                p_origin@[k] == origin@[perm@[k] as int]
+                && p_clipped@[k] == clipped@[perm@[k] as int]
+                && p_fstrides@[k] == full_strides@[perm@[k] as int]
+            ),
+        decreases ndim - d,
+    {
+        let ax = perm[d];
+        p_origin.push(origin[ax]);
+        p_clipped.push(clipped[ax]);
+        p_fstrides.push(full_strides[ax]);
+        d += 1;
+    }
+
+    let last = ndim - 1;
+    let row_len = p_clipped[last];
+    let row_stride = p_fstrides[last];
+    let outer_rows = n / row_len;
+    let ghost pshape = crate::order::perm_shape_spec(clipped@, perm@);
+    let ghost p_max_c = Seq::new(ndim as nat, |k: int| (p_origin@[k] as nat) + ((p_clipped@[k] - 1) as nat));
+    let ghost pf_nat = Seq::new(ndim as nat, |k: int| p_fstrides@[k] as nat);
+    proof {
+        assert(p_clipped@ =~= pshape);
+        let max_c = Seq::new(ndim as nat, |k: int| (origin@[k] as nat) + ((clipped@[k] - 1) as nat));
+        let f_nat = Seq::new(ndim as nat, |k: int| full_strides@[k] as nat);
+        assert(crate::order::dot_from(max_c, f_nat, 0) <= usize::MAX as nat);
+        assert(Seq::new(ndim as nat, |k: int| max_c[perm@[k] as int]) =~= p_max_c);
+        assert(Seq::new(ndim as nat, |k: int| f_nat[perm@[k] as int]) =~= pf_nat);
+        crate::order::lemma_dot_sum_perm_invariant(max_c, f_nat, perm@, ndim as nat);
+        assert(crate::order::dot_from(p_max_c, pf_nat, 0) <= usize::MAX as nat);
+        assert(crate::order::shape_suffix_prod(pshape, ndim as int) == 1nat);
+        assert((row_len as nat) * 1nat == row_len as nat);
+        assert(row_len as nat == crate::order::shape_suffix_prod(pshape, last as int));
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(n as int, row_len as int);
+        assert((n as nat) == (outer_rows as nat) * (row_len as nat)) by {
+            assert(crate::order::shape_suffix_prod(pshape, 0) == n as nat);
+            lemma_suffix_prod_div_last(pshape);
+        };
+    }
+
+    // Compute initial outer-axis global offset `g_base_0 = sum_{k=0..ndim-1} p_origin[k] * p_fstrides[k]`.
+    let mut g_origin_base: usize = 0;
+    let mut k0: usize = ndim;
+    while k0 > 0
+        invariant
+            0 <= k0 <= ndim,
+            ndim >= 1,
+            p_origin@.len() == ndim,
+            p_clipped@.len() == ndim,
+            p_fstrides@.len() == ndim,
+            p_max_c == Seq::new(ndim as nat, |k: int| (p_origin@[k] as nat) + ((p_clipped@[k] - 1) as nat)),
+            pf_nat == Seq::new(ndim as nat, |k: int| p_fstrides@[k] as nat),
+            crate::order::dot_from(p_max_c, pf_nat, 0) <= usize::MAX as nat,
+            forall|k: int| 0 <= k < ndim ==> p_clipped@[k] >= 1,
+            ({
+                let o_nat = Seq::new(ndim as nat, |k: int| p_origin@[k] as nat);
+                (g_origin_base as nat) == crate::order::dot_from(o_nat, pf_nat, k0 as int)
+            }),
+        decreases k0,
+    {
+        k0 -= 1;
         proof {
-            crate::decoder::lemma_shape_prod_nonzero_all_pos_pub(clipped@, clipped@.len() as int);
-            crate::order::lemma_shape_prod_eq_suffix_prod(clipped@);
-            assert(perm@ =~= Seq::new(ndim as nat, |i: int| i as usize));
-            crate::order::lemma_permute_identity_eq(r64_orig@, clipped@, perm@);
+            let o_nat = Seq::new(ndim as nat, |k: int| p_origin@[k] as nat);
+            lemma_dot_from_le_mono(o_nat, p_max_c, pf_nat, k0 as int);
+            lemma_dot_from_tail_le(p_max_c, pf_nat, 0, k0 as int);
         }
-        return Ok(r64_orig);
+        g_origin_base = g_origin_base + p_origin[k0] * p_fstrides[k0];
     }
-    Ok(permute_tile_u64_rev0(r64_orig.as_slice(), clipped, perm))
+
+    let mut r64_perm: Vec<u64> = Vec::with_capacity(n);
+    let mut coord: Vec<usize> = make_zero_usize_vec_rev0(ndim);
+    proof {
+        assert forall|k: int| 0 <= k < ndim implies (coord@[k] as nat) == crate::order::coord_at(0nat, pshape, k) by {
+            crate::order::lemma_suffix_prod_pos(pshape, k + 1);
+            let sk = crate::order::shape_suffix_prod(pshape, k + 1);
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(0, sk as int, 0, 0);
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(0, pshape[k] as int, 0, 0);
+        };
+        let pc0 = Seq::new(ndim as nat, |k: int| (p_origin@[k] as nat) + (coord@[k] as nat));
+        let o_nat = Seq::new(ndim as nat, |k: int| p_origin@[k] as nat);
+        assert(pc0 =~= o_nat);
+    }
+    let mut row_g_base: usize = g_origin_base;
+    let mut r_idx: usize = 0;
+    while r_idx < outer_rows
+        invariant
+            0 <= r_idx <= outer_rows,
+            ndim >= 1,
+            last == ndim - 1,
+            row_len == p_clipped@[last as int],
+            row_len >= 1,
+            row_stride == p_fstrides@[last as int],
+            (n as nat) == (outer_rows as nat) * (row_len as nat),
+            p_origin@.len() == ndim,
+            p_clipped@.len() == ndim,
+            p_fstrides@.len() == ndim,
+            coord@.len() == ndim,
+            coord@[last as int] == 0usize,
+            p_clipped@ =~= pshape,
+            pshape == crate::order::perm_shape_spec(clipped@, perm@),
+            crate::order::shape_suffix_prod(pshape, 0) == n as nat,
+            p_max_c == Seq::new(ndim as nat, |k: int| (p_origin@[k] as nat) + ((p_clipped@[k] - 1) as nat)),
+            pf_nat == Seq::new(ndim as nat, |k: int| p_fstrides@[k] as nat),
+            crate::order::dot_from(p_max_c, pf_nat, 0) <= usize::MAX as nat,
+            forall|k: int| 0 <= k < ndim ==> p_clipped@[k] >= 1 && coord@[k] < p_clipped@[k],
+            r_idx < outer_rows ==> ({
+                let j0: nat = (r_idx as nat) * (row_len as nat);
+                let pc0 = Seq::new(ndim as nat, |k: int| (p_origin@[k] as nat) + (coord@[k] as nat));
+                (forall|k: int| 0 <= k < ndim ==> (coord@[k] as nat) == crate::order::coord_at(j0, pshape, k))
+                && (row_g_base as nat) == crate::order::dot_from(pc0, pf_nat, 0)
+            }),
+            r64_perm@.len() as nat == (r_idx as nat) * (row_len as nat),
+            forall|j: int| 0 <= j < r64_perm@.len() ==>
+                #[trigger] r64_perm@[j] == dither_u64_at_spec(
+                    chunk_key,
+                    perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j as nat),
+                ),
+        decreases outer_rows - r_idx,
+    {
+        let ghost j0: nat = (r_idx as nat) * (row_len as nat);
+        proof {
+            let pc_end = Seq::new(ndim as nat, |k: int|
+                (p_origin@[k] as nat) + (if k == last as int { (row_len - 1) as nat } else { coord@[k] as nat })
+            );
+            lemma_dot_from_le_mono(pc_end, p_max_c, pf_nat, 0);
+            let pc0 = Seq::new(ndim as nat, |k: int| (p_origin@[k] as nat) + (coord@[k] as nat));
+            assert(pc_end =~= pc0.update(last as int, (p_origin@[last as int] as nat) + ((row_len - 1) as nat)));
+            crate::order::lemma_dot_from_update(pc0, pf_nat, 0, last as int, (p_origin@[last as int] as nat) + ((row_len - 1) as nat));
+            assert(((p_origin@[last as int] as nat) + ((row_len - 1) as nat)) * (row_stride as nat)
+                == (p_origin@[last as int] as nat) * (row_stride as nat) + ((row_len - 1) as nat) * (row_stride as nat))
+                by (nonlinear_arith);
+            assert(crate::order::dot_from(pc_end, pf_nat, 0)
+                == (row_g_base as nat) + ((row_len - 1) as nat) * (row_stride as nat));
+            assert((row_g_base as nat) + ((row_len - 1) as nat) * (row_stride as nat) <= usize::MAX as nat);
+            assert forall|c: int| 0 <= c < row_len implies
+                #[trigger] perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j0 + (c as nat))
+                    == (row_g_base as nat) + (c as nat) * (row_stride as nat)
+            by {
+                let j: nat = j0 + (c as nat);
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(j0 as int, row_len as int, r_idx as int, 0);
+                lemma_row_coord_at(j0, c as nat, pshape);
+                let pc = Seq::new(ndim as nat, |k: int| (p_origin@[k] as nat) + crate::order::coord_at(j, pshape, k));
+                assert(pc =~= pc0.update(last as int, (p_origin@[last as int] as nat) + (c as nat)));
+                crate::order::lemma_dot_from_update(pc0, pf_nat, 0, last as int, (p_origin@[last as int] as nat) + (c as nat));
+                assert(((p_origin@[last as int] as nat) + (c as nat)) * (row_stride as nat)
+                    == (p_origin@[last as int] as nat) * (row_stride as nat) + (c as nat) * (row_stride as nat))
+                    by (nonlinear_arith);
+            };
+        }
+
+        let mut c: usize = 0;
+        if row_stride == 1 {
+            if (row_g_base & 1usize) != 0 && c < row_len {
+                let d0 = dither_u64_at(chunk_key, row_g_base);
+                r64_perm.push(d0);
+                proof {
+                    assert(perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j0 + 0nat) == row_g_base as nat);
+                    let gb_u: u64 = row_g_base as u64;
+                    assert((add(gb_u, 1u64) & 1u64) == 0u64) by (bit_vector)
+                        requires (gb_u & 1u64) != 0u64;
+                    if row_len > 1 {
+                        assert((((row_g_base + 1usize) as usize) & 1usize) == 0usize);
+                    }
+                }
+                c = 1;
+            }
+            while row_len - c >= 16 && usize::MAX - (row_g_base + c) >= 16
+                invariant
+                    0 <= c <= row_len,
+                    row_stride == 1usize,
+                    c < row_len ==> (((row_g_base + c) as usize) & 1usize) == 0usize,
+                    (row_g_base as nat) + ((row_len - 1) as nat) <= usize::MAX as nat,
+                    forall|ci: int| 0 <= ci < row_len ==>
+                        #[trigger] perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j0 + (ci as nat))
+                            == (row_g_base as nat) + (ci as nat),
+                    r64_perm@.len() as nat == j0 + (c as nat),
+                    forall|j: int| 0 <= j < r64_perm@.len() ==>
+                        #[trigger] r64_perm@[j] == dither_u64_at_spec(
+                            chunk_key,
+                            perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j as nat),
+                        ),
+                decreases row_len - c,
+            {
+                let g_base = row_g_base + c;
+                let batch16 = dither_u64_x16(chunk_key, g_base);
+                let mut lane: usize = 0;
+                while lane < 16
+                    invariant
+                        0 <= lane <= 16,
+                        row_len - c >= 16,
+                        row_stride == 1usize,
+                        g_base == row_g_base + c,
+                        (g_base as nat) + 16 <= usize::MAX as nat,
+                        forall|ci: int| 0 <= ci < row_len ==>
+                            #[trigger] perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j0 + (ci as nat))
+                                == (row_g_base as nat) + (ci as nat),
+                        forall|u: int| 0 <= u < 16 ==> #[trigger] batch16@[u] == dither_u64_at_spec(chunk_key, (g_base as nat) + (u as nat)),
+                        r64_perm@.len() as nat == j0 + (c as nat) + (lane as nat),
+                        forall|j: int| 0 <= j < r64_perm@.len() ==>
+                            #[trigger] r64_perm@[j] == dither_u64_at_spec(
+                                chunk_key,
+                                perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j as nat),
+                            ),
+                    decreases 16 - lane,
+                {
+                    let dl = batch16[lane];
+                    proof {
+                        assert(perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j0 + ((c + lane) as nat))
+                            == (g_base as nat) + (lane as nat));
+                    }
+                    r64_perm.push(dl);
+                    lane += 1;
+                }
+                proof {
+                    if c + 16 < row_len {
+                        let gb_u: u64 = g_base as u64;
+                        assert((add(gb_u, 16u64) & 1u64) == 0u64) by (bit_vector)
+                            requires (gb_u & 1u64) == 0u64;
+                        assert((((row_g_base + c + 16) as usize) & 1usize) == 0usize);
+                    }
+                }
+                c += 16;
+            }
+            while c < row_len
+                invariant
+                    0 <= c <= row_len,
+                    row_stride == 1usize,
+                    (row_g_base as nat) + ((row_len - 1) as nat) <= usize::MAX as nat,
+                    forall|ci: int| 0 <= ci < row_len ==>
+                        #[trigger] perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j0 + (ci as nat))
+                            == (row_g_base as nat) + (ci as nat),
+                    r64_perm@.len() as nat == j0 + (c as nat),
+                    forall|j: int| 0 <= j < r64_perm@.len() ==>
+                        #[trigger] r64_perm@[j] == dither_u64_at_spec(
+                            chunk_key,
+                            perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j as nat),
+                        ),
+                decreases row_len - c,
+            {
+                let d_cur = dither_u64_at(chunk_key, row_g_base + c);
+                proof {
+                    let ci: int = c as int;
+                    assert(perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j0 + (ci as nat))
+                        == (row_g_base as nat) + (ci as nat));
+                }
+                r64_perm.push(d_cur);
+                c += 1;
+            }
+        } else {
+            let mut cur_g: usize = row_g_base;
+            while row_len - c >= 8
+                invariant
+                    0 <= c <= row_len,
+                    (row_g_base as nat) + ((row_len - 1) as nat) * (row_stride as nat) <= usize::MAX as nat,
+                    c < row_len ==> (cur_g as nat) == (row_g_base as nat) + (c as nat) * (row_stride as nat),
+                    forall|ci: int| 0 <= ci < row_len ==>
+                        #[trigger] perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j0 + (ci as nat))
+                            == (row_g_base as nat) + (ci as nat) * (row_stride as nat),
+                    r64_perm@.len() as nat == j0 + (c as nat),
+                    forall|j: int| 0 <= j < r64_perm@.len() ==>
+                        #[trigger] r64_perm@[j] == dither_u64_at_spec(
+                            chunk_key,
+                            perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j as nat),
+                        ),
+                decreases row_len - c,
+            {
+                proof {
+                    assert((cur_g as nat) + 7 * (row_stride as nat) <= (row_g_base as nat) + ((row_len - 1) as nat) * (row_stride as nat))
+                        by (nonlinear_arith)
+                        requires row_len - c >= 8, (cur_g as nat) == (row_g_base as nat) + (c as nat) * (row_stride as nat);
+                }
+                let batch8 = dither_u64_strided_x8(chunk_key, cur_g, row_stride);
+                let mut lane: usize = 0;
+                while lane < 8
+                    invariant
+                        0 <= lane <= 8,
+                        row_len - c >= 8,
+                        (cur_g as nat) == (row_g_base as nat) + (c as nat) * (row_stride as nat),
+                        forall|ci: int| 0 <= ci < row_len ==>
+                            #[trigger] perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j0 + (ci as nat))
+                                == (row_g_base as nat) + (ci as nat) * (row_stride as nat),
+                        forall|u: int| 0 <= u < 8 ==> #[trigger] batch8@[u] == dither_u64_at_spec(chunk_key, (cur_g as nat) + (u as nat) * (row_stride as nat)),
+                        r64_perm@.len() as nat == j0 + (c as nat) + (lane as nat),
+                        forall|j: int| 0 <= j < r64_perm@.len() ==>
+                            #[trigger] r64_perm@[j] == dither_u64_at_spec(
+                                chunk_key,
+                                perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j as nat),
+                            ),
+                    decreases 8 - lane,
+                {
+                    let dl = batch8[lane];
+                    proof {
+                        assert((cur_g as nat) + (lane as nat) * (row_stride as nat) == (row_g_base as nat) + ((c + lane) as nat) * (row_stride as nat))
+                            by (nonlinear_arith)
+                            requires (cur_g as nat) == (row_g_base as nat) + (c as nat) * (row_stride as nat);
+                        assert(perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j0 + ((c + lane) as nat))
+                            == (cur_g as nat) + (lane as nat) * (row_stride as nat));
+                    }
+                    r64_perm.push(dl);
+                    lane += 1;
+                }
+                c += 8;
+                if c < row_len {
+                    proof {
+                        assert((cur_g as nat) + 8 * (row_stride as nat) == (row_g_base as nat) + (c as nat) * (row_stride as nat)
+                            && (row_g_base as nat) + (c as nat) * (row_stride as nat) <= (row_g_base as nat) + ((row_len - 1) as nat) * (row_stride as nat))
+                            by (nonlinear_arith)
+                            requires c >= 8, c < row_len, (cur_g as nat) == (row_g_base as nat) + ((c - 8) as nat) * (row_stride as nat);
+                    }
+                    cur_g += 8 * row_stride;
+                }
+            }
+            while c < row_len
+                invariant
+                    0 <= c <= row_len,
+                    (row_g_base as nat) + ((row_len - 1) as nat) * (row_stride as nat) <= usize::MAX as nat,
+                    c < row_len ==> (cur_g as nat) == (row_g_base as nat) + (c as nat) * (row_stride as nat),
+                    forall|ci: int| 0 <= ci < row_len ==>
+                        #[trigger] perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j0 + (ci as nat))
+                            == (row_g_base as nat) + (ci as nat) * (row_stride as nat),
+                    r64_perm@.len() as nat == j0 + (c as nat),
+                    forall|j: int| 0 <= j < r64_perm@.len() ==>
+                        #[trigger] r64_perm@[j] == dither_u64_at_spec(
+                            chunk_key,
+                            perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j as nat),
+                        ),
+                decreases row_len - c,
+            {
+                let d_cur = dither_u64_at(chunk_key, cur_g);
+                proof {
+                    let ci: int = c as int;
+                    assert(perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j0 + (ci as nat)) == cur_g as nat);
+                }
+                r64_perm.push(d_cur);
+                c += 1;
+                if c < row_len {
+                    proof {
+                        assert((cur_g as nat) + (row_stride as nat) == (row_g_base as nat) + (c as nat) * (row_stride as nat)
+                            && (row_g_base as nat) + (c as nat) * (row_stride as nat) <= (row_g_base as nat) + ((row_len - 1) as nat) * (row_stride as nat))
+                            by (nonlinear_arith)
+                            requires c >= 1, c < row_len, (cur_g as nat) == (row_g_base as nat) + ((c - 1) as nat) * (row_stride as nat);
+                    }
+                    cur_g += row_stride;
+                }
+            }
+        }
+
+        // Advance outer-axis odometer `coord[0..ndim-1]` and update `row_g_base` incrementally!
+        proof {
+            assert(j0 + (row_len as nat) == ((r_idx + 1) as nat) * (row_len as nat)
+                && j0 < (n as nat)) by (nonlinear_arith)
+                requires r_idx < outer_rows, row_len >= 1, j0 == (r_idx as nat) * (row_len as nat),
+                         (n as nat) == (outer_rows as nat) * (row_len as nat);
+        }
+        r_idx += 1;
+        if r_idx < outer_rows {
+            proof {
+                assert((r_idx as nat) * (row_len as nat) < (n as nat)) by (nonlinear_arith)
+                    requires r_idx < outer_rows, row_len >= 1, (n as nat) == (outer_rows as nat) * (row_len as nat);
+            }
+            let ghost prev_coord = coord@;
+            let mut ax: usize = last;
+            let mut found_carry = false;
+            while ax > 0 && !found_carry
+                invariant
+                    0 <= ax <= last,
+                    last == ndim - 1,
+                    r_idx < outer_rows,
+                    prev_coord.len() == ndim,
+                    coord@.len() == ndim,
+                    p_origin@.len() == ndim,
+                    p_clipped@.len() == ndim,
+                    p_fstrides@.len() == ndim,
+                    p_max_c == Seq::new(ndim as nat, |k: int| (p_origin@[k] as nat) + ((p_clipped@[k] - 1) as nat)),
+                    pf_nat == Seq::new(ndim as nat, |k: int| p_fstrides@[k] as nat),
+                    crate::order::dot_from(p_max_c, pf_nat, 0) <= usize::MAX as nat,
+                    forall|k: int| 0 <= k < ndim ==> #[trigger] p_clipped@[k] >= 1 && coord@[k] < p_clipped@[k] && prev_coord[k] < p_clipped@[k],
+                    coord@[last as int] == 0usize,
+                    !found_carry ==> (
+                        (forall|k: int| 0 <= k < ax ==> coord@[k] == prev_coord[k])
+                        && (forall|k: int| ax <= k < last ==> coord@[k] == 0usize && (prev_coord[k] as int) + 1 == p_clipped@[k] as int)
+                    ),
+                    found_carry ==> (
+                        ax < last
+                        && (forall|k: int| 0 <= k < ax ==> coord@[k] == prev_coord[k])
+                        && (coord@[ax as int] as int == (prev_coord[ax as int] as int) + 1)
+                        && (forall|k: int| ax < k < last ==> coord@[k] == 0usize && (prev_coord[k] as int) + 1 == p_clipped@[k] as int)
+                    ),
+                    ({
+                        let pc = Seq::new(ndim as nat, |k: int| (p_origin@[k] as nat) + (coord@[k] as nat));
+                        (row_g_base as nat) == crate::order::dot_from(pc, pf_nat, 0)
+                    }),
+                decreases ax,
+            {
+                ax -= 1;
+                let ca = coord[ax];
+                let lim = p_clipped[ax];
+                let fs = p_fstrides[ax];
+                let ghost pre_c = coord@;
+                proof { assert(lim >= 1usize); }
+                if ca < lim - 1 {
+                    coord.set(ax, ca + 1);
+                    proof {
+                        let pc_old = Seq::new(ndim as nat, |k: int| (p_origin@[k] as nat) + (pre_c[k] as nat));
+                        let pc_new = Seq::new(ndim as nat, |k: int| (p_origin@[k] as nat) + (coord@[k] as nat));
+                        assert(pc_new =~= pc_old.update(ax as int, (p_origin@[ax as int] as nat) + ((ca + 1) as nat)));
+                        crate::order::lemma_dot_from_update(pc_old, pf_nat, 0, ax as int, (p_origin@[ax as int] as nat) + ((ca + 1) as nat));
+                        assert forall|k: int| 0 <= k < ndim implies pc_new[k] <= p_max_c[k] by {
+                            assert(coord@[k] < p_clipped@[k]);
+                        };
+                        lemma_dot_from_le_mono(pc_new, p_max_c, pf_nat, 0);
+                        assert(((p_origin@[ax as int] as nat) + ((ca + 1) as nat)) * (fs as nat)
+                            == ((p_origin@[ax as int] as nat) + (ca as nat)) * (fs as nat) + (fs as nat))
+                            by (nonlinear_arith);
+                        assert(crate::order::dot_from(pc_new, pf_nat, 0) == (row_g_base as nat) + (fs as nat));
+                    }
+                    row_g_base = row_g_base + fs;
+                    found_carry = true;
+                } else {
+                    coord.set(ax, 0);
+                    proof {
+                        let pc_old = Seq::new(ndim as nat, |k: int| (p_origin@[k] as nat) + (pre_c[k] as nat));
+                        let pc_new = Seq::new(ndim as nat, |k: int| (p_origin@[k] as nat) + (coord@[k] as nat));
+                        assert(pc_new =~= pc_old.update(ax as int, p_origin@[ax as int] as nat));
+                        crate::order::lemma_dot_from_update(pc_old, pf_nat, 0, ax as int, p_origin@[ax as int] as nat);
+                        assert(((p_origin@[ax as int] as nat) + (ca as nat)) * (fs as nat)
+                            == (p_origin@[ax as int] as nat) * (fs as nat) + (ca as nat) * (fs as nat))
+                            by (nonlinear_arith);
+                        assert((ca as nat) * (fs as nat) <= row_g_base as nat);
+                    }
+                    row_g_base = row_g_base - ca * fs;
+                }
+            }
+            proof {
+                assert(found_carry) by {
+                    if !found_carry {
+                        let strides_p = Seq::new(ndim as nat, |k: int| crate::order::shape_suffix_prod(pshape, k + 1));
+                        let pc_p = Seq::new(ndim as nat, |k: int| prev_coord[k] as nat);
+                        assert(pc_p =~= Seq::new(ndim as nat, |k: int| crate::order::coord_at(j0, pshape, k)));
+                        crate::order::lemma_mixed_radix_reconstruct(j0, pshape, 0);
+                        vstd::arithmetic::div_mod::lemma_small_mod(j0, n as nat);
+                        assert(j0 == crate::order::dot_from(pc_p, strides_p, 0));
+                        lemma_all_max_outer_eq_last_row(pc_p, pshape, strides_p, 0);
+                        assert(j0 + (row_len as nat) == n as nat);
+                        assert(j0 + (row_len as nat) == (r_idx as nat) * (row_len as nat)) by (nonlinear_arith)
+                            requires r_idx >= 1, j0 == ((r_idx - 1) as nat) * (row_len as nat);
+                        assert((r_idx as nat) * (row_len as nat) < (outer_rows as nat) * (row_len as nat)) by (nonlinear_arith)
+                            requires r_idx < outer_rows, row_len >= 1;
+                    }
+                };
+                assert(0 <= ax < last);
+                assert(((r_idx - 1) as nat + 1) * (row_len as nat) == (r_idx as nat) * (row_len as nat));
+                lemma_odometer_step_coord_at(prev_coord, coord@, pshape, (r_idx - 1) as nat, row_len as nat);
+            }
+        }
+    }
+
+    proof {
+        let max_c = Seq::new(ndim as nat, |k: int| (origin@[k] as nat) + ((clipped@[k] - 1) as nat));
+        let f_nat = Seq::new(ndim as nat, |k: int| full_strides@[k] as nat);
+        assert(crate::order::dot_from(max_c, f_nat, 0) <= usize::MAX as nat);
+        lemma_fill_r64_orig_loop_eq_seq(
+            chunk_key, full_strides@, origin@, clipped@, clip_strides@, 0, n, Seq::empty(),
+        );
+        let r64_orig_seq = Seq::new(n as nat, |i: int| {
+            let c_nat = Seq::new(ndim as nat, |k: int| (origin@[k] as nat) + crate::order::coord_at(i as nat, clipped@, k));
+            dither_u64_at_spec(chunk_key, crate::order::dot_from(c_nat, f_nat, 0))
+        });
+        assert(fill_r64_orig_loop_spec(chunk_key, full_strides@, origin@, clipped@, clip_strides@, 0, n, Seq::empty()) == Some(r64_orig_seq));
+        let expected_perm = permute_tile_u64_rev0_spec(r64_orig_seq, clipped@, perm@);
+        assert(r64_perm@.len() == n);
+        assert(expected_perm.len() == n);
+        assert forall|j: int| 0 <= j < n implies r64_perm@[j] == expected_perm[j] by {
+            crate::order::lemma_perm_to_orig_bound(clipped@, perm@, j as nat);
+            lemma_perm_global_idx_eq_orig(origin@, clipped@, full_strides@, perm@, j as nat);
+            let pc_j = Seq::new(ndim as nat, |k: int| (p_origin@[k] as nat) + crate::order::coord_at(j as nat, pshape, k));
+            let pc_exp = Seq::new(ndim as nat, |d: int| (origin@[perm@[d] as int] as nat) + crate::order::coord_at(j as nat, pshape, d));
+            let pf_exp = Seq::new(ndim as nat, |d: int| full_strides@[perm@[d] as int] as nat);
+            assert(pc_j =~= pc_exp);
+            assert(pf_nat =~= pf_exp);
+            assert(perm_global_idx_spec(p_origin@, pshape, p_fstrides@, j as nat) == crate::order::dot_from(pc_exp, pf_exp, 0));
+        };
+        assert(r64_perm@ =~= expected_perm);
+    }
+    Ok(r64_perm)
+}
+
+proof fn lemma_dot_from_le_mono(a: Seq<nat>, b: Seq<nat>, s: Seq<nat>, start: int)
+    requires
+        a.len() == b.len(),
+        a.len() == s.len(),
+        0 <= start <= a.len(),
+        forall|k: int| start <= k < a.len() ==> a[k] <= b[k],
+    ensures
+        crate::order::dot_from(a, s, start) <= crate::order::dot_from(b, s, start),
+    decreases a.len() - start,
+{
+    if start < a.len() {
+        lemma_dot_from_le_mono(a, b, s, start + 1);
+        assert(a[start] * s[start] <= b[start] * s[start]) by (nonlinear_arith)
+            requires a[start] <= b[start];
+    }
+}
+
+proof fn lemma_dot_from_tail_le(a: Seq<nat>, s: Seq<nat>, start: int, mid: int)
+    requires
+        a.len() == s.len(),
+        0 <= start <= mid <= a.len(),
+    ensures
+        crate::order::dot_from(a, s, mid) <= crate::order::dot_from(a, s, start),
+    decreases mid - start,
+{
+    if start < mid {
+        lemma_dot_from_tail_le(a, s, start + 1, mid);
+    }
+}
+
+proof fn lemma_suffix_prod_div_last(shape: Seq<usize>)
+    requires
+        shape.len() >= 1,
+        forall|k: int| 0 <= k < shape.len() ==> shape[k] >= 1,
+    ensures
+        crate::order::shape_suffix_prod(shape, 0) % (shape[shape.len() - 1] as nat) == 0,
+        (crate::order::shape_suffix_prod(shape, 0) / (shape[shape.len() - 1] as nat)) * (shape[shape.len() - 1] as nat)
+            == crate::order::shape_suffix_prod(shape, 0),
+{
+    lemma_suffix_prod_div_last_from(shape, 0);
+}
+
+proof fn lemma_suffix_prod_div_last_from(shape: Seq<usize>, start: int)
+    requires
+        shape.len() >= 1,
+        0 <= start < shape.len(),
+        forall|k: int| 0 <= k < shape.len() ==> shape[k] >= 1,
+    ensures
+        crate::order::shape_suffix_prod(shape, start) % (shape[shape.len() - 1] as nat) == 0,
+        (crate::order::shape_suffix_prod(shape, start) / (shape[shape.len() - 1] as nat)) * (shape[shape.len() - 1] as nat)
+            == crate::order::shape_suffix_prod(shape, start),
+    decreases shape.len() - start,
+{
+    let last_v = shape[shape.len() - 1] as nat;
+    if start == shape.len() - 1 {
+        assert(crate::order::shape_suffix_prod(shape, shape.len() as int) == 1nat);
+        assert(last_v * 1nat == last_v);
+        assert(crate::order::shape_suffix_prod(shape, start) == last_v);
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(last_v as int, last_v as int, 1, 0);
+    } else {
+        lemma_suffix_prod_div_last_from(shape, start + 1);
+        let sub = crate::order::shape_suffix_prod(shape, start + 1);
+        let q = sub / last_v;
+        let d = shape[start] as nat;
+        assert(d * sub == (d * q) * last_v) by (nonlinear_arith)
+            requires sub == q * last_v;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse((d * sub) as int, last_v as int, (d * q) as int, 0);
+    }
+}
+
+proof fn lemma_row_coord_at(j0: nat, c: nat, shape: Seq<usize>)
+    requires
+        shape.len() >= 1,
+        forall|k: int| 0 <= k < shape.len() ==> shape[k] >= 1,
+        j0 % (shape[shape.len() - 1] as nat) == 0,
+        c < shape[shape.len() - 1] as nat,
+    ensures
+        crate::order::coord_at(j0 + c, shape, (shape.len() - 1) as int) == c,
+        forall|k: int| 0 <= k < shape.len() - 1 ==>
+            crate::order::coord_at(j0 + c, shape, k) == crate::order::coord_at(j0, shape, k),
+{
+    let last = (shape.len() - 1) as int;
+    let rl = shape[last] as nat;
+    let q0 = j0 / rl;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(j0 as int, rl as int);
+    assert(j0 + c == q0 * rl + c) by (nonlinear_arith)
+        requires j0 == rl * q0 + 0;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse((j0 + c) as int, rl as int, q0 as int, c as int);
+    assert(crate::order::shape_suffix_prod(shape, shape.len() as int) == 1nat);
+    assert((j0 + c) / 1nat == j0 + c);
+    assert(crate::order::coord_at(j0 + c, shape, last) == c);
+    assert forall|k: int| 0 <= k < last implies
+        crate::order::coord_at(j0 + c, shape, k) == crate::order::coord_at(j0, shape, k)
+    by {
+        crate::order::lemma_suffix_prod_pos(shape, k + 1);
+        let sk = crate::order::shape_suffix_prod(shape, k + 1);
+        lemma_suffix_prod_div_last_from(shape, k + 1);
+        let mult = sk / rl;
+        assert(sk == mult * rl);
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(j0 as int, sk as int);
+        let qk = j0 / sk;
+        let rk = j0 % sk;
+        assert(rk % rl == 0) by {
+            assert(j0 == (qk * mult) * rl + rk) by (nonlinear_arith)
+                requires j0 == sk * qk + rk, sk == mult * rl;
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(rk as int, rl as int);
+            assert(j0 == (qk * mult + rk / rl) * rl + (rk % rl)) by (nonlinear_arith)
+                requires j0 == (qk * mult) * rl + rk, rk == rl * (rk / rl) + (rk % rl);
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(j0 as int, rl as int, (qk * mult + rk / rl) as int, (rk % rl) as int);
+        };
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(rk as int, rl as int);
+        let q_rk = rk / rl;
+        assert(rk == rl * q_rk);
+        assert(q_rk < mult && rk + c < sk) by (nonlinear_arith)
+            requires rk < sk, sk == mult * rl, rk == rl * q_rk, c < rl, rl >= 1;
+        assert(j0 + c == qk * sk + (rk + c)) by (nonlinear_arith)
+            requires j0 == sk * qk + rk;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse((j0 + c) as int, sk as int, qk as int, (rk + c) as int);
+    };
+}
+
+proof fn lemma_odometer_step_coord_at(
+    prev_coord: Seq<usize>,
+    new_coord: Seq<usize>,
+    shape: Seq<usize>,
+    prev_row: nat,
+    row_len: nat,
+)
+    requires
+        shape.len() >= 1,
+        prev_coord.len() == shape.len(),
+        new_coord.len() == shape.len(),
+        row_len == shape[shape.len() - 1] as nat,
+        forall|k: int| 0 <= k < shape.len() ==> shape[k] >= 1 && prev_coord[k] < shape[k] && new_coord[k] < shape[k],
+        prev_coord[shape.len() - 1] == 0usize,
+        new_coord[shape.len() - 1] == 0usize,
+        (prev_row + 1) * row_len < crate::order::shape_suffix_prod(shape, 0),
+        forall|k: int| 0 <= k < shape.len() ==>
+            (prev_coord[k] as nat) == crate::order::coord_at(prev_row * row_len, shape, k),
+        exists|ax: int| 0 <= ax < shape.len() - 1
+            && (forall|k: int| 0 <= k < ax ==> new_coord[k] == prev_coord[k])
+            && (new_coord[ax] as int == (prev_coord[ax] as int) + 1)
+            && (forall|k: int| ax < k < shape.len() - 1 ==> new_coord[k] == 0usize && (prev_coord[k] as int) + 1 == shape[k] as int),
+    ensures
+        forall|k: int| 0 <= k < shape.len() ==>
+            (new_coord[k] as nat) == crate::order::coord_at((prev_row + 1) * row_len, shape, k),
+{
+    let n_d = shape.len();
+    let strides = Seq::new(n_d, |k: int| crate::order::shape_suffix_prod(shape, k + 1));
+    let pc = Seq::new(n_d, |k: int| prev_coord[k] as nat);
+    let nc = Seq::new(n_d, |k: int| new_coord[k] as nat);
+    let j_prev = prev_row * row_len;
+    assert(j_prev < (prev_row + 1) * row_len) by (nonlinear_arith)
+        requires j_prev == prev_row * row_len, row_len >= 1;
+    assert(pc =~= Seq::new(n_d, |k: int| crate::order::coord_at(j_prev, shape, k)));
+    crate::order::lemma_mixed_radix_reconstruct(j_prev, shape, 0);
+    vstd::arithmetic::div_mod::lemma_small_mod(j_prev, crate::order::shape_suffix_prod(shape, 0));
+    assert(j_prev == crate::order::dot_from(pc, strides, 0));
+    let ax = choose|ax: int| 0 <= ax < n_d - 1
+        && (forall|k: int| 0 <= k < ax ==> new_coord[k] == prev_coord[k])
+        && (new_coord[ax] as int == (prev_coord[ax] as int) + 1)
+        && (forall|k: int| ax < k < n_d - 1 ==> new_coord[k] == 0usize && (prev_coord[k] as int) + 1 == shape[k] as int);
+    lemma_dot_odometer_carry(pc, nc, shape, strides, ax, 0);
+    assert(crate::order::dot_from(nc, strides, 0) == j_prev + row_len);
+    assert(j_prev + row_len == (prev_row + 1) * row_len) by (nonlinear_arith)
+        requires j_prev == prev_row * row_len;
+    crate::order::lemma_mixed_radix_decode(nc, shape, 0);
+    assert forall|k: int| 0 <= k < n_d implies
+        (new_coord[k] as nat) == crate::order::coord_at((prev_row + 1) * row_len, shape, k)
+    by {
+        assert(nc[k] == new_coord[k] as nat);
+        assert(crate::order::coord_at(crate::order::dot_from(nc, strides, 0), shape, k) == nc[k]);
+    };
+}
+
+proof fn lemma_dot_odometer_carry(
+    pc: Seq<nat>,
+    nc: Seq<nat>,
+    shape: Seq<usize>,
+    strides: Seq<nat>,
+    ax: int,
+    start: int,
+)
+    requires
+        shape.len() >= 2,
+        pc.len() == shape.len(),
+        nc.len() == shape.len(),
+        strides == Seq::new(shape.len(), |k: int| crate::order::shape_suffix_prod(shape, k + 1)),
+        0 <= ax < shape.len() - 1,
+        0 <= start <= shape.len(),
+        forall|k: int| 0 <= k < shape.len() ==> shape[k] >= 1,
+        pc[shape.len() - 1] == 0,
+        nc[shape.len() - 1] == 0,
+        forall|k: int| 0 <= k < ax ==> nc[k] == pc[k],
+        nc[ax] == pc[ax] + 1,
+        forall|k: int| ax < k < shape.len() - 1 ==> nc[k] == 0 && pc[k] + 1 == shape[k] as nat,
+    ensures
+        start <= ax ==> crate::order::dot_from(nc, strides, start) == crate::order::dot_from(pc, strides, start) + (shape[shape.len() - 1] as nat),
+        ax < start < shape.len() ==> crate::order::dot_from(pc, strides, start) + (shape[shape.len() - 1] as nat) == crate::order::shape_suffix_prod(shape, start),
+        ax < start <= shape.len() ==> crate::order::dot_from(nc, strides, start) == 0,
+    decreases shape.len() - start,
+{
+    let last = (shape.len() - 1) as int;
+    let rl = shape[last] as nat;
+    if start < shape.len() {
+        lemma_dot_odometer_carry(pc, nc, shape, strides, ax, start + 1);
+        if start == last {
+            assert(crate::order::shape_suffix_prod(shape, shape.len() as int) == 1nat);
+            assert(rl * 1nat == rl);
+            assert(crate::order::dot_from(pc, strides, last) == 0);
+            assert(crate::order::dot_from(nc, strides, last) == 0);
+            assert(crate::order::shape_suffix_prod(shape, last) == rl);
+        } else if start > ax {
+            let d = shape[start] as nat;
+            let s_next = crate::order::shape_suffix_prod(shape, start + 1);
+            assert(pc[start] * s_next + (s_next - rl) + rl == d * s_next) by (nonlinear_arith)
+                requires pc[start] + 1 == d, s_next >= rl;
+        } else if start == ax {
+            let s_next = crate::order::shape_suffix_prod(shape, ax + 1);
+            assert(nc[ax] * s_next == pc[ax] * s_next + s_next) by (nonlinear_arith)
+                requires nc[ax] == pc[ax] + 1;
+        }
+    }
+}
+
+proof fn lemma_all_max_outer_eq_last_row(
+    pc: Seq<nat>,
+    shape: Seq<usize>,
+    strides: Seq<nat>,
+    start: int,
+)
+    requires
+        shape.len() >= 1,
+        pc.len() == shape.len(),
+        strides == Seq::new(shape.len(), |k: int| crate::order::shape_suffix_prod(shape, k + 1)),
+        0 <= start < shape.len(),
+        forall|k: int| 0 <= k < shape.len() ==> shape[k] >= 1,
+        pc[shape.len() - 1] == 0,
+        forall|k: int| start <= k < shape.len() - 1 ==> pc[k] + 1 == shape[k] as nat,
+    ensures
+        crate::order::dot_from(pc, strides, start) + (shape[shape.len() - 1] as nat)
+            == crate::order::shape_suffix_prod(shape, start),
+    decreases shape.len() - start,
+{
+    let last = (shape.len() - 1) as int;
+    let rl = shape[last] as nat;
+    if start == last {
+        assert(crate::order::shape_suffix_prod(shape, shape.len() as int) == 1nat);
+        assert(rl * 1nat == rl);
+    } else {
+        lemma_all_max_outer_eq_last_row(pc, shape, strides, start + 1);
+        let d = shape[start] as nat;
+        let s_next = crate::order::shape_suffix_prod(shape, start + 1);
+        assert(pc[start] * s_next + (s_next - rl) + rl == d * s_next) by (nonlinear_arith)
+            requires pc[start] + 1 == d, s_next >= rl;
+    }
+}
+
+fn make_zero_usize_vec_rev0(len: usize) -> (v: Vec<usize>)
+    ensures
+        v@.len() == len,
+        forall|i: int| 0 <= i < len ==> #[trigger] v@[i] == 0usize,
+{
+    let mut v: Vec<usize> = Vec::with_capacity(len);
+    let mut i: usize = 0;
+    while i < len
+        invariant
+            0 <= i <= len,
+            v@.len() == i,
+            forall|k: int| 0 <= k < i ==> #[trigger] v@[k] == 0usize,
+        decreases len - i,
+    {
+        v.push(0);
+        i += 1;
+    }
+    v
 }
 
 proof fn lemma_div_mod_within_rem(idx: int, j: int, s: int)
@@ -8559,6 +9578,59 @@ fn gather_orig_slice_gidx_loop_exec(
     Ok(orig_g)
 }
 
+proof fn lemma_gather_orig_slice_gidx_eq_seq(
+    origin_ax: usize,
+    cd: usize,
+    st_ax: usize,
+    slice_len: usize,
+    idx: nat,
+    n: usize,
+    acc: Seq<u64>,
+)
+    requires
+        cd >= 1,
+        st_ax >= 1,
+        idx <= n,
+        acc.len() == idx,
+        (origin_ax as nat) + ((cd - 1) as nat) < (slice_len as nat),
+        (origin_ax as nat) + ((cd - 1) as nat) <= usize::MAX as nat,
+        forall|i: int| 0 <= i < idx ==>
+            #[trigger] acc[i] == ((origin_ax as nat) + (((i as nat) / (st_ax as nat)) % (cd as nat))) as u64,
+    ensures
+        gather_orig_slice_gidx_loop_spec(origin_ax, cd, st_ax, slice_len, idx, n, acc)
+            == Some(Seq::new(n as nat, |i: int| ((origin_ax as nat) + (((i as nat) / (st_ax as nat)) % (cd as nat))) as u64)),
+    decreases (n as nat) - idx,
+{
+    reveal_with_fuel(gather_orig_slice_gidx_loop_spec, 2);
+    let target = Seq::new(n as nat, |i: int| ((origin_ax as nat) + (((i as nat) / (st_ax as nat)) % (cd as nat))) as u64);
+    if idx >= n as nat {
+        assert(acc =~= target);
+    } else {
+        let lc: usize = (((idx as usize) / st_ax) % cd) as usize;
+        assert(lc < cd);
+        let gc_nat: nat = (origin_ax as nat) + (lc as nat);
+        lemma_gather_orig_slice_gidx_eq_seq(
+            origin_ax, cd, st_ax, slice_len, idx + 1, n, acc.push(gc_nat as u64),
+        );
+    }
+}
+
+proof fn lemma_suffix_prod_le_from(shape: Seq<usize>, start: int, mid: int)
+    requires
+        0 <= start <= mid <= shape.len(),
+        forall|d: int| 0 <= d < shape.len() ==> shape[d] >= 1,
+    ensures
+        crate::order::shape_suffix_prod(shape, mid) <= crate::order::shape_suffix_prod(shape, start),
+    decreases mid - start,
+{
+    if start < mid {
+        lemma_suffix_prod_le_from(shape, start + 1, mid);
+        let sub = crate::order::shape_suffix_prod(shape, start + 1);
+        assert((shape[start] as nat) * sub >= sub) by (nonlinear_arith)
+            requires shape[start] >= 1;
+    }
+}
+
 fn gather_perm_slice_gidx_rev0(
     origin: &[usize],
     clipped: &[usize],
@@ -8601,15 +9673,120 @@ fn gather_perm_slice_gidx_rev0(
     if axis >= origin.len() {
         return Err(LpcodecError::InvalidHeader("invalid exact_slices axis"));
     }
+    let ndim = clipped.len();
     let clip_strides = compute_positive_strides_rev0(clipped, n)?;
-    let orig_g = gather_orig_slice_gidx_loop_exec(
-        origin[axis],
-        clipped[axis],
-        clip_strides[axis],
-        slice_len,
-        n,
-    )?;
-    Ok(permute_tile_u64_rev0(orig_g.as_slice(), clipped, perm))
+    if n == 0 {
+        let empty = gather_orig_slice_gidx_loop_exec(
+            origin[axis],
+            clipped[axis],
+            clip_strides[axis],
+            slice_len,
+            0,
+        )?;
+        return Ok(permute_tile_u64_rev0(empty.as_slice(), clipped, perm));
+    }
+    proof {
+        crate::decoder::lemma_shape_prod_nonzero_all_pos_pub(clipped@, ndim as int);
+        crate::order::lemma_shape_prod_eq_suffix_prod(clipped@);
+        crate::order::lemma_perm_shape_prod_eq(clipped@, perm@);
+    }
+    let cd_ax = clipped[axis];
+    let max_ok = match origin[axis].checked_add(cd_ax - 1) {
+        Some(m) => m < slice_len,
+        None => false,
+    };
+    if !max_ok {
+        let orig_g = gather_orig_slice_gidx_loop_exec(
+            origin[axis],
+            cd_ax,
+            clip_strides[axis],
+            slice_len,
+            n,
+        )?;
+        return Ok(permute_tile_u64_rev0(orig_g.as_slice(), clipped, perm));
+    }
+
+    // Find `p_ax` such that `perm[p_ax] == axis` and compute `p_st = shape_suffix_prod(pshape, p_ax + 1)`.
+    let mut p_ax: usize = 0;
+    let mut found = false;
+    while p_ax < ndim && !found
+        invariant
+            0 <= p_ax <= ndim,
+            ndim == perm@.len(),
+            axis < ndim,
+            crate::order::is_valid_perm(perm@, ndim as nat),
+            found ==> (p_ax < ndim && perm@[p_ax as int] == axis),
+            !found ==> forall|k: int| 0 <= k < p_ax ==> perm@[k] != axis,
+        decreases ndim - p_ax, if !found { 1int } else { 0int },
+    {
+        if perm[p_ax] == axis {
+            found = true;
+        } else {
+            p_ax += 1;
+        }
+    }
+    proof {
+        assert(found) by {
+            if !found {
+                crate::order::lemma_perm_surjective_at(perm@, ndim as nat, axis as int);
+                let d0 = choose|d: int| 0 <= d < ndim && perm@[d] == axis;
+                assert(perm@[d0] != axis);
+            }
+        };
+    }
+    let ghost pshape = crate::order::perm_shape_spec(clipped@, perm@);
+    let mut p_st: usize = 1;
+    let mut k: usize = ndim;
+    while k > p_ax + 1
+        invariant
+            p_ax + 1 <= k <= ndim,
+            p_ax < ndim,
+            ndim == clipped@.len(),
+            perm@.len() == ndim,
+            crate::order::is_valid_perm(perm@, ndim as nat),
+            pshape == crate::order::perm_shape_spec(clipped@, perm@),
+            crate::order::shape_suffix_prod(pshape, 0) == n as nat,
+            forall|d: int| 0 <= d < ndim ==> clipped@[d] >= 1,
+            p_st >= 1,
+            p_st as nat == crate::order::shape_suffix_prod(pshape, k as int),
+        decreases k - (p_ax + 1),
+    {
+        k -= 1;
+        let d_len = clipped[perm[k]];
+        proof {
+            lemma_suffix_prod_le_from(pshape, 0, k as int);
+            assert((d_len as nat) * (p_st as nat) >= 1nat) by (nonlinear_arith)
+                requires d_len >= 1, p_st >= 1;
+            assert((d_len as nat) * (p_st as nat) == crate::order::shape_suffix_prod(pshape, k as int)
+                && crate::order::shape_suffix_prod(pshape, k as int) <= n as nat);
+        }
+        p_st = d_len * p_st;
+    }
+
+    proof {
+        lemma_gather_orig_slice_gidx_eq_seq(
+            origin@[axis as int], cd_ax, clip_strides@[axis as int], slice_len, 0, n, Seq::empty(),
+        );
+        lemma_gather_orig_slice_gidx_eq_seq(
+            origin@[axis as int], cd_ax, p_st, slice_len, 0, n, Seq::empty(),
+        );
+    }
+    let perm_g = gather_orig_slice_gidx_loop_exec(origin[axis], cd_ax, p_st, slice_len, n)?;
+    proof {
+        let orig_seq = Seq::new(n as nat, |i: int|
+            ((origin@[axis as int] as nat) + (((i as nat) / (clip_strides@[axis as int] as nat)) % (cd_ax as nat))) as u64
+        );
+        let exp_perm = permute_tile_u64_rev0_spec(orig_seq, clipped@, perm@);
+        assert forall|j: int| 0 <= j < n implies perm_g@[j] == exp_perm[j] by {
+            crate::order::lemma_perm_to_orig_bound(clipped@, perm@, j as nat);
+            crate::order::lemma_perm_to_orig_coord(clipped@, perm@, j as nat, p_ax as int);
+            let oi = crate::order::perm_to_orig_flat(clipped@, perm@, j as nat);
+            assert(crate::order::coord_at(oi, clipped@, axis as int) == (oi / (clip_strides@[axis as int] as nat)) % (cd_ax as nat));
+            assert(crate::order::coord_at(j as nat, pshape, p_ax as int) == ((j as nat) / (p_st as nat)) % (cd_ax as nat));
+        };
+        assert(perm_g@ =~= exp_perm);
+    }
+    Ok(perm_g)
 }
 
 #[verifier::opaque]

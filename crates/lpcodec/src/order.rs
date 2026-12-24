@@ -1202,7 +1202,7 @@ proof fn lemma_perm_img_props(perm: Seq<usize>, n: nat, m: nat)
     }
 }
 
-proof fn lemma_perm_surjective_at(perm: Seq<usize>, n: nat, k: int)
+pub(crate) proof fn lemma_perm_surjective_at(perm: Seq<usize>, n: nat, k: int)
     requires
         is_valid_perm(perm, n),
         0 <= k < n,
@@ -1223,7 +1223,7 @@ proof fn lemma_perm_surjective_at(perm: Seq<usize>, n: nat, k: int)
 }
 
 /// Permuting `dot_from` preserves the exact total sum (re-indexing a finite sum by a bijection `perm`).
-proof fn lemma_dot_sum_perm_invariant(
+pub(crate) proof fn lemma_dot_sum_perm_invariant(
     a: Seq<nat>,
     b: Seq<nat>,
     perm: Seq<usize>,
@@ -1520,6 +1520,43 @@ pub proof fn lemma_perm_to_orig_bound(orig_shape: Seq<usize>, perm: Seq<usize>, 
     lemma_dot_sum_perm_invariant(oc, ostrides, perm, n);
     assert(perm_to_orig_flat(orig_shape, perm, j) == dot_from(oc, ostrides, 0));
     lemma_mixed_radix_decode(oc, orig_shape, 0);
+}
+
+pub(crate) proof fn lemma_perm_to_orig_coord(
+    orig_shape: Seq<usize>,
+    perm: Seq<usize>,
+    j: nat,
+    d: int,
+)
+    requires
+        is_valid_perm(perm, orig_shape.len()),
+        forall|k: int| 0 <= k < orig_shape.len() ==> orig_shape[k] >= 1,
+        j < shape_suffix_prod(orig_shape, 0),
+        0 <= d < orig_shape.len(),
+    ensures
+        coord_at(perm_to_orig_flat(orig_shape, perm, j), orig_shape, perm[d] as int)
+            == coord_at(j, perm_shape_spec(orig_shape, perm), d),
+{
+    let n = orig_shape.len();
+    let pshape = perm_shape_spec(orig_shape, perm);
+    let inv = lemma_perm_has_inverse(perm, n);
+    lemma_perm_shape_prod_eq(orig_shape, perm);
+    let ostrides = Seq::new(n, |k: int| shape_suffix_prod(orig_shape, k + 1));
+    let pc = Seq::new(n, |k: int| coord_at(j, pshape, k));
+    let oc = Seq::new(n, |k: int| pc[inv[k]]);
+    assert forall|k: int| 0 <= k < n implies orig_shape[k] >= 1 && oc[k] < orig_shape[k] by {
+        let dd = inv[k];
+        assert(pshape[dd] == orig_shape[k]);
+        lemma_suffix_prod_pos(pshape, dd + 1);
+        assert(pc[dd] < pshape[dd]);
+    };
+    assert(Seq::new(n, |k: int| oc[perm[k] as int]) =~= pc);
+    assert(Seq::new(n, |k: int| ostrides[perm[k] as int])
+        =~= Seq::new(n, |k: int| shape_suffix_prod(orig_shape, perm[k] as int + 1)));
+    lemma_dot_sum_perm_invariant(oc, ostrides, perm, n);
+    assert(perm_to_orig_flat(orig_shape, perm, j) == dot_from(oc, ostrides, 0));
+    lemma_mixed_radix_decode(oc, orig_shape, 0);
+    assert(coord_at(dot_from(oc, ostrides, 0), orig_shape, perm[d] as int) == oc[perm[d] as int]);
 }
 
 /// **THEOREM**: `perm_to_orig_flat` is injective on `0..total`!

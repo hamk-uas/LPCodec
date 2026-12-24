@@ -5999,13 +5999,24 @@ pub(crate) mod dither {
             } else if let Some(ax) = dc_axis {
                 let c_len = eff_shape[ax];
                 let inner = strides[ax];
+                let outer = n / (c_len * inner);
                 let mut sums = vec![0i128; c_len];
                 let mut cnts = vec![0i128; c_len];
-                for i in 0..n {
-                    if fg_valid[i] {
-                        let c = (i / inner) % c_len;
-                        sums[c] += q_perm[i] as i128;
-                        cnts[c] += 1;
+                for o in 0..outer {
+                    let ob = o * c_len * inner;
+                    for c in 0..c_len {
+                        let base = ob + c * inner;
+                        let mut s = 0i128;
+                        let mut cnt = 0i128;
+                        for j in 0..inner {
+                            let i = base + j;
+                            if fg_valid[i] {
+                                s += q_perm[i] as i128;
+                                cnt += 1;
+                            }
+                        }
+                        sums[c] += s;
+                        cnts[c] += cnt;
                     }
                 }
                 let mut dcs = vec![0i64; c_len];
@@ -6016,16 +6027,20 @@ pub(crate) mod dither {
                     }
                     dcs[c] = prev;
                 }
-                let qc: Vec<i64> = (0..n)
-                    .map(|i| {
-                        if fg_valid[i] {
-                            let c = (i / inner) % c_len;
-                            q_perm[i].wrapping_sub(dcs[c])
-                        } else {
-                            0
+                let mut qc = vec![0i64; n];
+                for o in 0..outer {
+                    let ob = o * c_len * inner;
+                    for c in 0..c_len {
+                        let dc = dcs[c];
+                        let base = ob + c * inner;
+                        for j in 0..inner {
+                            let i = base + j;
+                            if fg_valid[i] {
+                                qc[i] = q_perm[i].wrapping_sub(dc);
+                            }
                         }
-                    })
-                    .collect();
+                    }
+                }
                 (qc, 0, dcs, 1)
             } else {
                 let mut sum_q: i128 = 0;
@@ -6668,28 +6683,76 @@ pub(crate) mod dither {
                 let mut s_hist = DualEntropyHist::new(eff_w);
                 let mut prev_sk = 0u32;
                 let mut prev_rk = 0u32;
-                for c in 0..c_len {
-                    s_hist.reset(eff_w);
-                    for o in 0..outer {
-                        let base = o * c_len * inner + c * inner;
-                        for j in 0..inner {
-                            let idx = base + j;
-                            if fg_valid[idx] {
-                                s_hist.push(best_res[idx]);
+                if inner == 1 {
+                    let active_len = super::subexp::mantissa_hist_len(eff_w);
+                    let mut flat_bins = vec![0u32; c_len * active_len];
+                    let mut slice_totals = vec![0u32; c_len];
+                    if all_valid {
+                        for o in 0..outer {
+                            let row = &best_res[o * c_len..(o + 1) * c_len];
+                            for c in 0..c_len {
+                                let bin = super::subexp::mantissa_bin(super::subexp::zigzag_encode(row[c])).min(active_len - 1);
+                                flat_bins[c * active_len + bin] += 1;
+                                slice_totals[c] += 1;
+                            }
+                        }
+                    } else {
+                        for o in 0..outer {
+                            let base = o * c_len;
+                            for c in 0..c_len {
+                                let idx = base + c;
+                                if fg_valid[idx] {
+                                    let bin = super::subexp::mantissa_bin(super::subexp::zigzag_encode(best_res[idx])).min(active_len - 1);
+                                    flat_bins[c * active_len + bin] += 1;
+                                    slice_totals[c] += 1;
+                                }
                             }
                         }
                     }
-                    if s_hist.total() > 0 {
-                        let ((ck_s, cb_s), (ck_r, cb_r)) = s_hist.solve_both(0);
-                        sub_ks[c] = ck_s;
-                        rice_ks[c] = ck_r;
-                        prev_sk = ck_s;
-                        prev_rk = ck_r;
-                        sub_body += cb_s;
-                        rice_body += cb_r;
-                    } else {
-                        sub_ks[c] = prev_sk;
-                        rice_ks[c] = prev_rk;
+                    for c in 0..c_len {
+                        let st = slice_totals[c] as u64;
+                        if st > 0 {
+                            s_hist.load_u32_bins(&flat_bins[c * active_len..(c + 1) * active_len], st);
+                            let ((ck_s, cb_s), (ck_r, cb_r)) = s_hist.solve_both(0);
+                            sub_ks[c] = ck_s;
+                            rice_ks[c] = ck_r;
+                            prev_sk = ck_s;
+                            prev_rk = ck_r;
+                            sub_body += cb_s;
+                            rice_body += cb_r;
+                        } else {
+                            sub_ks[c] = prev_sk;
+                            rice_ks[c] = prev_rk;
+                        }
+                    }
+                } else {
+                    for c in 0..c_len {
+                        s_hist.reset(eff_w);
+                        for o in 0..outer {
+                            let base = o * c_len * inner + c * inner;
+                            if all_valid {
+                                s_hist.push_slice(&best_res[base..base + inner]);
+                            } else {
+                                for j in 0..inner {
+                                    let idx = base + j;
+                                    if fg_valid[idx] {
+                                        s_hist.push(best_res[idx]);
+                                    }
+                                }
+                            }
+                        }
+                        if s_hist.total() > 0 {
+                            let ((ck_s, cb_s), (ck_r, cb_r)) = s_hist.solve_both(0);
+                            sub_ks[c] = ck_s;
+                            rice_ks[c] = ck_r;
+                            prev_sk = ck_s;
+                            prev_rk = ck_r;
+                            sub_body += cb_s;
+                            rice_body += cb_r;
+                        } else {
+                            sub_ks[c] = prev_sk;
+                            rice_ks[c] = prev_rk;
+                        }
                     }
                 }
                 for (is_r, ks, body) in [(false, sub_ks, sub_body), (true, rice_ks, rice_body)] {
@@ -6732,13 +6795,26 @@ pub(crate) mod dither {
                         write_signed_subexp(&mut w_ps, dk, 1, dk_w);
                     }
                 }
-                for i in 0..n {
-                    if fg_valid[i] {
-                        let kc = ks[(i / inner) % c_len];
+                let outer = n / (c_len * inner);
+                for o in 0..outer {
+                    let ob = o * c_len * inner;
+                    for c in 0..c_len {
+                        let kc = ks[c];
+                        let base = ob + c * inner;
                         if is_r {
-                            write_rice_esc(&mut w_ps, best_res[i], kc, eff_w);
+                            for j in 0..inner {
+                                let i = base + j;
+                                if all_valid || fg_valid[i] {
+                                    write_rice_esc(&mut w_ps, best_res[i], kc, eff_w);
+                                }
+                            }
                         } else {
-                            write_signed_subexp(&mut w_ps, best_res[i], kc, eff_w);
+                            for j in 0..inner {
+                                let i = base + j;
+                                if all_valid || fg_valid[i] {
+                                    write_signed_subexp(&mut w_ps, best_res[i], kc, eff_w);
+                                }
+                            }
                         }
                     }
                 }
@@ -6878,44 +6954,88 @@ pub(crate) mod dither {
                 }
                 let inner = strides[ax];
                 let outer = n / (c_len * inner);
-                let mut prev_m: Option<i64> = None;
-                let mut max_adj_jump = 0i64;
-                for c in 0..c_len {
-                    let mut s = 0i128;
-                    let mut cnt = 0i128;
-                    for o in 0..outer {
-                        let base = o * c_len * inner + c * inner;
-                        for j in 0..inner {
-                            let idx = base + j;
-                            if fg_valid[idx] {
-                                let val = match elem_scale {
-                                    None => q_perm[idx] as i128,
-                                    Some(DitherElemScale::FloatQ4 { q4_levels, r0 }) => {
-                                        let u = (r0 as u32) + (q4_levels[idx] as u32);
-                                        let k = u >> 4;
-                                        let r = (u & 15) as i128;
-                                        let loc_q8 =
-                                            ((q_perm[idx] as i128) * 256) - (u_q8_perm[idx] as i128);
-                                        (((loc_q8 * (16 + r)) << k) >> 4) >> 8
+                let mut sums = [0i128; 256];
+                let mut cnts = [0i128; 256];
+                match elem_scale {
+                    None => {
+                        for o in 0..outer {
+                            let ob = o * c_len * inner;
+                            for c in 0..c_len {
+                                let base = ob + c * inner;
+                                let mut s = 0i128;
+                                let mut cnt = 0i128;
+                                for j in 0..inner {
+                                    let idx = base + j;
+                                    if fg_valid[idx] {
+                                        s += q_perm[idx] as i128;
+                                        cnt += 1;
                                     }
-                                    Some(DitherElemScale::IntStep {
-                                        dtype: dt,
-                                        steps,
-                                        d_vec,
-                                    }) => int_microblock_recon_math(
-                                        dt,
-                                        q_perm[idx],
-                                        steps[idx],
-                                        d_vec[idx],
-                                    ) as i128,
-                                };
-                                s += val;
-                                cnt += 1;
+                                }
+                                sums[c] += s;
+                                cnts[c] += cnt;
                             }
                         }
                     }
-                    if cnt > 0 {
-                        let m = (s / cnt).clamp(i64::MIN as i128 + 1, i64::MAX as i128) as i64;
+                    Some(DitherElemScale::FloatQ4 { q4_levels, r0 }) => {
+                        for o in 0..outer {
+                            let ob = o * c_len * inner;
+                            for c in 0..c_len {
+                                let base = ob + c * inner;
+                                let mut s = 0i128;
+                                let mut cnt = 0i128;
+                                for j in 0..inner {
+                                    let idx = base + j;
+                                    if fg_valid[idx] {
+                                        let u = (r0 as u32) + (q4_levels[idx] as u32);
+                                        let k = u >> 4;
+                                        let r = (u & 15) as i128;
+                                        let loc_q8 = ((q_perm[idx] as i128) * 256)
+                                            - (u_q8_perm[idx] as i128);
+                                        s += (((loc_q8 * (16 + r)) << k) >> 4) >> 8;
+                                        cnt += 1;
+                                    }
+                                }
+                                sums[c] += s;
+                                cnts[c] += cnt;
+                            }
+                        }
+                    }
+                    Some(DitherElemScale::IntStep {
+                        dtype: dt,
+                        steps,
+                        d_vec,
+                    }) => {
+                        for o in 0..outer {
+                            let ob = o * c_len * inner;
+                            for c in 0..c_len {
+                                let base = ob + c * inner;
+                                let mut s = 0i128;
+                                let mut cnt = 0i128;
+                                for j in 0..inner {
+                                    let idx = base + j;
+                                    if fg_valid[idx] {
+                                        s += int_microblock_recon_math(
+                                            dt,
+                                            q_perm[idx],
+                                            steps[idx],
+                                            d_vec[idx],
+                                        ) as i128;
+                                        cnt += 1;
+                                    }
+                                }
+                                sums[c] += s;
+                                cnts[c] += cnt;
+                            }
+                        }
+                    }
+                }
+                let mut prev_m: Option<i64> = None;
+                let mut max_adj_jump = 0i64;
+                for c in 0..c_len {
+                    if cnts[c] > 0 {
+                        let m = (sums[c] / cnts[c])
+                            .clamp(i64::MIN as i128 + 1, i64::MAX as i128)
+                            as i64;
                         if let Some(pm) = prev_m {
                             max_adj_jump = max_adj_jump.max(m.saturating_sub(pm).abs());
                         }
@@ -11586,7 +11706,9 @@ pub(crate) mod lossy_subchunk {
 
     #[inline(always)]
     fn d_to_u_q8(d: i64, step: u64) -> i64 {
-        if step <= (1u64 << 54) {
+        if (-0x00FF_FFFF..=0x00FF_FFFF).contains(&d) && step <= (i32::MAX as u64) {
+            (((d as i32) << 8) / (step as i32)) as i64
+        } else if step <= (1u64 << 54) {
             (d * 256) / (step as i64)
         } else {
             (((d as i128) * 256) / (step as i128)) as i64

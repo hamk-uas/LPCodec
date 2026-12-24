@@ -920,6 +920,153 @@ pub(crate) fn dither_u64_x16(sc_key: [u32; 4], base_idx: usize) -> (out16: [u64;
     out16
 }
 
+/// 8-lane SIMD-friendly strided `Threefry-4x32-12`: evaluates `dither_u64_at_spec(sc_key, base_idx + j * stride)`
+/// for `j in 0..8` in parallel `u32x8` lanes, avoiding N-D transposes on permuted lossy tiles.
+#[cfg_attr(verus_only, verifier::rlimit(80))]
+pub(crate) fn dither_u64_strided_x8(
+    sc_key: [u32; 4],
+    base_idx: usize,
+    stride: usize,
+) -> (out8: [u64; 8])
+    requires
+        (base_idx as nat) + 7 * (stride as nat) <= usize::MAX as nat,
+    ensures
+        forall|j: int| 0 <= j < 8 ==>
+            #[trigger] out8@[j] == dither_u64_at_spec(sc_key, (base_idx as nat) + (j as nat) * (stride as nat)),
+{
+    let ks0 = sc_key[0];
+    let ks1 = sc_key[1];
+    let ks2 = sc_key[2];
+    let ks3 = sc_key[3];
+    let ks4: u32 = ks0 ^ ks1 ^ ks2 ^ ks3 ^ 0x1BD1_1BDAu32;
+
+    let mut x0: [u32; 8] = [0u32; 8];
+    let mut x1: [u32; 8] = [0u32; 8];
+    let mut x2: [u32; 8] = [ks2; 8];
+    let mut x3: [u32; 8] = [ks3; 8];
+    let mut odd_flag: [bool; 8] = [false; 8];
+    let mut cur_g: usize = base_idx;
+    let mut l: usize = 0;
+    while l < 8
+        invariant
+            0 <= l <= 8,
+            (base_idx as nat) + 7 * (stride as nat) <= usize::MAX as nat,
+            l < 8 ==> (cur_g as nat) == (base_idx as nat) + (l as nat) * (stride as nat),
+            forall|j: int| #![trigger x0@[j]] #![trigger x1@[j]] #![trigger odd_flag@[j]] 0 <= j < l ==> ({
+                let gj: u64 = ((base_idx as nat) + (j as nat) * (stride as nat)) as u64;
+                let bj: u64 = gj >> 1u64;
+                x0@[j] == add(bj as u32, ks0)
+                && x1@[j] == add((bj >> 32u64) as u32, ks1)
+                && odd_flag@[j] == ((gj & 1u64) != 0u64)
+            }),
+            forall|j: int| 0 <= j < 8 ==> x2@[j] == ks2 && x3@[j] == ks3,
+        decreases 8 - l,
+    {
+        let g64: u64 = cur_g as u64;
+        let b: u64 = g64 >> 1;
+        #[cfg_attr(verus_only, verifier::truncate)]
+        let b_lo: u32 = b as u32;
+        #[cfg_attr(verus_only, verifier::truncate)]
+        let b_hi: u32 = (b >> 32) as u32;
+        x0[l] = add32(b_lo, ks0);
+        x1[l] = add32(b_hi, ks1);
+        odd_flag[l] = (g64 & 1) != 0;
+        if l < 7 {
+            proof {
+                assert(((l + 1) as nat) * (stride as nat) == (l as nat) * (stride as nat) + (stride as nat)
+                    && (cur_g as nat) + (stride as nat) <= (base_idx as nat) + 7 * (stride as nat))
+                    by (nonlinear_arith)
+                    requires l < 7, (cur_g as nat) == (base_idx as nat) + (l as nat) * (stride as nat);
+            }
+            cur_g += stride;
+        }
+        l += 1;
+    }
+
+    // Rounds 0..3
+    mix_x8(&mut x0, &mut x1, 10);
+    mix_x8(&mut x2, &mut x3, 26);
+    mix_x8(&mut x0, &mut x3, 11);
+    mix_x8(&mut x2, &mut x1, 21);
+    mix_x8(&mut x0, &mut x1, 13);
+    mix_x8(&mut x2, &mut x3, 27);
+    mix_x8(&mut x0, &mut x3, 23);
+    mix_x8(&mut x2, &mut x1, 5);
+    add_key_x8(&mut x0, ks1);
+    add_key_x8(&mut x1, ks2);
+    add_key_x8(&mut x2, ks3);
+    add_key_x8(&mut x3, ks4);
+    add_key_x8(&mut x3, 1);
+
+    // Rounds 4..7
+    mix_x8(&mut x0, &mut x1, 6);
+    mix_x8(&mut x2, &mut x3, 20);
+    mix_x8(&mut x0, &mut x3, 17);
+    mix_x8(&mut x2, &mut x1, 11);
+    mix_x8(&mut x0, &mut x1, 25);
+    mix_x8(&mut x2, &mut x3, 10);
+    mix_x8(&mut x0, &mut x3, 18);
+    mix_x8(&mut x2, &mut x1, 20);
+    add_key_x8(&mut x0, ks2);
+    add_key_x8(&mut x1, ks3);
+    add_key_x8(&mut x2, ks4);
+    add_key_x8(&mut x3, ks0);
+    add_key_x8(&mut x3, 2);
+
+    // Rounds 8..11
+    mix_x8(&mut x0, &mut x1, 10);
+    mix_x8(&mut x2, &mut x3, 26);
+    mix_x8(&mut x0, &mut x3, 11);
+    mix_x8(&mut x2, &mut x1, 21);
+    mix_x8(&mut x0, &mut x1, 13);
+    mix_x8(&mut x2, &mut x3, 27);
+    mix_x8(&mut x0, &mut x3, 23);
+    mix_x8(&mut x2, &mut x1, 5);
+    add_key_x8(&mut x0, ks3);
+    add_key_x8(&mut x1, ks4);
+    add_key_x8(&mut x2, ks0);
+    add_key_x8(&mut x3, ks1);
+    add_key_x8(&mut x3, 3);
+
+    proof {
+        reveal(threefry4x32_12_words_spec);
+        assert forall|lane: int| #![trigger x0@[lane]] 0 <= lane < 8 implies ({
+            let gj: u64 = ((base_idx as nat) + (lane as nat) * (stride as nat)) as u64;
+            let bj: u64 = gj >> 1u64;
+            let sp = threefry4x32_12_spec(sc_key, [bj as u32, (bj >> 32u64) as u32, 0u32, 0u32]);
+            x0@[lane] == sp[0] && x1@[lane] == sp[1] && x2@[lane] == sp[2] && x3@[lane] == sp[3]
+        }) by {
+            assert(add(0u32, ks2) == ks2 && add(0u32, ks3) == ks3) by (bit_vector);
+        };
+    }
+
+    let mut out8: [u64; 8] = [0u64; 8];
+    let mut p: usize = 0;
+    while p < 8
+        invariant
+            0 <= p <= 8,
+            (base_idx as nat) + 7 * (stride as nat) <= usize::MAX as nat,
+            forall|lane: int| #![trigger x0@[lane]] #![trigger odd_flag@[lane]] 0 <= lane < 8 ==> ({
+                let gj: u64 = ((base_idx as nat) + (lane as nat) * (stride as nat)) as u64;
+                let bj: u64 = gj >> 1u64;
+                let sp = threefry4x32_12_spec(sc_key, [bj as u32, (bj >> 32u64) as u32, 0u32, 0u32]);
+                x0@[lane] == sp[0] && x1@[lane] == sp[1] && x2@[lane] == sp[2] && x3@[lane] == sp[3]
+                && odd_flag@[lane] == ((gj & 1u64) != 0u64)
+            }),
+            forall|j: int| 0 <= j < p ==>
+                #[trigger] out8@[j] == dither_u64_at_spec(sc_key, (base_idx as nat) + (j as nat) * (stride as nat)),
+        decreases 8 - p,
+    {
+        out8[p] = if odd_flag[p] {
+            (x2[p] as u64) | ((x3[p] as u64) << 32)
+        } else {
+            (x0[p] as u64) | ((x1[p] as u64) << 32)
+        };
+        p += 1;
+    }
+    out8
+}
+
 /// 16-element (`x8` `Threefry-4x32-12`) buffered dither keystream cache for encode/decode loops.
 pub(crate) struct DitherStream16 {
     sc_key: [u32; 4],
