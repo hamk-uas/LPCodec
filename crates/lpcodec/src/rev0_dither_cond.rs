@@ -108,8 +108,35 @@ pub(crate) fn eval_q4_pair_sat64(s1: i64, s2: i64, c1: i32, c2: i32) -> (res: i6
     ensures
         res == eval_q4_pair_sat64_spec(s1, s2, c1, c2),
 {
+    proof { reveal(eval_q4_pair_sat64_spec); }
+    if s1 >= -0x00FF_FFFF_FFFF_FFFFi64
+        && s1 <= 0x00FF_FFFF_FFFF_FFFFi64
+        && s2 >= -0x00FF_FFFF_FFFF_FFFFi64
+        && s2 <= 0x00FF_FFFF_FFFF_FFFFi64
+    {
+        proof {
+            assert(
+                -0x2000_0000_0000_0000i128 <= (c1 as i128) * (s1 as i128)
+                    && (c1 as i128) * (s1 as i128) <= 0x2000_0000_0000_0000i128
+                    && -0x1000_0000_0000_0000i128 <= (c2 as i128) * (s2 as i128)
+                    && (c2 as i128) * (s2 as i128) <= 0x1000_0000_0000_0000i128
+            ) by (nonlinear_arith)
+                requires
+                    -32 <= c1 <= 32,
+                    -16 <= c2 <= 16,
+                    -0x00FF_FFFF_FFFF_FFFFi64 <= s1 <= 0x00FF_FFFF_FFFF_FFFFi64,
+                    -0x00FF_FFFF_FFFF_FFFFi64 <= s2 <= 0x00FF_FFFF_FFFF_FFFFi64;
+        }
+        let num64: i64 = (c1 as i64) * s1 + (c2 as i64) * s2 + 8i64;
+        let q64: i64 = num64 >> 4u32;
+        proof {
+            reveal(crate::predictor::sat_signed_spec);
+            assert(num64 as i128 == (c1 as i128) * (s1 as i128) + (c2 as i128) * (s2 as i128) + 8i128);
+            assert((num64 >> 4u32) as i128 == ((num64 as i128) >> 4u32)) by (bit_vector);
+        }
+        return q64;
+    }
     proof {
-        reveal(eval_q4_pair_sat64_spec);
         assert(
             -0x40_0000_0000_0000_0000i128 <= (c1 as i128) * (s1 as i128)
                 && (c1 as i128) * (s1 as i128) <= 0x40_0000_0000_0000_0000i128
@@ -139,8 +166,27 @@ pub(crate) fn eval_q4_1lag_sat64(s1: i64, a1: i32) -> (res: i64)
     ensures
         res == eval_q4_1lag_sat64_spec(s1, a1),
 {
+    proof { reveal(eval_q4_1lag_sat64_spec); }
+    if s1 >= -0x00FF_FFFF_FFFF_FFFFi64 && s1 <= 0x00FF_FFFF_FFFF_FFFFi64 {
+        proof {
+            assert(
+                -0x2000_0000_0000_0000i128 <= (a1 as i128) * (s1 as i128)
+                    && (a1 as i128) * (s1 as i128) <= 0x2000_0000_0000_0000i128
+            ) by (nonlinear_arith)
+                requires
+                    -32 <= a1 <= 32,
+                    -0x00FF_FFFF_FFFF_FFFFi64 <= s1 <= 0x00FF_FFFF_FFFF_FFFFi64;
+        }
+        let num64: i64 = (a1 as i64) * s1 + 8i64;
+        let q64: i64 = num64 >> 4u32;
+        proof {
+            reveal(crate::predictor::sat_signed_spec);
+            assert(num64 as i128 == (a1 as i128) * (s1 as i128) + 8i128);
+            assert((num64 >> 4u32) as i128 == ((num64 as i128) >> 4u32)) by (bit_vector);
+        }
+        return q64;
+    }
     proof {
-        reveal(eval_q4_1lag_sat64_spec);
         assert(
             -0x40_0000_0000_0000_0000i128 <= (a1 as i128) * (s1 as i128)
                 && (a1 as i128) * (s1 as i128) <= 0x40_0000_0000_0000_0000i128
@@ -3660,6 +3706,15 @@ fn advance_dither_coord_exec(eff_shape: &[usize], coord: &mut Vec<usize>, m: usi
         final(coord)@ == advance_dither_coord_spec(eff_shape@, old(coord)@, m),
 {
     proof { reveal(advance_dither_coord_spec); }
+    if m > 0 {
+        let last: usize = m - 1;
+        let c_last = coord[last];
+        if c_last < usize::MAX && c_last + 1 < eff_shape[last] {
+            coord.set(last, c_last + 1);
+            proof { reveal(advance_dither_coord_loop_spec); }
+            return;
+        }
+    }
     let mut ca_rev: usize = m;
     while ca_rev > 0
         invariant

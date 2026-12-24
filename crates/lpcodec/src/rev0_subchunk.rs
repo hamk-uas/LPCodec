@@ -6295,7 +6295,113 @@ pub open spec fn d_to_u_q8_rev0_spec(d: i64, step: u64) -> i64 {
     }
 }
 
+/// Precompute exact 40-bit reciprocal `ceil(2^40 / step)` for `3 <= step <= 65_535` (returns `0`
+/// otherwise to signal scalar fallback in `d_to_u_q8_inv40_rev0`).
+#[inline]
+fn inv40_for_step_rev0(step: u64) -> (inv: u64)
+    ensures
+        step >= 3 && step <= 65_535 ==> (
+            (inv as nat) * (step as nat) >= 0x100_0000_0000nat
+            && (inv as nat) * (step as nat) < 0x100_0000_0000nat + (step as nat)
+        ),
+        !(step >= 3 && step <= 65_535) ==> inv == 0u64,
+{
+    if step >= 3 && step <= 65_535 {
+        let p40: u64 = 0x100_0000_0000u64;
+        let inv: u64 = (p40 + step - 1u64) / step;
+        proof {
+            let num: nat = ((p40 as nat) + (step as nat) - 1nat) as nat;
+            let st: nat = step as nat;
+            let q: nat = num / st;
+            let r: nat = num % st;
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(num as int, st as int);
+            vstd::arithmetic::div_mod::lemma_mod_bound(num as int, st as int);
+            assert((inv as nat) == q);
+            assert(num == st * q + r);
+            assert(q * st <= num && q * st + st > num) by (nonlinear_arith)
+                requires num == st * q + r, r < st;
+        }
+        inv
+    } else {
+        0u64
+    }
+}
+
+/// Division-free `d_to_u_q8_rev0` using precomputed `inv40 = ceil(2^40 / step)`:
+/// `(|d| * 256) / step == (|d| * inv40) >> 32` for `3 <= step <= 65_535` and `|d| <= step / 2`.
 #[inline(always)]
+fn d_to_u_q8_inv40_rev0(d: i64, step: u64, inv40: u64) -> (res: i64)
+    requires
+        step >= 3 && step <= 65_535 ==> (
+            (inv40 as nat) * (step as nat) >= 0x100_0000_0000nat
+            && (inv40 as nat) * (step as nat) < 0x100_0000_0000nat + (step as nat)
+        ),
+    ensures
+        res == d_to_u_q8_rev0_spec(d, step),
+{
+    if step >= 3 && step <= 65_535 {
+        let half: i64 = (step / 2u64) as i64;
+        if d >= -half && d <= half {
+            proof { reveal(d_to_u_q8_rev0_spec); }
+            let mag: u64 = if d >= 0 { d as u64 } else { (0i64 - d) as u64 };
+            proof {
+                assert((mag as nat) * (inv40 as nat) <= u64::MAX as nat) by (nonlinear_arith)
+                    requires
+                        mag <= 32_767u64,
+                        step >= 3u64,
+                        step <= 65_535u64,
+                        (inv40 as nat) * (step as nat) < 0x100_0000_0000nat + (step as nat);
+            }
+            let prod: u64 = mag * inv40;
+            let q: u64 = prod >> 32u32;
+            proof {
+                let st: nat = step as nat;
+                let mn: nat = mag as nat;
+                let num: nat = mn * 256nat;
+                let qt: nat = num / st;
+                let rem: nat = num % st;
+                let iv: nat = inv40 as nat;
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod(num as int, st as int);
+                assert(mn <= st / 2);
+                assert(qt <= 128nat) by (nonlinear_arith)
+                    requires num == mn * 256nat, mn * 2 <= st, num == st * qt + rem, rem < st;
+                let r: nat = (iv * st - 0x100_0000_0000nat) as nat;
+                assert(r < st);
+                assert(iv * st == 0x100_0000_0000nat + r);
+                assert((mn * iv) * 256nat == num * iv) by (nonlinear_arith)
+                    requires num == mn * 256nat;
+                assert(num * iv == qt * 0x100_0000_0000nat + qt * r + rem * iv) by (nonlinear_arith)
+                    requires num == st * qt + rem, iv * st == 0x100_0000_0000nat + r;
+                assert(rem * iv <= (st - 1nat) * iv) by (nonlinear_arith)
+                    requires rem + 1 <= st;
+                assert((st - 1nat) * iv == 0x100_0000_0000nat + r - iv) by (nonlinear_arith)
+                    requires iv * st == 0x100_0000_0000nat + r, st >= 3;
+                assert((qt + 1nat) * r < iv) by (nonlinear_arith)
+                    requires qt <= 128nat, r < st, st <= 65_535nat, iv * st >= 0x100_0000_0000nat;
+                assert(qt * 0x100_0000_0000nat <= num * iv && num * iv < (qt + 1nat) * 0x100_0000_0000nat)
+                    by (nonlinear_arith)
+                    requires
+                        num * iv == qt * 0x100_0000_0000nat + qt * r + rem * iv,
+                        rem * iv <= 0x100_0000_0000nat + r - iv,
+                        (qt + 1nat) * r < iv;
+                assert(qt * 0x1_0000_0000nat <= mn * iv && mn * iv < (qt + 1nat) * 0x1_0000_0000nat)
+                    by (nonlinear_arith)
+                    requires
+                        (mn * iv) * 256nat == num * iv,
+                        qt * 0x100_0000_0000nat <= num * iv,
+                        num * iv < (qt + 1nat) * 0x100_0000_0000nat;
+                assert((prod >> 32u32) == prod / 0x1_0000_0000u64) by (bit_vector);
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                    prod as int, 0x1_0000_0000int, qt as int, (prod as int) - (qt as int) * 0x1_0000_0000int,
+                );
+                assert(q as nat == qt);
+            }
+            return if d >= 0 { q as i64 } else { 0i64 - (q as i64) };
+        }
+    }
+    d_to_u_q8_rev0(d, step)
+}
+
 fn d_to_u_q8_rev0(d: i64, step: u64) -> (res: i64)
     ensures
         res == d_to_u_q8_rev0_spec(d, step),
@@ -8819,6 +8925,7 @@ fn decode_lossy_int_uniform_fg_ext_exec(
         Some(rv) => Some(rv@),
         None => None,
     };
+    let step_inv40 = inv40_for_step_rev0(step);
     let mut d_vec: Vec<i64> = Vec::with_capacity(n);
     let mut u_q8_perm: Vec<i64> = Vec::with_capacity(n);
     let mut i0: usize = 0;
@@ -8826,6 +8933,10 @@ fn decode_lossy_int_uniform_fg_ext_exec(
         invariant
             0 <= i0 <= n,
             step >= 3,
+            step >= 3 && step <= 65_535 ==> (
+                (step_inv40 as nat) * (step as nat) >= 0x100_0000_0000nat
+                && (step_inv40 as nat) * (step as nat) < 0x100_0000_0000nat + (step as nat)
+            ),
             fg_valid@.len() == n,
             match r64_perm_opt {
                 Some(rv) => rv@.len() == n && opt_r64 == Some(rv@),
@@ -8857,7 +8968,7 @@ fn decode_lossy_int_uniform_fg_ext_exec(
                 Some(r64s) => {
                     let d = dither_int_mulhi64(r64s[i0], step);
                     d_vec.push(d);
-                    u_q8_perm.push(d_to_u_q8_rev0(d, step));
+                    u_q8_perm.push(d_to_u_q8_inv40_rev0(d, step, step_inv40));
                 }
                 None => {
                     d_vec.push(0i64);
@@ -10263,6 +10374,25 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
     }
     let perm_gidx = gather_perm_slice_gidx_rev0(origin, clipped, perm, axis, steps.len(), n)?;
     let elem_steps = map_gidx_to_steps_exec(perm_gidx.as_slice(), steps, n)?;
+    let mut step_inv40: Vec<u64> = Vec::with_capacity(steps.len());
+    let mut si: usize = 0;
+    while si < steps.len()
+        invariant
+            0 <= si <= steps@.len(),
+            step_inv40@.len() == si,
+            forall|k: int| #![trigger step_inv40@[k]] 0 <= k < si ==> ({
+                let st = steps@[k];
+                let iv = step_inv40@[k];
+                (st >= 3 && st <= 65_535 ==> (
+                    (iv as nat) * (st as nat) >= 0x100_0000_0000nat
+                    && (iv as nat) * (st as nat) < 0x100_0000_0000nat + (st as nat)
+                ))
+            }),
+        decreases steps@.len() - si,
+    {
+        step_inv40.push(inv40_for_step_rev0(steps[si]));
+        si += 1;
+    }
     let ghost opt_r64 = match r64_perm_opt {
         Some(rv) => Some(rv@),
         None => None,
@@ -10274,7 +10404,17 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
         invariant
             0 <= i0 <= n,
             fg_valid@.len() == n,
+            perm_gidx@.len() == n,
             elem_steps@.len() == n,
+            step_inv40@.len() == steps@.len(),
+            forall|k: int| #![trigger step_inv40@[k]] 0 <= k < steps@.len() ==> ({
+                let st = steps@[k];
+                let iv = step_inv40@[k];
+                (st >= 3 && st <= 65_535 ==> (
+                    (iv as nat) * (st as nat) >= 0x100_0000_0000nat
+                    && (iv as nat) * (st as nat) < 0x100_0000_0000nat + (st as nat)
+                ))
+            }),
             match r64_perm_opt {
                 Some(rv) => rv@.len() == n && opt_r64 == Some(rv@),
                 None => opt_r64.is_none(),
@@ -10307,8 +10447,14 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
             match r64_perm_opt {
                 Some(r64s) => {
                     let d = dither_int_mulhi64(r64s[i0], st);
+                    let gi = perm_gidx[i0];
                     d_vec.push(d);
-                    u_q8_perm.push(d_to_u_q8_rev0(d, st));
+                    if gi < (step_inv40.len() as u64) && steps[gi as usize] == st {
+                        let iv = step_inv40[gi as usize];
+                        u_q8_perm.push(d_to_u_q8_inv40_rev0(d, st, iv));
+                    } else {
+                        u_q8_perm.push(d_to_u_q8_rev0(d, st));
+                    }
                 }
                 None => {
                     d_vec.push(0i64);
