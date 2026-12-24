@@ -1067,7 +1067,7 @@ def build_portal_index(out_dir: Path, version: str) -> None:
       <a href="https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.5.0"><code>v0.5.0</code> release in Olli Niemitalo's original repository</a>.
     </div>
     <div class="pill-row">
-      <span class="badge badge-ok">4,504 Verus Verified Items · 0 Errors</span>
+      <span class="badge badge-ok">4,505 Verus Verified Items · 0 Errors</span>
       <span class="badge">0D–15D Arrays · 1–64-bit Ints, F16, BF16, F32, F64, Complex64/128</span>
       <span class="badge">Lossless · Absolute · Relative · Abs+Rel · Subtractive Dithering</span>
       <span class="badge">HTTP Range Partial Sub-Chunk Decoding &amp; Zero-Drift Re-Tiling</span>

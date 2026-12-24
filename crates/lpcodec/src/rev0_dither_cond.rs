@@ -4928,7 +4928,7 @@ impl DitherWavefront {
         strides: &[usize],
         preds: &[DitherAxisPred],
         coord: &[usize],
-        row_cur: &[i64],
+        row_cur: &mut Vec<i64>,
         row_outer_sp: &[i64],
         row_base: usize,
         row_len: usize,
@@ -4945,7 +4945,7 @@ impl DitherWavefront {
             strides@.len() == eff_shape@.len(),
             preds@.len() == eff_shape@.len(),
             coord@.len() == eff_shape@.len(),
-            row_cur@.len() == row_len,
+            old(row_cur)@.len() == row_len,
             row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
             flat_stages.len() == (n as nat) * (eff_shape@.len() as nat),
             (row_base as nat) % (row_len as nat) == 0,
@@ -4958,7 +4958,7 @@ impl DitherWavefront {
             old(self).matches_outer_stages(flat_stages, row_base as nat, n, outer_m),
             forall|a: int, c: int| #![trigger flat_stages[a * (n as int) + (row_base as int) + c]]
                 0 <= a < outer_m && 0 <= c < row_len ==> ({
-                let cur_a = sat_sub_chain_spec(row_cur@[c], row_outer_sp@, row_len as int, a, c);
+                let cur_a = sat_sub_chain_spec(old(row_cur)@[c], row_outer_sp@, row_len as int, a, c);
                 let sp_a = row_outer_sp@[a * (row_len as int) + c];
                 let st_a = strides@[a];
                 let stored = match preds@[a] {
@@ -4973,22 +4973,11 @@ impl DitherWavefront {
                 flat_stages[a * (n as int) + (row_base as int) + c] == stored
             }),
         ensures
+            final(row_cur)@.len() == row_len,
             final(self).wf_outer_meta(eff_shape@, strides@, preds@, outer_m, (row_base + row_len) as nat),
             final(self).matches_outer_stages(flat_stages, (row_base + row_len) as nat, n, outer_m),
     {
-        let mut cur_buf = make_zero_i64_vec_dither(row_len);
-        let mut ci: usize = 0;
-        while ci < row_len
-            invariant
-                0 <= ci <= row_len,
-                cur_buf@.len() == row_len,
-                row_cur@.len() == row_len,
-                forall|c: int| 0 <= c < ci ==> cur_buf@[c] == row_cur@[c],
-            decreases row_len - ci,
-        {
-            cur_buf.set(ci, row_cur[ci]);
-            ci += 1;
-        }
+        let ghost row_cur_init = row_cur@;
         let mut a: usize = 0;
         while a < outer_m
             invariant
@@ -5001,8 +4990,8 @@ impl DitherWavefront {
                 strides@.len() == eff_shape@.len(),
                 preds@.len() == eff_shape@.len(),
                 coord@.len() == eff_shape@.len(),
+                row_cur_init.len() == row_len,
                 row_cur@.len() == row_len,
-                cur_buf@.len() == row_len,
                 row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
                 flat_stages.len() == (n as nat) * (eff_shape@.len() as nat),
                 (row_base as nat) % (row_len as nat) == 0,
@@ -5012,7 +5001,7 @@ impl DitherWavefront {
                 ),
                 forall|k: int| 0 <= k < eff_shape@.len() ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
                 forall|c: int| 0 <= c < row_len ==>
-                    cur_buf@[c] == sat_sub_chain_spec(row_cur@[c], row_outer_sp@, row_len as int, a as int, c),
+                    row_cur@[c] == sat_sub_chain_spec(row_cur_init[c], row_outer_sp@, row_len as int, a as int, c),
                 self.ring_off@ == old(self).ring_off@,
                 self.ring_len@ == old(self).ring_len@,
                 self.ring@.len() == old(self).ring@.len(),
@@ -5048,7 +5037,7 @@ impl DitherWavefront {
                             == flat_stages[k * (n as int) + t],
                 forall|k: int, c: int| #![trigger flat_stages[k * (n as int) + (row_base as int) + c]]
                     0 <= k < outer_m && 0 <= c < row_len ==> ({
-                    let cur_k = sat_sub_chain_spec(row_cur@[c], row_outer_sp@, row_len as int, k, c);
+                    let cur_k = sat_sub_chain_spec(row_cur_init[c], row_outer_sp@, row_len as int, k, c);
                     let sp_k = row_outer_sp@[k * (row_len as int) + c];
                     let st_k = strides@[k];
                     let stored = match preds@[k] {
@@ -5114,13 +5103,13 @@ impl DitherWavefront {
                         self.ring_off@ == old(self).ring_off@,
                         self.ring_len@ == old(self).ring_len@,
                         self.ring@.len() == old(self).ring@.len(),
-                        cur_buf@.len() == row_len,
+                        row_cur_init.len() == row_len,
                         row_cur@.len() == row_len,
                         row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
                         forall|cc: int| 0 <= cc < c ==>
-                            cur_buf@[cc] == sat_sub_chain_spec(row_cur@[cc], row_outer_sp@, row_len as int, (a + 1) as int, cc),
+                            row_cur@[cc] == sat_sub_chain_spec(row_cur_init[cc], row_outer_sp@, row_len as int, (a + 1) as int, cc),
                         forall|cc: int| c <= cc < row_len ==>
-                            cur_buf@[cc] == sat_sub_chain_spec(row_cur@[cc], row_outer_sp@, row_len as int, a as int, cc),
+                            row_cur@[cc] == sat_sub_chain_spec(row_cur_init[cc], row_outer_sp@, row_len as int, a as int, cc),
                         forall|a1: int, a2: int|
                             0 <= a1 < a2 < outer_m ==> (self.ring_off@[a1] as nat) + (self.ring_len@[a1] as nat) <= (self.ring_off@[a2] as nat),
                         forall|k: int, t: int|
@@ -5139,7 +5128,7 @@ impl DitherWavefront {
                                     == flat_stages[(a as int) * (n as int) + t],
                         forall|cc: int| #![trigger flat_stages[(a as int) * (n as int) + (row_base as int) + cc]]
                             0 <= cc < row_len ==> ({
-                            let cur_k = sat_sub_chain_spec(row_cur@[cc], row_outer_sp@, row_len as int, a as int, cc);
+                            let cur_k = sat_sub_chain_spec(row_cur_init[cc], row_outer_sp@, row_len as int, a as int, cc);
                             let sp_k = row_outer_sp@[a * (row_len as int) + cc];
                             let stored = match preds@[a as int] {
                                 DitherAxisPred::Ema(m_sh) =>
@@ -5152,14 +5141,14 @@ impl DitherWavefront {
                         }),
                     decreases row_len - c,
                 {
-                    let cur_a = cur_buf[c];
+                    let cur_a = row_cur[c];
                     let sp_a = row_outer_sp[a_off + c];
                     let stored = match ema_shift_opt {
                         Some(m_sh) => ema_round_step_sat64(sp_a, cur_a, m_sh),
                         None => cur_a,
                     };
                     self.ring.set(off + pos + c, stored);
-                    cur_buf.set(c, sat_sub_i64(cur_a, sp_a));
+                    row_cur.set(c, sat_sub_i64(cur_a, sp_a));
                     proof {
                         if row_base < st_a {
                             lemma_div_lt_plus_rem(row_base as int, st_a as int, row_len as int, c as int);
@@ -5201,18 +5190,18 @@ impl DitherWavefront {
                         a_off == a * row_len,
                         (a_off as nat) + (row_len as nat) <= row_outer_sp@.len(),
                         row_outer_sp@.len() <= usize::MAX as nat,
-                        cur_buf@.len() == row_len,
+                        row_cur_init.len() == row_len,
                         row_cur@.len() == row_len,
                         row_outer_sp@.len() == (outer_m as nat) * (row_len as nat),
                         forall|cc: int| 0 <= cc < c ==>
-                            cur_buf@[cc] == sat_sub_chain_spec(row_cur@[cc], row_outer_sp@, row_len as int, (a + 1) as int, cc),
+                            row_cur@[cc] == sat_sub_chain_spec(row_cur_init[cc], row_outer_sp@, row_len as int, (a + 1) as int, cc),
                         forall|cc: int| c <= cc < row_len ==>
-                            cur_buf@[cc] == sat_sub_chain_spec(row_cur@[cc], row_outer_sp@, row_len as int, a as int, cc),
+                            row_cur@[cc] == sat_sub_chain_spec(row_cur_init[cc], row_outer_sp@, row_len as int, a as int, cc),
                     decreases row_len - c,
                 {
-                    let cur_a = cur_buf[c];
+                    let cur_a = row_cur[c];
                     let sp_a = row_outer_sp[a_off + c];
-                    cur_buf.set(c, sat_sub_i64(cur_a, sp_a));
+                    row_cur.set(c, sat_sub_i64(cur_a, sp_a));
                     c += 1;
                 }
             }
@@ -6504,7 +6493,7 @@ fn decode_dither_pipe_run_uniform_row_exec<'r>(
             c += 1;
         }
         wf.update_outer_row_exec(
-            eff_shape, strides, preds, &coord, &row_cur_r, &row_outer_sp,
+            eff_shape, strides, preds, &coord, &mut row_cur_r, &row_outer_sp,
             row_base, row_len, outer_m, n, Ghost(flat_stages@),
         );
         let ghost pre_coord = coord@;
@@ -8624,7 +8613,7 @@ fn reconstruct_dither_nonpipe_uniform_row_exec(
             c += 1;
         }
         wf.update_outer_row_exec(
-            eff_shape, strides, preds, &coord, &row_cur_r, &row_outer_sp,
+            eff_shape, strides, preds, &coord, &mut row_cur_r, &row_outer_sp,
             row_base, row_len, outer_m, n, Ghost(flat_stages@),
         );
         let ghost pre_coord = coord@;

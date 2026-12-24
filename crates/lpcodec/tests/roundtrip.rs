@@ -3408,4 +3408,84 @@ fn undithered_nodata_and_categorical_1unit_nudge_preserves_strict_bounds_and_ret
     }
 }
 
+#[test]
+fn constructive_lossless_reports_exact_mode_stats_and_exact_chunk_raw_bypass() {
+    use lpcodec::parse_chunk_directory;
+
+    // 1. Multi-tile standard lossless chunk (no `categorical_values`, no `valid_range`) containing
+    //    AllNodata, Constant, LP, and Raw sub-chunks: verify `EncodeStats` mode counters tally
+    //    exact emitted `Rev0ScMode` values rather than hardcoding `mode_lp = num_tiles`.
+    let shape = [4usize, 16, 16]; // 4 tiles of [1, 16, 16] = 256 elems each
+    let n = 4 * 16 * 16;
+    let nd_val: u16 = 0xFFFF;
+    let mut mixed_u16 = Vec::with_capacity(n * 2);
+    let mut rng: u64 = 0x9E37_79B9_7F4A_7C15;
+    for t in 0..4usize {
+        for y in 0..16usize {
+            for x in 0..16usize {
+                let v: u16 = match t {
+                    0 => nd_val,                           // Tile 0: AllNodata
+                    1 => 1234,                             // Tile 1: Constant
+                    2 => (y * 16 + x) as u16,              // Tile 2: Smooth LP
+                    _ => {
+                        // Tile 3: Incompressible pseudo-random -> Raw
+                        rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                        let r = (rng >> 48) as u16;
+                        if r == nd_val { 0 } else { r }
+                    }
+                };
+                mixed_u16.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+    let cfg_mixed = EncodeConfig {
+        nodata: NodataValue::Bits(nd_val as u64),
+        subchunk_shape: Some(vec![1, 16, 16]),
+        ..EncodeConfig::default()
+    };
+    let (enc_m, st_m) = encode_array(&mixed_u16, Dtype::U16, &shape, &cfg_mixed).unwrap();
+    assert!(!st_m.chunk_raw_bypass);
+    assert_eq!(st_m.num_subchunks, 4);
+    assert_eq!(
+        st_m.mode_all_nodata + st_m.mode_constant + st_m.mode_palette + st_m.mode_raw + st_m.mode_lp,
+        4
+    );
+    assert_eq!(st_m.mode_all_nodata, 1, "expected 1 AllNodata tile: {st_m:?}");
+    assert_eq!(st_m.mode_constant, 1, "expected 1 Constant tile: {st_m:?}");
+    assert_eq!(st_m.mode_lp, 1, "expected 1 LP tile: {st_m:?}");
+    assert_eq!(st_m.mode_raw, 1, "expected 1 Raw tile: {st_m:?}");
+    assert_eq!(decode_array(&enc_m, n).unwrap().data, mixed_u16);
+
+    // 2. Auto-discovered palette lossless chunk (no `categorical_values`) reports `mode_palette >= 1`.
+    let pal_shape = [32usize, 32];
+    let mut pal_u16 = Vec::with_capacity(32 * 32 * 2);
+    let palette_syms: [u16; 4] = [10, 500, 12_345, 60_000];
+    for i in 0..(32 * 32) {
+        let v = palette_syms[(i * 7 + (i >> 3)) & 3];
+        pal_u16.extend_from_slice(&v.to_le_bytes());
+    }
+    let (enc_p, st_p) = encode_array(&pal_u16, Dtype::U16, &pal_shape, &EncodeConfig::default()).unwrap();
+    assert_eq!(st_p.mode_palette, 1, "expected Palette mode tally: {st_p:?}");
+    assert_eq!(st_p.mode_lp, 0, "palette tile must not be counted as LP: {st_p:?}");
+    assert_eq!(decode_array(&enc_p, 32 * 32).unwrap().data, pal_u16);
+
+    // 3. Incompressible `[16, 32]` `uint8` (`512 B` raw) must trigger exact `CHUNK_MODE_RAW`
+    //    bypass (`524 B`, `chunk_raw_bypass == true`, `dir.is_chunk_raw()`).
+    let mut rnd_u8 = Vec::with_capacity(512);
+    let mut s: u64 = 0xD1B5_4A32_D192_ED03;
+    for _ in 0..512 {
+        s = s.wrapping_mul(6364136223846793005).wrapping_add(1);
+        rnd_u8.push((s >> 56) as u8);
+    }
+    let (enc_r, st_r) = encode_array(&rnd_u8, Dtype::U8, &[16, 32], &EncodeConfig::default()).unwrap();
+    let dir_r = parse_chunk_directory(&enc_r, 512).unwrap();
+    assert!(st_r.chunk_raw_bypass, "expected exact CHUNK_MODE_RAW bypass: {st_r:?}");
+    assert!(dir_r.is_chunk_raw(), "expected chunk_is_raw == true in header");
+    assert_eq!(st_r.mode_raw, 1);
+    assert_eq!(st_r.mode_lp, 0);
+    assert_eq!(enc_r.len(), 524, "expected exact 12-byte CHUNK_MODE_RAW header + 512 B payload");
+    assert_eq!(decode_array(&enc_r, 512).unwrap().data, rnd_u8);
+}
+
+
 

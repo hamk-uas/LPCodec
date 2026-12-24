@@ -19,12 +19,12 @@
 //!      `AllocationFailed`, and zero `external` or unauthorized `cfg(...)` / `not(verus_only)`
 //!      attributes (including `#[cfg_attr(verus_only, verifier::external)]` and `#[verifier(external)]`).
 //!    - `external_type_specification` restricted strictly to `ExTolerance` and `ExDitherMode`, and
-//!      `external_body` restricted to the 11 postcondition-free (`!ensures && !returns`) encoder
+//!      `external_body` restricted to the 12 postcondition-free (`!ensures && !returns`) encoder
 //!      heuristic / thread-count hints plus `f64_to_bits_exec`, `f64_from_bits_exec`, and safe-Rust
 //!      `par::run` (`std::thread::scope`) with their exact signatures, contracts, and bodies pinned.
 //!    - Zero `pub mod` in `lib.rs`, unattributed `pub(crate) mod theorem_audit;`, **100% of `pub fn`
 //!      and `pub const fn` items across all files in `src/` strictly inside `verus! { ... }`**, zero
-//!      `requires` on any public API function/method, and all 10 independent `audit_*` sentinels in
+//!      `requires` on any public API function/method, and all 19 independent `audit_*` sentinels in
 //!      `theorem_audit.rs` verified free of shared crate spec predicates and outer `#[` attributes.
 //!    - Pure-integer `U256`/`U512` alternating-Taylor certificate (`rel_db_ceil_table_exact_rational_certificate`)
 //!      verifying all 53 entries of `rel_db_ceil_f64_bits(0..=52)` to exact 1-ULP IEEE-754 ceilings.
@@ -1043,7 +1043,7 @@ fn tcb_and_verification_loophole_audit() {
 
     // 7. Audit `theorem_audit.rs`:
     //    - Zero outer `#[` attributes anywhere in the file (no `#[cfg(...)]`, `#[verifier::...]`).
-    //    - All 10 sentinels present and verified free of shared crate spec predicates and `Err`/`Option`.
+    //    - All 19 sentinels present and verified free of shared crate spec predicates and `Err`/`Option`.
     let audit_src = strip_comments_and_strings(
         &fs::read_to_string(src_dir.join("theorem_audit.rs")).expect("read theorem_audit.rs"),
     );

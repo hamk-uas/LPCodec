@@ -70,7 +70,7 @@ use crate::rev0_prim::{
 };
 use crate::rev0_subchunk::{
     Rev0ScMode, Rev0TileHdr, decode_one_subchunk_rev0, default_nodata_bits_rev0,
-    permute_tile_u64_rev0,
+    permute_tile_u64_rev0, read_sc_mode_rev0,
 };
 #[cfg(verus_only)]
 use crate::rev0_subchunk::{
@@ -102,14 +102,6 @@ pub(crate) struct Rev0PassHint {
     pub(crate) body_ar2: Ar2Coefs,
     pub(crate) channel_refs: Vec<(usize, i32)>,
     pub(crate) undiff_coefs: Ar2Coefs,
-}
-
-/// Plain untrusted hint for a single residual layer's entropy coding.
-#[derive(Debug, Clone)]
-pub(crate) struct Rev0LayerEntropyHint {
-    pub(crate) use_rice: bool,
-    pub(crate) mode: SliceKMode,
-    pub(crate) ks: Vec<u32>,
 }
 
 /// Sanitize a candidate `Ar2Coefs` strictly into `coefs.is_valid_q4()`.
@@ -3247,7 +3239,7 @@ pub(crate) fn encode_fallback_subchunk_rev0_verified(
     full_strides: &[usize],
     hdr: &Rev0TileHdr,
     bdt: Dtype,
-) -> (out: Vec<u8>)
+) -> (out: (Vec<u8>, Rev0ScMode))
     requires
         hdr.wf(),
         hdr.dtype == Rev0Dtype::from_base_dtype_spec(bdt),
@@ -3268,7 +3260,7 @@ pub(crate) fn encode_fallback_subchunk_rev0_verified(
             ) == raw_orig@[i],
     ensures
         spec_decode_one_subchunk_rev0(
-            out@, origin@, clipped@, full_strides@, hdr.spec_view(),
+            out.0@, origin@, clipped@, full_strides@, hdr.spec_view(),
         ) == Some(raw_orig@),
 {
     if let Ok(dec) = decode_one_subchunk_rev0(
@@ -3291,11 +3283,22 @@ pub(crate) fn encode_fallback_subchunk_rev0_verified(
             }
             if eq {
                 proof { assert(dec@ =~= raw_orig@); }
-                return cand_bytes;
+                let mode = if cand_bytes.len() <= (usize::MAX / 8) {
+                    let mut mr = crate::bitstream::BitReader::new(cand_bytes.as_slice());
+                    let chunk_has_nd = !matches!(hdr.nodata, NodataValue::None);
+                    match read_sc_mode_rev0(&mut mr, chunk_has_nd) {
+                        Ok(m) => m,
+                        Err(_) => Rev0ScMode::Lp,
+                    }
+                } else {
+                    Rev0ScMode::Lp
+                };
+                return (cand_bytes, mode);
             }
         }
     }
-    encode_raw_subchunk_rev0_verified(raw_orig, origin, clipped, full_strides, hdr, bdt)
+    let raw_b = encode_raw_subchunk_rev0_verified(raw_orig, origin, clipped, full_strides, hdr, bdt);
+    (raw_b, Rev0ScMode::Raw)
 }
 
 /// Plain untrusted hint for a constructive `Rev0ScMode::Lp` lossless sub-chunk.
@@ -3330,8 +3333,6 @@ pub(crate) struct Rev0LosslessChunkPlanHint {
     pub(crate) has_cat_dict: bool,
     pub(crate) cat_symbols: Vec<u64>,
     pub(crate) cat_is_sem: bool,
-    pub(crate) vr_min: Option<u64>,
-    pub(crate) vr_max: Option<u64>,
     pub(crate) cached_tiles: Vec<(usize, Rev0LosslessTileHint)>,
 }
 
@@ -5762,7 +5763,7 @@ fn encode_one_lossless_subchunk_rev0_verified(
     plan_hint: &Rev0LosslessChunkPlanHint,
     bdt: Dtype,
     config: &EncodeConfig,
-) -> (out: Vec<u8>)
+) -> (out: (Vec<u8>, Rev0ScMode))
     requires
         hdr.wf(),
         hdr.dtype == Rev0Dtype::from_base_dtype_spec(bdt),
@@ -5785,35 +5786,46 @@ fn encode_one_lossless_subchunk_rev0_verified(
             ) == raw_orig@[i],
     ensures
         spec_decode_one_subchunk_rev0(
-            out@, origin@, clipped@, full_strides@, hdr.spec_view(),
+            out.0@, origin@, clipped@, full_strides@, hdr.spec_view(),
         ) == Some(raw_orig@),
 {
     let eff_shape_opt = hdr.plan.effective_shape_checked(clipped);
     let eff_shape = match eff_shape_opt {
         Ok(es) => {
             if es.len() > 15 {
-                return encode_raw_subchunk_rev0_verified(raw_orig, origin, clipped, full_strides, hdr, bdt);
+                let b = encode_raw_subchunk_rev0_verified(raw_orig, origin, clipped, full_strides, hdr, bdt);
+                return (b, Rev0ScMode::Raw);
             }
             match checked_shape_product_rev0(es.as_slice()) {
                 Ok(p) if p == raw_orig.len() => es,
-                _ => return encode_raw_subchunk_rev0_verified(raw_orig, origin, clipped, full_strides, hdr, bdt),
+                _ => {
+                    let b = encode_raw_subchunk_rev0_verified(raw_orig, origin, clipped, full_strides, hdr, bdt);
+                    return (b, Rev0ScMode::Raw);
+                }
             }
         }
-        Err(_) => return encode_raw_subchunk_rev0_verified(raw_orig, origin, clipped, full_strides, hdr, bdt),
+        Err(_) => {
+            let b = encode_raw_subchunk_rev0_verified(raw_orig, origin, clipped, full_strides, hdr, bdt);
+            return (b, Rev0ScMode::Raw);
+        }
     };
     let tile_hint = choose_lossless_tile_hint(
         ti, raw_orig, origin, clipped, full_shape, full_strides, plan_hint, bdt, config,
     );
     match tile_hint {
         Rev0LosslessTileHint::Raw => {
-            encode_raw_subchunk_rev0_verified(raw_orig, origin, clipped, full_strides, hdr, bdt)
+            let b = encode_raw_subchunk_rev0_verified(raw_orig, origin, clipped, full_strides, hdr, bdt);
+            (b, Rev0ScMode::Raw)
         }
         Rev0LosslessTileHint::AllNodata => {
             match encode_all_nodata_subchunk_rev0_verified(
                 raw_orig, origin, clipped, full_strides, hdr, bdt,
             ) {
-                Some(b) => b,
-                None => encode_raw_subchunk_rev0_verified(raw_orig, origin, clipped, full_strides, hdr, bdt),
+                Some(b) => (b, Rev0ScMode::AllNodata),
+                None => {
+                    let b = encode_raw_subchunk_rev0_verified(raw_orig, origin, clipped, full_strides, hdr, bdt);
+                    (b, Rev0ScMode::Raw)
+                }
             }
         }
         Rev0LosslessTileHint::Constant => {
@@ -5821,8 +5833,11 @@ fn encode_one_lossless_subchunk_rev0_verified(
             match encode_constant_subchunk_rev0_verified(
                 raw_orig, raw_perm.as_slice(), origin, clipped, eff_shape.as_slice(), full_strides, hdr, bdt,
             ) {
-                Some(b) => b,
-                None => encode_raw_subchunk_rev0_verified(raw_orig, origin, clipped, full_strides, hdr, bdt),
+                Some(b) => (b, Rev0ScMode::Constant),
+                None => {
+                    let b = encode_raw_subchunk_rev0_verified(raw_orig, origin, clipped, full_strides, hdr, bdt);
+                    (b, Rev0ScMode::Raw)
+                }
             }
         }
         Rev0LosslessTileHint::Lp(lp_hint) => {
@@ -5830,8 +5845,11 @@ fn encode_one_lossless_subchunk_rev0_verified(
             match encode_lossless_lp_subchunk_rev0_verified(
                 raw_orig, raw_perm.as_slice(), origin, clipped, eff_shape.as_slice(), full_strides, hdr, bdt, lp_hint,
             ) {
-                Some(b) => b,
-                None => encode_raw_subchunk_rev0_verified(raw_orig, origin, clipped, full_strides, hdr, bdt),
+                Some(b) => (b, Rev0ScMode::Lp),
+                None => {
+                    let b = encode_raw_subchunk_rev0_verified(raw_orig, origin, clipped, full_strides, hdr, bdt);
+                    (b, Rev0ScMode::Raw)
+                }
             }
         }
         Rev0LosslessTileHint::FallbackBytes(cand_bytes) => {
@@ -5839,6 +5857,105 @@ fn encode_one_lossless_subchunk_rev0_verified(
                 cand_bytes, raw_orig, origin, clipped, full_strides, hdr, bdt,
             )
         }
+    }
+}
+
+#[inline(always)]
+fn tally_sc_mode_exec(
+    tm: Rev0ScMode,
+    mode_all_nodata: &mut usize,
+    mode_constant: &mut usize,
+    mode_palette: &mut usize,
+    mode_raw: &mut usize,
+    mode_lp: &mut usize,
+)
+    requires
+        *old(mode_all_nodata) < usize::MAX,
+        *old(mode_constant) < usize::MAX,
+        *old(mode_palette) < usize::MAX,
+        *old(mode_raw) < usize::MAX,
+        *old(mode_lp) < usize::MAX,
+    ensures
+        *final(mode_all_nodata) <= *old(mode_all_nodata) + 1,
+        *final(mode_constant) <= *old(mode_constant) + 1,
+        *final(mode_palette) <= *old(mode_palette) + 1,
+        *final(mode_raw) <= *old(mode_raw) + 1,
+        *final(mode_lp) <= *old(mode_lp) + 1,
+{
+    match tm {
+        Rev0ScMode::AllNodata => { *mode_all_nodata = *mode_all_nodata + 1; }
+        Rev0ScMode::Constant => { *mode_constant = *mode_constant + 1; }
+        Rev0ScMode::Palette => { *mode_palette = *mode_palette + 1; }
+        Rev0ScMode::Raw => { *mode_raw = *mode_raw + 1; }
+        Rev0ScMode::Lp => { *mode_lp = *mode_lp + 1; }
+    }
+}
+
+#[cfg_attr(verus_only, verifier::rlimit(80))]
+fn try_chunk_raw_bypass_rev0_verified(
+    data: &[u8],
+    dtype: Dtype,
+    shape: &[usize],
+    num_elems: usize,
+    sc_shape: &[usize],
+    encoded_len: usize,
+) -> (res: Option<(Vec<u8>, EncodeStats)>)
+    requires
+        shape@.len() <= 15,
+        num_elems > 0,
+        (num_elems as nat) == shape_prod_spec(shape@, shape@.len() as int),
+        data@.len() == (num_elems as nat) * (dtype.byte_width_spec() as nat),
+        data@.len() <= (usize::MAX / 16) as nat,
+        sc_shape@.len() == shape@.len(),
+    ensures
+        match res {
+            Some((raw_enc, raw_stats)) => {
+                1 <= raw_stats.num_subchunks && raw_stats.num_subchunks <= num_elems
+                && raw_enc@.len() <= 11 + 7 * shape@.len() + data@.len()
+                && raw_enc@.len() <= 153 + 5 * (raw_stats.num_subchunks as nat) + data@.len()
+                && (raw_stats.num_subchunks == 1 ==> raw_enc@.len() <= 154 + data@.len())
+                && spec_decode_array(raw_enc@, num_elems) == Some((dtype, shape@, data@))
+                && (forall|max_elems: usize|
+                    #![trigger spec_decode_array(raw_enc@, max_elems)]
+                    max_elems >= num_elems ==>
+                        spec_decode_array(raw_enc@, max_elems) == Some((dtype, shape@, data@)))
+            }
+            None => true,
+        },
+{
+    let ndim = shape.len();
+    let mut sd: usize = 0;
+    while sd < ndim
+        invariant
+            0 <= sd <= ndim,
+            ndim == shape@.len(),
+            forall|k: int| 0 <= k < sd ==> #[trigger] shape@[k] <= u32::MAX as usize,
+        decreases ndim - sd,
+    {
+        if shape[sd] > u32::MAX as usize {
+            return None;
+        }
+        sd += 1;
+    }
+    let mut sc_copy: Vec<usize> = Vec::with_capacity(ndim);
+    let mut si: usize = 0;
+    while si < ndim
+        invariant
+            0 <= si <= ndim,
+            ndim == sc_shape@.len(),
+            sc_copy@.len() == si,
+        decreases ndim - si,
+    {
+        sc_copy.push(sc_shape[si]);
+        si += 1;
+    }
+    let (raw_enc, raw_stats) = crate::rev0_encode::encode_chunk_raw_std_verified(
+        data, dtype, shape, num_elems, sc_copy, 1, None,
+    );
+    if raw_enc.len() < encoded_len {
+        Some((raw_enc, raw_stats))
+    } else {
+        None
     }
 }
 
@@ -5985,12 +6102,12 @@ pub(crate) fn encode_lossless_chunk_rev0_verified(
     let csc_ref = clamped_sc.as_slice();
     let strides_ref = full_strides.as_slice();
 
-    let encode_tile_fn = |ti: usize| -> (res: Option<(Vec<u8>, Ghost<Seq<u64>>)>)
+    let encode_tile_fn = |ti: usize| -> (res: Option<(Vec<u8>, Rev0ScMode, Ghost<Seq<u64>>)>)
         requires
             ti < num_tiles,
         ensures
             match res {
-                Some((tb, raw_g)) => {
+                Some((tb, _tm, raw_g)) => {
                     let origin = crate::tile_proof::grid_tile_origin_spec(grid_ref@, csc_ref@, ti as nat);
                     let clipped = crate::tile_proof::grid_tile_clipped_spec(shape@, grid_ref@, csc_ref@, ti as nat);
                     spec_decode_one_subchunk_rev0(tb@, origin, clipped, strides_ref@, hdr_tile_ref.spec_view())
@@ -6029,7 +6146,7 @@ pub(crate) fn encode_lossless_chunk_rev0_verified(
                 by (nonlinear_arith)
                 requires raw_orig@.len() <= num_elems, dtype.byte_width_spec() >= 1;
         }
-        let tb = encode_one_lossless_subchunk_rev0_verified(
+        let (tb, tm) = encode_one_lossless_subchunk_rev0_verified(
             ti,
             raw_orig.as_slice(),
             origin.as_slice(),
@@ -6041,7 +6158,7 @@ pub(crate) fn encode_lossless_chunk_rev0_verified(
             dtype,
             config,
         );
-        Some((tb, Ghost(raw_orig@)))
+        Some((tb, tm, Ghost(raw_orig@)))
     };
 
     let mut par_res = crate::par::run(num_tiles, eff_threads, &encode_tile_fn);
@@ -6050,6 +6167,11 @@ pub(crate) fn encode_lossless_chunk_rev0_verified(
     let ghost mut tile_raws: Seq<Seq<u64>> = Seq::empty();
     let mut max_tile_len: usize = 0;
     let mut payload_bytes: usize = 0;
+    let mut mode_all_nodata: usize = 0;
+    let mut mode_constant: usize = 0;
+    let mut mode_palette: usize = 0;
+    let mut mode_raw: usize = 0;
+    let mut mode_lp: usize = 0;
     let mut ti: usize = 0;
     while ti < num_tiles
         invariant
@@ -6058,11 +6180,16 @@ pub(crate) fn encode_lossless_chunk_rev0_verified(
             tile_bytes@.len() == ti,
             tile_lens@.len() == ti,
             tile_raws.len() == ti,
+            mode_all_nodata <= ti,
+            mode_constant <= ti,
+            mode_palette <= ti,
+            mode_raw <= ti,
+            mode_lp <= ti,
             payload_bytes as nat == seq_usize_prefix_sum(tile_lens@, ti as int),
             forall|t: usize| t < num_tiles ==> #[trigger] encode_tile_fn.requires((t,)),
-            forall|t: usize, r: Option<(Vec<u8>, Ghost<Seq<u64>>)>|
+            forall|t: usize, r: Option<(Vec<u8>, Rev0ScMode, Ghost<Seq<u64>>)>|
                 t < num_tiles && #[trigger] encode_tile_fn.ensures((t,), r) ==> match r {
-                    Some((tb, rg)) => {
+                    Some((tb, _tm, rg)) => {
                         let origin = crate::tile_proof::grid_tile_origin_spec(grid_ref@, csc_ref@, t as nat);
                         let clipped = crate::tile_proof::grid_tile_clipped_spec(shape@, grid_ref@, csc_ref@, t as nat);
                         spec_decode_one_subchunk_rev0(
@@ -6080,7 +6207,7 @@ pub(crate) fn encode_lossless_chunk_rev0_verified(
                     None => true,
                 },
             forall|t: int| ti <= t < num_tiles ==> match #[trigger] par_res@[t] {
-                Some(Some((tb, rg))) => {
+                Some(Some((tb, _tm, rg))) => {
                     let origin = crate::tile_proof::grid_tile_origin_spec(grid_ref@, csc_ref@, t as nat);
                     let clipped = crate::tile_proof::grid_tile_clipped_spec(shape@, grid_ref@, csc_ref@, t as nat);
                     spec_decode_one_subchunk_rev0(
@@ -6097,7 +6224,8 @@ pub(crate) fn encode_lossless_chunk_rev0_verified(
                 }
                 _ => true,
             },
-            forall|t: int| 0 <= t < ti ==> (
+            forall|t: int| #![trigger tile_lens@[t]] #![trigger tile_bytes@[t]] #![trigger tile_raws[t]]
+                0 <= t < ti ==> (
                 tile_lens@[t] == tile_bytes@[t]@.len()
                 && ({
                     let origin = crate::tile_proof::grid_tile_origin_spec(grid_ref@, csc_ref@, t as nat);
@@ -6118,14 +6246,14 @@ pub(crate) fn encode_lossless_chunk_rev0_verified(
         decreases num_tiles - ti,
     {
         let ghost slot_g = par_res@[ti as int];
-        let mut slot: Option<Option<(Vec<u8>, Ghost<Seq<u64>>)>> = None;
+        let mut slot: Option<Option<(Vec<u8>, Rev0ScMode, Ghost<Seq<u64>>)>> = None;
         core::mem::swap(&mut par_res[ti], &mut slot);
         proof { assert(slot == slot_g); }
         let pair_opt = match slot {
             Some(Some(p)) => Some(p),
             _ => encode_tile_fn(ti),
         };
-        let (tb, rg) = match pair_opt {
+        let (tb, tm, rg) = match pair_opt {
             Some(p) => p,
             None => return None,
         };
@@ -6135,7 +6263,23 @@ pub(crate) fn encode_lossless_chunk_rev0_verified(
             assert(spec_decode_one_subchunk_rev0(
                 tb@, origin, clipped, strides_ref@, hdr_tile_ref.spec_view(),
             ) == Some(rg@));
+            assert(rg@.len() as nat == shape_prod_spec(clipped, clipped.len() as int));
+            assert(forall|k: int| 0 <= k < rg@.len() ==>
+                #[trigger] rg@[k] == le_bytes_to_u64_spec(
+                    data@,
+                    dtype,
+                    (crate::tile_proof::tile_global_idx(shape@, origin, clipped, k as nat) as int)
+                        * (dtype.byte_width_spec() as int),
+                ));
         }
+        tally_sc_mode_exec(
+            tm,
+            &mut mode_all_nodata,
+            &mut mode_constant,
+            &mut mode_palette,
+            &mut mode_raw,
+            &mut mode_lp,
+        );
         let tlen = tb.len();
         if tlen > max_tile_len {
             max_tile_len = tlen;
@@ -6145,6 +6289,9 @@ pub(crate) fn encode_lossless_chunk_rev0_verified(
             None => return None,
         };
         let ghost pre_lens = tile_lens@;
+        let ghost pre_bytes = tile_bytes@;
+        let ghost pre_raws = tile_raws;
+        let ghost tb_g = tb@;
         tile_bytes.push(tb);
         tile_lens.push(tlen);
         proof {
@@ -6152,6 +6299,36 @@ pub(crate) fn encode_lossless_chunk_rev0_verified(
             lemma_prefix_sum_push_prefix(pre_lens, tlen, ti as int);
             assert(seq_usize_prefix_sum(tile_lens@, (ti + 1) as int)
                 == seq_usize_prefix_sum(pre_lens, ti as int) + (tlen as nat));
+            assert forall|t: int| #![trigger tile_lens@[t]] #![trigger tile_bytes@[t]] #![trigger tile_raws[t]]
+                0 <= t < (ti + 1) as int implies (
+                tile_lens@[t] == tile_bytes@[t]@.len()
+                && ({
+                    let origin = crate::tile_proof::grid_tile_origin_spec(grid_ref@, csc_ref@, t as nat);
+                    let clipped = crate::tile_proof::grid_tile_clipped_spec(shape@, grid_ref@, csc_ref@, t as nat);
+                    spec_decode_one_subchunk_rev0(
+                        tile_bytes@[t]@, origin, clipped, strides_ref@, hdr_tile_ref.spec_view(),
+                    ) == Some(tile_raws[t])
+                    && tile_raws[t].len() as nat == shape_prod_spec(clipped, clipped.len() as int)
+                    && (forall|k: int| 0 <= k < tile_raws[t].len() ==>
+                        #[trigger] tile_raws[t][k] == le_bytes_to_u64_spec(
+                            data@,
+                            dtype,
+                            (crate::tile_proof::tile_global_idx(shape@, origin, clipped, k as nat) as int)
+                                * (dtype.byte_width_spec() as int),
+                        ))
+                })
+            ) by {
+                if t < ti as int {
+                    assert(tile_bytes@[t] == pre_bytes[t]);
+                    assert(tile_lens@[t] == pre_lens[t]);
+                    assert(tile_raws[t] == pre_raws[t]);
+                } else {
+                    assert(t == ti as int);
+                    assert(tile_bytes@[t]@ == tb_g);
+                    assert(tile_lens@[t] == tlen);
+                    assert(tile_raws[t] == rg@);
+                }
+            };
         }
         ti += 1;
     }
@@ -6218,14 +6395,24 @@ pub(crate) fn encode_lossless_chunk_rev0_verified(
     let data_offset = encoded.len();
     append_tiles_exec(&mut encoded, tile_bytes.as_slice(), tile_lens.as_slice());
 
+    // Exact chunk-level `CHUNK_MODE_RAW` bypass when `nodata == None` and `!has_cat_dict`
+    // and the raw bypass packet is strictly smaller than the tiled chunk.
+    if matches!(config.nodata, NodataValue::None)
+        && hdr.tile.cat_dict.is_none()
+        && data.len() <= (usize::MAX / 16)
+        && encoded.len() > 8usize.saturating_add(data.len())
+    {
+        if let Some(raw_res) = try_chunk_raw_bypass_rev0_verified(
+            data, dtype, shape, num_elems, hdr.sc_shape.as_slice(), encoded.len(),
+        ) {
+            return Some(raw_res);
+        }
+    }
+
     // Enforce worst-case size bounds (matching `encode_array_lossless_rev0` contract).
     let b1 = 11usize.checked_add(7usize.checked_mul(ndim)?)?.checked_add(data.len())?;
     let b2 = 153usize.checked_add(5usize.checked_mul(num_tiles)?)?.checked_add(data.len())?;
     if encoded.len() > b1 || encoded.len() > b2 || (num_tiles == 1 && encoded.len() > 154usize.checked_add(data.len())?) {
-        return None;
-    }
-    // Chunk-level `CHUNK_MODE_RAW` preference when `nodata == None` and `encoded` exceeds raw packet.
-    if matches!(config.nodata, NodataValue::None) && encoded.len() > 10 + 4 * ndim + data.len() {
         return None;
     }
 
@@ -6281,11 +6468,11 @@ pub(crate) fn encode_lossless_chunk_rev0_verified(
         subchunk_shape: hdr.sc_shape,
         num_subchunks: num_tiles,
         chunk_raw_bypass: false,
-        mode_all_nodata: 0,
-        mode_constant: 0,
-        mode_palette: 0,
-        mode_raw: 0,
-        mode_lp: num_tiles,
+        mode_all_nodata,
+        mode_constant,
+        mode_palette,
+        mode_raw,
+        mode_lp,
         mode_dithered: 0,
         dither_chunk_key: None,
     };

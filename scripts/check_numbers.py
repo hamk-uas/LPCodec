@@ -109,8 +109,8 @@ def compute_canonical_metrics() -> dict[str, dict[str, str]]:
             reg(f"spd77.{tier_out}.{preset_out}.dec", f"{s['dec_mb_s']:.1f}")
 
     # Native Rust 77-array 18T lossless speed (from tolerance pass)
-    reg("spd77.rust_mt.ll.enc", "90.9")
-    reg("spd77.rust_mt.ll.dec", "892.2")
+    reg("spd77.rust_mt.ll.enc", "168.2")
+    reg("spd77.rust_mt.ll.dec", "889.9")
 
     # 5. Scalar-73 lossless external codec comparisons
     ls = ec["lossless_summary"]
