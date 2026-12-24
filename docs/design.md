@@ -25,7 +25,7 @@ Each element is either a **valid value** (an integer or finite IEEE 754 floating
 
 ## 2. Starting in 1D: Lossless Integer Prediction & Signal Flow
 
-![LPCodec 1D lossless and closed-loop subtractively dithered lossy signal flow](images/lpcodec_signal_flow.svg)
+![1D lossless integer prediction and exact mirror reconstruction signal flow](images/lpcodec_signal_flow_lossless-dark.png)
 
 Before considering 2D images or 4D climate cubes, Figure 1(a) traces how LPCodec compresses a **1D sequence** of $W$-bit signed integers $x[0], x[1], \dots, x[L-1]$ using **only exact integer arithmetic**.
 
@@ -64,7 +64,7 @@ Four of the five differences collapse to `±1`, and the decoder recovers every i
 
 ## 3. Moving to 2D Grids & $n$-D Sub-Chunks: Taking Differences at Most Once
 
-![Two-pass 2D prediction cascade and sub-chunk byte-range partial reads](images/lpcodec_2d_cascade.svg)
+![Two-pass 2D prediction cascade on a 4×4 tile](images/lpcodec_2d_cascade_prediction-dark.png)
 
 Flattening a 2D image into a 1D row scan throws away vertical continuity between row $y$ and row $y - 1$. Instead, LPCodec processes a 2D tile through **two sequential 1D passes** — first across rows ($x$), then down columns ($y$) — while obeying one crucial rule illustrated in Figure 2(a): **take differences at most once along every path**.
 
@@ -91,11 +91,15 @@ Suppose $X[y, x] = \mu + w[y, x]$ is a flat background plus independent measurem
 - If Pass 1 blindly took a **second** difference vertically, it would form $(w[y,x] - w[y,x-1]) - (w[y-1,x] - w[y-1,x-1])$, doubling variance again to **$4\sigma_w^2$** — and to **$2^n \sigma_w^2$** across an $n$-dimensional cube!
 - By predicting $R^{(0)}$ with fitted weights $(c_1, c_2) \in [-31, 31] \times [-15, 15]$ *without* forced differencing, the encoder automatically picks $(c_1, c_2) \approx (0, 0)$ when residuals are uncorrelated noise (zero amplification), while on smooth 2D surfaces cascading $(1 - A_x)(1 - A_y) = 1 - A_x - A_y + A_x A_y$ automatically supplies diagonal neighbor coupling (such as $X[y-1, x-1]$) — extending to a $3^n - 1$ causal neighborhood in $n$ dimensions using only $2n$ integer weights and leaving **at most one scalar corner** per sub-chunk.
 
+![Sub-chunk directory and partial HTTP byte-range reads](images/lpcodec_2d_cascade_partial_reads-dark.png)
+
 As Figure 2(b) shows, dividing a large chunk into byte-aligned sub-chunks (`~2–32 KiB`) with a header byte-length table (`ℓ_0, ..., ℓ_{K-1}`) lets readers fetch and decode only the tiles overlapping a spatial/spectral box while parallelizing across CPU cores. When no explicit tile shape is supplied, `LPCodec2` chooses tile dimensions automatically using outlier-resistant **60th-percentile / median-absolute-deviation (`MAD`) lag-1 correlation probes** sampled with deterministic **golden-ratio Weyl multiplicative jitter** (avoiding power-of-two stride aliasing against image or spectral row lengths) so strongly correlated axes stay wide while uncorrelated axes shrink toward `1`. The chunk axis plan (`DimPlan`) can also permute axes and optionally flatten contiguous axis groups (`groups`) into a single prediction pass when beneficial.
 
 ---
 
 ## 4. Closed-Loop Subtractive Dithering: Unbiased White Error in Lossy Mode
+
+![Closed-loop subtractively dithered lossy signal flow](images/lpcodec_signal_flow_lossy-dark.png)
 
 Suppose a scientist allows a maximum pointwise error $e_{\max} = \Delta / 2$ (step size $\Delta = 2 e_{\max}$). Why not simply round every number to the nearest multiple of $\Delta$, $\hat{x}_{\text{round}}[i] = \Delta \cdot \mathrm{round}(x[i]/\Delta)$?
 

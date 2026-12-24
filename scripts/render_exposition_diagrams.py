@@ -45,11 +45,12 @@ DARK_PALETTE = r"""
 \definecolor{lpcorner}{HTML}{2563EB}
 """
 
-SIGNAL_FLOW_BODY = r"""\documentclass[tikz,border=10pt]{standalone}
+SIGNAL_FLOW_PREAMBLE = r"""\documentclass[tikz,border=-1pt]{standalone}
 \usepackage{amsmath,mathtools}
 \usepackage{unicode-math}
 \usetikzlibrary{arrows.meta,positioning,calc,backgrounds}
 __PALETTE__
+\pagecolor{lpbg}
 \tikzset{
   >=Stealth,
   flowarrow/.style={-{Stealth[length=5.5pt,width=4.2pt]}, line width=0.85pt, draw=lpink},
@@ -66,8 +67,10 @@ __PALETTE__
 }
 
 \begin{document}
-\begin{tikzpicture}[background rectangle/.style={fill=lpbg}, show background rectangle]
+\begin{tikzpicture}[background rectangle/.style={fill=lpbg}, inner frame sep=11pt, show background rectangle]
+"""
 
+SIGNAL_FLOW_PANEL_A = r"""
 % =========================================================================
 % PANEL (A): 1D LOSSLESS PREDICTION & RECONSTRUCTION SIGNAL FLOW
 % =========================================================================
@@ -112,7 +115,9 @@ __PALETTE__
 \draw[flowarrow] (csum.east) -- (xout);
 \draw[flowarrow] (dtap) -- ++(0, -0.82) -| ([xshift=7pt]dpred.east) -- (dpred.east);
 \draw[flowarrow] (dpred.north -| dsum) -- node[left, sig, pos=0.52] {$\hat{d}[t]$} (dsum.south);
+"""
 
+SIGNAL_FLOW_PANEL_B = r"""
 % =========================================================================
 % PANEL (B): CLOSED-LOOP SUBTRACTIVELY DITHERED LOSSY SIGNAL FLOW
 % =========================================================================
@@ -187,16 +192,23 @@ __PALETTE__
 \draw[ditharrow] (18.52, 1.22) -- (21.38, 1.22) -- (21.38, -3.16) -| node[pos=0.80, right, font=\scriptsize, text=lpamber] {$u[i]$} (dpadd.south);
 
 \node[lbl] at (10.80, -3.92) {Amber $+$ and $-$ nodes add $u[i]$ before rounding and subtract the exact same $u[i]$ on decode ($\hat{x}[i] = q[i]\Delta - u[i]$), eliminating bias while keeping $|\hat{x}[i]-x[i]| \le \Delta/2$.};
+"""
 
+TIKZ_POSTAMBLE = r"""
 \end{tikzpicture}
 \end{document}
 """
 
-CASCADE_2D_BODY = r"""\documentclass[tikz,border=10pt]{standalone}
+SIGNAL_FLOW_BODY = SIGNAL_FLOW_PREAMBLE + SIGNAL_FLOW_PANEL_A + SIGNAL_FLOW_PANEL_B + TIKZ_POSTAMBLE
+SIGNAL_FLOW_A_BODY = SIGNAL_FLOW_PREAMBLE + SIGNAL_FLOW_PANEL_A + TIKZ_POSTAMBLE
+SIGNAL_FLOW_B_BODY = SIGNAL_FLOW_PREAMBLE + SIGNAL_FLOW_PANEL_B + TIKZ_POSTAMBLE
+
+CASCADE_2D_PREAMBLE = r"""\documentclass[tikz,border=-1pt]{standalone}
 \usepackage{amsmath,mathtools}
 \usepackage{unicode-math}
 \usetikzlibrary{arrows.meta,positioning,calc,backgrounds}
 __PALETTE__
+\pagecolor{lpbg}
 \tikzset{
   >=Stealth,
   flowarrow/.style={-{Stealth[length=5.5pt,width=4.2pt]}, line width=0.9pt, draw=lpink},
@@ -205,8 +217,10 @@ __PALETTE__
 }
 
 \begin{document}
-\begin{tikzpicture}[background rectangle/.style={fill=lpbg}, show background rectangle]
+\begin{tikzpicture}[background rectangle/.style={fill=lpbg}, inner frame sep=11pt, show background rectangle]
+"""
 
+CASCADE_2D_PANEL_A = r"""
 % =========================================================================
 % PANEL (A): 2D CASCADE ON A 4x4 TILE
 % =========================================================================
@@ -268,7 +282,9 @@ __PALETTE__
   $\bullet$ \textbf{Corner $X_{0,0}$:} 1 unpredicted value per tile. \quad
   $\bullet$ \textbf{Anchor edge $r^A_{1..3}$:} 1st difference + prediction along $y$.\\
   $\bullet$ \textbf{Interior $R^{(1)}_{y, 1..3}$:} Predicted along $y$ \emph{without} a 2nd difference (avoids doubling sensor noise variance).};
+"""
 
+CASCADE_2D_PANEL_B = r"""
 % =========================================================================
 % PANEL (B): CHUNK DIRECTORY & SUB-CHUNK PARTIAL READS
 % =========================================================================
@@ -315,13 +331,38 @@ __PALETTE__
 \draw[-{Stealth[length=4.5pt]}, lpteal, line width=0.85pt] (18.08, 3.88) to[out=-120,in=45] (15.48, 2.30);
 
 \node[lbl, align=left, anchor=west] at (12.90, 0.48) {Global \texttt{chunk\_key} index keeps tile\\borders 100\% seam-free in lossy mode.};
-
-\end{tikzpicture}
-\end{document}
 """
 
+CASCADE_2D_BODY = CASCADE_2D_PREAMBLE + CASCADE_2D_PANEL_A + CASCADE_2D_PANEL_B + TIKZ_POSTAMBLE
+CASCADE_2D_A_BODY = CASCADE_2D_PREAMBLE + CASCADE_2D_PANEL_A + TIKZ_POSTAMBLE
+CASCADE_2D_B_BODY = CASCADE_2D_PREAMBLE + CASCADE_2D_PANEL_B + TIKZ_POSTAMBLE
 
-def render_one(name: str, body_tpl: str) -> pathlib.Path:
+
+def render_paper_pdf(name: str, body_tpl: str, paper_pdf_name: str) -> None:
+    """Compile the combined light-mode TikZ figure directly into `paper/<paper_pdf_name>`."""
+    SCRATCH.mkdir(parents=True, exist_ok=True)
+    tectonic = REPO / "tmp" / "bin" / "tectonic"
+    if not tectonic.exists():
+        subprocess.run([str(REPO / "scripts" / "build-paper")], cwd=REPO, check=True)
+    tex_path = SCRATCH / f"{name}.tex"
+    pdf_path = SCRATCH / f"{name}.pdf"
+    tex_path.write_text(body_tpl.replace("__PALETTE__", LIGHT_PALETTE), encoding="utf-8")
+    subprocess.run(
+        [str(tectonic), "-X", "compile", str(tex_path), "--outdir", str(SCRATCH)],
+        cwd=REPO,
+        check=True,
+    )
+    shutil.copy2(pdf_path, REPO / "paper" / paper_pdf_name)
+    print(f"Rendered paper/{paper_pdf_name} ({(REPO / 'paper' / paper_pdf_name).stat().st_size:,} B)")
+
+
+def render_one(
+    name: str,
+    body_tpl: str,
+    *,
+    emit_svg: bool = True,
+    dpi: int = 240,
+) -> None:
     SCRATCH.mkdir(parents=True, exist_ok=True)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -329,45 +370,44 @@ def render_one(name: str, body_tpl: str) -> pathlib.Path:
     if not tectonic.exists():
         subprocess.run([str(REPO / "scripts" / "build-paper")], cwd=REPO, check=True)
 
-    out_png = OUT_DIR / f"{name}.png"
     for suffix, palette in [("", LIGHT_PALETTE), ("-dark", DARK_PALETTE)]:
         stem = f"{name}{suffix}"
         tex_path = SCRATCH / f"{stem}.tex"
         pdf_path = SCRATCH / f"{stem}.pdf"
-        svg_path = OUT_DIR / f"{stem}.svg"
         tex_path.write_text(body_tpl.replace("__PALETTE__", palette), encoding="utf-8")
         subprocess.run(
             [str(tectonic), "-X", "compile", str(tex_path), "--outdir", str(SCRATCH)],
             cwd=REPO,
             check=True,
         )
-        subprocess.run(
-            ["pdftocairo", "-svg", str(pdf_path), str(svg_path)],
-            cwd=REPO,
-            check=True,
-        )
-        if suffix == "":
+        if emit_svg:
+            svg_path = OUT_DIR / f"{stem}.svg"
             subprocess.run(
-                ["pdftoppm", "-png", "-r", "220", "-singlefile", str(pdf_path), str(SCRATCH / stem)],
+                ["pdftocairo", "-svg", str(pdf_path), str(svg_path)],
                 cwd=REPO,
                 check=True,
             )
-            shutil.copy2(SCRATCH / f"{stem}.png", out_png)
-            out_pdf = REPO / "paper" / f"fig_{name.removeprefix('lpcodec_')}.pdf"
-            shutil.copy2(pdf_path, out_pdf)
+        subprocess.run(
+            ["pdftoppm", "-png", "-r", str(dpi), "-singlefile", str(pdf_path), str(SCRATCH / stem)],
+            cwd=REPO,
+            check=True,
+        )
+        shutil.copy2(SCRATCH / f"{stem}.png", OUT_DIR / f"{stem}.png")
 
-    out_svg = OUT_DIR / f"{name}.svg"
-    out_svg_dark = OUT_DIR / f"{name}-dark.svg"
     print(
-        f"Rendered {out_svg.relative_to(REPO)} ({out_svg.stat().st_size:,} B), "
-        f"{out_svg_dark.relative_to(REPO)} ({out_svg_dark.stat().st_size:,} B)"
+        f"Rendered {name}.{{png,-dark.png,svg,-dark.svg}} "
+        f"({(OUT_DIR / f'{name}-dark.png').stat().st_size:,} B dark PNG)"
     )
-    return out_svg
 
 
 def main() -> None:
-    render_one("lpcodec_signal_flow", SIGNAL_FLOW_BODY)
-    render_one("lpcodec_2d_cascade", CASCADE_2D_BODY)
+    render_paper_pdf("lpcodec_signal_flow", SIGNAL_FLOW_BODY, "fig_signal_flow.pdf")
+    render_one("lpcodec_signal_flow_lossless", SIGNAL_FLOW_A_BODY, emit_svg=True, dpi=240)
+    render_one("lpcodec_signal_flow_lossy", SIGNAL_FLOW_B_BODY, emit_svg=True, dpi=240)
+
+    render_paper_pdf("lpcodec_2d_cascade", CASCADE_2D_BODY, "fig_2d_cascade.pdf")
+    render_one("lpcodec_2d_cascade_prediction", CASCADE_2D_A_BODY, emit_svg=True, dpi=240)
+    render_one("lpcodec_2d_cascade_partial_reads", CASCADE_2D_B_BODY, emit_svg=True, dpi=240)
 
 
 if __name__ == "__main__":

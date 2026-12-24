@@ -19,7 +19,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from svg_theme import picture_markdown, save_light_and_dark_svg
+from svg_theme import picture_markdown, save_light_and_dark_png
 
 ROOT = Path(__file__).resolve().parent.parent
 EC_REPO = ROOT / "tmp" / "heldout_v2" / "earth_compress_repo" / "corpora"
@@ -224,26 +224,7 @@ def compute_combined_13stratum_global_vol(ec_data: dict[str, Any], part_b: dict[
     }
 
 
-def render_ec_figure(ec_summary: dict[str, Any]) -> None:
-    plt.rcParams.update({
-        "font.family": "DejaVu Sans",
-        "font.size": 8.5,
-        "axes.titlesize": 9.8,
-        "axes.labelsize": 8.8,
-        "xtick.labelsize": 7.9,
-        "ytick.labelsize": 7.9,
-        "legend.fontsize": 7.4,
-    })
-    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(16.0, 5.4), dpi=180)
-    fig.subplots_adjust(left=0.048, right=0.988, top=0.84, bottom=0.22, wspace=0.28)
-    fig.suptitle(
-        "Unseen Post-Freeze Validation Part A — External earth-compress/benchmark (585 Samples Across 27 Corpora)",
-        fontsize=11.6,
-        fontweight="bold",
-        y=0.965,
-    )
-
-    # Panel (a): Lossless CR (14 Mission-Disjoint vs All 27 Corpora)
+def _draw_ec_panel_a(ax1: plt.Axes, ec_summary: dict[str, Any], *, standalone: bool = False) -> None:
     ll_items = [
         ("LPCodec2", "lpcodec", "#0b6e4f"),
         ("LPCodec2-Fast", "lpcodec-fast", "#10b981"),
@@ -262,20 +243,27 @@ def render_ec_figure(ec_summary: dict[str, Any]) -> None:
     ax1.grid(True, axis="y", ls="--", lw=0.55, alpha=0.36, color="#94a3b8")
     ax1.spines["top"].set_visible(False)
     ax1.spines["right"].set_visible(False)
-    b1 = ax1.bar(x - w / 2, dis_vals, width=w, color=[c for _, _, c in ll_items], label="14 Mission-Disjoint Corpora (275 samples)")
-    b2 = ax1.bar(x + w / 2, all_vals, width=w, color=[c for _, _, c in ll_items], alpha=0.58, hatch="//", edgecolor="#334155", linewidth=0.5, label="All 27 Corpora (585 samples, GeoZL 26/27)")
+    ax1.bar(x - w / 2, dis_vals, width=w, color=[c for _, _, c in ll_items], label="14 Mission-Disjoint Corpora (275 samples)")
+    ax1.bar(x + w / 2, all_vals, width=w, color=[c for _, _, c in ll_items], alpha=0.58, hatch="//", edgecolor="#334155", linewidth=0.5, label="All 27 Corpora (585 samples, GeoZL 26/27)")
     for xi, (v1, v2) in enumerate(zip(dis_vals, all_vals)):
-        ax1.text(xi - w / 2, v1 + 0.04, f"{v1:.2f}", ha="center", fontsize=6.1, fontweight="bold" if xi == 0 else "normal", color="#0f172a")
+        ax1.text(xi - w / 2, v1 + 0.04, f"{v1:.2f}", ha="center", fontsize=7.6 if standalone else 6.1, fontweight="bold" if xi == 0 else "normal", color="#0f172a")
         if v2 > 0:
-            ax1.text(xi + w / 2, v2 + 0.04, f"{v2:.2f}", ha="center", fontsize=5.9, color="#334155")
+            ax1.text(xi + w / 2, v2 + 0.04, f"{v2:.2f}", ha="center", fontsize=7.3 if standalone else 5.9, color="#334155")
     ax1.set_xticks(x)
-    ax1.set_xticklabels([lbl for lbl, _, _ in ll_items], rotation=26, ha="right")
+    ax1.set_xticklabels([lbl for lbl, _, _ in ll_items], rotation=26, ha="right", fontsize=8.8 if standalone else 7.9)
     ax1.set_ylim(0, max(max(dis_vals), max(all_vals)) * 1.24)
-    ax1.set_ylabel("Equal-Corpus Compression Ratio (× — up is better)")
-    ax1.set_title("(a) Lossless Compression (0 Post-Freeze Tuning)", fontweight="bold", fontsize=9.3)
-    ax1.legend(loc="upper right", fontsize=6.8, framealpha=0.92)
+    ax1.set_ylabel("Equal-Corpus Compression Ratio (× — up is better)", fontsize=9.3 if standalone else 8.8)
+    ax1.set_title(
+        "External earth-compress/benchmark — Lossless Compression (0 Post-Freeze Tuning)"
+        if standalone
+        else "(a) Lossless Compression (0 Post-Freeze Tuning)",
+        fontweight="bold",
+        fontsize=10.4 if standalone else 9.3,
+    )
+    ax1.legend(loc="upper right", fontsize=8.2 if standalone else 6.8, framealpha=0.92)
 
-    # Panel (b): Near-Lossless 'matched' Budget (Equal-Corpus Storage CR + Promise Compliance)
+
+def _draw_ec_panel_b(ax2: plt.Axes, ec_summary: dict[str, Any], *, standalone: bool = False) -> list[float]:
     nl_src = ec_summary["near_matched_all"]
     nl_dis = ec_summary["near_matched_disjoint"]
     nl_items = [
@@ -288,6 +276,7 @@ def render_ec_figure(ec_summary: dict[str, Any]) -> None:
         ("Safeguard\nSPERR", "sg-sperr-pwe-matched", "#d97706"),
         ("LERC\nNative", "lerc-matched", "#64748b"),
     ]
+    w = 0.36
     x2 = np.arange(len(nl_items))
     v_dis = [nl_dis[k]["equal_corpus_cr"] for _, k, _ in nl_items]
     v_all = [nl_src[k]["equal_corpus_cr"] for _, k, _ in nl_items]
@@ -300,30 +289,39 @@ def render_ec_figure(ec_summary: dict[str, Any]) -> None:
         vd, va = v_dis[xi], v_all[xi]
         ok_n = nl_src[k]["promise_clean_corpora"]
         el_n = nl_src[k]["eligible_corpora"]
-        ax2.text(xi - w / 2, vd + 0.11, f"{vd:.2f}", ha="center", fontsize=6.1, fontweight="bold" if xi <= 1 else "normal", color="#0f172a")
+        ax2.text(xi - w / 2, vd + 0.11, f"{vd:.2f}", ha="center", fontsize=7.6 if standalone else 6.1, fontweight="bold" if xi <= 1 else "normal", color="#0f172a")
         badge = f"{va:.2f}" if ok_n == el_n else f"{va:.2f}\n({ok_n}/{el_n})"
-        ax2.text(xi + w / 2, va + 0.11, badge, ha="center", fontsize=5.8, color="#b91c1c" if ok_n < el_n else "#334155")
+        ax2.text(xi + w / 2, va + 0.11, badge, ha="center", fontsize=7.1 if standalone else 5.8, color="#b91c1c" if ok_n < el_n else "#334155")
     ax2.set_xticks(x2)
-    ax2.set_xticklabels([lbl.replace("\n", " ") for lbl, _, _ in nl_items], rotation=26, ha="right", fontsize=7.4)
+    ax2.set_xticklabels([lbl.replace("\n", " ") for lbl, _, _ in nl_items], rotation=26, ha="right", fontsize=8.5 if standalone else 7.4)
     ax2.set_ylim(0, max(max(v_dis), max(v_all)) * 1.27)
-    ax2.set_ylabel("Equal-Corpus Compression Ratio (× — up is better)")
-    ax2.set_title("(b) Near-Lossless Matched Budget (Clean/Total)", fontweight="bold", fontsize=9.3)
-    ax2.legend(loc="upper right", fontsize=6.8, framealpha=0.92)
+    ax2.set_ylabel("Equal-Corpus Compression Ratio (× — up is better)", fontsize=9.3 if standalone else 8.8)
+    ax2.set_title(
+        "External earth-compress/benchmark — Near-Lossless Matched Budget (Clean/Total)"
+        if standalone
+        else "(b) Near-Lossless Matched Budget (Clean/Total)",
+        fontweight="bold",
+        fontsize=10.3 if standalone else 9.3,
+    )
+    ax2.legend(loc="upper right", fontsize=8.2 if standalone else 6.8, framealpha=0.92)
+    return v_dis
 
-    # Panel (c): Error Autocorrelation |lag1| vs Equal-Corpus CR (Statistical Integrity)
+
+def _draw_ec_panel_c(ax3: plt.Axes, ec_summary: dict[str, Any], v_dis: list[float], *, standalone: bool = False) -> None:
+    nl_dis = ec_summary["near_matched_disjoint"]
     ax3.grid(True, which="both", ls="--", lw=0.55, alpha=0.36, color="#94a3b8")
     ax3.spines["top"].set_visible(False)
     ax3.spines["right"].set_visible(False)
     pts = [
-        ("LPCodec2 Dithered\n(0 violations, white error)", "lpcodec-dither-matched", "#0b6e4f", "o", 95),
-        ("LPCodec2 Undithered", "lpcodec-undith-matched", "#10b981", "s", 65),
-        ("Quant + GeoZL", "quant-geozl-med-entropy-matched", "#2563eb", "^", 65),
-        ("GeoZL-Linear", "geozl-med-entropy-linear-matched", "#3b82f6", "v", 65),
-        ("Safeguarded Falcons", "sg-falcons-abs-matched", "#059669", "<", 65),
-        ("Safeguarded SZ3", "sg-sz3-abs-matched", "#ea580c", "D", 60),
-        ("Safeguarded SPERR", "sg-sperr-pwe-matched", "#d97706", "P", 65),
-        ("Raw JPEG-LS Near*", "jpegls-near-matched", "#9333ea", "X", 65),
-        ("LERC*", "lerc-matched", "#64748b", "d", 60),
+        ("LPCodec2 Dithered\n(0 violations, white error)", "lpcodec-dither-matched", "#0b6e4f", "o", 110 if standalone else 95),
+        ("LPCodec2 Undithered", "lpcodec-undith-matched", "#10b981", "s", 76 if standalone else 65),
+        ("Quant + GeoZL", "quant-geozl-med-entropy-matched", "#2563eb", "^", 76 if standalone else 65),
+        ("GeoZL-Linear", "geozl-med-entropy-linear-matched", "#3b82f6", "v", 76 if standalone else 65),
+        ("Safeguarded Falcons", "sg-falcons-abs-matched", "#059669", "<", 76 if standalone else 65),
+        ("Safeguarded SZ3", "sg-sz3-abs-matched", "#ea580c", "D", 70 if standalone else 60),
+        ("Safeguarded SPERR", "sg-sperr-pwe-matched", "#d97706", "P", 76 if standalone else 65),
+        ("Raw JPEG-LS Near*", "jpegls-near-matched", "#9333ea", "X", 76 if standalone else 65),
+        ("LERC*", "lerc-matched", "#64748b", "d", 70 if standalone else 60),
     ]
     for lbl, k, col, mk, sz in pts:
         if k not in nl_dis:
@@ -349,39 +347,50 @@ def render_ec_figure(ec_summary: dict[str, Any]) -> None:
             dx, dy, ha = 0.004, -0.05, "left"
         else:
             dx, dy, ha = 0.004, 0.06, "left"
-        ax3.text(xv + dx, yv + dy, lbl, fontsize=6.7, ha=ha, va="center", color="#0f172a", fontweight="bold" if "Dithered" in lbl else "normal")
+        ax3.text(xv + dx, yv + dy, lbl, fontsize=8.0 if standalone else 6.7, ha=ha, va="center", color="#0f172a", fontweight="bold" if "Dithered" in lbl else "normal")
     ax3.axvline(0.0, color="#10b981", ls=":", lw=1.1)
     ax3.set_xlim(-0.008, 0.165)
     ax3.set_ylim(2.4, max(v_dis) * 1.18)
-    ax3.set_xlabel("Mean Spatial Error Autocorrelation |lag-1| (left → 0 = white)")
-    ax3.set_ylabel("Mission-Disjoint Equal-Corpus Ratio (× — up is better)")
-    ax3.set_title("(c) Error Autocorrelation vs. Ratio (* = breaks promise)", fontweight="bold", fontsize=9.3)
-
-    IMG_EC.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(IMG_EC, dpi=180, bbox_inches="tight")
-    save_light_and_dark_svg(fig, IMG_EC)
-    plt.close(fig)
-
-
-def render_nonearth_figure(part_b: dict[str, Any], combined_13: dict[str, Any]) -> None:
-    plt.rcParams.update({
-        "font.family": "DejaVu Sans",
-        "font.size": 8.4,
-        "axes.titlesize": 9.8,
-        "axes.labelsize": 8.7,
-        "xtick.labelsize": 7.6,
-        "ytick.labelsize": 7.7,
-        "legend.fontsize": 7.3,
-    })
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14.6, 5.8), dpi=180, gridspec_kw={"width_ratios": [1.55, 1.0]})
-    fig.subplots_adjust(left=0.055, right=0.985, top=0.85, bottom=0.22, wspace=0.22)
-    fig.suptitle(
-        "Unseen Post-Freeze Validation Part B — 15 Non-Earth Scientific Datasets (256.6 MB Across All 8 Non-Earth Strata)",
-        fontsize=11.5,
+    ax3.set_xlabel("Mean Spatial Error Autocorrelation |lag-1| (left → 0 = white)", fontsize=9.3 if standalone else 8.8)
+    ax3.set_ylabel("Mission-Disjoint Equal-Corpus Ratio (× — up is better)", fontsize=9.3 if standalone else 8.8)
+    ax3.set_title(
+        "Error Autocorrelation vs. Ratio (* = breaks promise)"
+        if standalone
+        else "(c) Error Autocorrelation vs. Ratio (* = breaks promise)",
         fontweight="bold",
-        y=0.965,
+        fontsize=10.4 if standalone else 9.3,
     )
 
+
+def render_ec_figure(ec_summary: dict[str, Any]) -> None:
+    plt.rcParams.update({
+        "font.family": "DejaVu Sans",
+        "font.size": 8.5,
+        "axes.titlesize": 9.8,
+        "axes.labelsize": 8.8,
+        "xtick.labelsize": 7.9,
+        "ytick.labelsize": 7.9,
+        "legend.fontsize": 7.4,
+    })
+    IMG_EC.parent.mkdir(parents=True, exist_ok=True)
+
+    fp_a, ap_a = plt.subplots(figsize=(8.6, 5.2), dpi=180)
+    _draw_ec_panel_a(ap_a, ec_summary, standalone=True)
+    save_light_and_dark_png(fp_a, IMG_EC.with_name("heldout_v2_earthcompress_a_lossless.png"))
+    plt.close(fp_a)
+
+    fp_b, ap_b = plt.subplots(figsize=(8.6, 5.2), dpi=180)
+    v_dis = _draw_ec_panel_b(ap_b, ec_summary, standalone=True)
+    save_light_and_dark_png(fp_b, IMG_EC.with_name("heldout_v2_earthcompress_b_near_lossless.png"))
+    plt.close(fp_b)
+
+    fp_c, ap_c = plt.subplots(figsize=(8.6, 5.2), dpi=180)
+    _draw_ec_panel_c(ap_c, ec_summary, v_dis, standalone=True)
+    save_light_and_dark_png(fp_c, IMG_EC.with_name("heldout_v2_earthcompress_c_autocorr.png"))
+    plt.close(fp_c)
+
+
+def _draw_ne_panel_a(ax1: plt.Axes, part_b: dict[str, Any], *, standalone: bool = False) -> None:
     ds = part_b["datasets"]
     short_names = [
         d["name"]
@@ -409,12 +418,19 @@ def render_nonearth_figure(part_b: dict[str, Any], combined_13: dict[str, Any]) 
     ax1.set_yscale("log")
     ax1.set_ylim(0.85, 240.0)
     ax1.set_xticks(x)
-    ax1.set_xticklabels(short_names, rotation=32, ha="right")
-    ax1.set_ylabel("Compression Ratio (log scale — up is better)")
-    ax1.set_title("(a) Per-Dataset Compression Across Instrument-Noise Tiers (0 Bound Violations)", fontweight="bold")
-    ax1.legend(loc="upper left", ncol=2, framealpha=0.92)
+    ax1.set_xticklabels(short_names, rotation=32, ha="right", fontsize=8.4 if standalone else 7.6)
+    ax1.set_ylabel("Compression Ratio (log scale — up is better)", fontsize=9.3 if standalone else 8.7)
+    ax1.set_title(
+        "Unseen Non-Earth Datasets: Compression Across Instrument-Noise Tiers (0 Violations)"
+        if standalone
+        else "(a) Per-Dataset Compression Across Instrument-Noise Tiers (0 Bound Violations)",
+        fontweight="bold",
+        fontsize=10.3 if standalone else 9.8,
+    )
+    ax1.legend(loc="upper left", ncol=2, framealpha=0.92, fontsize=8.4 if standalone else 7.3)
 
-    # Panel (b): 8-Stratum Non-Earth Volume-Weighted + Combined 13-Stratum 600-Array GLOBAL-VOL
+
+def _draw_ne_panel_b(ax2: plt.Axes, part_b: dict[str, Any], combined_13: dict[str, Any], *, standalone: bool = False) -> None:
     ax2.grid(True, axis="y", ls="--", lw=0.55, alpha=0.36, color="#94a3b8")
     ax2.spines["top"].set_visible(False)
     ax2.spines["right"].set_visible(False)
@@ -436,23 +452,43 @@ def render_nonearth_figure(part_b: dict[str, Any], combined_13: dict[str, Any]) 
     vb = [b[1] for b in bars]
     ax2.bar(xb, vb, width=0.58, color=[b[2] for b in bars])
     for xi, val in enumerate(vb):
-        ax2.text(xi, val + max(vb) * 0.02, f"{val:.2f}×", ha="center", fontsize=7.2, fontweight="bold" if xi >= 3 else "normal", color="#0f172a")
+        ax2.text(xi, val + max(vb) * 0.02, f"{val:.2f}×", ha="center", fontsize=8.4 if standalone else 7.2, fontweight="bold" if xi >= 3 else "normal", color="#0f172a")
     ax2.set_xticks(xb)
-    ax2.set_xticklabels([b[0] for b in bars], rotation=22, ha="right")
+    ax2.set_xticklabels([b[0] for b in bars], rotation=22, ha="right", fontsize=8.6 if standalone else 7.6)
     ax2.set_ylim(0, max(vb) * 1.18)
-    ax2.set_ylabel("8-Stratum Non-Earth Volume-Weighted CR (× — up is better)")
+    ax2.set_ylabel("8-Stratum Non-Earth Volume-Weighted CR (× — up is better)", fontsize=9.3 if standalone else 8.7)
     c_lpc = combined_13["lpcodec"]["global_vol_cr"]
     c_zst = combined_13["zstd_c3"]["global_vol_cr"]
     ax2.set_title(
-        f"(b) Non-Earth Volume CR (13-Stratum 600-Array Lossless: {c_lpc:.2f}× vs Zstd {c_zst:.2f}×)",
+        f"Non-Earth Volume CR (13-Stratum 600-Array Lossless: {c_lpc:.2f}× vs Zstd {c_zst:.2f}×)"
+        if standalone
+        else f"(b) Non-Earth Volume CR (13-Stratum 600-Array Lossless: {c_lpc:.2f}× vs Zstd {c_zst:.2f}×)",
         fontweight="bold",
-        fontsize=9.1,
+        fontsize=10.2 if standalone else 9.1,
     )
 
+
+def render_nonearth_figure(part_b: dict[str, Any], combined_13: dict[str, Any]) -> None:
+    plt.rcParams.update({
+        "font.family": "DejaVu Sans",
+        "font.size": 8.4,
+        "axes.titlesize": 9.8,
+        "axes.labelsize": 8.7,
+        "xtick.labelsize": 7.6,
+        "ytick.labelsize": 7.7,
+        "legend.fontsize": 7.3,
+    })
     IMG_NE.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(IMG_NE, dpi=180, bbox_inches="tight")
-    save_light_and_dark_svg(fig, IMG_NE)
-    plt.close(fig)
+
+    fp_a, ap_a = plt.subplots(figsize=(9.6, 5.3), dpi=180)
+    _draw_ne_panel_a(ap_a, part_b, standalone=True)
+    save_light_and_dark_png(fp_a, IMG_NE.with_name("heldout_v2_nonearth_a_datasets.png"))
+    plt.close(fp_a)
+
+    fp_b, ap_b = plt.subplots(figsize=(8.6, 5.2), dpi=180)
+    _draw_ne_panel_b(ap_b, part_b, combined_13, standalone=True)
+    save_light_and_dark_png(fp_b, IMG_NE.with_name("heldout_v2_nonearth_b_volume_cr.png"))
+    plt.close(fp_b)
 
 
 def write_markdown(full_json: dict[str, Any]) -> None:
@@ -472,8 +508,18 @@ def write_markdown(full_json: dict[str, Any]) -> None:
         f"*Single-pass, zero-tuning evaluation of frozen **`LPCodec2` (`v2.0.0`, wire header `b\"LPCodec2\"`, Zarr v3 / Python codec `\"lpcodec\"`)** locked at freeze commit [`{FREEZE_COMMIT[:10]}`](https://github.com/hamk-uas/LPCodec/commit/{FREEZE_COMMIT}), following the pre-registered protocol in [`heldout_v2_protocol.md`](./heldout_v2_protocol.md). Raw per-corpus and per-dataset measurements are archived in [`heldout_v2_results.json`](./heldout_v2_results.json).*",
         "",
         picture_markdown(
-            "../images/heldout_v2_earthcompress.svg",
-            "Unseen post-freeze validation on external earth-compress/benchmark (585 samples across 27 corpora)",
+            "../images/heldout_v2_earthcompress_a_lossless-dark.png",
+            "External earth-compress/benchmark lossless compression across 14 mission-disjoint and all 27 corpora",
+        ),
+        "",
+        picture_markdown(
+            "../images/heldout_v2_earthcompress_b_near_lossless-dark.png",
+            "External earth-compress/benchmark near-lossless matched-budget compression and promise compliance",
+        ),
+        "",
+        picture_markdown(
+            "../images/heldout_v2_earthcompress_c_autocorr-dark.png",
+            "External earth-compress/benchmark spatial error autocorrelation vs. compression ratio",
         ),
         "",
         "---",
@@ -597,8 +643,13 @@ def write_markdown(full_json: dict[str, Any]) -> None:
         "## 3. Part B Results: `15` Unseen Non-Earth Scientific Datasets (`256.6 MB`)",
         "",
         picture_markdown(
-            "../images/heldout_v2_nonearth.svg",
-            "Unseen post-freeze validation on 15 non-Earth scientific datasets across all 8 non-Earth strata",
+            "../images/heldout_v2_nonearth_a_datasets-dark.png",
+            "Unseen non-Earth per-dataset compression across instrument-noise tiers",
+        ),
+        "",
+        picture_markdown(
+            "../images/heldout_v2_nonearth_b_volume_cr-dark.png",
+            "Unseen non-Earth 8-stratum volume-weighted compression and 13-stratum 600-array lossless GLOBAL-VOL",
         ),
         "",
         "### 3.1 Per-Dataset Compression & Error-Integrity Results",

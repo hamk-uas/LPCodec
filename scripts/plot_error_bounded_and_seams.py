@@ -21,7 +21,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from svg_theme import save_light_and_dark_svg
+from svg_theme import save_light_and_dark_png
 
 EXP_DIR = pathlib.Path("docs/experiments")
 IMG_DIR = pathlib.Path("docs/images")
@@ -44,30 +44,8 @@ def style_ax(ax: plt.Axes) -> None:
     ax.set_axisbelow(True)
 
 
-def plot_error_bounded_vs_competitors() -> pathlib.Path:
-    eb = json.loads((EXP_DIR / "error_bounded_codecs.json").read_text())
-    lv = json.loads((EXP_DIR / "lossy_vs_bitdepth.json").read_text())
-
-    abs_by_name = {r["name"]: r for r in eb["abs_comparisons"]}
-    rel_by_key = {(r["name"], r["keepbits"]): r for r in eb["rel_comparisons"]}
-    pde = eb["pde_2d_study"]
-    eb_rd = eb["rd_curves"]["era5_u10_wind_3d"]
-    lv_rd = lv["rd_curves"]["era5_u10_wind_3d"]
-
-    fig, axes = plt.subplots(2, 2, figsize=(14.4, 9.2), dpi=180)
-    fig.suptitle(
-        "LPCodec1 vs. ZFP, SZ3, SZ2 & MGARD — Compression Ratio, Rate–Distortion, Error Spectrum & Regional Averaging",
-        fontsize=12.6,
-        fontweight="bold",
-        y=0.985,
-    )
-
-    # ------------------------------------------------------------------
-    # Panel (a): Matched Absolute & Pointwise Relative across Real Datasets
-    # ------------------------------------------------------------------
-    ax = axes[0, 0]
+def _draw_eb_panel_a(ax: plt.Axes, abs_by_name: dict, rel_by_key: dict, *, standalone: bool = False) -> None:
     style_ax(ax)
-
     items = [
         ("cmip6_ocean_thetao_4d", "abs", "CMIP6\nthetao\n(Abs 2mK)"),
         ("cris_fs_swir_4d", "abs", "CrIS\nSWIR\n(Abs 2e-3)"),
@@ -79,7 +57,6 @@ def plot_error_bounded_vs_competitors() -> pathlib.Path:
         (("cloudnet_lidar_beta_2d", 7), "rel", "Cloudnet\nLidar*\n(Rel 7b)"),
         (("sentinel1_rtc_4d", 5), "rel", "Sentinel-1\nSAR*\n(Rel 5b)"),
     ]
-
     codecs_bar = [
         ("LPCodec1 (Undithered)", "#10b981"),
         ("LPCodec1 (Subtractive RPDF)", "#0b6e4f"),
@@ -92,7 +69,7 @@ def plot_error_bounded_vs_competitors() -> pathlib.Path:
     w = 0.135
 
     vals_matrix = [[] for _ in codecs_bar]
-    viol_flags = []  # (xi, bar_idx) where value-range REL violated >90% of pixels
+    viol_flags = []
     for item_key, kind, _ in items:
         if kind == "abs":
             r = abs_by_name[item_key]
@@ -106,7 +83,6 @@ def plot_error_bounded_vs_competitors() -> pathlib.Path:
             r = rel_by_key[item_key]
             vals_matrix[0].append(r["lpcodec1_rel"]["ratio"])
             vals_matrix[1].append(r["lpcodec1_rel_dither"]["ratio"])
-            # For SZ3 and MGARD, omit bars that violate pointwise bound (>1% violations) and mark `X`!
             s3 = r.get("sz3_vr_rel")
             if s3 and s3["viol_pw_rel_frac"] <= 0.01:
                 vals_matrix[2].append(s3["ratio"])
@@ -134,16 +110,17 @@ def plot_error_bounded_vs_competitors() -> pathlib.Path:
                 if v > 0:
                     ax.text(
                         xi_p, v + 0.35, f"{v:.1f}x", ha="center", va="bottom",
-                        fontsize=5.8, rotation=90, fontweight="bold" if j == 1 else "normal", color="#064e3b",
+                        fontsize=7.0 if standalone else 5.8, rotation=90,
+                        fontweight="bold" if j == 1 else "normal", color="#064e3b",
                     )
 
     for xi_idx, j_idx in viol_flags:
         bx_v = x[xi_idx] + (j_idx - 2.5) * w
-        ax.scatter([bx_v], [0.75], marker="x", s=34, color="#dc2626", linewidths=1.4, zorder=6)
+        ax.scatter([bx_v], [0.75], marker="x", s=40 if standalone else 34, color="#dc2626", linewidths=1.4, zorder=6)
 
     ax.axvline(5.5, color="#cbd5e1", linestyle="-", lw=1.1)
-    ax.text(2.5, 27.6, "Matched Pointwise Absolute Bound", ha="center", va="top", fontsize=7.8, fontweight="bold", color="#334155")
-    ax.text(7.15, 27.6, "Pointwise Relative", ha="center", va="top", fontsize=7.8, fontweight="bold", color="#1e40af")
+    ax.text(2.5, 27.6, "Matched Pointwise Absolute Bound", ha="center", va="top", fontsize=8.8 if standalone else 7.8, fontweight="bold", color="#334155")
+    ax.text(7.15, 27.6, "Pointwise Relative", ha="center", va="top", fontsize=8.8 if standalone else 7.8, fontweight="bold", color="#1e40af")
     viol_fracs = []
     for item_key, kind, _ in items:
         if kind != "abs":
@@ -163,22 +140,26 @@ def plot_error_bounded_vs_competitors() -> pathlib.Path:
         )
     )
     ax.set_xticks(x)
-    ax.set_xticklabels([lbl for _, _, lbl in items], fontsize=7.2)
+    ax.set_xticklabels([lbl for _, _, lbl in items], fontsize=8.2 if standalone else 7.2)
     ax.set_ylim(0, 28.8)
-    ax.set_ylabel("Compression Ratio (higher is better)")
-    ax.set_title(f"(a) Real Scientific Datasets: LPCodec1 Leads on {n_abs_wins}/{n_abs_tot} Absolute & All Relative", fontweight="bold")
-    ax.legend(loc="upper left", ncol=2, frameon=True, framealpha=0.93, fontsize=6.8, bbox_to_anchor=(0.0, 0.91))
+    ax.set_ylabel("Compression Ratio (higher is better)", fontsize=9.4 if standalone else 9.0)
+    ax.set_title(
+        f"Real Scientific Datasets: LPCodec1 Leads on {n_abs_wins}/{n_abs_tot} Absolute & All Relative"
+        if standalone
+        else f"(a) Real Scientific Datasets: LPCodec1 Leads on {n_abs_wins}/{n_abs_tot} Absolute & All Relative",
+        fontweight="bold",
+        fontsize=10.6 if standalone else 10.0,
+    )
+    ax.legend(loc="upper left", ncol=2, frameon=True, framealpha=0.93, fontsize=7.8 if standalone else 6.8, bbox_to_anchor=(0.0, 0.91))
     ax.text(
         0.58, 0.62,
         f"✕ = SZ3/MGARD value-range REL\nviolates >{min_viol_pct}% of multi-decade pixels*\n(ZFP/MGARD also lose raw NaN masks)",
-        transform=ax.transAxes, ha="right", va="top", fontsize=6.5, color="#991b1b",
+        transform=ax.transAxes, ha="right", va="top", fontsize=7.5 if standalone else 6.5, color="#991b1b",
         bbox=dict(boxstyle="round,pad=0.25", facecolor="#fef2f2", edgecolor="#fca5a5"),
     )
 
-    # ------------------------------------------------------------------
-    # Panel (b): Rate-Distortion Curve on ERA5 10m Wind (`-28..+28 m/s`)
-    # ------------------------------------------------------------------
-    ax = axes[0, 1]
+
+def _draw_eb_panel_b(ax: plt.Axes, eb_rd: dict, lv_rd: dict, *, standalone: bool = False) -> None:
     style_ax(ax)
     ax.set_xscale("log")
     ax.plot(
@@ -220,15 +201,19 @@ def plot_error_bounded_vs_competitors() -> pathlib.Path:
     bf16_p = lv_rd["precast_bf16"]
     ax.scatter([f16_p["max_abs_err"]], [f16_p["blosc2_shf_ratio"]], c="#7570b3", marker="^", s=70, zorder=8, label="Pre-cast f16 + Blosc2-Shf")
     ax.scatter([bf16_p["max_abs_err"]], [bf16_p["blosc2_shf_ratio"]], c="#dc2626", marker="v", s=70, zorder=8, label="Pre-cast bf16 + Blosc2-Shf")
-    ax.set_xlabel("Pointwise Error Bound  e_max  (m/s, log scale)")
-    ax.set_ylabel("Compression Ratio")
-    ax.set_title("(b) Rate–Distortion on Held-Out ERA5 10m Wind (32×512×256 f32)", fontweight="bold")
-    ax.legend(loc="upper left", ncol=2, frameon=True, framealpha=0.92, fontsize=6.9)
+    ax.set_xlabel("Pointwise Error Bound  e_max  (m/s, log scale)", fontsize=9.4 if standalone else 9.0)
+    ax.set_ylabel("Compression Ratio", fontsize=9.4 if standalone else 9.0)
+    ax.set_title(
+        "Rate–Distortion on Held-Out ERA5 10m Wind (32×512×256 f32)"
+        if standalone
+        else "(b) Rate–Distortion on Held-Out ERA5 10m Wind (32×512×256 f32)",
+        fontweight="bold",
+        fontsize=10.6 if standalone else 10.0,
+    )
+    ax.legend(loc="upper left", ncol=2, frameon=True, framealpha=0.92, fontsize=7.8 if standalone else 6.9)
 
-    # ------------------------------------------------------------------
-    # Panel (c): Normalized 1D Wavenumber Error PSD S_ee(k) / mean(S_ee) (mean = 1.0)
-    # ------------------------------------------------------------------
-    ax = axes[1, 0]
+
+def _draw_eb_panel_c(ax: plt.Axes, pde: dict, *, standalone: bool = False) -> None:
     style_ax(ax)
     ax.set_yscale("log")
     wn256 = np.arange(1, 257)
@@ -260,25 +245,29 @@ def plot_error_bounded_vs_competitors() -> pathlib.Path:
 
     sz2_pk_idx = 90 + int(np.argmax(p_sz2[90:115]))
     ax.annotate(f"ZFP 4×4 seam\nspike ({p_zfp[127]:.0f}× mean,\nk = 128)", xy=(128, p_zfp[127]),
-                xytext=(168, 3.6), fontsize=6.5, color="#334155", ha="center",
+                xytext=(168, 3.6), fontsize=7.6 if standalone else 6.5, color="#334155", ha="center",
                 bbox=dict(boxstyle="round,pad=0.18", facecolor="white", edgecolor="#cbd5e1", alpha=0.92),
                 arrowprops=dict(arrowstyle="->", color="#475569", lw=0.85))
     ax.annotate("SZ2 6×6 block\nseam harmonics", xy=(sz2_pk_idx + 1, p_sz2[sz2_pk_idx]),
-                xytext=(58, 120.0), fontsize=6.5, color="#6b21a8", ha="center",
+                xytext=(58, 120.0), fontsize=7.6 if standalone else 6.5, color="#6b21a8", ha="center",
                 bbox=dict(boxstyle="round,pad=0.18", facecolor="white", edgecolor="#e9d5ff", alpha=0.92),
                 arrowprops=dict(arrowstyle="->", color="#9333ea", lw=0.85))
 
     ax.set_xlim(0, 258)
     ax.set_ylim(2e-3, 3.5e3)
-    ax.set_xlabel("Spatial Wavenumber  k  (cycles / 512 px)")
-    ax.set_ylabel("Normalized Error PSD  S_ee(k) / S̄_ee  (mean = 1, log)")
-    ax.set_title("(c) Normalized Error Spectrum & Block-Seam Harmonics (e_max = 0.005 K)", fontweight="bold")
-    ax.legend(loc="upper right", frameon=True, framealpha=0.93, fontsize=6.4)
+    ax.set_xlabel("Spatial Wavenumber  k  (cycles / 512 px)", fontsize=9.4 if standalone else 9.0)
+    ax.set_ylabel("Normalized Error PSD  S_ee(k) / S̄_ee  (mean = 1, log)", fontsize=9.4 if standalone else 9.0)
+    ax.set_title(
+        "Normalized Error Spectrum & Block-Seam Harmonics (e_max = 0.005 K)"
+        if standalone
+        else "(c) Normalized Error Spectrum & Block-Seam Harmonics (e_max = 0.005 K)",
+        fontweight="bold",
+        fontsize=10.6 if standalone else 10.0,
+    )
+    ax.legend(loc="upper right", frameon=True, framealpha=0.93, fontsize=7.5 if standalone else 6.4)
 
-    # ------------------------------------------------------------------
-    # Panel (d): Normalized Regional-Mean Convergence vs 1 / sqrt(M)
-    # ------------------------------------------------------------------
-    ax = axes[1, 1]
+
+def _draw_eb_panel_d(ax: plt.Axes, pde: dict, *, standalone: bool = False) -> None:
     style_ax(ax)
     ax.set_xscale("log")
     ax.set_yscale("log")
@@ -302,40 +291,45 @@ def plot_error_bounded_vs_competitors() -> pathlib.Path:
             label="LPCodec1 Subtractive RPDF (exact 1/√M)")
     ax.plot(m_vals, 1.0 / np.sqrt(m_vals), "--", color="#1e293b", lw=1.2, label="Unbiased Independent Theory  1 / √M")
 
-    ax.set_xlabel("Regional Averaging Window Sample Count  M = b²  (log scale)")
-    ax.set_ylabel("Normalized Box-Mean Error  RMSE(M) / RMSE(1)")
-    ax.set_title("(d) Regional & Temporal Averaging: Autocorrelated Codecs Stall Above 1/√M", fontweight="bold")
-    ax.legend(loc="lower left", frameon=True, framealpha=0.92, fontsize=6.9)
+    ax.set_xlabel("Regional Averaging Window Sample Count  M = b²  (log scale)", fontsize=9.4 if standalone else 9.0)
+    ax.set_ylabel("Normalized Box-Mean Error  RMSE(M) / RMSE(1)", fontsize=9.4 if standalone else 9.0)
+    ax.set_title(
+        "Regional & Temporal Averaging: Autocorrelated Codecs Stall Above 1/√M"
+        if standalone
+        else "(d) Regional & Temporal Averaging: Autocorrelated Codecs Stall Above 1/√M",
+        fontweight="bold",
+        fontsize=10.6 if standalone else 10.0,
+    )
+    ax.legend(loc="lower left", frameon=True, framealpha=0.92, fontsize=7.9 if standalone else 6.9)
 
-    fig.tight_layout(rect=[0, 0, 1, 0.968])
-    out = IMG_DIR / "error_bounded_vs_competitors.png"
-    fig.savefig(out, dpi=180)
-    save_light_and_dark_svg(fig, out)
-    plt.close(fig)
-    print(f"Wrote {out} (+ light/dark SVGs)")
+
+def plot_error_bounded_vs_competitors() -> pathlib.Path:
+    eb = json.loads((EXP_DIR / "error_bounded_codecs.json").read_text())
+    lv = json.loads((EXP_DIR / "lossy_vs_bitdepth.json").read_text())
+
+    abs_by_name = {r["name"]: r for r in eb["abs_comparisons"]}
+    rel_by_key = {(r["name"], r["keepbits"]): r for r in eb["rel_comparisons"]}
+    pde = eb["pde_2d_study"]
+    eb_rd = eb["rd_curves"]["era5_u10_wind_3d"]
+    lv_rd = lv["rd_curves"]["era5_u10_wind_3d"]
+
+    out = IMG_DIR / "error_bounded_vs_competitors_a_datasets.png"
+    for stem, draw_fn in [
+        ("error_bounded_vs_competitors_a_datasets.png", lambda a: _draw_eb_panel_a(a, abs_by_name, rel_by_key, standalone=True)),
+        ("error_bounded_vs_competitors_b_rd.png", lambda a: _draw_eb_panel_b(a, eb_rd, lv_rd, standalone=True)),
+        ("error_bounded_vs_competitors_c_psd.png", lambda a: _draw_eb_panel_c(a, pde, standalone=True)),
+        ("error_bounded_vs_competitors_d_averaging.png", lambda a: _draw_eb_panel_d(a, pde, standalone=True)),
+    ]:
+        fp, ap = plt.subplots(figsize=(8.8, 5.2), dpi=180)
+        draw_fn(ap)
+        save_light_and_dark_png(fp, IMG_DIR / stem)
+        plt.close(fp)
+
+    print("Wrote 4 split error_bounded_vs_competitors light/dark PNG+SVG assets")
     return out
 
 
-def plot_heteroscedastic_seams_and_v2() -> pathlib.Path:
-    hs = json.loads((EXP_DIR / "heteroscedastic_seams_and_v2.json").read_text())
-    syn_clean = hs["synthetic_seam_dissection"]["smooth_prior_no_noise"]
-    syn_noisy = hs["synthetic_seam_dissection"]["noisy_sensor_1sigma"]
-    obs = hs["observatory_datasets"]
-
-    fig, axes = plt.subplots(1, 3, figsize=(15.2, 4.65), dpi=180, gridspec_kw={"width_ratios": [1.05, 1.05, 1.25]})
-    fig.suptitle(
-        "Per-(Sub-)Chunk Allowed-Error Seams (LPCodec1) & Decode-Blind Smooth-Knot Per-Element Tolerances (LPCodec2 Research)",
-        fontsize=12.0,
-        fontweight="bold",
-        y=0.99,
-    )
-
-    xs = np.arange(512)
-    sig_x = np.array(syn_clean["sigma_x_profile"], dtype=np.float64)
-    ideal_q_rms = sig_x / np.sqrt(12.0)
-
-    # Panel (a): Smooth Prior (eta = 0) — Column Quantization Error RMS across 128x128 tile seams
-    ax = axes[0]
+def _draw_hs_panel_a(ax: plt.Axes, xs: np.ndarray, ideal_q_rms: np.ndarray, syn_clean: dict, *, standalone: bool = False) -> None:
     style_ax(ax)
     ax.set_yscale("log")
     for seam_x in (128, 256, 384):
@@ -351,13 +345,16 @@ def plot_heteroscedastic_seams_and_v2() -> pathlib.Path:
     ax.plot(xs, syn_clean["lp2_perelem_subdith"]["col_quant_rms"], "-", color="#0b6e4f", lw=1.9,
             label=f"LP2 Smooth-Knot SubDith (C⁰ seamless, {c_lp2_step:.2f}×)")
     ax.set_xlim(0, 511)
-    ax.set_xlabel("Column Index  x  (sub-chunk borders at x = 128, 256, 384)")
-    ax.set_ylabel("Quantization Error RMS  √E[(x̂ − x)²]  (log)")
-    ax.set_title("(a) Smooth Field: Tile Quantization-RMS Steps", fontweight="bold", fontsize=9.4)
-    ax.legend(loc="upper left", frameon=True, framealpha=0.92, fontsize=6.7)
+    ax.set_xlabel("Column Index  x  (sub-chunk borders at x = 128, 256, 384)", fontsize=9.4 if standalone else 9.0)
+    ax.set_ylabel("Quantization Error RMS  √E[(x̂ − x)²]  (log)", fontsize=9.4 if standalone else 9.0)
+    ax.set_title(
+        "Smooth Field: Tile Quantization-RMS Steps" if standalone else "(a) Smooth Field: Tile Quantization-RMS Steps",
+        fontweight="bold", fontsize=10.6 if standalone else 9.4,
+    )
+    ax.legend(loc="upper left", frameon=True, framealpha=0.92, fontsize=8.0 if standalone else 6.7)
 
-    # Panel (b): Noisy Sensor (eta ~ N(0, sigma^2(x)), step_over_sigma = 1.0) — Total Physical + Quantization RMS
-    ax = axes[1]
+
+def _draw_hs_panel_b(ax: plt.Axes, xs: np.ndarray, sig_x: np.ndarray, syn_noisy: dict, *, standalone: bool = False) -> None:
     style_ax(ax)
     ax.set_yscale("log")
     for seam_x in (128, 256, 384):
@@ -373,17 +370,20 @@ def plot_heteroscedastic_seams_and_v2() -> pathlib.Path:
     ax.text(
         0.03, 0.16,
         "At step_over_sigma ≤ 1.0, physical noise σ(x)\nmasks LP1's tile variance step (σ² + Δ²/12 ≤ 1.08σ²)",
-        transform=ax.transAxes, ha="left", va="bottom", fontsize=6.8, color="#065f46",
+        transform=ax.transAxes, ha="left", va="bottom", fontsize=8.0 if standalone else 6.8, color="#065f46",
         bbox=dict(boxstyle="round,pad=0.25", facecolor="#ecfdf5", edgecolor="#6ee7b7"),
     )
     ax.set_xlim(0, 511)
-    ax.set_xlabel("Column Index  x  (sub-chunk borders at x = 128, 256, 384)")
-    ax.set_ylabel("Total Error vs. Truth  √E[(x̂ − x_true)²]  (log)")
-    ax.set_title("(b) Noisy Sensor (Δ ≤ 1σ): Noise Masks Tile Steps", fontweight="bold", fontsize=9.4)
-    ax.legend(loc="upper left", frameon=True, framealpha=0.92, fontsize=6.7)
+    ax.set_xlabel("Column Index  x  (sub-chunk borders at x = 128, 256, 384)", fontsize=9.4 if standalone else 9.0)
+    ax.set_ylabel("Total Error vs. Truth  √E[(x̂ − x_true)²]  (log)", fontsize=9.4 if standalone else 9.0)
+    ax.set_title(
+        "Noisy Sensor (Δ ≤ 1σ): Noise Masks Tile Steps" if standalone else "(b) Noisy Sensor (Δ ≤ 1σ): Noise Masks Tile Steps",
+        fontweight="bold", fontsize=10.6 if standalone else 9.4,
+    )
+    ax.legend(loc="upper left", frameon=True, framealpha=0.92, fontsize=8.0 if standalone else 6.7)
 
-    # Panel (c): 5 Real Observatory Datasets with Auxiliary Uncertainty Maps (|e_i| <= 0.5 sigma_i)
-    ax = axes[2]
+
+def _draw_hs_panel_c(ax: plt.Axes, obs: list[dict], *, standalone: bool = False) -> None:
     style_ax(ax)
     short_lbls = {
         "tropomi_co_2d": "TROPOMI\nCO 2D",
@@ -407,26 +407,46 @@ def plot_heteroscedastic_seams_and_v2() -> pathlib.Path:
     for i, r in enumerate(obs):
         v1 = r_lp1[i]
         v2 = r_lp2[i]
-        ax.text(xo[i] + 0.5 * wo, v1 + 0.35, f"{v1:.1f}x", ha="center", va="bottom", fontsize=6.2, rotation=90, color="#92400e")
+        ax.text(xo[i] + 0.5 * wo, v1 + 0.35, f"{v1:.1f}x", ha="center", va="bottom", fontsize=7.5 if standalone else 6.2, rotation=90, color="#92400e")
         ax.text(
             xo[i] + 1.5 * wo, v2 + 0.35,
             f"{v2:.1f}x\n({r['lp2_perelem_subdith']['size_change_vs_flat_pct']:+.0f}%)",
-            ha="center", va="bottom", fontsize=6.1, fontweight="bold", color="#064e3b",
+            ha="center", va="bottom", fontsize=7.4 if standalone else 6.1, fontweight="bold", color="#064e3b",
         )
 
     ax.set_xticks(xo)
-    ax.set_xticklabels([short_lbls[r["name"]] for r in obs], fontsize=7.6)
+    ax.set_xticklabels([short_lbls[r["name"]] for r in obs], fontsize=8.8 if standalone else 7.6)
     ax.set_ylim(0, 27.8)
-    ax.set_ylabel("Compression Ratio (|x̂_i − x_i| ≤ 0.5 σ_i)")
-    ax.set_title("(c) Real Observatory Uncertainty Maps (0 Aux @ Decode)", fontweight="bold", fontsize=9.4)
-    ax.legend(loc="upper left", frameon=True, framealpha=0.92, fontsize=6.6)
+    ax.set_ylabel("Compression Ratio (|x̂_i − x_i| ≤ 0.5 σ_i)", fontsize=9.4 if standalone else 9.0)
+    ax.set_title(
+        "Real Observatory Uncertainty Maps (0 Aux @ Decode)" if standalone else "(c) Real Observatory Uncertainty Maps (0 Aux @ Decode)",
+        fontweight="bold", fontsize=10.6 if standalone else 9.4,
+    )
+    ax.legend(loc="upper left", frameon=True, framealpha=0.92, fontsize=8.0 if standalone else 6.6)
 
-    fig.tight_layout(rect=[0, 0, 1, 0.95])
-    out = IMG_DIR / "heteroscedastic_seams_and_v2.png"
-    fig.savefig(out, dpi=180)
-    save_light_and_dark_svg(fig, out)
-    plt.close(fig)
-    print(f"Wrote {out} (+ light/dark SVGs)")
+
+def plot_heteroscedastic_seams_and_v2() -> pathlib.Path:
+    hs = json.loads((EXP_DIR / "heteroscedastic_seams_and_v2.json").read_text())
+    syn_clean = hs["synthetic_seam_dissection"]["smooth_prior_no_noise"]
+    syn_noisy = hs["synthetic_seam_dissection"]["noisy_sensor_1sigma"]
+    obs = hs["observatory_datasets"]
+
+    xs = np.arange(512)
+    sig_x = np.array(syn_clean["sigma_x_profile"], dtype=np.float64)
+    ideal_q_rms = sig_x / np.sqrt(12.0)
+
+    out = IMG_DIR / "heteroscedastic_seams_and_v2_a_smooth.png"
+    for stem, draw_fn in [
+        ("heteroscedastic_seams_and_v2_a_smooth.png", lambda a: _draw_hs_panel_a(a, xs, ideal_q_rms, syn_clean, standalone=True)),
+        ("heteroscedastic_seams_and_v2_b_noisy.png", lambda a: _draw_hs_panel_b(a, xs, sig_x, syn_noisy, standalone=True)),
+        ("heteroscedastic_seams_and_v2_c_observatory.png", lambda a: _draw_hs_panel_c(a, obs, standalone=True)),
+    ]:
+        fp, ap = plt.subplots(figsize=(8.6, 5.0), dpi=180)
+        draw_fn(ap)
+        save_light_and_dark_png(fp, IMG_DIR / stem)
+        plt.close(fp)
+
+    print("Wrote 3 split heteroscedastic_seams_and_v2 light/dark PNG+SVG assets")
     return out
 
 

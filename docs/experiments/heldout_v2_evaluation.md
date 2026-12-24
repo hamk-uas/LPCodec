@@ -2,7 +2,11 @@
 
 *Single-pass, zero-tuning evaluation of frozen **`LPCodec2` (`v2.0.0`, wire header `b"LPCodec2"`, Zarr v3 / Python codec `"lpcodec"`)** locked at freeze commit [`540fafa4e3`](https://github.com/hamk-uas/LPCodec/commit/540fafa4e344d91b843710a5c4384a9d92645dee), following the pre-registered protocol in [`heldout_v2_protocol.md`](./heldout_v2_protocol.md). Raw per-corpus and per-dataset measurements are archived in [`heldout_v2_results.json`](./heldout_v2_results.json).*
 
-![Unseen post-freeze validation on external earth-compress/benchmark (585 samples across 27 corpora)](../images/heldout_v2_earthcompress.svg)
+![External earth-compress/benchmark lossless compression across 14 mission-disjoint and all 27 corpora](../images/heldout_v2_earthcompress_a_lossless-dark.png)
+
+![External earth-compress/benchmark near-lossless matched-budget compression and promise compliance](../images/heldout_v2_earthcompress_b_near_lossless-dark.png)
+
+![External earth-compress/benchmark spatial error autocorrelation vs. compression ratio](../images/heldout_v2_earthcompress_c_autocorr-dark.png)
 
 ---
 
@@ -103,7 +107,9 @@ In `earth-compress/benchmark`, a **near-lossless** codec promises four machine-c
 
 ## 3. Part B Results: `15` Unseen Non-Earth Scientific Datasets (`256.6 MB`)
 
-![Unseen post-freeze validation on 15 non-Earth scientific datasets across all 8 non-Earth strata](../images/heldout_v2_nonearth.svg)
+![Unseen non-Earth per-dataset compression across instrument-noise tiers](../images/heldout_v2_nonearth_a_datasets-dark.png)
+
+![Unseen non-Earth 8-stratum volume-weighted compression and 13-stratum 600-array lossless GLOBAL-VOL](../images/heldout_v2_nonearth_b_volume_cr-dark.png)
 
 ### 3.1 Per-Dataset Compression & Error-Integrity Results
 

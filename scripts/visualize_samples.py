@@ -344,6 +344,18 @@ def add_header(fig: plt.Figure, stats: Dict[str, Any]) -> None:
     )
 
 
+def save_sample_figure(fig: plt.Figure, out_path: Path) -> None:
+    """Save both light `<name>.png` and dark `<name>-dark.png` for a sample dataset."""
+    from svg_theme import save_dark_png
+
+    fig.savefig(out_path, facecolor="#ffffff")
+    for ax in fig.axes:
+        ttl = ax.get_title()
+        if "limb=white" in ttl or "NaN=white" in ttl:
+            ax.set_title(ttl.replace("limb=white", "limb=dark").replace("NaN=white", "NaN=dark"))
+    save_dark_png(fig, out_path, dpi=125, dark_bad_color="#0d1117", bbox_inches=None)
+
+
 def plot_1d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_path: Path) -> None:
     name = meta["name"]
     valid = get_valid_mask(arr, meta["nodata"])
@@ -382,7 +394,7 @@ def plot_1d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
 
         plot_dist_and_rho(axes[2], arr, valid, stats)
         add_header(fig, stats)
-        fig.savefig(out_path)
+        save_sample_figure(fig, out_path)
         plt.close(fig)
         return
 
@@ -414,7 +426,7 @@ def plot_1d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
 
         plot_dist_and_rho(axes[2], arr, valid, stats)
         add_header(fig, stats)
-        fig.savefig(out_path)
+        save_sample_figure(fig, out_path)
         plt.close(fig)
         return
 
@@ -446,7 +458,7 @@ def plot_1d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
         axes[1].legend(frameon=False, loc="lower right")
         plot_dist_and_rho(axes[2], arr, valid, stats)
         add_header(fig, stats)
-        fig.savefig(out_path)
+        save_sample_figure(fig, out_path)
         plt.close(fig)
         return
 
@@ -478,7 +490,7 @@ def plot_1d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
         axes[1].set_ylabel("counts / √Hz")
         plot_dist_and_rho(axes[2], arr, valid, stats)
         add_header(fig, stats)
-        fig.savefig(out_path)
+        save_sample_figure(fig, out_path)
         plt.close(fig)
         return
 
@@ -517,7 +529,7 @@ def plot_1d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
         axes[1].set_ylabel("counts / √Hz")
         plot_dist_and_rho(axes[2], arr, valid, stats)
         add_header(fig, stats)
-        fig.savefig(out_path)
+        save_sample_figure(fig, out_path)
         plt.close(fig)
         return
 
@@ -536,7 +548,7 @@ def plot_1d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
         axes[1].set_ylabel("amplitude (int16)")
         plot_dist_and_rho(axes[2], arr, valid, stats)
         add_header(fig, stats)
-        fig.savefig(out_path)
+        save_sample_figure(fig, out_path)
         plt.close(fig)
         return
 
@@ -558,7 +570,7 @@ def plot_1d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
         axes[1].set_ylabel("Δt (ms)")
         plot_dist_and_rho(axes[2], arr, valid, stats)
         add_header(fig, stats)
-        fig.savefig(out_path)
+        save_sample_figure(fig, out_path)
         plt.close(fig)
         return
 
@@ -579,7 +591,7 @@ def plot_1d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
         axes[1].set_ylabel("stored int16 value")
         plot_dist_and_rho(axes[2], arr, valid, stats)
         add_header(fig, stats)
-        fig.savefig(out_path)
+        save_sample_figure(fig, out_path)
         plt.close(fig)
         return
 
@@ -626,7 +638,7 @@ def plot_1d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
 
     plot_dist_and_rho(axes[2], arr, valid, stats)
     add_header(fig, stats)
-    fig.savefig(out_path)
+    save_sample_figure(fig, out_path)
     plt.close(fig)
 
 
@@ -857,7 +869,7 @@ def plot_2d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
         plot_dist_and_rho(ax2, arr, valid, stats)
 
     add_header(fig, stats)
-    fig.savefig(out_path)
+    save_sample_figure(fig, out_path)
     plt.close(fig)
 
 
@@ -1348,7 +1360,7 @@ def plot_3d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
         plot_dist_and_rho(ax2, arr, valid, stats)
 
     add_header(fig, stats)
-    fig.savefig(out_path)
+    save_sample_figure(fig, out_path)
     plt.close(fig)
 
 
@@ -1597,7 +1609,7 @@ def plot_4d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
         plot_dist_and_rho(ax2, arr, valid, stats)
 
     add_header(fig, stats)
-    fig.savefig(out_path)
+    save_sample_figure(fig, out_path)
     plt.close(fig)
 
 
@@ -1628,7 +1640,7 @@ def plot_5d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
 
     plot_dist_and_rho(ax2, arr, valid, stats)
     add_header(fig, stats)
-    fig.savefig(out_path)
+    save_sample_figure(fig, out_path)
     plt.close(fig)
 
 
@@ -1773,7 +1785,7 @@ def plot_complex(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], o
         ax_bot.text(max(ca, 0.0) + 0.02, idx, f"{ca:.2f}{ang_txt}", va="center", ha="left", fontsize=6.6, color="#a64d00")
 
     add_header(fig, stats)
-    fig.savefig(out_path)
+    save_sample_figure(fig, out_path)
     plt.close(fig)
 
 
@@ -1851,9 +1863,9 @@ def plot_overview(all_stats: List[Dict[str, Any]], out_path: Path) -> None:
         fontweight="bold",
         y=0.982,
     )
-    fig.savefig(out_path)
+    fig.savefig(out_path, facecolor="#ffffff")
     from svg_theme import save_light_and_dark_svg
-    save_light_and_dark_svg(fig, out_path)
+    save_light_and_dark_svg(fig, out_path, dpi=125)
     plt.close(fig)
 
 
@@ -1886,7 +1898,8 @@ def main() -> None:
         all_stats.append(stats)
 
         out_png = args.out_dir / f"{name}.png"
-        if args.overview_only or (args.missing_only and out_png.exists()):
+        out_dark_png = args.out_dir / f"{name}-dark.png"
+        if args.overview_only or (args.missing_only and out_png.exists() and out_dark_png.exists()):
             continue
 
         ndim = meta["ndim"]

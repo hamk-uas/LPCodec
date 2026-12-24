@@ -17,11 +17,27 @@ Reproducible head-to-head evaluation of formally verified **`LPCodec2`** (`crate
 
 Host specifications: `Intel(R) Core(TM) Ultra 5 125H (18 logical CPUs, x86_64) | Ubuntu 26.04.1 LTS (kernel 7.0.0-43-generic) | 61 GiB RAM` (`OMP_NUM_THREADS=1` and `nthreads=1` for all single-threaded columns). Raw measurements are saved in [earthcompress_and_hpc_codecs.json](./earthcompress_and_hpc_codecs.json) and [error_bounded_codecs.json](./error_bounded_codecs.json) and reproduced by [scripts/exp_earthcompress_and_hpc_codecs.py](../../scripts/exp_earthcompress_and_hpc_codecs.py), [scripts/augment_dev_falcons_and_preproc.py](../../scripts/augment_dev_falcons_and_preproc.py), and [scripts/render_global_vol_summary.py](../../scripts/render_global_vol_summary.py).
 
-![Worldwide archive-volume-weighted storage compression (GLOBAL-VOL across 13 modality strata)](../images/global_vol_summary.svg)
+![Scalar lossless worldwide archive-volume-weighted compression ratio (GLOBAL-VOL)](../images/global_vol_summary_a_lossless-dark.png)
 
-![Development-corpus compression and decompression throughput vs. archive-weighted ratio](../images/speed_pareto.svg)
+![All 77 arrays across calibrated error tiers (13-stratum GLOBAL-VOL)](../images/global_vol_summary_b_tiers-dark.png)
 
-![LPCodec2 vs. Earth-Observation & HPC Compressors](../images/error_bounded_vs_competitors.svg)
+![Breakdown across all 13 worldwide scientific archive strata](../images/global_vol_summary_c_strata-dark.png)
+
+![Lossless compression speed vs. archive-weighted ratio (73 scalar arrays)](../images/speed_pareto_a_lossless_encode-dark.png)
+
+![Lossless decompression speed vs. archive-weighted ratio (73 scalar arrays)](../images/speed_pareto_b_lossless_decode-dark.png)
+
+![Calibrated ±0.25σ error-bounded compression speed vs. archive-weighted ratio](../images/speed_pareto_c_lossy_encode-dark.png)
+
+![Calibrated ±0.25σ error-bounded decompression speed vs. archive-weighted ratio](../images/speed_pareto_d_lossy_decode-dark.png)
+
+![Real scientific datasets: absolute and pointwise relative compression ratios](../images/error_bounded_vs_competitors_a_datasets-dark.png)
+
+![Rate-distortion curve on held-out ERA5 10m wind](../images/error_bounded_vs_competitors_b_rd-dark.png)
+
+![Normalized error spectrum and block-seam harmonics](../images/error_bounded_vs_competitors_c_psd-dark.png)
+
+![Regional and temporal averaging convergence vs. 1/sqrt(M)](../images/error_bounded_vs_competitors_d_averaging-dark.png)
 
 ---
 

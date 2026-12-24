@@ -9,6 +9,7 @@ study cubes, update `docs/experiments/tessera_v2_case_study.json`, and render:
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
@@ -464,48 +465,42 @@ def render_rgb_comparison_figure(
     wi_rc: tuple[int, int],
     ca_rc: tuple[int, int],
 ) -> None:
-    fig = plt.figure(figsize=(14.4, 11.4), dpi=180)
-    fig.suptitle(
-        "TESSERA v2 First-Three-Channel False-Color RGB ([ch0, ch1, ch2]) Across Bitrates & Compression Methods\n"
-        "(1.28 km × 1.28 km crops at 10 m resolution; locked ground-truth color scale; nearest-pixel rendering)",
-        fontsize=11.0,
-        fontweight="bold",
-        y=0.982,
-    )
+    from svg_theme import save_light_and_dark_png
 
     sections = [
         (
+            "tessera_v2_rgb_comparison_a_wi.png",
             f"(a) Continental Agricultural Mosaic — Wisconsin Driftless Area (2020, 100% Land, crop @ y={wi_rc[0]}..{wi_rc[0]+128}, x={wi_rc[1]}..{wi_rc[1]+128})",
             wi_panels,
             wi_bounds,
             wi_rc,
-            0.525,
-            0.915,
+            0.505,
+            0.865,
         ),
         (
+            "tessera_v2_rgb_comparison_b_ca.png",
             f"(b) Coastal & Estuarine Parcels — California Sacramento–San Joaquin Delta (2020, Estuarine Water in Dark Blue, crop @ y={ca_rc[0]}..{ca_rc[0]+128}, x={ca_rc[1]}..{ca_rc[1]+128})",
             ca_panels,
             ca_bounds,
             ca_rc,
-            0.035,
-            0.425,
+            0.030,
+            0.390,
         ),
     ]
 
-    for sec_title, panels, bounds, (r0, c0), y_bot, y_top in sections:
-        fig.text(0.02, y_top + 0.022, sec_title, fontsize=9.8, fontweight="bold", color="#0f172a")
-        gs = fig.add_gridspec(
-            2,
-            5,
-            left=0.018,
-            right=0.988,
-            bottom=y_bot,
-            top=y_top,
-            wspace=0.08,
-            hspace=0.30,
+    # Standalone split sections (a = WI, b = CA) for zoom-free Markdown reading (light + dark PNGs & SVGs)
+    IMG_RGB_CMP.parent.mkdir(parents=True, exist_ok=True)
+    for stem, sec_title, panels, bounds, (r0, c0), _yb, _yt in sections:
+        fp = plt.figure(figsize=(12.2, 6.5), dpi=180)
+        fp.suptitle(
+            f"{sec_title}\n(1.28 km × 1.28 km crop at 10 m resolution; locked ground-truth color scale; nearest-pixel rendering)",
+            fontsize=9.6,
+            fontweight="bold",
+            y=0.975,
         )
+        gs = fp.add_gridspec(2, 5, left=0.015, right=0.988, bottom=0.02, top=0.805, wspace=0.08, hspace=0.38)
         for idx, (title_s, sub_s, arr_2020) in enumerate(panels):
-            ax = fig.add_subplot(gs[idx // 5, idx % 5])
+            ax = fp.add_subplot(gs[idx // 5, idx % 5])
             crop = arr_2020[r0 : r0 + 128, c0 : c0 + 128, :3]
             ax.imshow(apply_locked_rgb(crop, bounds), interpolation="nearest")
             ax.set_xticks([])
@@ -513,60 +508,35 @@ def render_rgb_comparison_figure(
             for sp in ax.spines.values():
                 sp.set_edgecolor("#cbd5e1")
                 sp.set_linewidth(0.8)
-            ax.set_title(f"{title_s}\n{sub_s}", fontsize=7.4, pad=3.2, linespacing=1.18)
+            ax.set_title(f"{title_s}\n{sub_s}", fontsize=7.6, pad=4.0, linespacing=1.20)
+        save_light_and_dark_png(fp, IMG_RGB_CMP.with_name(stem))
+        plt.close(fp)
 
-    IMG_RGB_CMP.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(IMG_RGB_CMP, dpi=180)
-    from svg_theme import save_light_and_dark_svg
-    save_light_and_dark_svg(fig, IMG_RGB_CMP)
-    plt.close(fig)
-    print(f"Wrote {IMG_RGB_CMP} (+ light/dark SVGs)")
+    print("Wrote 2 split tessera_v2_rgb_comparison light/dark PNG+SVG assets")
 
 
-def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
-    plt.rcParams.update({
-        "font.family": "DejaVu Sans",
-        "font.size": 8.4,
-        "axes.titlesize": 9.5,
-        "axes.labelsize": 8.5,
-        "xtick.labelsize": 7.8,
-        "ytick.labelsize": 7.8,
-        "legend.fontsize": 7.2,
-    })
-
-    wi = data["lpcodecd_sites"]["wi_driftless"]
-    ca = data["lpcodecd_sites"]["ca_delta"]
-    m_wi = wi["methods"]
-    m_ca = ca["methods"]
-
-    # 1. Overview 2x2 figure (`docs/images/tessera_v2_case_study.png`)
-    fig, axes = plt.subplots(2, 2, figsize=(12.4, 9.8), dpi=180)
-    fig.subplots_adjust(left=0.06, right=0.985, top=0.915, bottom=0.075, wspace=0.23, hspace=0.31)
-    fig.suptitle(
-        "TESSERA v2 Holistic Single-Array Zarr v3 Storage & LPCodec2 Compression (Wisconsin & California)",
-        fontsize=11.2,
-        fontweight="bold",
-        y=0.972,
-    )
-
-    # Panel (a): Full 512x512 RGB [ch0..2] maps
-    ax_a = axes[0, 0]
+def _draw_overview_a(ax_a: plt.Axes, *, standalone: bool = False) -> None:
     ax_a.axis("off")
-    sub_l = ax_a.inset_axes([0.0, 0.04, 0.48, 0.88])
-    sub_r = ax_a.inset_axes([0.52, 0.04, 0.48, 0.88])
+    sub_l = ax_a.inset_axes([0.0, 0.06, 0.48, 0.86])
+    sub_r = ax_a.inset_axes([0.52, 0.06, 0.48, 0.86])
 
     zw20 = np.load(CACHE_DIR / "wi_driftless_2020_raw_and_emb.npz")
     w_emb = zw20["emb_large"].astype(np.float32)
-    sub_l.imshow(bt.plot_rgb_helper(w_emb, zw20["cdl"] == 111) if hasattr(bt, "plot_rgb_helper") else apply_locked_rgb(w_emb, compute_locked_rgb_bounds(w_emb)), interpolation="nearest")
+    sub_l.imshow(
+        bt.plot_rgb_helper(w_emb, zw20["cdl"] == 111)
+        if hasattr(bt, "plot_rgb_helper")
+        else apply_locked_rgb(w_emb, compute_locked_rgb_bounds(w_emb)),
+        interpolation="nearest",
+    )
     for g in (128, 256, 384):
         sub_l.axhline(g - 0.5, color="#e2e8f0", lw=0.65, ls="--", alpha=0.65)
         sub_l.axvline(g - 0.5, color="#e2e8f0", lw=0.65, ls="--", alpha=0.65)
-    sub_l.set_title("WI Driftless (100% Land, 0% Water)", fontsize=8.1, fontweight="bold")
+    sub_l.set_title("WI Driftless (100% Land, 0% Water)", fontsize=9.2 if standalone else 8.1, fontweight="bold")
     sub_l.set_xticks([0, 256, 511])
-    sub_l.set_xticklabels(["0", "2.56", "5.12"], fontsize=7.0)
-    sub_l.set_xlabel("Distance (km)")
+    sub_l.set_xticklabels(["0", "2.56", "5.12"], fontsize=8.0 if standalone else 7.0)
+    sub_l.set_xlabel("Distance (km)", fontsize=8.8 if standalone else 8.5)
     sub_l.set_yticks([0, 256, 511])
-    sub_l.set_yticklabels(["0", "2.56", "5.12 km"], fontsize=7.0)
+    sub_l.set_yticklabels(["0", "2.56", "5.12 km"], fontsize=8.0 if standalone else 7.0)
 
     zc20 = np.load(CACHE_DIR / "ca_delta_2020_raw_and_emb.npz")
     c_emb = zc20["emb_large"].astype(np.float32, copy=True)
@@ -582,18 +552,25 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
                 sub_r.add_patch(mpatches.Rectangle((bc - 0.5, br - 0.5), 128, 128, lw=1.6, ec="#38bdf8", fc="none"))
                 sub_r.text(
                     bc + 64, br + 64, "Unwritten\nchunk (0 B)",
-                    color="#f8fafc", fontsize=6.3, fontweight="bold", ha="center", va="center",
+                    color="#f8fafc", fontsize=7.6 if standalone else 6.3, fontweight="bold", ha="center", va="center",
                     bbox=dict(boxstyle="round,pad=0.2", fc="#0f172a", ec="#38bdf8", alpha=0.86),
                 )
-    sub_r.set_title("CA Delta (31.9% Estuarine Water)", fontsize=8.1, fontweight="bold")
+    sub_r.set_title("CA Delta (31.9% Estuarine Water)", fontsize=9.2 if standalone else 8.1, fontweight="bold")
     sub_r.set_xticks([0, 256, 511])
-    sub_r.set_xticklabels(["0", "2.56", "5.12"], fontsize=7.0)
-    sub_r.set_xlabel("Distance (km)")
+    sub_r.set_xticklabels(["0", "2.56", "5.12"], fontsize=8.0 if standalone else 7.0)
+    sub_r.set_xlabel("Distance (km)", fontsize=8.8 if standalone else 8.5)
     sub_r.set_yticks([])
-    ax_a.set_title("(a) First three embedding channels [ch0, ch1, ch2] (2020)", fontweight="bold", pad=8)
+    ax_a.set_title(
+        "TESSERA v2 First Three Embedding Channels [ch0, ch1, ch2] (2020)"
+        if standalone
+        else "(a) First three embedding channels [ch0, ch1, ch2] (2020)",
+        fontweight="bold",
+        fontsize=10.6 if standalone else 9.5,
+        pad=10 if standalone else 8,
+    )
 
-    # Panel (b): Storage size vs non-local similarity search Recall@10
-    ax_b = axes[0, 1]
+
+def _draw_overview_b(ax_b: plt.Axes, data: dict[str, Any], wi: dict, ca: dict, m_wi: dict, *, standalone: bool = False) -> None:
     ax_b.grid(True, ls="--", lw=0.55, alpha=0.35, color="#94a3b8")
     ax_b.spines["top"].set_visible(False)
     ax_b.spines["right"].set_visible(False)
@@ -603,14 +580,13 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
     ax_b.plot(
         [p["land_bytes_per_px"] for p in wi_dith_curve],
         [p["recall_k128"] for p in wi_dith_curve],
-        "-o", color="#1d4ed8", lw=2.2, ms=5.4, label="LPCodec2 (dithered, single f32) — WI",
+        "-o", color="#1d4ed8", lw=2.2, ms=5.8 if standalone else 5.4, label="LPCodec2 (dithered, single f32) — WI",
     )
     ax_b.plot(
         [p["land_bytes_per_px"] for p in ca_dith_curve],
         [p["recall_k128"] for p in ca_dith_curve],
-        "--o", color="#0284c7", lw=1.6, ms=4.8, mfc="white", mew=1.3, label="LPCodec2 (dithered, single f32) — CA",
+        "--o", color="#0284c7", lw=1.6, ms=5.2 if standalone else 4.8, mfc="white", mew=1.3, label="LPCodec2 (dithered, single f32) — CA",
     )
-    # Historical LPCodec1 reference on WI
     lp1_wi_m = data["wi_driftless"]["methods"]
     lp1_wi_al = data["wi_driftless"]["key_aliases"]
     lp1_keys = ["LP1-MatchedRMSE-SubDith(0.015)", "LP1-MatchInt8-SubDith(0.025)", "LP1-0.5sig-SubDith", "LP1-1.0sig-SubDith", "LP1-1.5sig-SubDith"]
@@ -618,10 +594,9 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
     ax_b.plot(
         [p["land_bytes_per_px"] for p in lp1_pts],
         [p["prefixes"]["K128"]["recall_at_10"] for p in lp1_pts],
-        ":s", color="#64748b", lw=1.35, ms=4.2, label="LPCodec1 v0.5.0 (historical) — WI",
+        ":s", color="#64748b", lw=1.35, ms=4.5 if standalone else 4.2, label="LPCodec1 v0.5.0 (historical) — WI",
     )
 
-    # Key baseline markers on WI
     for mkey, lbl, col, mk in [
         ("LPD-Matryoshka-Graded", "LPCodec2 Matryoshka-Graded (WI)", "#059669", "P"),
         ("TESSERA-Int8+Scale-LPCodecD", "Int8+Scale + LPCodec2 lossless (WI)", "#7c3aed", "D"),
@@ -633,17 +608,24 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
         ax_b.plot(
             [src["land_bytes_per_px"]],
             [src["prefixes"]["K128"]["recall_at_10"]],
-            linestyle="None", marker=mk, ms=7.2, color=col, label=lbl,
+            linestyle="None", marker=mk, ms=8.0 if standalone else 7.2, color=col, label=lbl,
         )
     ax_b.set_xlim(16, 175)
     ax_b.set_ylim(0.55, 1.015)
-    ax_b.set_xlabel("Storage bytes / valid land pixel (512 B = raw float32)")
-    ax_b.set_ylabel("Non-local cosine similarity search Recall@10 (K=128)")
-    ax_b.set_title("(b) Archive Size vs. Similarity-Search Fidelity", fontweight="bold")
-    ax_b.legend(loc="lower right", fontsize=6.8, framealpha=0.92)
+    ax_b.set_xlabel("Storage bytes / valid land pixel (512 B = raw float32)", fontsize=9.4 if standalone else 8.5)
+    ax_b.set_ylabel("Non-local cosine similarity search Recall@10 (K=128)", fontsize=9.4 if standalone else 8.5)
+    ax_b.set_title(
+        "TESSERA v2 Archive Size vs. Similarity-Search Fidelity"
+        if standalone
+        else "(b) Archive Size vs. Similarity-Search Fidelity",
+        fontweight="bold",
+        fontsize=10.6 if standalone else 9.5,
+    )
+    ax_b.legend(loc="lower right", fontsize=8.0 if standalone else 6.8, framealpha=0.92)
 
-    # Panel (c): Selective partial-read I/O (WI 100% land)
-    ax_c = axes[1, 0]
+
+def _draw_overview_c(ax_c: plt.Axes, data: dict[str, Any], m_wi: dict, *, standalone: bool = False) -> None:
+    lp1_wi_m = data["wi_driftless"]["methods"]
     ax_c.grid(True, axis="x", ls="--", lw=0.55, alpha=0.35, color="#94a3b8")
     ax_c.spines["top"].set_visible(False)
     ax_c.spines["right"].set_visible(False)
@@ -664,18 +646,25 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
     ax_c.barh(yp - h_bar / 2, b_roi, height=h_bar, color="#10b981", label="64×64 parcel (640×640 m), K=32 prefix (kB)")
     ax_c.set_xscale("log")
     ax_c.set_yticks(yp)
-    ax_c.set_yticklabels([x[0] for x in io_items], fontsize=7.3)
+    ax_c.set_yticklabels([x[0] for x in io_items], fontsize=8.4 if standalone else 7.3)
     ax_c.invert_yaxis()
-    ax_c.set_xlim(15.0, 65000.0)
+    ax_c.set_xlim(15.0, 85000.0 if standalone else 65000.0)
     for yi, (v1, v2) in enumerate(zip(b_k16, b_roi)):
-        ax_c.text(v1 * 1.08, yi + h_bar / 2, f"{v1:,.0f} kB", va="center", fontsize=6.7, color="#1e3a8a")
-        ax_c.text(v2 * 1.08, yi - h_bar / 2, f"{v2:,.1f} kB" if v2 < 100 else f"{v2:,.0f} kB", va="center", fontsize=6.7, color="#065f46")
-    ax_c.set_xlabel("Bytes fetched from Zarr store (log scale, smaller is better)")
-    ax_c.set_title("(c) Selective Matryoshka Prefix & Parcel Byte-Range I/O (WI 100% Land)", fontweight="bold")
-    ax_c.legend(loc="lower right", fontsize=6.9, framealpha=0.92)
+        ax_c.text(v1 * 1.08, yi + h_bar / 2, f"{v1:,.0f} kB", va="center", fontsize=8.0 if standalone else 6.7, color="#1e3a8a")
+        ax_c.text(v2 * 1.08, yi - h_bar / 2, f"{v2:,.1f} kB" if v2 < 100 else f"{v2:,.0f} kB", va="center", fontsize=8.0 if standalone else 6.7, color="#065f46")
+    ax_c.set_xlabel("Bytes fetched from Zarr store (log scale, smaller is better)", fontsize=9.4 if standalone else 8.5)
+    ax_c.set_title(
+        "Selective Matryoshka Prefix & Parcel Byte-Range I/O (WI 100% Land)"
+        if standalone
+        else "(c) Selective Matryoshka Prefix & Parcel Byte-Range I/O (WI 100% Land)",
+        fontweight="bold",
+        fontsize=10.5 if standalone else 9.5,
+    )
+    ax_c.legend(loc="lower right", fontsize=8.1 if standalone else 6.9, framealpha=0.92)
 
-    # Panel (d): Subtractive dither vs undithered & VQ spatial integrity (Terrace % and Parcel Pooling Excess)
-    ax_d = axes[1, 1]
+
+def _draw_overview_d(ax_d: plt.Axes, data: dict[str, Any], m_wi: dict, *, standalone: bool = False) -> None:
+    lp1_wi_m = data["wi_driftless"]["methods"]
     ax_d.grid(True, axis="y", ls="--", lw=0.55, alpha=0.35, color="#94a3b8")
     ax_d.spines["top"].set_visible(False)
     ax_d.spines["right"].set_visible(False)
@@ -697,36 +686,116 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
     ax_d2.bar(xp + w_b / 2, exc_v, width=w_b, color="#6366f1", alpha=0.88, label="256–511 px field-average error vs. 1/√M ideal (×)")
     ax_d2.axhline(1.0, color="#4338ca", ls=":", lw=1.1)
     ax_d.set_xticks(xp)
-    ax_d.set_xticklabels([x[0] for x in sp_items], fontsize=7.1)
-    ax_d.set_ylabel("Adjacent identical-pixel terracing (%)", color="#b45309")
-    ax_d2.set_ylabel("Field-polygon pooling excess ratio (1.0× = ideal white error)", color="#4338ca")
+    ax_d.set_xticklabels([x[0] for x in sp_items], fontsize=8.3 if standalone else 7.1)
+    ax_d.set_ylabel("Adjacent identical-pixel terracing (%)", color="#b45309", fontsize=9.3 if standalone else 8.5)
+    ax_d2.set_ylabel("Field-polygon pooling excess ratio (1.0× = ideal white error)", color="#4338ca", fontsize=9.3 if standalone else 8.5)
     ax_d.set_ylim(0, 62)
     ax_d2.set_ylim(0, 10.5)
     for xi, (tv, ev) in enumerate(zip(terr_v, exc_v)):
-        ax_d.text(xi - w_b / 2, tv + 1.1, f"{tv:.2f}%" if tv < 1 else f"{tv:.1f}%", ha="center", fontsize=6.4, color="#92400e")
-        ax_d2.text(xi + w_b / 2, ev + 0.18, f"{ev:.2f}×", ha="center", fontsize=6.4, color="#3730a3")
-    ax_d.set_title("(d) Spatial Plateau Terracing & Field-Averaging Error Integrity (WI)", fontweight="bold")
+        ax_d.text(xi - w_b / 2, tv + 1.1, f"{tv:.2f}%" if tv < 1 else f"{tv:.1f}%", ha="center", fontsize=7.8 if standalone else 6.4, color="#92400e")
+        ax_d2.text(xi + w_b / 2, ev + 0.18, f"{ev:.2f}×", ha="center", fontsize=7.8 if standalone else 6.4, color="#3730a3")
+    ax_d.set_title(
+        "Spatial Plateau Terracing & Field-Averaging Error Integrity (WI)"
+        if standalone
+        else "(d) Spatial Plateau Terracing & Field-Averaging Error Integrity (WI)",
+        fontweight="bold",
+        fontsize=10.5 if standalone else 9.5,
+    )
     h1, l1 = ax_d.get_legend_handles_labels()
     h2, l2 = ax_d2.get_legend_handles_labels()
-    ax_d.legend(h1 + h2, l1 + l2, loc="upper left", fontsize=6.7, framealpha=0.92)
+    ax_d.legend(h1 + h2, l1 + l2, loc="upper left", fontsize=8.0 if standalone else 6.7, framealpha=0.92)
 
-    fig.savefig(IMG_OVERVIEW, dpi=180)
-    from svg_theme import save_light_and_dark_svg
-    save_light_and_dark_svg(fig, IMG_OVERVIEW)
-    plt.close(fig)
-    print(f"Wrote {IMG_OVERVIEW} (+ light/dark SVGs)")
 
-    # 2. Crossover figure (`docs/images/tessera_vq_crossover.png`)
+def _draw_crossover_panel(
+    ax: plt.Axes,
+    curves_to_plot: list[tuple],
+    metric: str,
+    sigma_obs: float,
+    *,
+    standalone: bool = False,
+) -> tuple[list, list]:
+    handles_all, labels_all = [], []
+    for pts, lbl, col, ls, mk, lw in curves_to_plot:
+        s_pts = sorted(pts, key=lambda d: d["land_bytes_per_px"])
+        xs = [p["land_bytes_per_px"] for p in s_pts]
+        ys = [p["rmse"] for p in s_pts] if metric == "rmse" else [p.get("recall_k128", p.get("k128_recall_at_10", 0.0)) for p in s_pts]
+        mfc = "white" if "undithered" in lbl else col
+        (ln,) = ax.plot(xs, ys, ls=ls, marker=mk, ms=4.8 if standalone else 4.2, mfc=mfc, color=col, lw=lw, label=lbl)
+        handles_all.append(ln)
+        labels_all.append(lbl)
+
+    ax.set_xscale("log")
+    ax.set_xlim(0.7, 95.0)
+    ax.grid(True, which="both", ls=":", lw=0.55, alpha=0.45, color="#94a3b8")
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.set_xticks([1, 2, 4, 8, 16, 32, 64])
+    ax.set_xticklabels(["1", "2", "4", "8", "16", "32", "64 B/px"], fontsize=8.8 if standalone else 7.8)
+    ax.set_xlabel("Storage bytes / valid land pixel (log scale; 16 B/px = 1 bit/element)", fontsize=9.4 if standalone else 8.5)
+
+    if metric == "rmse":
+        ax.set_yscale("log")
+        ax.set_ylim(0.006, 0.70)
+        ax.axhline(sigma_obs, color="#475569", ls=":", lw=1.0)
+        ax.text(0.82, sigma_obs * 1.08, "1.0σ revisit noise", fontsize=8.2 if standalone else 7.0, color="#334155")
+        ax.set_ylabel("Empirical 128-D RMSE vs. float32 ground truth (log scale)", fontsize=9.4 if standalone else 8.5)
+        ax.set_title(
+            "TESSERA v2 Rate vs. Empirical 128-D RMSE (LPCodec2 vs. Vector Quantization)"
+            if standalone
+            else "(a) Rate vs. Empirical 128-D RMSE",
+            fontweight="bold",
+            fontsize=10.3 if standalone else 9.5,
+        )
+        if standalone:
+            ax.legend(loc="lower left", fontsize=7.6, framealpha=0.93)
+    else:
+        ax.set_ylim(0.0, 1.02)
+        ax.set_ylabel("Non-local cosine similarity search Recall@10 (K=128)", fontsize=9.4 if standalone else 8.5)
+        ax.set_title(
+            "TESSERA v2 Rate vs. Similarity-Search Recall@10 (LPCodec2 vs. Vector Quantization)"
+            if standalone
+            else "(b) Rate vs. Non-Local Similarity Search Recall@10",
+            fontweight="bold",
+            fontsize=10.3 if standalone else 9.5,
+        )
+        if standalone:
+            ax.legend(loc="upper left", fontsize=7.6, framealpha=0.93)
+    return handles_all, labels_all
+
+
+def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
+    from svg_theme import save_light_and_dark_png
+
+    plt.rcParams.update({
+        "font.family": "DejaVu Sans",
+        "font.size": 8.4,
+        "axes.titlesize": 9.5,
+        "axes.labelsize": 8.5,
+        "xtick.labelsize": 7.8,
+        "ytick.labelsize": 7.8,
+        "legend.fontsize": 7.2,
+    })
+
+    wi = data["lpcodecd_sites"]["wi_driftless"]
+    ca = data["lpcodecd_sites"]["ca_delta"]
+    m_wi = wi["methods"]
+
+    # 1. Standalone split panels for overview (light + dark PNGs & SVGs)
+    for stem, fsz, draw_fn in [
+        ("tessera_v2_case_study_a_maps.png", (9.2, 5.2), lambda a: _draw_overview_a(a, standalone=True)),
+        ("tessera_v2_case_study_b_fidelity.png", (8.8, 5.2), lambda a: _draw_overview_b(a, data, wi, ca, m_wi, standalone=True)),
+        ("tessera_v2_case_study_c_io.png", (9.2, 5.2), lambda a: _draw_overview_c(a, data, m_wi, standalone=True)),
+        ("tessera_v2_case_study_d_integrity.png", (9.2, 5.2), lambda a: _draw_overview_d(a, data, m_wi, standalone=True)),
+    ]:
+        fp, ap = plt.subplots(figsize=fsz, dpi=180)
+        draw_fn(ap)
+        save_light_and_dark_png(fp, IMG_OVERVIEW.with_name(stem))
+        plt.close(fp)
+
+    print("Wrote 4 split tessera_v2_case_study light/dark PNG+SVG assets")
+
+    # 2. Standalone split panels for crossover (light + dark PNGs & SVGs)
     xo_wi = data["vq_crossover"]["wi_driftless"]
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.8), dpi=180)
-    fig.subplots_adjust(left=0.065, right=0.985, top=0.82, bottom=0.14, wspace=0.22)
-    fig.suptitle(
-        "Rate–Distortion & Similarity-Search Crossover on TESSERA v2 (WI Driftless, 100% Land): LPCodec2 vs. Vector Quantization",
-        fontsize=10.5,
-        fontweight="bold",
-        y=0.965,
-    )
-
     curves_to_plot = [
         (wi["rd_sweep_dith"], "LPCodec2 (dithered, strict |e|≤τ, white error)", "#1d4ed8", "-", "o", 2.1),
         (wi["rd_sweep_undith"], "LPCodec2 (undithered, strict |e|≤τ)", "#0284c7", "--", "o", 1.65),
@@ -737,52 +806,16 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
         (xo_wi["vq_2stage_tile_sweep"], "Tessera-VQ 2-Stage (p=512→32, k=20/256)", "#7c2d12", "-", "p", 1.7),
     ]
 
-    handles_all, labels_all = [], []
-    for pts, lbl, col, ls, mk, lw in curves_to_plot:
-        s_pts = sorted(pts, key=lambda d: d["land_bytes_per_px"])
-        xs = [p["land_bytes_per_px"] for p in s_pts]
-        y_rmse = [p["rmse"] for p in s_pts]
-        y_r10 = [p.get("recall_k128", p.get("k128_recall_at_10", 0.0)) for p in s_pts]
-        mfc = "white" if "undithered" in lbl else col
-        (ln,) = ax1.plot(xs, y_rmse, ls=ls, marker=mk, ms=4.2, mfc=mfc, color=col, lw=lw, label=lbl)
-        ax2.plot(xs, y_r10, ls=ls, marker=mk, ms=4.2, mfc=mfc, color=col, lw=lw, label=lbl)
-        handles_all.append(ln)
-        labels_all.append(lbl)
+    for stem, metric in [
+        ("tessera_vq_crossover_a_rmse.png", "rmse"),
+        ("tessera_vq_crossover_b_recall.png", "recall"),
+    ]:
+        fp, ap = plt.subplots(figsize=(8.8, 5.4), dpi=180)
+        _draw_crossover_panel(ap, curves_to_plot, metric, wi["sigma_obs"], standalone=True)
+        save_light_and_dark_png(fp, IMG_CROSSOVER.with_name(stem))
+        plt.close(fp)
 
-    for ax in (ax1, ax2):
-        ax.set_xscale("log")
-        ax.set_xlim(0.7, 95.0)
-        ax.grid(True, which="both", ls=":", lw=0.55, alpha=0.45, color="#94a3b8")
-        ax.spines["top"].set_visible(False)
-        ax.spines["right"].set_visible(False)
-        ax.set_xticks([1, 2, 4, 8, 16, 32, 64])
-        ax.set_xticklabels(["1", "2", "4", "8", "16", "32", "64 B/px"])
-        ax.set_xlabel("Storage bytes / valid land pixel (log scale; 16 B/px = 1 bit/element)")
-
-    ax1.set_yscale("log")
-    ax1.set_ylim(0.006, 0.70)
-    ax1.axhline(wi["sigma_obs"], color="#475569", ls=":", lw=1.0)
-    ax1.text(0.82, wi["sigma_obs"] * 1.07, "1.0σ revisit noise", fontsize=7.0, color="#334155")
-    ax1.set_ylabel("Empirical 128-D RMSE vs. float32 ground truth (log scale)")
-    ax1.set_title("(a) Rate vs. Empirical 128-D RMSE", fontweight="bold")
-
-    ax2.set_ylim(0.0, 1.02)
-    ax2.set_ylabel("Non-local cosine similarity search Recall@10 (K=128)")
-    ax2.set_title("(b) Rate vs. Non-Local Similarity Search Recall@10", fontweight="bold")
-
-    fig.legend(
-        handles_all,
-        labels_all,
-        loc="upper center",
-        bbox_to_anchor=(0.52, 0.915),
-        ncol=4,
-        fontsize=7.0,
-        framealpha=0.93,
-    )
-    fig.savefig(IMG_CROSSOVER, dpi=180)
-    save_light_and_dark_svg(fig, IMG_CROSSOVER)
-    plt.close(fig)
-    print(f"Wrote {IMG_CROSSOVER} (+ light/dark SVGs)")
+    print("Wrote 2 split tessera_vq_crossover light/dark PNG+SVG assets")
 
 
 def main() -> None:
@@ -1095,5 +1128,169 @@ def main() -> None:
     render_overview_and_crossover_figures(data)
 
 
+def render_only_from_json() -> None:
+    """Fast path: render overview, crossover, and 2020 RGB visual comparison figures from cached JSON + 2020 npz."""
+    data = json.loads(JSON_PATH.read_text())
+    render_overview_and_crossover_figures(data)
+
+    panel_order = [
+        ("FP32-GroundTruth", "FP32 Ground Truth"),
+        ("dClimate-ADR031-v2", "dClimate ADR-031 v2 (int8+scale)"),
+        ("LPD-0.5sig-SubDith", "LPCodec2 0.5σ (Dithered)"),
+        ("LPD-Matryoshka-Graded", "LPCodec2 Matryoshka (Dithered)"),
+        ("LPD-1.0sig-SubDith", "LPCodec2 1.0σ (Dithered)"),
+        ("LPD-1.0sig-Undith", "LPCodec2 1.0σ (Undithered)"),
+        ("LPD-Coarse-Undith", "LPCodec2 Coarse (e=0.32, Undith)"),
+        ("GlobalPCA+LPD-LowRate", "Global PCA + LPCodec2 (Undith)"),
+        ("Tessera-VQ-p128", "Tessera-VQ (p=128, k=20/256)"),
+        ("Tessera-VQ-p512", "Tessera-VQ (p=512, k=20/256)"),
+    ]
+
+    def fmt_sub(bpx: float, rmse: float, r10: float, terr: float, is_gt: bool = False) -> str:
+        bpe = bpx / 16.0
+        if is_gt:
+            return "512 B/px (32.0 b/el) · RMSE 0 · R@10 1.00"
+        t_s = f"{terr:.2f}%" if terr < 1.0 else f"{terr:.1f}%"
+        return f"{bpx:.1f} B/px ({bpe:.2f} b/el) · RMSE {rmse:.3f}\nR@10 {r10:.2f} · Terrace {t_s}"
+
+    site_panels: dict[str, list[tuple[str, str, np.ndarray]]] = {}
+    site_bounds: dict[str, list[tuple[float, float]]] = {}
+    site_rcs: dict[str, tuple[int, int]] = {}
+
+    for prefix, mask_w, want_wf in [
+        ("wi_driftless", False, (0.0, 0.01)),
+        ("ca_delta", True, (0.15, 0.40)),
+    ]:
+        z20 = np.load(CACHE_DIR / f"{prefix}_2020_raw_and_emb.npz")
+        cdl20 = z20["cdl"].copy()
+        emb20 = z20["emb_large"].astype(np.float32, copy=True)
+        if mask_w:
+            emb20[cdl20 == 111] = np.nan
+        emb_1 = emb20[None, ...]
+        site_bounds[prefix] = compute_locked_rgb_bounds(emb20)
+        site_rcs[prefix] = select_diverse_crop_origin(emb20, cdl20, crop_sz=128, want_water_frac=want_wf)
+
+        s_info = data["lpcodecd_sites"][prefix]
+        sigma_obs = float(s_info["sigma_obs"])
+        e_050 = round(0.50 * sigma_obs, 4)
+        e_100 = round(1.00 * sigma_obs, 4)
+        graded = (
+            round(0.32 * sigma_obs, 4),
+            round(0.45 * sigma_obs, 4),
+            round(0.60 * sigma_obs, 4),
+            round(0.85 * sigma_obs, 4),
+        )
+        m_s = s_info["methods"]
+        orig_m = data["wi_driftless"]["methods"] if prefix == "wi_driftless" else data["methods"]
+
+        # Reconstruct only the single 2020 year for each of the 10 visual panels
+        water20 = ~np.isfinite(emb20[..., 0])
+        clean20 = np.where(water20[..., None], 0.0, emb20)
+        q_dc, scl_dc = bt.quantize(clean20)
+        rec_dc = bt.dequantize(q_dc, np.where(water20, np.float32(np.nan), scl_dc)).astype(np.float32)
+
+        _, rec_050_d, _ = fast_holistic_chunks_4d(emb_1, e_max=e_050, dither="auto")
+        _, rec_mat, _ = eval_matryoshka_lpcodecd(emb_1, graded, dither="auto")
+        _, rec_100_d, _ = fast_holistic_chunks_4d(emb_1, e_max=e_100, dither="auto")
+        _, rec_100_u, _ = fast_holistic_chunks_4d(emb_1, e_max=e_100, dither="none")
+        _, rec_coarse, _ = fast_holistic_chunks_4d(emb_1, e_max=0.32, dither="none")
+        _, rec_pca, _ = eval_store_pca_lpcodecd(emb_1, e_max=0.22, dither="none", matryoshka_blocks=False)
+        _, rec_vq128, _ = bt.eval_tessera_vq_rvq(emb_1, tile_p=128, k1=20, k2=256, seed=42)
+        _, rec_vq512, _ = bt.eval_tessera_vq_rvq(emb_1, tile_p=512, k1=20, k2=256, seed=42)
+
+        coarse_pt = min(s_info["rd_sweep_undith"], key=lambda p: abs(p["e_max"] - 0.32))
+        pca_pt = min(s_info["pca_sweep_undith"], key=lambda p: abs(p["e_max"] - 0.22))
+        dc_orig = orig_m["dClimate-ADR031-v2-Zstd1"]
+        vq128_orig = orig_m["Tessera-VQ-RVQ-p128"]
+        vq512_orig = orig_m["Tessera-VQ-RVQ-p512"]
+        sp_orig = (data["wi_driftless"] if prefix == "wi_driftless" else data)["cross_revisit_and_spatial_stats"]["codecs"]
+
+        by_key = {
+            "FP32-GroundTruth": (512.0, 0.0, 1.0, 0.0, emb20),
+            "dClimate-ADR031-v2": (
+                dc_orig["land_bytes_per_px"],
+                dc_orig["rmse"],
+                dc_orig["prefixes"]["K128"]["recall_at_10"],
+                m_s["Int8+Scale-Ref"]["terracing_pct"],
+                rec_dc,
+            ),
+            "LPD-0.5sig-SubDith": (
+                m_s["LPD-0.5sig-SubDith"]["land_bytes_per_px"],
+                m_s["LPD-0.5sig-SubDith"]["rmse"],
+                m_s["LPD-0.5sig-SubDith"]["prefixes"]["K128"]["recall_at_10"],
+                m_s["LPD-0.5sig-SubDith"]["terracing_pct"],
+                rec_050_d[0],
+            ),
+            "LPD-Matryoshka-Graded": (
+                m_s["LPD-Matryoshka-Graded"]["land_bytes_per_px"],
+                m_s["LPD-Matryoshka-Graded"]["rmse"],
+                m_s["LPD-Matryoshka-Graded"]["prefixes"]["K128"]["recall_at_10"],
+                m_s["LPD-Matryoshka-Graded"]["terracing_pct"],
+                rec_mat[0],
+            ),
+            "LPD-1.0sig-SubDith": (
+                m_s["LPD-1.0sig-SubDith"]["land_bytes_per_px"],
+                m_s["LPD-1.0sig-SubDith"]["rmse"],
+                m_s["LPD-1.0sig-SubDith"]["prefixes"]["K128"]["recall_at_10"],
+                m_s["LPD-1.0sig-SubDith"]["terracing_pct"],
+                rec_100_d[0],
+            ),
+            "LPD-1.0sig-Undith": (
+                m_s["LPD-1.0sig-Undith"]["land_bytes_per_px"],
+                m_s["LPD-1.0sig-Undith"]["rmse"],
+                m_s["LPD-1.0sig-Undith"]["prefixes"]["K128"]["recall_at_10"],
+                m_s["LPD-1.0sig-Undith"]["terracing_pct"],
+                rec_100_u[0],
+            ),
+            "LPD-Coarse-Undith": (
+                coarse_pt["land_bytes_per_px"],
+                coarse_pt["rmse"],
+                coarse_pt["recall_k128"],
+                coarse_pt["terracing_pct"],
+                rec_coarse[0],
+            ),
+            "GlobalPCA+LPD-LowRate": (
+                pca_pt["land_bytes_per_px"],
+                pca_pt["rmse"],
+                pca_pt["recall_k128"],
+                pca_pt["terracing_pct"],
+                rec_pca[0],
+            ),
+            "Tessera-VQ-p128": (
+                vq128_orig["land_bytes_per_px"],
+                vq128_orig["rmse"],
+                vq128_orig["prefixes"]["K128"]["recall_at_10"],
+                sp_orig["Tessera-VQ-RVQ-p128"]["terracing_pct"],
+                rec_vq128[0],
+            ),
+            "Tessera-VQ-p512": (
+                vq512_orig["land_bytes_per_px"],
+                vq512_orig["rmse"],
+                vq512_orig["prefixes"]["K128"]["recall_at_10"],
+                sp_orig["Tessera-VQ-RVQ-p512"]["terracing_pct"],
+                rec_vq512[0],
+            ),
+        }
+        site_panels[prefix] = [
+            (lbl, fmt_sub(*by_key[k][:4], is_gt=(k == "FP32-GroundTruth")), by_key[k][4])
+            for k, lbl in panel_order
+        ]
+
+    render_rgb_comparison_figure(
+        site_panels["wi_driftless"],
+        site_panels["ca_delta"],
+        site_bounds["wi_driftless"],
+        site_bounds["ca_delta"],
+        site_rcs["wi_driftless"],
+        site_rcs["ca_delta"],
+    )
+
+
 if __name__ == "__main__":
-    main()
+    ap = argparse.ArgumentParser(description="Update TESSERA v2 LPCodec2 study and render figures.")
+    ap.add_argument("--render-only", action="store_true", help="Only re-render figures from existing JSON + 2020 npz.")
+    cli_args = ap.parse_args()
+    if cli_args.render_only:
+        render_only_from_json()
+    else:
+        main()

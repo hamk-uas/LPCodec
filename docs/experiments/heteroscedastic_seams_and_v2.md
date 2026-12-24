@@ -10,7 +10,11 @@ tmp/heldout_venv/bin/python scripts/exp_heteroscedastic_seams_and_v2.py
 tmp/heldout_venv/bin/python scripts/plot_error_bounded_and_seams.py
 ```
 
-![Per-(sub-)chunk error seams and LPCodec2 decode-blind smooth-knot per-element tolerances](../images/heteroscedastic_seams_and_v2.svg)
+![Smooth field tile quantization-RMS steps across sub-chunk borders](../images/heteroscedastic_seams_and_v2_a_smooth-dark.png)
+
+![Noisy sensor total error profile showing physical noise masking tile steps](../images/heteroscedastic_seams_and_v2_b_noisy-dark.png)
+
+![Real observatory uncertainty maps with decode-blind smooth-knot tolerances](../images/heteroscedastic_seams_and_v2_c_observatory-dark.png)
 
 ---
 

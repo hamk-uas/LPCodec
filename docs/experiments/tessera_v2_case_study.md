@@ -2,7 +2,13 @@
 
 *Reproducibly generated from [`docs/experiments/tessera_v2_case_study.json`](./tessera_v2_case_study.json) via [`scripts/update_tessera_lpcodecd_study.py`](../../scripts/update_tessera_lpcodecd_study.py) and [`scripts/render_tessera_case_study_md.py`](../../scripts/render_tessera_case_study_md.py) using formally verified `LPCodec2` (`crates/lpcodec` v2.0.0, `4,105` Verus-verified items).* 
 
-![TESSERA v2 Holistic Overview](../images/tessera_v2_case_study.svg)
+![TESSERA v2 first three embedding channels maps (Wisconsin and California)](../images/tessera_v2_case_study_a_maps-dark.png)
+
+![TESSERA v2 archive size vs. similarity-search fidelity](../images/tessera_v2_case_study_b_fidelity-dark.png)
+
+![TESSERA v2 selective Matryoshka prefix and parcel byte-range I/O](../images/tessera_v2_case_study_c_io-dark.png)
+
+![TESSERA v2 spatial plateau terracing and field-averaging error integrity](../images/tessera_v2_case_study_d_integrity-dark.png)
 
 ---
 
@@ -47,7 +53,9 @@ Every compressed archive is scored in **bytes per valid land pixel** (`512 B/px`
 
 Because TESSERA v2 orders its `128` channels from coarse to fine, mapping the **first three channels (`[ch0, ch1, ch2]`) directly to Red, Green, and Blue** using a **single ground-truth color scale locked per site** (`2nd–98th` percentile of `FP32 Ground Truth`, nearest-pixel rendering with zero smoothing) exposes how each compression family behaves spatially from `512 B/px` down to `< 1 B/px`:
 
-![TESSERA v2 First-Three-Channel RGB Visual Comparison](../images/tessera_v2_rgb_comparison.png)
+![TESSERA v2 first-three-channel RGB comparison — Wisconsin Driftless Area](../images/tessera_v2_rgb_comparison_a_wi-dark.png)
+
+![TESSERA v2 first-three-channel RGB comparison — California Sacramento-San Joaquin Delta](../images/tessera_v2_rgb_comparison_b_ca-dark.png)
 
 Four visual regimes stand out immediately across both Wisconsin contour strip-cropping (top) and California Delta islands (bottom):
 - **Indistinguishable fidelity down to `~37–40 B/px` (`LPCodec2 0.5σ` & `Matryoshka-Graded`):** Single-array `float32` `LPCodec2` at `0.5σ_obs` (`40.4 B/px` on `WI`, `45.3 B/px` on `CA`) and Matryoshka channel-graded tolerances (`36.9 B/px` on `WI`, `41.0 B/px` on `CA`) preserve subtle within-field soil/moisture gradients, narrow strip-crop borders, road networks, and shoreline transitions identically to `512 B/px` `FP32` and `101.5 B/px` `dClimate ADR-031 v2` at `2.5×–2.8×` smaller size.
@@ -138,7 +146,9 @@ On cloudy `Cambridge UK` (`22–43` clear Sentinel-2 passes per pixel), passing 
 
 ## 5. Vector Quantization vs. `LPCodec2`: Crossover Bitrates & `GeoRVQ`
 
-![LPCodec2 vs. Vector Quantization Crossover](../images/tessera_vq_crossover.svg)
+![LPCodec2 vs. vector quantization rate vs. 128-D RMSE crossover](../images/tessera_vq_crossover_a_rmse-dark.png)
+
+![LPCodec2 vs. vector quantization rate vs. similarity-search Recall@10 crossover](../images/tessera_vq_crossover_b_recall-dark.png)
 
 ### 5.1 Where Vector Quantization Wins—and Where `LPCodec2` Overtakes It
 

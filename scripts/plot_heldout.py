@@ -11,7 +11,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from svg_theme import save_light_and_dark_svg
+from svg_theme import save_light_and_dark_png
 
 IN_JSON = pathlib.Path("docs/experiments/heldout_results.json")
 OUT_DIR = pathlib.Path("docs/images/heldout")
@@ -179,20 +179,12 @@ def plot_domain_bars(ds: list[dict]) -> None:
 
     fig.subplots_adjust(left=0.055, right=0.99, top=0.91, bottom=0.11, hspace=0.07)
     out = OUT_DIR / "heldout_ratios_by_domain.png"
-    fig.savefig(out, dpi=180)
-    save_light_and_dark_svg(fig, out)
+    save_light_and_dark_png(fig, out)
     plt.close(fig)
-    print(f"Wrote {out} (+ light/dark SVGs)")
+    print(f"Wrote {out} (+ dark PNG & light/dark SVGs)")
 
 
-def plot_pareto(ds: list[dict]) -> None:
-    ds = [x for x in ds if x.get("is_primary", True)]
-    imaging = [x for x in ds if x["codecs"]["ccsds123_1t"] is not None]
-
-    fig, axes = plt.subplots(1, 2, figsize=(12.6, 5.2), dpi=180)
-
-    # Panel A: All 15 held-out arrays (Decode MB/s vs Weighted Ratio)
-    ax = axes[0]
+def _draw_pareto_a(ax: plt.Axes, ds: list[dict], *, standalone: bool = False) -> None:
     pts_all = [
         ("LPCodec1 Default (1T)", "lpcodec1_default_1t", COLORS["lpcodec1"], "s", (10, -26)),
         ("LPCodec1 Best (1T)", "lpcodec1_best_1t", COLORS["lpcodec1"], "^", (10, 12)),
@@ -206,13 +198,13 @@ def plot_pareto(ds: list[dict]) -> None:
     ]
     for label, key, color, marker, offset in pts_all:
         ratio, enc_mbs, dec_mbs = agg(ds, key)
-        ax.scatter([dec_mbs], [ratio], s=72, color=color, marker=marker, edgecolors="white", linewidth=0.7, zorder=4)
+        ax.scatter([dec_mbs], [ratio], s=84 if standalone else 72, color=color, marker=marker, edgecolors="white", linewidth=0.7, zorder=4)
         ax.annotate(
             f"{label}\n({ratio:.2f}x)",
             (dec_mbs, ratio),
             xytext=offset,
             textcoords="offset points",
-            fontsize=7.3,
+            fontsize=8.4 if standalone else 7.3,
             color=color,
             fontweight="bold" if "LPCodec1 Default" in label else "normal",
             arrowprops=dict(arrowstyle="-", color=color, alpha=0.45, lw=0.7) if abs(offset[1]) >= 12 else None,
@@ -220,15 +212,21 @@ def plot_pareto(ds: list[dict]) -> None:
     ax.set_xscale("log")
     ax.set_xlim(110, 18000)
     ax.set_ylim(1.52, 2.62)
-    ax.set_xlabel("Decode Throughput (MB/s, log scale)", fontsize=9.5)
-    ax.set_ylabel("Weighted Compression Ratio", fontsize=9.5)
-    ax.set_title(f"A. All {len(ds)} Held-Out Arrays ({sub_mb_str(ds, 1)}, 1D–3D)", fontsize=10.5, fontweight="bold")
+    ax.set_xlabel("Decode Throughput (MB/s, log scale)", fontsize=10.0 if standalone else 9.5)
+    ax.set_ylabel("Weighted Compression Ratio", fontsize=10.0 if standalone else 9.5)
+    ax.set_title(
+        f"All {len(ds)} Held-Out Arrays ({sub_mb_str(ds, 1)}, 1D–3D)"
+        if standalone
+        else f"A. All {len(ds)} Held-Out Arrays ({sub_mb_str(ds, 1)}, 1D–3D)",
+        fontsize=11.0 if standalone else 10.5,
+        fontweight="bold",
+    )
     ax.grid(True, which="both", linestyle="--", alpha=0.3)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
 
-    # Panel B: 2D/3D 16-bit Imaging Arrays (HSI + Silesia Medical) including CCSDS 123.0-B-2 & FLAC
-    ax = axes[1]
+
+def _draw_pareto_b(ax: plt.Axes, imaging: list[dict], *, standalone: bool = False) -> None:
     pts_img = [
         ("CCSDS 123.0-B-2 (1T)", "ccsds123_1t", COLORS["ccsds123"], "*", (8, -28)),
         ("LPCodec1 Default (1T)", "lpcodec1_default_1t", COLORS["lpcodec1"], "s", (-45, -36)),
@@ -243,14 +241,14 @@ def plot_pareto(ds: list[dict]) -> None:
     ]
     for label, key, color, marker, offset in pts_img:
         ratio, enc_mbs, dec_mbs = agg(imaging, key)
-        size = 115 if marker == "*" else 72
+        size = (130 if marker == "*" else 84) if standalone else (115 if marker == "*" else 72)
         ax.scatter([dec_mbs], [ratio], s=size, color=color, marker=marker, edgecolors="white", linewidth=0.7, zorder=4)
         ax.annotate(
             f"{label}\n({ratio:.2f}x)",
             (dec_mbs, ratio),
             xytext=offset,
             textcoords="offset points",
-            fontsize=7.3,
+            fontsize=8.4 if standalone else 7.3,
             color=color,
             fontweight="bold" if ("LPCodec1 Default" in label or "CCSDS" in label) else "normal",
             arrowprops=dict(arrowstyle="-", color=color, alpha=0.45, lw=0.7) if abs(offset[1]) >= 12 else None,
@@ -258,20 +256,35 @@ def plot_pareto(ds: list[dict]) -> None:
     ax.set_xscale("log")
     ax.set_xlim(10, 18000)
     ax.set_ylim(1.45, 3.04)
-    ax.set_xlabel("Decode Throughput (MB/s, log scale)", fontsize=9.5)
-    ax.set_ylabel("Weighted Compression Ratio", fontsize=9.5)
-    ax.set_title(f"B. {len(imaging)} 2D/3D 16-bit Imaging Arrays ({sub_mb_str(imaging, 1)}, incl. CCSDS 123 & FLAC)", fontsize=10.5, fontweight="bold")
+    ax.set_xlabel("Decode Throughput (MB/s, log scale)", fontsize=10.0 if standalone else 9.5)
+    ax.set_ylabel("Weighted Compression Ratio", fontsize=10.0 if standalone else 9.5)
+    ax.set_title(
+        f"{len(imaging)} 2D/3D 16-bit Imaging Arrays ({sub_mb_str(imaging, 1)}, incl. CCSDS 123 & FLAC)"
+        if standalone
+        else f"B. {len(imaging)} 2D/3D 16-bit Imaging Arrays ({sub_mb_str(imaging, 1)}, incl. CCSDS 123 & FLAC)",
+        fontsize=11.0 if standalone else 10.5,
+        fontweight="bold",
+    )
     ax.grid(True, which="both", linestyle="--", alpha=0.3)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
 
-    fig.suptitle("Held-Out Compression Ratio vs. Decode Throughput Pareto Frontier", fontsize=12, fontweight="bold", y=0.99)
-    fig.tight_layout()
-    out = OUT_DIR / "heldout_pareto.png"
-    fig.savefig(out, dpi=180)
-    save_light_and_dark_svg(fig, out)
-    plt.close(fig)
-    print(f"Wrote {out} (+ light/dark SVGs)")
+
+def plot_pareto(ds: list[dict]) -> None:
+    ds = [x for x in ds if x.get("is_primary", True)]
+    imaging = [x for x in ds if x["codecs"]["ccsds123_1t"] is not None]
+
+    fp_a, ap_a = plt.subplots(figsize=(8.4, 5.2), dpi=180)
+    _draw_pareto_a(ap_a, ds, standalone=True)
+    save_light_and_dark_png(fp_a, OUT_DIR / "heldout_pareto_a_all.png")
+    plt.close(fp_a)
+
+    fp_b, ap_b = plt.subplots(figsize=(8.4, 5.2), dpi=180)
+    _draw_pareto_b(ap_b, imaging, standalone=True)
+    save_light_and_dark_png(fp_b, OUT_DIR / "heldout_pareto_b_imaging.png")
+    plt.close(fp_b)
+
+    print("Wrote 2 split heldout_pareto light/dark PNG+SVG assets")
 
 
 def main() -> None:

@@ -13,7 +13,9 @@ LPCodec supports both **exact lossless compression** (recovering every bit of th
 
 ## Core Design Principles
 
-![LPCodec 1D lossless and closed-loop subtractively dithered lossy signal flow](docs/images/lpcodec_signal_flow.svg)
+![LPCodec 1D lossless integer prediction and exact mirror reconstruction signal flow](docs/images/lpcodec_signal_flow_lossless-dark.png)
+
+![LPCodec closed-loop subtractively dithered lossy signal flow](docs/images/lpcodec_signal_flow_lossy-dark.png)
 
 1. **Multi-dimensional prediction with fast partial reads (`0D`–`15D`):**
    Cloud storage chunks are often megabytes in size, which is convenient for object storage but too coarse when a user only needs a small geographic region, time window, or subset of wavelengths. LPCodec divides each chunk into small, independently addressable multi-dimensional tiles (*sub-chunks*, typically a few kilobytes each) listed in a compact byte-length directory. Within each tile, values are predicted from nearby neighbors along space, time, and spectral bands—taking differences at most once along each path so random measurement noise is not amplified—and only the small remaining prediction errors are stored using compact variable-length bit codes. Missing values (`NaN` or fill values), constant backgrounds, unordered categorical labels (such as land-cover class maps), and integer columns scaled by a constant factor (such as millisecond timestamps stored as nanoseconds) are handled directly without external lookup tables.
@@ -40,9 +42,19 @@ All algorithm design, tuning, and speed benchmarking on `main` use an open, chec
 
 To prevent arbitrary local crop sizes from skewing aggregate metrics, [scripts/volume_weights.py](scripts/volume_weights.py) weights all 77 datasets across **13 modality strata calibrated to over one exabyte (`>1,000 PB`) of published worldwide scientific archive volumes** (`GLOBAL-VOL`: weather/climate grids `27.5%`, SAR `15.5%`, optical/geostationary EO `15.0%`, medical CT/MRI/segmentation `11.0%`, radio interferometry `9.0%`, HPC simulations `7.0%`, bioimaging/XFEL/segmentation `5.0%`, hyperspectral/sounders `3.0%`, optical/IR/solar astronomy `3.0%`, geophysics/DAS `2.0%`, biodiversity passive acoustic monitoring & ecoacoustics `1.0%`, geospatial embeddings `0.5%`, environmental telemetry `0.5%`). Across this worldwide archive mix, `LPCodec2` achieves **<!-- m:gvol77.lp2.ll -->`2.25×` lossless compression** (<!-- m:gvol77.lp2.ll_saved_pct -->`55.6%` raw volume reduction; **<!-- m:gvol77.lp2.ll_preproc -->`2.31×`** with raw-sensor and clock hygiene) and **<!-- m:gvol77.lp2.025s -->`6.72×` at `±0.25σ`** (`+1.04%` root-mean-square noise) — **cutting uncompressed archive volume by <!-- m:gvol77.lp2.025s_saved_pct -->`85.1%` and shrinking already `Blosc`/`Zstd`-compressed archives by `~23%–27%` losslessly and `~73%–75%` at `±0.25σ` (hundreds of petabytes per exabyte)**. Single-pass post-freeze generalization across **<!-- m:hv2.total_arrays -->600 unseen scientific arrays (<!-- m:hv2.total_gb -->`4.70 GB`)**—combining all 27 corpora of [`earth-compress/benchmark`](https://github.com/earth-compress/benchmark) (`585` samples) with 15 unseen non-Earth scientific datasets across all 8 non-Earth strata (<!-- m:hv2.comb13.lp2 -->`2.16×` combined 13-stratum lossless `GLOBAL-VOL`)—is documented in [docs/experiments/heldout_v2_evaluation.md](docs/experiments/heldout_v2_evaluation.md).
 
-![Worldwide archive-volume-weighted storage compression (GLOBAL-VOL across 13 modality strata)](docs/images/global_vol_summary.svg)
+![Scalar lossless worldwide archive-volume-weighted compression ratio (GLOBAL-VOL)](docs/images/global_vol_summary_a_lossless-dark.png)
 
-![Development-corpus compression and decompression throughput vs. archive-weighted ratio](docs/images/speed_pareto.svg)
+![All 77 arrays across calibrated error tiers (13-stratum GLOBAL-VOL)](docs/images/global_vol_summary_b_tiers-dark.png)
+
+![Breakdown across all 13 worldwide scientific archive strata](docs/images/global_vol_summary_c_strata-dark.png)
+
+![Lossless compression speed vs. archive-weighted ratio (73 scalar arrays)](docs/images/speed_pareto_a_lossless_encode-dark.png)
+
+![Lossless decompression speed vs. archive-weighted ratio (73 scalar arrays)](docs/images/speed_pareto_b_lossless_decode-dark.png)
+
+![Calibrated ±0.25σ error-bounded compression speed vs. archive-weighted ratio](docs/images/speed_pareto_c_lossy_encode-dark.png)
+
+![Calibrated ±0.25σ error-bounded decompression speed vs. archive-weighted ratio](docs/images/speed_pareto_d_lossy_decode-dark.png)
 
 | Domain (`--domain` flag) | Arrays (`native σ`) | Uncompressed Size | Plain-Language Overview of Included Data |
 | :--- | ---: | ---: | :--- |
@@ -262,7 +274,7 @@ Because `LPCodec2` (`b"LPCodec2"`) is defined strictly by its verified decoder s
    - Measure uncontended `1T` and `18T` baselines on an idle machine (`scripts/bench_dev_speed_pareto.py` and `lpcodec-bench --mode profile` / `--mode profile-lossy` with `--threads 1` / `--threads 0`).
    - Profile targeted subsets with Callgrind (`RUSTFLAGS="-C debuginfo=1" cargo build --release -p lpcodec-bench --target-dir target/prof` + `valgrind --tool=callgrind ... --mode profile --threads 1` / `--mode profile-lossy`) and verify vectorization via `objdump -d --demangle` before and after edits.
    - Rebuild the Python extension in `tmp/ec_venv` (`VIRTUAL_ENV=$PWD/tmp/ec_venv tmp/ec_venv/bin/maturin develop --release --locked --manifest-path crates/lpcodec-py/Cargo.toml`) before running any Python benchmark script.
-   - Regenerate `docs/experiments/dev_speed_pareto.json` (`scripts/bench_dev_speed_pareto.py --skip-ec-refresh`) and re-render `scripts/render_speed_pareto.py` (visually checking `docs/images/speed_pareto.png` for label clarity and accurate callouts).
+   - Regenerate `docs/experiments/dev_speed_pareto.json` (`scripts/bench_dev_speed_pareto.py --skip-ec-refresh`) and re-render `scripts/render_speed_pareto.py` (visually checking `docs/images/speed_pareto_*.png` for label clarity and accurate callouts).
    - **Whenever any encoder heuristic changes compressed bytes** (even slightly):
      - Refresh `docs/experiments/corpus_tolerance_results.json` (`lpcodec-bench --mode tolerance --json-out ...`) and re-render `scripts/render_global_vol_summary.py` (`paper/fig_global_vol_summary.pdf` + `docs/images/global_vol_summary.*`).
      - Refresh affected Appendix A datasets in `docs/experiments/corpus_appendix_rd.json` (`python3 scripts/refresh_appendix_rd_lpcodec.py --from-git-diff`) and re-render `scripts/render_paper_appendix.py` (`paper/appendix_rd/*.pdf` + `paper/appendix_corpus.tex`).

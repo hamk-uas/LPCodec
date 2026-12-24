@@ -6,7 +6,7 @@ Each dataset entry is written in plain language for a multidisciplinary readersh
 
 ### How to Read Each Three-Panel Gallery Figure & Overview Table
 
-- **Left & middle panels**: Representative 2D image slices, vertical/temporal cross-sections, 1D waveforms, wavelength spectra, or companion standard-error (`σ`) maps. For complex-valued arrays ($z = \text{real} + i\cdot\text{imag}$, recording wave strength and phase angle in radar and magnetic resonance imaging), panels display wave magnitude $|z|$ and phase angle $\arg(z) \in [-\pi, +\pi]$. Missing data (`nodata` or IEEE 754 `NaN`, "Not-a-Number") is rendered in white in 2D images and as gaps in 1D curves.
+- **Left & middle panels**: Representative 2D image slices, vertical/temporal cross-sections, 1D waveforms, wavelength spectra, or companion standard-error (`σ`) maps. For complex-valued arrays ($z = \text{real} + i\cdot\text{imag}$, recording wave strength and phase angle in radar and magnetic resonance imaging), panels display wave magnitude $|z|$ and phase angle $\arg(z) \in [-\pi, +\pi]$. Missing data (`nodata` or IEEE 754 `NaN`, "Not-a-Number") is rendered in the dark background (`#0d1117`) in 2D images and as gaps in 1D curves.
 - **Right panel (top)**: Histogram of valid values (clipped to the `0.5–99.5`th percentiles for readability, or plotted on a $\log_{10}$ axis when positive values span many orders of magnitude), noting missing-data fraction (`nodata`), exact-zero fraction (`exact 0`), and shared trailing zero significand bits (`min_tz`, indicating prior binary rounding).
 - **Right panel (bottom) & `Lag-1 ρ` column**: Neighbor-to-neighbor Pearson correlation $\rho \in [-1, +1]$ along each array axis. Values near `1.00` indicate smooth continuity along that axis; values near `0.00` indicate uncorrelated noise, independent targets, or unordered channels; for complex arrays, $|\rho_{\mathbb{C}}|$ measures correlation allowing a constant phase rotation per step.
 
@@ -29,7 +29,7 @@ python3 scripts/render_corpus_gallery.py
 
 ## Corpus Overview (`77` Arrays Across 10 Domains)
 
-![Corpus overview of sparsity and directional correlation](images/samples/corpus_overview.svg)
+![Corpus overview of sparsity and directional correlation](images/samples/corpus_overview-dark.png)
 
 | Domain | Dim | Dataset | Shape | Dtype | Size | `nodata` | Exact `0` | Lag-1 $\rho$ (per axis) |
 | :--- | :---: | :--- | :--- | :---: | ---: | ---: | ---: | :--- |
@@ -123,7 +123,7 @@ Satellite, airborne, and in-situ measurements of Earth's oceans, atmosphere, ice
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`13.08×`** (`13.07×`) · `±0.25σ` **`13.08×`** (`13.07×`) · `±0.50σ` **`13.08×`** (`13.07×`) · `±1.00σ` **`13.08×`** (`13.07×`) · `VQ-Xovr` **`12.30×`** (`12.03×`, `2.60 bits/val`).
 - **Source**: NOAA NCEI Jason-3 GDR-F SGDR (Cycle 300, Pass 159) (NOAA / CNES / NASA / EUMETSAT Public Domain).
 
-![jason3_altitude_1d](images/samples/jason3_altitude_1d.png)
+![jason3_altitude_1d](images/samples/jason3_altitude_1d-dark.png)
 
 Spacecraft orbital altitude recorded 20 times per second along half an orbit of the Jason-3 radar altimeter satellite. Because orbital motion follows smooth gravity dynamics, first differences form a gentle slope and second differences collapse almost to zero apart from tiny integer rounding steps — a textbook test for second-order prediction along a 1D trajectory.
 
@@ -133,7 +133,7 @@ Spacecraft orbital altitude recorded 20 times per second along half an orbit of 
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.48×`** (`2.48×`) · `±0.25σ` **`4.33×`** (`4.68×`) · `±0.50σ` **`4.82×`** (`5.25×`) · `±1.00σ` **`5.61×`** (`5.99×`) · `VQ-Xovr` **`10.64×`** (`11.70×`, `3.01 bits/val`).
 - **Source**: NOAA NCEI Jason-3 GDR-F SGDR (Cycle 300, Pass 159) (NOAA / CNES / NASA / EUMETSAT Public Domain).
 
-![jason3_range_ocean_1d](images/samples/jason3_range_ocean_1d.png)
+![jason3_range_ocean_1d](images/samples/jason3_range_ocean_1d-dark.png)
 
 Radar travel-time distance between the Jason-3 satellite and the ocean surface along the same orbital pass, paired with the instrument's per-measurement range uncertainty (`range_ocean_mle3_rms`). Whenever the ground track crosses islands, coastlines, or sea ice (`24.4%` of samples), valid ocean measurements drop out and resume abruptly, testing whether predictors reset cleanly across gaps.
 
@@ -143,7 +143,7 @@ Radar travel-time distance between the Jason-3 satellite and the ocean surface a
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`4.07×`** (`4.05×`) · `±0.25σ` **`21.95×`** (`21.06×`) · `±0.50σ` **`27.34×`** (`24.49×`) · `±1.00σ` **`33.50×`** (`27.88×`) · `VQ-Xovr` **`43.01×`** (`29.16×`, `0.74 bits/val`).
 - **Source**: Argo GDAC / CSIRO Delayed-Mode Southern Ocean Float WMO 5905023 (`5905023_prof.nc`) (CC BY 4.0 (International Argo Program / CSIRO)).
 
-![argo_socean_psal_2d](images/samples/argo_socean_psal_2d.png)
+![argo_socean_psal_2d](images/samples/argo_socean_psal_2d-dark.png)
 
 Vertical ocean salinity profiles (`practical salinity units`, `PSU`) collected across 304 surfacing cycles by an autonomous profiling float drifting through the Southern Ocean, paired with delayed-mode calibrated measurement uncertainty (`PSAL_ADJUSTED_ERROR`, median `0.01 PSU`). Shallow or bathymetry-limited casts leave `28.0%` `NaN` padding at depth, while valid water masses vary smoothly in both depth and cycle number.
 
@@ -153,7 +153,7 @@ Vertical ocean salinity profiles (`practical salinity units`, `PSU`) collected a
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`6.08×`** (`2.85×`) · `±0.25σ` **`8.06×`** (`7.91×`) · `±0.50σ` **`9.57×`** (`9.40×`) · `±1.00σ` **`11.51×`** (`11.24×`) · `VQ-Xovr` **`17.63×`** (`17.35×`, `1.81 bits/val`).
 - **Source**: Argo GDAC / CSIRO Delayed-Mode Southern Ocean Float WMO 5905023 (`5905023_prof.nc`) (CC BY 4.0 (International Argo Program / CSIRO)).
 
-![argo_socean_temp_2d](images/samples/argo_socean_temp_2d.png)
+![argo_socean_temp_2d](images/samples/argo_socean_temp_2d-dark.png)
 
 Co-located Southern Ocean vertical temperature profiles (`°C`) from the same autonomous profiling float (`5905023`), paired with per-sample sensor calibration uncertainty (`TEMP_ADJUSTED_ERROR`, median `0.002 °C`). Comparing temperature (`±0.002 °C` error) against salinity (`±0.01 PSU` error) on the identical ocean cast geometry tests per-dataset physical error scaling across ocean hydrography.
 
@@ -163,7 +163,7 @@ Co-located Southern Ocean vertical temperature profiles (`°C`) from the same au
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`5.49×`** (`5.48×`) · `±0.25σ` **`29.54×`** (`29.45×`) · `±0.50σ` **`36.15×`** (`36.00×`) · `±1.00σ` **`45.01×`** (`44.79×`) · `VQ-Xovr` **`58.98×`** (`61.97×`, `0.54 bits/val`).
 - **Source**: FMI / ACTRIS Cloudnet Hyytiala Categorize (2024-07-05) (ACTRIS / FMI CC BY 4.0).
 
-![cloudnet_lidar_beta_2d](images/samples/cloudnet_lidar_beta_2d.png)
+![cloudnet_lidar_beta_2d](images/samples/cloudnet_lidar_beta_2d-dark.png)
 
 Twenty-four hours of vertical laser (`lidar`) cloud and aerosol backscatter profiles (`30 s` steps × `370` altitude bins) over Hyytiälä, Finland, with a `0.5 dB` (`12.2%`) relative instrument error reported in file metadata. Nearly three-quarters (`74.7%`) of the time-height curtain is clear sky or laser-extinguished (`NaN`), while valid cloud echoes are strictly positive and span seven orders of magnitude.
 
@@ -173,7 +173,7 @@ Twenty-four hours of vertical laser (`lidar`) cloud and aerosol backscatter prof
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`6.42×`** (`6.41×`) · `±0.25σ` **`18.43×`** (`16.10×`) · `±0.50σ` **`21.03×`** (`18.14×`) · `±1.00σ` **`24.34×`** (`20.73×`) · `VQ-Xovr` **`37.15×`** (`30.58×`, `0.86 bits/val`).
 - **Source**: FMI / ACTRIS Cloudnet Hyytiala Categorize (2024-07-05) (ACTRIS / FMI CC BY 4.0).
 
-![cloudnet_radar_z_2d](images/samples/cloudnet_radar_z_2d.png)
+![cloudnet_radar_z_2d](images/samples/cloudnet_radar_z_2d-dark.png)
 
 Co-located 24-hour millimeter-wave cloud radar reflectivity curtain (`dBZ`) over the same station, paired with per-pixel radar retrieval standard error (`Z_error`). Unlike the positive-only laser backscatter, logarithmic `dBZ` reflectivity crosses zero smoothly inside rain and ice clouds while sharing `77.6%` clear-sky `NaN` sparsity.
 
@@ -183,7 +183,7 @@ Co-located 24-hour millimeter-wave cloud radar reflectivity curtain (`dBZ`) over
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`30.70×`** (`18.00×`) · `±0.25σ` **`30.70×`** (`18.00×`) · `±0.50σ` **`30.70×`** (`18.00×`) · `±1.00σ` **`30.70×`** (`18.00×`) · `VQ-Xovr` **`30.70×`** (`18.00×`, `0.26 bits/val`).
 - **Source**: ESA WorldCover 10 m 2021 v200 Land Cover Classification (`N60E024`, Southern Finland) (CC BY 4.0 (ESA WorldCover 2021 / Modified Copernicus Sentinel data)).
 
-![esa_worldcover_2d](images/samples/esa_worldcover_2d.png)
+![esa_worldcover_2d](images/samples/esa_worldcover_2d-dark.png)
 
 Ten-meter-resolution land-cover classification map of a `41 × 41 km` region of southern Finland from the European Space Agency WorldCover archive. Each pixel stores one of nine unordered category codes (`10` = tree cover, `30` = grassland, `40` = cropland, `50` = built-up, `80` = open water, etc.): subtracting adjacent numbers has no physical meaning, making this a direct test for compact categorical palette and neighbor-match coding.
 
@@ -193,7 +193,7 @@ Ten-meter-resolution land-cover classification map of a `41 × 41 km` region of 
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.25×`** (`2.16×`) · `±0.25σ` **`4.74×`** (`4.81×`) · `±0.50σ` **`5.50×`** (`5.56×`) · `±1.00σ` **`6.53×`** (`6.55×`) · `VQ-Xovr` **`16.23×`** (`14.34×`, `1.97 bits/val`).
 - **Source**: NOAA NCEI Jason-3 GDR-F SGDR (Cycle 300, Pass 159) (NOAA / CNES / NASA / EUMETSAT Public Domain).
 
-![jason3_waveforms_2d](images/samples/jason3_waveforms_2d.png)
+![jason3_waveforms_2d](images/samples/jason3_waveforms_2d-dark.png)
 
 Individual 20 Hz radar return echo waveforms (`4,096` pulses × `104` time-delay range gates) reflected from the sea surface. Each pulse begins with a quiet pre-arrival thermal-noise floor (`gates 0–17`, including `9.3%` exact zeros), rises sharply at the wave-crest leading edge near gate 32, and decays slowly across the trailing wake — creating strong variance changes from column to column.
 
@@ -203,7 +203,7 @@ Individual 20 Hz radar return echo waveforms (`4,096` pulses × `104` time-delay
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.27×`** (`2.27×`) · `±0.25σ` **`9.54×`** (`8.68×`) · `±0.50σ` **`11.65×`** (`10.44×`) · `±1.00σ` **`14.80×`** (`12.94×`) · `VQ-Xovr` **`19.69×`** (`16.52×`, `1.63 bits/val`).
 - **Source**: ESA Sentinel-5P TROPOMI NRTI L2__CO (AWS Open Data meeo-s5p, 2024-07-01 12:00Z) (Copernicus Sentinel-5P Open Data (via MEEO AWS Open Data)).
 
-![tropomi_co_2d](images/samples/tropomi_co_2d.png)
+![tropomi_co_2d](images/samples/tropomi_co_2d-dark.png)
 
 Total atmospheric carbon-monoxide column density captured along an orbital swath of the Sentinel-5P `TROPOMI` spectrometer, paired with per-pixel retrieval precision (`carbonmonoxide_total_column_precision`). Cloud screening leaves fragmented, irregular `NaN` holes (`36.2%`), and correlation along the flight path (`0.82`) is twice as strong as across the sensor row (`0.41`) due to detector row-to-row striping.
 
@@ -213,7 +213,7 @@ Total atmospheric carbon-monoxide column density captured along an orbital swath
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.88×`** (`2.88×`) · `±0.25σ` **`11.23×`** (`10.39×`) · `±0.50σ` **`13.41×`** (`12.30×`) · `±1.00σ` **`16.43×`** (`14.90×`) · `VQ-Xovr` **`20.28×`** (`18.46×`, `1.58 bits/val`).
 - **Source**: ESA Sentinel-5P TROPOMI NRTI L2__CO qa>=0.5 (AWS Open Data meeo-s5p, 2024-07-01 12:00Z) (Copernicus Sentinel-5P Open Data (via MEEO AWS Open Data)).
 
-![tropomi_co_qa_2d](images/samples/tropomi_co_qa_2d.png)
+![tropomi_co_qa_2d](images/samples/tropomi_co_qa_2d-dark.png)
 
 The same Sentinel-5P carbon-monoxide orbital swath after applying the mission's recommended quality filter (`qa_value > 0.5`), paired with per-pixel precision. Stricter cloud and haze rejection raises missing-data `NaN` fraction to `50.9%` and breaks valid rows into shorter segments.
 
@@ -223,7 +223,7 @@ The same Sentinel-5P carbon-monoxide orbital swath after applying the mission's 
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.19×`** (`1.19×`) · `±0.25σ` **`6.85×`** (`6.79×`) · `±0.50σ` **`8.61×`** (`8.51×`) · `±1.00σ` **`11.35×`** (`11.14×`) · `VQ-Xovr` **`26.46×`** (`22.68×`, `1.21 bits/val`).
 - **Source**: Umbra Open Data X-band Spotlight SAR SICD (Melbourne, Australia, VV, AWS Open Data) (CC BY 4.0 (Umbra Space Open Data)).
 
-![umbra_sar_slc_2d](images/samples/umbra_sar_slc_2d.png)
+![umbra_sar_slc_2d](images/samples/umbra_sar_slc_2d-dark.png)
 
 High-resolution X-band Spotlight Synthetic Aperture Radar (`SAR`) Single-Look Complex (`complex64`) image over Melbourne, Australia, where each pixel records reflected microwave amplitude and phase (`real + i·imag`). Urban buildings and bridges create over five orders of magnitude of amplitude contrast, while sub-wavelength surface roughness rotates phase rapidly from pixel to pixel.
 
@@ -233,7 +233,7 @@ High-resolution X-band Spotlight Synthetic Aperture Radar (`SAR`) Single-Look Co
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.39×`** (`2.41×`) · `±0.25σ` **`3.82×`** (`3.40×`) · `±0.50σ` **`4.82×`** (`4.09×`) · `±1.00σ` **`6.35×`** (`5.08×`) · `VQ-Xovr` **`11.61×`** (`7.86×`, `1.38 bits/val`).
 - **Source**: NASA AVIRIS Cuprite 224-Band Hyperspectral Cube (via HuggingFace danaroth/cuprite) (NASA JPL AVIRIS Public Data (HuggingFace mirror)).
 
-![aviris_cuprite_3d](images/samples/aviris_cuprite_3d.png)
+![aviris_cuprite_3d](images/samples/aviris_cuprite_3d-dark.png)
 
 Airborne visible-to-shortwave-infrared imaging spectrometer cube (`128 × 128` ground pixels × `224` narrow wavelength bands) over the Cuprite mineral district in Nevada. Smooth mineral absorption spectra are interrupted by two contiguous blocks of atmospheric water-vapor channels zeroed out across the entire scene (`8.0%` `nodata = 0`), while detector noise varies strongly across wavelengths.
 
@@ -243,7 +243,7 @@ Airborne visible-to-shortwave-infrared imaging spectrometer cube (`128 × 128` g
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.73×`** (`2.72×`) · `±0.25σ` **`4.73×`** (`4.70×`) · `±0.50σ` **`5.30×`** (`5.44×`) · `±1.00σ` **`6.45×`** (`6.38×`) · `VQ-Xovr` **`14.26×`** (`13.57×`, `2.24 bits/val`).
 - **Source**: Copernicus C3S / Google ARCO-ERA5 `mean_sea_level_pressure` (Blosc2 Zarr benchmark) (Copernicus C3S License (ECMWF ERA5 / Google Public Data)).
 
-![era5_mslp_3d](images/samples/era5_mslp_3d.png)
+![era5_mslp_3d](images/samples/era5_mslp_3d-dark.png)
 
 Eight days of 6-hourly global mean sea-level atmospheric pressure (`Pa`, shown in `hPa`) from the Copernicus `ERA5` climate reanalysis on a 0.7° global longitude-latitude grid. Synoptic highs, lows, and mid-latitude storm tracks vary extremely smoothly across all three dimensions (`lag-1 correlation 0.98–1.00`) with zero missing cells.
 
@@ -253,7 +253,7 @@ Eight days of 6-hourly global mean sea-level atmospheric pressure (`Pa`, shown i
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.52×`** (`1.32×`) · `±0.25σ` **`4.49×`** (`4.71×`) · `±0.50σ` **`5.09×`** (`5.30×`) · `±1.00σ` **`5.84×`** (`6.04×`) · `VQ-Xovr` **`11.72×`** (`11.35×`, `2.73 bits/val`).
 - **Source**: Copernicus C3S / Google ARCO-ERA5 `total_precipitation_6hr` (Blosc2 Zarr benchmark) (Copernicus C3S License (ECMWF ERA5 / Google Public Data)).
 
-![era5_precip_6hr_3d](images/samples/era5_precip_6hr_3d.png)
+![era5_precip_6hr_3d](images/samples/era5_precip_6hr_3d-dark.png)
 
 Global 6-hour accumulated precipitation (`m`) from the same `ERA5` reanalysis grid. Dry anticyclonic belts produce `8.6%` exact `0.0` cells and `6.2%` masked cells alongside narrow, fast-moving frontal rainbands and tropical convection, combining sparse exact zeros with skewed positive tails.
 
@@ -263,7 +263,7 @@ Global 6-hour accumulated precipitation (`m`) from the same `ERA5` reanalysis gr
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`18.43×`** (`2.78×`) · `±0.25σ` **`23.30×`** (`21.94×`) · `±0.50σ` **`24.42×`** (`24.82×`) · `±1.00σ` **`26.80×`** (`27.38×`) · `VQ-Xovr` **`33.21×`** (`27.72×`, `0.96 bits/val`).
 - **Source**: Copernicus C3S / Google ARCO-ERA5 `sea_surface_temperature` (Blosc2 Zarr benchmark) (Copernicus C3S License (ECMWF ERA5 / Google Public Data)).
 
-![era5_sst_3d](images/samples/era5_sst_3d.png)
+![era5_sst_3d](images/samples/era5_sst_3d-dark.png)
 
 Global 6-hourly sea-surface temperature (`K`, shown in `°C`) from `ERA5`. Continental land masses (`30.5%` of the grid) are marked with negative-sign IEEE 754 `NaN` bit patterns (`0xffc00000` rather than standard `0x7fc00000`), testing whether lossless floating-point codecs preserve non-standard `NaN` payloads concisely while predicting smooth ocean temperatures across coastlines.
 
@@ -273,7 +273,7 @@ Global 6-hourly sea-surface temperature (`K`, shown in `°C`) from `ERA5`. Conti
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.37×`** (`1.37×`) · `±0.25σ` **`5.27×`** (`5.24×`) · `±0.50σ` **`6.18×`** (`6.13×`) · `±1.00σ` **`7.38×`** (`7.31×`) · `VQ-Xovr` **`17.48×`** (`16.06×`, `1.83 bits/val`).
 - **Source**: Copernicus C3S / Google ARCO-ERA5 `10m_u_component_of_wind` (Blosc2 Zarr benchmark) (Copernicus C3S License (ECMWF ERA5 / Google Public Data)).
 
-![era5_u10_wind_3d](images/samples/era5_u10_wind_3d.png)
+![era5_u10_wind_3d](images/samples/era5_u10_wind_3d-dark.png)
 
 Global 6-hourly eastward wind speed at 10 meters height (`m/s`) from `ERA5`. Trade winds (negative, westward) and mid-latitude westerlies (positive, eastward) cross `0.0 m/s` continuously along shear lines and weather fronts, testing floating-point prediction across zero crossings.
 
@@ -283,7 +283,7 @@ Global 6-hourly eastward wind speed at 10 meters height (`m/s`) from `ERA5`. Tra
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.62×`** (`1.62×`) · `±0.25σ` **`4.13×`** (`3.51×`) · `±0.50σ` **`5.01×`** (`3.46×`) · `±1.00σ` **`6.20×`** (`3.05×`) · `VQ-Xovr` **`7.67×`** (`3.02×`, `2.09 bits/val`).
 - **Source**: NOAA GOES-18 AWS Open Data ABI-L2-ACHAF Cloud-Top Height (36 x 10-min, 2024-06-28 12:00-17:50Z) (NOAA Public Domain (AWS Open Data)).
 
-![goes18_abi_limb_3d](images/samples/goes18_abi_limb_3d.png)
+![goes18_abi_limb_3d](images/samples/goes18_abi_limb_3d-dark.png)
 
 Six hours (`36` ten-minute frames) of geostationary infrared cloud-top imagery from NOAA `GOES-18` straddling the curved edge of Earth's disk. Cold outer space beyond the horizon forms a stationary `19.2%` `nodata = 65535` mask, while cloud decks drift smoothly across the illuminated hemisphere.
 
@@ -293,7 +293,7 @@ Six hours (`36` ten-minute frames) of geostationary infrared cloud-top imagery f
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`4.26×`** (`3.66×`) · `±0.25σ` **`7.00×`** (`3.76×`) · `±0.50σ` **`8.40×`** (`4.03×`) · `±1.00σ` **`10.18×`** (`4.32×`) · `VQ-Xovr` **`15.76×`** (`1.58×`, `1.02 bits/val`).
 - **Source**: NOAA GOES-18 AWS Open Data ABI-L2-RRQPEF (36 x 10-min, 2024-06-28 15:00-20:50Z) (NOAA Public Domain (AWS Open Data)).
 
-![goes18_abi_rrqpe_3d](images/samples/goes18_abi_rrqpe_3d.png)
+![goes18_abi_rrqpe_3d](images/samples/goes18_abi_rrqpe_3d-dark.png)
 
 Six hours (`36` ten-minute frames) of geostationary satellite rainfall rate estimates from `GOES-18`. Nearly `70%` of all grid points are exact `0` (rain-free sky), punctuated by compact propagating storm cells — a classic test for separating an exact-zero dry background from lossy wet-cell rounding.
 
@@ -303,7 +303,7 @@ Six hours (`36` ten-minute frames) of geostationary satellite rainfall rate esti
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.31×`** (`2.26×`) · `±0.25σ` **`3.30×`** (`2.75×`) · `±0.50σ` **`4.17×`** (`3.49×`) · `±1.00σ` **`5.30×`** (`4.27×`) · `VQ-Xovr` **`9.90×`** (`7.20×`, `1.62 bits/val`).
 - **Source**: AVIRIS Indian Pines (Purdue / mhaut HSI-datasets, BSQ uint16, 14-bit range) (Public Research Benchmark (NASA JPL AVIRIS / Purdue)).
 
-![hsi_indian_pines_3d](images/samples/hsi_indian_pines_3d.png)
+![hsi_indian_pines_3d](images/samples/hsi_indian_pines_3d-dark.png)
 
 Airborne `AVIRIS` hyperspectral reflectance cube (`200` wavelength bands × `145 × 145` pixels) over agricultural fields and woodland in northwestern Indiana. Adjacent wavelength bands (`0.98`) and neighboring field pixels (`0.99`) are both strongly correlated, while ultraviolet and water-vapor edge bands carry higher sensor noise.
 
@@ -313,7 +313,7 @@ Airborne `AVIRIS` hyperspectral reflectance cube (`200` wavelength bands × `145
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.40×`** (`2.40×`) · `±0.25σ` **`3.66×`** (`3.60×`) · `±0.50σ` **`4.61×`** (`4.30×`) · `±1.00σ` **`6.11×`** (`5.33×`) · `VQ-Xovr` **`8.87×`** (`7.31×`, `1.80 bits/val`).
 - **Source**: ROSIS-03 Pavia University (Prof. P. Gamba / mhaut HSI-datasets, BSQ uint16, 13-bit range) (Academic Research Benchmark (University of Pavia)).
 
-![hsi_paviau_3d](images/samples/hsi_paviau_3d.png)
+![hsi_paviau_3d](images/samples/hsi_paviau_3d-dark.png)
 
 Airborne `ROSIS-03` reflective-optics hyperspectral cube (`103` visible/near-infrared bands × `610 × 340` pixels at `1.3 m` ground resolution) over the University of Pavia, Italy. Sharp urban roofs, roads, trees, and shadows reduce spatial correlation (`0.93`) relative to rural farmland while spectral continuity reaches `1.00`.
 
@@ -323,7 +323,7 @@ Airborne `ROSIS-03` reflective-optics hyperspectral cube (`103` visible/near-inf
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.88×`** (`2.87×`) · `±0.25σ` **`3.52×`** (`3.33×`) · `±0.50σ` **`4.70×`** (`4.36×`) · `±1.00σ` **`5.90×`** (`5.30×`) · `VQ-Xovr` **`11.11×`** (`8.32×`, `1.44 bits/val`).
 - **Source**: AVIRIS Salinas Valley (mhaut HSI-datasets, BSQ int16, 14-bit range) (Public Research Benchmark (NASA JPL AVIRIS)).
 
-![hsi_salinas_3d](images/samples/hsi_salinas_3d.png)
+![hsi_salinas_3d](images/samples/hsi_salinas_3d-dark.png)
 
 Airborne `AVIRIS` 204-band hyperspectral cube (`204 × 512 × 217` `int16`) over irrigated vegetable fields and vineyards in Salinas Valley, California. Large uniform crop parcels and smooth reflectance curves yield `0.98–0.99` correlation along all three axes with band-dependent detector noise.
 
@@ -333,7 +333,7 @@ Airborne `AVIRIS` 204-band hyperspectral cube (`204 × 512 × 217` `int16`) over
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.23×`** (`2.23×`) · `±0.25σ` **`4.97×`** (`2.62×`) · `±0.50σ` **`6.28×`** (`3.00×`) · `±1.00σ` **`7.97×`** (`3.49×`) · `VQ-Xovr` **`9.86×`** (`4.04×`, `1.62 bits/val`).
 - **Source**: NASA MEaSUREs ITS_LIVE v2 Jakobshavn Isbrae Ice Velocity Cube (`X-250000_Y-2250000.zarr`, AWS Open Data) (Public Domain (NASA JPL MEaSUREs ITS_LIVE)).
 
-![itslive_glacier_vel_3d](images/samples/itslive_glacier_vel_3d.png)
+![itslive_glacier_vel_3d](images/samples/itslive_glacier_vel_3d-dark.png)
 
 Multi-mission satellite ice-surface speed time series (`512` repeat-image pairs over `30 × 30` grid cells in `m/yr`) across Greenland's fast-flowing Jakobshavn Isbræ outlet glacier (`NASA MEaSUREs ITS_LIVE v2`), paired with per-observation image-correlation velocity error (`v_error`, median `71 m/yr`). Irregular satellite revisit intervals and variable cloud/matching noise make temporal correlation low (`0.27`) despite smooth spatial velocity shear (`0.96–0.97`).
 
@@ -343,7 +343,7 @@ Multi-mission satellite ice-surface speed time series (`512` repeat-image pairs 
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`5.93×`** (`6.14×`) · `±0.25σ` **`10.15×`** (`7.58×`) · `±0.50σ` **`12.70×`** (`8.68×`) · `±1.00σ` **`15.71×`** (`9.79×`) · `VQ-Xovr` **`19.06×`** (`10.40×`, `0.84 bits/val`).
 - **Source**: NOAA NCEI Daily Optimum Interpolation Sea Surface Temperature v2.1 (2024-07-01..16, AWS Open Data) (Public Domain (NOAA NCEI)).
 
-![noaa_oisst_3d](images/samples/noaa_oisst_3d.png)
+![noaa_oisst_3d](images/samples/noaa_oisst_3d-dark.png)
 
 Sixteen consecutive daily global `0.25°` sea-surface temperature grids (`0.01 °C` integer units, `33.4%` land `-999`) from NOAA's Daily Optimum Interpolation SST v2.1 archive, paired with the product's spatially varying daily analysis error grid (`err`, right-center panel, showing elevated uncertainty along sea-ice margins and western boundary currents).
 
@@ -353,7 +353,7 @@ Sixteen consecutive daily global `0.25°` sea-surface temperature grids (`0.01 �
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`7.47×`** (`7.81×`) · `±0.25σ` **`13.80×`** (`10.71×`) · `±0.50σ` **`16.95×`** (`12.50×`) · `±1.00σ` **`21.55×`** (`14.70×`) · `VQ-Xovr` **`47.88×`** (`21.77×`, `1.34 bits/val`).
 - **Source**: NOAA CoastWatch ERDDAP Multi-Satellite Altimetry SLA (nesdisSSH1day, 64 days May-Jul 2024) (NOAA CoastWatch / NESDIS Public Domain).
 
-![noaa_ssh_sla_3d](images/samples/noaa_ssh_sla_3d.png)
+![noaa_ssh_sla_3d](images/samples/noaa_ssh_sla_3d-dark.png)
 
 Sixty-one daily satellite-altimetry sea-level anomaly grids (`float64`, in meters relative to a multi-year mean sea surface) spanning coastal waters (`9.8%` land `NaN`). Eddies and geostrophic currents cross zero smoothly (`0.93–0.97` correlation), and stored values originate from a `0.0001 m` decimal grid that tests exact integer decimal-scale recovery.
 
@@ -363,7 +363,7 @@ Sixty-one daily satellite-altimetry sea-level anomaly grids (`float64`, in meter
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.81×`** (`2.80×`) · `±0.25σ` **`6.39×`** (`6.28×`) · `±0.50σ` **`7.33×`** (`7.20×`) · `±1.00σ` **`8.50×`** (`8.32×`) · `VQ-Xovr` **`17.92×`** (`16.75×`, `1.79 bits/val`).
 - **Source**: ESA Sentinel-5P TROPOMI NRTI L2__CO Averaging Kernel (AWS Open Data meeo-s5p, 2024-07-01 12:00Z) (Copernicus Sentinel-5P Open Data (via MEEO AWS Open Data)).
 
-![tropomi_co_ak_3d](images/samples/tropomi_co_ak_3d.png)
+![tropomi_co_ak_3d](images/samples/tropomi_co_ak_3d-dark.png)
 
 Fifty-layer vertical atmospheric sensitivity profiles (*averaging kernels*) accompanying the Sentinel-5P carbon-monoxide retrieval (`27.9%` `NaN` columns). Whenever a ground pixel is cloud-masked, all 50 vertical pressure layers are missing together, while valid columns vary very smoothly with altitude (`0.97`).
 
@@ -373,7 +373,7 @@ Fifty-layer vertical atmospheric sensitivity profiles (*averaging kernels*) acco
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`3.15×`** (`3.15×`) · `±0.25σ` **`7.86×`** (`7.79×`) · `±0.50σ` **`8.97×`** (`8.78×`) · `±1.00σ` **`10.28×`** (`10.00×`) · `VQ-Xovr` **`20.17×`** (`17.94×`, `1.59 bits/val`).
 - **Source**: CMIP6 NASA-GISS GISS-E2-1-G Ocean Potential Temperature (36 months, AWS Open Data cmip6-pds) (CMIP6 CC BY 4.0 (AWS Open Data)).
 
-![cmip6_ocean_thetao_4d](images/samples/cmip6_ocean_thetao_4d.png)
+![cmip6_ocean_thetao_4d](images/samples/cmip6_ocean_thetao_4d-dark.png)
 
 Three years (`36` monthly steps × `40` depth levels × `32 × 48` horizontal cells) of 3D ocean potential temperature (`°C`) from a `CMIP6` global climate model (`NASA GISS-E2-1-G`). Continental land and stepped seafloor topography form a static `33.3%` `NaN` mask, while ocean interior temperatures are smooth along time, depth, latitude, and longitude (`1.00`).
 
@@ -383,7 +383,7 @@ Three years (`36` monthly steps × `40` depth levels × `32 × 48` horizontal ce
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`11.40×`** (`11.34×`) · `±0.25σ` **`11.40×`** (`11.34×`) · `±0.50σ` **`11.40×`** (`11.34×`) · `±1.00σ` **`11.40×`** (`11.34×`) · `VQ-Xovr` **`20.59×`** (`18.20×`, `1.55 bits/val`).
 - **Source**: CMIP6 NASA-GISS GISS-E2-1-G Ocean Temperature BitRound(keepbits=11) (36 months) (CMIP6 CC BY 4.0 (derived via IEEE-754 half-to-even BitRound)).
 
-![cmip6_ocean_thetao_bitround_4d](images/samples/cmip6_ocean_thetao_bitround_4d.png)
+![cmip6_ocean_thetao_bitround_4d](images/samples/cmip6_ocean_thetao_bitround_4d-dark.png)
 
 The same 4D `CMIP6` ocean temperature volume after rounding floating-point significands to `11` binary digits (`BitRound`), zeroing the lowest `12` bits of every valid `float32` word (`min_tz = 12`). At sensor-noise tiers it is treated as pre-rounded exact data (`Lossless`), while at the `VQ-Xovr` tier (`±0.0174 °C`) it tests coarse re-quantization without double-rounding artifacts.
 
@@ -393,7 +393,7 @@ The same 4D `CMIP6` ocean temperature volume after rounding floating-point signi
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.77×`** (`1.74×`) · `±0.25σ` **`6.47×`** (`6.37×`) · `±0.50σ` **`8.02×`** (`7.88×`) · `±1.00σ` **`10.29×`** (`9.99×`) · `VQ-Xovr` **`24.62×`** (`18.36×`, `1.30 bits/val`).
 - **Source**: NOAA-20 JPSS CrIS-FS-SDR (AWS Open Data, 4 consecutive granules / 16 scans, 2024-07-01) (NOAA JPSS Public Domain (AWS Open Data)).
 
-![cris_fs_lwir_4d](images/samples/cris_fs_lwir_4d.png)
+![cris_fs_lwir_4d](images/samples/cris_fs_lwir_4d-dark.png)
 
 Four-dimensional longwave infrared atmospheric sounder radiance cube (`16` scanlines × `30` fields of regard × `9` detector footprints × `717` spectral channels) from the `NOAA-20` `CrIS` instrument, paired with official per-channel radiometric noise (`ES_NEdNLW`). Thermal Earth emission keeps all values strictly positive with dense rotational-vibrational `CO₂`, `O₃`, and `H₂O` absorption lines.
 
@@ -403,7 +403,7 @@ Four-dimensional longwave infrared atmospheric sounder radiance cube (`16` scanl
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.36×`** (`1.37×`) · `±0.25σ` **`8.20×`** (`7.80×`) · `±0.50σ` **`10.67×`** (`10.04×`) · `±1.00σ` **`15.21×`** (`13.42×`) · `VQ-Xovr` **`23.32×`** (`18.68×`, `1.37 bits/val`).
 - **Source**: NOAA-20 JPSS CrIS-FS-SDR (AWS Open Data, 4 consecutive granules / 16 scans, 2024-07-01) (NOAA JPSS Public Domain (AWS Open Data)).
 
-![cris_fs_swir_4d](images/samples/cris_fs_swir_4d.png)
+![cris_fs_swir_4d](images/samples/cris_fs_swir_4d-dark.png)
 
 Shortwave infrared companion cube (`637` spectral channels) from the same `NOAA-20` `CrIS` soundergranule, paired with per-channel radiometric noise (`ES_NEdNSW`). In deep molecular absorption bands on the nightside/twilight swath, calibrated radiances fluctuate symmetrically around `0.0` (`-0.035` to `+1.05`), testing zero-crossing floating-point handling.
 
@@ -413,7 +413,7 @@ Shortwave infrared companion cube (`637` spectral channels) from the same `NOAA-
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`3.53×`** (`3.53×`) · `±0.25σ` **`5.22×`** (`3.53×`) · `±0.50σ` **`6.36×`** (`3.53×`) · `±1.00σ` **`7.23×`** (`3.53×`) · `VQ-Xovr` **`9.88×`** (`4.84×`, `1.62 bits/val`).
 - **Source**: NOAA GOES-18 AWS Open Data ABI-L1b-RadM1 (48 min x 4 IR bands, 2024-06-28 18:00-18:47Z) (NOAA Public Domain (AWS Open Data)).
 
-![goes18_abi_radm_4d](images/samples/goes18_abi_radm_4d.png)
+![goes18_abi_radm_4d](images/samples/goes18_abi_radm_4d-dark.png)
 
 Forty-eight 1-minute rapid-scan geostationary frames across four infrared channels (`128 × 128` pixels) from `GOES-18`, paired with per-band noise estimates. Because the four infrared bands have very different numeric dynamic ranges and detector noise floors, per-band step sizing (`LPCodecD`) avoids locking all four bands to the finest channel's step.
 
@@ -423,7 +423,7 @@ Forty-eight 1-minute rapid-scan geostationary frames across four infrared channe
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.29×`** (`1.29×`) · `±0.25σ` **`6.49×`** (`6.51×`) · `±0.50σ` **`8.02×`** (`7.99×`) · `±1.00σ` **`10.22×`** (`9.99×`) · `VQ-Xovr` **`22.60×`** (`18.36×`, `1.42 bits/val`).
 - **Source**: Google Cloud WeatherBench2 ECMWF IFS Ensemble (10m_u_component_of_wind, 32 x 6h leads) (ECMWF / WeatherBench2 CC BY 4.0 (Google Cloud Public Data)).
 
-![wb2_ifs_ens_5d](images/samples/wb2_ifs_ens_5d.png)
+![wb2_ifs_ens_5d](images/samples/wb2_ifs_ens_5d-dark.png)
 
 Five-dimensional global weather forecast ensemble (`4` forecast start dates × `8` perturbed ensemble members × `32` six-hourly lead times × `64 × 32` grid) of 10-meter wind (`m/s`) from the European Centre (`ECMWF` `IFS`, via `WeatherBench 2`). At early lead times all 8 members agree closely (setting the empirical `±1σ` analysis spread), then fan out chaotically over the 8-day forecast.
 
@@ -440,7 +440,7 @@ Repeated optical and synthetic-aperture radar image stacks acquired over the sam
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`26.15×`** (`11.27×`) · `±0.25σ` **`26.15×`** (`11.27×`) · `±0.50σ` **`26.15×`** (`11.27×`) · `±1.00σ` **`26.15×`** (`11.27×`) · `VQ-Xovr` **`26.15×`** (`11.27×`, `0.31 bits/val`).
 - **Source**: NASA HLS S30 v2.0 Fmask via Microsoft Planetary Computer (MGRS T35VLG, 32 dates) (NASA / USGS / ESA Public Data (via Planetary Computer)).
 
-![hls_s30_fmask_3d](images/samples/hls_s30_fmask_3d.png)
+![hls_s30_fmask_3d](images/samples/hls_s30_fmask_3d-dark.png)
 
 Thirty-two-date cloud, cloud-shadow, snow, and water quality bitmask stack (`uint8`) from Harmonized Landsat Sentinel-2 (`HLS S30`), with `38.6%` diagonal orbital-swath `nodata = 255` borders. Pixels take a small set of discrete bit-flag integers that form coherent spatial patches (`0.96–0.97`) but switch unpredictably between passes (`-0.09`).
 
@@ -450,7 +450,7 @@ Thirty-two-date cloud, cloud-shadow, snow, and water quality bitmask stack (`uin
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`8.90×`** (`3.57×`) · `±0.25σ` **`8.90×`** (`3.57×`) · `±0.50σ` **`8.90×`** (`3.57×`) · `±1.00σ` **`8.90×`** (`3.57×`) · `VQ-Xovr` **`8.90×`** (`3.57×`, `0.90 bits/val`).
 - **Source**: USDA NASS Cropland Data Layer 30 m Multi-Year Crop Classification (`2018-2021`, California) (Public Domain (US Department of Agriculture NASS)).
 
-![usda_cdl_crops_3d](images/samples/usda_cdl_crops_3d.png)
+![usda_cdl_crops_3d](images/samples/usda_cdl_crops_3d-dark.png)
 
 Four-year (`2018–2021`) 30-meter agricultural crop and land-cover classification stack (`4 × 1,024 × 1,024` `uint8`) over California from the `USDA NASS Cropland Data Layer` (Public Domain). Pixels take `75` unordered nominal crop, orchard, forest, wetland, and urban category codes (`1..254`) with a heavy Zipf/Pareto tail and `90.0%` year-to-year parcel persistence alongside annual crop rotation.
 
@@ -460,7 +460,7 @@ Four-year (`2018–2021`) 30-meter agricultural crop and land-cover classificati
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.89×`** (`3.02×`) · `±0.25σ` **`5.52×`** (`4.25×`) · `±0.50σ` **`6.78×`** (`5.07×`) · `±1.00σ` **`8.40×`** (`5.96×`) · `VQ-Xovr` **`16.24×`** (`9.36×`, `0.99 bits/val`).
 - **Source**: NASA HLS S30 v2.0 via Microsoft Planetary Computer (MGRS T35VLG, 32 dates Apr-Jul 2024) (NASA / USGS / ESA Public Data (via Planetary Computer)).
 
-![hls_s30_ard_4d](images/samples/hls_s30_ard_4d.png)
+![hls_s30_ard_4d](images/samples/hls_s30_ard_4d-dark.png)
 
 Six-band optical surface-reflectance time series (`32` dates × `6` bands × `128 × 128` pixels, `int16` in `0.0001` reflectance units) paired with `hls_s30_fmask_3d` (`37.2%` swath `nodata = -9999`). Bright unmasked clouds create abrupt temporal spikes (`time` correlation `0.21`) while spatial (`0.99`) and cross-band (`0.85`) smoothness remain strong.
 
@@ -470,7 +470,7 @@ Six-band optical surface-reflectance time series (`32` dates × `6` bands × `12
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.93×`** (`1.90×`) · `±0.25σ` **`3.53×`** (`3.18×`) · `±0.50σ` **`4.37×`** (`3.90×`) · `±1.00σ` **`5.40×`** (`4.74×`) · `VQ-Xovr` **`10.05×`** (`8.19×`, `1.59 bits/val`).
 - **Source**: NASA HLS S30 v2.0 Seasonal SITS via Planetary Computer (MGRS T29SQB, 64 dates Aug 2023-Aug 2024) (NASA / USGS / ESA Public Data (via Planetary Computer)).
 
-![hls_s30_sits_4d](images/samples/hls_s30_sits_4d.png)
+![hls_s30_sits_4d](images/samples/hls_s30_sits_4d-dark.png)
 
 Full-year (`64`-date × `4`-band × `128 × 128`) optical surface-reflectance stack with complete spatial coverage (`0%` missing) but unmasked weather: intermittent bright clouds interrupt an otherwise smooth seasonal land-surface trajectory (`time` correlation `0.24`, spatial `0.99`, band `0.93`).
 
@@ -480,7 +480,7 @@ Full-year (`64`-date × `4`-band × `128 × 128`) optical surface-reflectance st
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`3.68×`** (`3.67×`) · `±0.25σ` **`7.65×`** (`6.63×`) · `±0.50σ` **`9.38×`** (`8.15×`) · `±1.00σ` **`11.59×`** (`9.78×`) · `VQ-Xovr` **`16.63×`** (`13.01×`, `0.96 bits/val`).
 - **Source**: NASA HLS S30 v2.0 Cloud-Masked Seasonal SITS via Planetary Computer (MGRS T29SQB, 64 dates) (NASA / USGS / ESA Public Data (via Planetary Computer)).
 
-![hls_s30_sits_clear_4d](images/samples/hls_s30_sits_clear_4d.png)
+![hls_s30_sits_clear_4d](images/samples/hls_s30_sits_clear_4d-dark.png)
 
 The identical `64`-date `HLS S30` stack after replacing cloud- and shadow-contaminated observations with `nodata = -9999` (`43.6%` irregular spatio-temporal holes). Removing cloud spikes exposes the smooth seasonal greening and senescence of crops and forests, raising temporal correlation from `0.24` to `0.99`.
 
@@ -490,7 +490,7 @@ The identical `64`-date `HLS S30` stack after replacing cloud- and shadow-contam
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.35×`** (`1.35×`) · `±0.25σ` **`5.62×`** (`5.62×`) · `±0.50σ` **`6.80×`** (`6.79×`) · `±1.00σ` **`8.54×`** (`8.52×`) · `VQ-Xovr` **`18.76×`** (`19.66×`, `1.71 bits/val`).
 - **Source**: Copernicus Sentinel-1 RTC (Orbit 80, 32 x 12-day passes Aug 2023-Sep 2024, Planetary Computer) (Copernicus Sentinel-1 Open Data (via Planetary Computer)).
 
-![sentinel1_rtc_4d](images/samples/sentinel1_rtc_4d.png)
+![sentinel1_rtc_4d](images/samples/sentinel1_rtc_4d-dark.png)
 
 Thirty-two-date dual-polarization (`VV`, `VH`) C-band radar backscatter stack (`float32` linear power) from `Copernicus Sentinel-1`. Coherent radar interference (*speckle*) produces multiplicative proportional noise (`σ_i ∝ x_i`) and a heavy positive tail within each image, while permanent ground structures keep temporal correlation high (`0.90`).
 
@@ -500,7 +500,7 @@ Thirty-two-date dual-polarization (`VV`, `VH`) C-band radar backscatter stack (`
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.07×`** (`1.98×`) · `±0.25σ` **`3.05×`** (`2.76×`) · `±0.50σ` **`3.74×`** (`3.39×`) · `±1.00σ` **`4.70×`** (`4.20×`) · `VQ-Xovr` **`10.34×`** (`7.34×`, `1.55 bits/val`).
 - **Source**: Element84 Sentinel-2 L2A COGs (AWS Open Data, Tile 34VFM, 32 dates May-Jul 2024) (Copernicus Sentinel Data (Open Access)).
 
-![sentinel2_l2a_4d](images/samples/sentinel2_l2a_4d.png)
+![sentinel2_l2a_4d](images/samples/sentinel2_l2a_4d-dark.png)
 
 Thirty-two-date × four-band (`blue, green, red, near-infrared`) 10-meter surface-reflectance cube (`uint16`) from `Copernicus Sentinel-2 L2A`. Within each acquisition date, 10 m land parcels (`1.00`) and optical bands (`0.93`) are tightly coupled, whereas intermittent cloud cover lowers date-to-date correlation (`0.32`).
 
@@ -517,7 +517,7 @@ Dense 128-number pixel representations distilled from annual satellite time seri
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.44×`** (`1.44×`) · `±0.25σ` **`6.17×`** (`6.17×`) · `±0.50σ` **`7.62×`** (`7.61×`) · `±1.00σ` **`9.84×`** (`9.84×`) · `VQ-Xovr` **`19.08×`** (`19.10×`, `1.68 bits/val`).
 - **Source**: Cambridge TESSERA v1 Per-Pixel Dequantization Scales (grid_0.15_52.25, 2017-2025) (TESSERA Open Data (University of Cambridge / Source Cooperative)).
 
-![tessera_scales_3d](images/samples/tessera_scales_3d.png)
+![tessera_scales_3d](images/samples/tessera_scales_3d-dark.png)
 
 Nine-year (`2017–2025`) companion array of positive `float32` per-pixel scale factors (`max_b |emb_b| / 127`) used to dequantize `TESSERA v1` `int8` feature vectors over Cambridge, UK. Scale factors reflect local landscape contrast (`spatial correlation ~0.72`) but reset independently each calendar year (`year correlation -0.02`).
 
@@ -527,7 +527,7 @@ Nine-year (`2017–2025`) companion array of positive `float32` per-pixel scale 
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.38×`** (`1.38×`) · `±0.25σ` **`1.38×`** (`1.38×`) · `±0.50σ` **`1.38×`** (`1.38×`) · `±1.00σ` **`1.38×`** (`1.38×`) · `VQ-Xovr` **`5.61×`** (`4.44×`, `1.43 bits/val`).
 - **Source**: Cambridge TESSERA v1 Annual Embeddings (grid_0.15_52.25, 2017-2025, source.coop) (TESSERA Open Data (University of Cambridge / Source Cooperative)).
 
-![tessera_embeddings_4d](images/samples/tessera_embeddings_4d.png)
+![tessera_embeddings_4d](images/samples/tessera_embeddings_4d-dark.png)
 
 Nine-year (`2017–2025`) 128-channel `int8` feature cube (`9 × 64 × 128 × 128`, `[year, y, x, channel]`) from first-generation `TESSERA v1`. Neighboring 10 m ground pixels (`0.94–0.95`) and consecutive years (`0.69`) vary smoothly, whereas unordered embedding channels are mutually uncorrelated (`0.03`).
 
@@ -537,7 +537,7 @@ Nine-year (`2017–2025`) 128-channel `int8` feature cube (`9 × 64 × 128 × 12
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.34×`** (`1.34×`) · `±0.25σ` **`9.75×`** (`9.14×`) · `±0.50σ` **`12.94×`** (`11.70×`) · `±1.00σ` **`17.65×`** (`14.58×`) · `VQ-Xovr` **`24.29×`** (`17.35×`, `1.32 bits/val`).
 - **Source**: TESSERA v2 Large (`TESSERA-V-2.0-2B-L`) Matryoshka Embeddings (grid_0.15_52.25, 2021-2024, Source Cooperative) (CC0-1.0 Public Domain (University of Cambridge / geotessera)).
 
-![tessera_v2_matryoshka_4d](images/samples/tessera_v2_matryoshka_4d.png)
+![tessera_v2_matryoshka_4d](images/samples/tessera_v2_matryoshka_4d-dark.png)
 
 Four-year (`2021–2024`) `float32` **Matryoshka** ('nested-doll') Earth foundation-model embedding cube (`4 × 128 × 64 × 64`, stored band-first `[year, band, y, x]`) from `TESSERA v2` (`TESSERA-V-2.0-2B-L`, CC0), trained so any leading slice `band[0:K]` for `K ∈ {4, 16, 32, 64, 128}` works standalone. Its companion `sigma` map weights the five nested shells by `[0.29, 0.44, 0.55, 0.73, 1.27] × σ_obs` (`σ_obs = 0.0912`), preserving the exact full-128-D noise budget while giving heavily reused inner `K=4` and `K=16` prefixes `3.4×` and `2.3×` tighter error bounds.
 
@@ -547,7 +547,7 @@ Four-year (`2021–2024`) `float32` **Matryoshka** ('nested-doll') Earth foundat
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.29×`** (`2.29×`) · `±0.25σ` **`2.29×`** (`2.29×`) · `±0.50σ` **`3.17×`** (`2.89×`) · `±1.00σ` **`4.45×`** (`3.66×`) · `VQ-Xovr` **`6.15×`** (`4.31×`, `1.30 bits/val`).
 - **Source**: TESSERA v2 Large (`TESSERA-V-2.0-2B-L`) Quantized int8 Matryoshka Codes (grid_0.15_52.25, 2021-2024, Source Cooperative) (CC0-1.0 Public Domain (University of Cambridge / geotessera)).
 
-![tessera_v2_matryoshka_int8_4d](images/samples/tessera_v2_matryoshka_int8_4d.png)
+![tessera_v2_matryoshka_int8_4d](images/samples/tessera_v2_matryoshka_int8_4d-dark.png)
 
 Published `ADR-031 v2` `int8` quantized representation (`4 × 128 × 64 × 64`, `[year, band, y, x]`) of the same `TESSERA v2` Matryoshka cube, paired with its Matryoshka-weighted `int8` `sigma` map (`[0.84, 1.28, 1.58, 2.09, 3.67]` counts). Because integer rounding activates only once allowed error reaches `±1` count, Matryoshka weighting automatically keeps all 128 bands lossless at `±0.25σ`, keeps inner `band[0:32]` lossless at `±0.50σ`, and keeps `band[0:4]` lossless at `±1.00σ` while grading outer shells.
 
@@ -564,7 +564,7 @@ Three- and four-dimensional biological and structural-biology volumes spanning f
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`71.31×`** (`12.26×`) · `±0.25σ` **`71.31×`** (`12.26×`) · `±0.50σ` **`71.31×`** (`12.26×`) · `±1.00σ` **`71.31×`** (`12.26×`) · `VQ-Xovr` **`71.31×`** (`12.26×`, `0.45 bits/val`).
 - **Source**: Allen Mouse Brain Common Coordinate Framework v3 50 µm 3D Reference Atlas (`annotation_50.nrrd`) (CC BY 4.0 (Allen Institute for Brain Science, Wang et al., Cell 2020)).
 
-![allen_brain_ccfv3_3d](images/samples/allen_brain_ccfv3_3d.png)
+![allen_brain_ccfv3_3d](images/samples/allen_brain_ccfv3_3d-dark.png)
 
 Three-dimensional 50-micrometer neuroanatomical reference parcellation (`128 × 160 × 264` `uint32`) from the `Allen Mouse Brain Common Coordinate Framework v3` (`CCFv3`, CC BY 4.0). Voxels carry `671` arbitrary, non-consecutive 32-bit ontology structure IDs spanning `[0, 614,454,277]` across cortical layers, subcortical nuclei, and white-matter tracts — completely breaking numeric linear prediction (`±6×10⁸` differences at region borders) while remaining locally sparse (`~5–65` structures per 3D sub-chunk).
 
@@ -574,7 +574,7 @@ Three-dimensional 50-micrometer neuroanatomical reference parcellation (`128 × 
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.22×`** (`1.22×`) · `±0.25σ` **`9.86×`** (`8.91×`) · `±0.50σ` **`13.20×`** (`11.34×`) · `±1.00σ` **`17.88×`** (`14.81×`) · `VQ-Xovr` **`24.91×`** (`18.95×`, `1.28 bits/val`).
 - **Source**: EMDB EMD-17000 Cryo-EM Gold-Standard Half-Map Reconstruction (`files.wwpdb.org`, CC0) (CC0 1.0 Public Domain (EMDB / wwPDB)).
 
-![emdb_cryoem_map_3d](images/samples/emdb_cryoem_map_3d.png)
+![emdb_cryoem_map_3d](images/samples/emdb_cryoem_map_3d-dark.png)
 
 Three-dimensional cryo-electron microscopy macromolecular density volume (`128 × 128 × 128` `float32`, `EMDB EMD-17000`), reconstructed by averaging two independent half-dataset volumes `(H₁ + H₂)/2` and paired with local 3D voxel standard error `σ(z, y, x)` computed directly from the half-map difference `(H₁ − H₂)/2` (middle panel). High-contrast protein density sits in the center surrounded by vitreous-ice background noise.
 
@@ -584,7 +584,7 @@ Three-dimensional cryo-electron microscopy macromolecular density volume (`128 �
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.70×`** (`1.70×`) · `±0.25σ` **`1.70×`** (`1.70×`) · `±0.50σ` **`2.55×`** (`2.44×`) · `±1.00σ` **`3.15×`** (`2.93×`) · `VQ-Xovr` **`5.14×`** (`4.43×`, `1.56 bits/val`).
 - **Source**: HHMI Janelia OpenOrganelle jrc_hela-2 FIB-SEM s2 (AWS Open Data OME-Zarr) (CC BY 4.0 (HHMI Janelia OpenOrganelle)).
 
-![janelia_fibsem_3d](images/samples/janelia_fibsem_3d.png)
+![janelia_fibsem_3d](images/samples/janelia_fibsem_3d-dark.png)
 
 Isotropic 3D focused-ion-beam scanning electron microscopy (`FIB-SEM`) volume (`128 × 128 × 128` `uint8` at nanometer voxel pitch) of intracellular organelles (`HHMI Janelia OpenOrganelle jrc_hela-2`). Fine lipid membranes and electron shot noise produce isotropic moderate correlation (`0.73–0.77`) across all three spatial axes.
 
@@ -594,7 +594,7 @@ Isotropic 3D focused-ion-beam scanning electron microscopy (`FIB-SEM`) volume (`
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`69.23×`** (`53.01×`) · `±0.25σ` **`69.23×`** (`53.01×`) · `±0.50σ` **`69.23×`** (`53.01×`) · `±1.00σ` **`69.23×`** (`53.01×`) · `VQ-Xovr` **`69.23×`** (`53.01×`, `0.12 bits/val`).
 - **Source**: HHMI Janelia OpenOrganelle `jrc_hela-2` 4 nm FIB-SEM Organelle Ground-Truth (`crop113/all/s0`) (CC BY 4.0 (HHMI Janelia CellMap / OpenOrganelle, Heinrich et al., Nature 2021)).
 
-![janelia_organelle_seg_3d](images/samples/janelia_organelle_seg_3d.png)
+![janelia_organelle_seg_3d](images/samples/janelia_organelle_seg_3d-dark.png)
 
 Three-dimensional 4-nanometer subcellular organelle segmentation volume (`128 × 256 × 256` `uint8`) from `HHMI Janelia OpenOrganelle` (`jrc_hela-2` ground-truth `crop113`). Each voxel carries one of `13` unordered CellMap organelle codes (endoplasmic reticulum lumen and membrane, Golgi apparatus, vesicles, endosomes, lysosomes, microtubules, cytosol, and mitochondria), forming thin, tortuous 3D membrane sheets.
 
@@ -604,7 +604,7 @@ Three-dimensional 4-nanometer subcellular organelle segmentation volume (`128 ×
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.42×`** (`1.42×`) · `±0.25σ` **`3.82×`** (`3.75×`) · `±0.50σ` **`4.92×`** (`4.78×`) · `±1.00σ` **`6.64×`** (`6.34×`) · `VQ-Xovr` **`9.01×`** (`8.23×`, `1.78 bits/val`).
 - **Source**: Allen Institute for Cell Science cells3d (via scikit-image data repository) (CC0 / Allen Institute for Cell Science).
 
-![cells3d_confocal_4d](images/samples/cells3d_confocal_4d.png)
+![cells3d_confocal_4d](images/samples/cells3d_confocal_4d-dark.png)
 
 Four-dimensional two-channel spinning-disk confocal fluorescence microscopy stack (`60` focal planes × `2` stain channels × `128 × 128` pixels, `uint16`) of dividing human cells. Channel 0 labels cell membranes and channel 1 labels cell nuclei: each 3D biological structure is spatially smooth (`0.94–0.95`), whereas the two mutually exclusive stains are negatively correlated (`-0.21`).
 
@@ -614,7 +614,7 @@ Four-dimensional two-channel spinning-disk confocal fluorescence microscopy stac
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.15×`** (`2.19×`) · `±0.25σ` **`2.22×`** (`2.19×`) · `±0.50σ` **`2.57×`** (`2.19×`) · `±1.00σ` **`2.85×`** (`2.45×`) · `VQ-Xovr` **`8.05×`** (`5.94×`, `1.99 bits/val`).
 - **Source**: SLAC LCLS CXI 32-Panel CSPAD X-Ray Free-Electron Laser Diffraction (`cxif5315`, SDRBench) (SDRBench Open Scientific Benchmark (SLAC LCLS / ANL)).
 
-![exafel_diffraction_4d](images/samples/exafel_diffraction_4d.png)
+![exafel_diffraction_4d](images/samples/exafel_diffraction_4d-dark.png)
 
 Four-dimensional X-ray free-electron laser (`XFEL`) serial femtosecond crystallography detector frames (`4` X-ray pulses × `32` `CSPAD` silicon sensor tiles × `185 × 388` pixels, `uint16` `ADU`) from `SLAC LCLS CXI` (`SDRBench`), paired with per-pixel detector readout noise (`median σ = 3.19 ADU`) measured directly from the instrument's 10-pulse dark-pedestal calibration run. Smooth detector pedestals (`~1,540 ADU`) are punctuated by needle-sharp single-crystal Bragg diffraction peaks (`>16,000 ADU`).
 
@@ -631,7 +631,7 @@ Clinical and research radiology datasets spanning 2D digital X-rays, 3D abdomina
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.34×`** (`2.33×`) · `±0.25σ` **`3.55×`** (`3.49×`) · `±0.50σ` **`4.33×`** (`4.22×`) · `±1.00σ` **`5.55×`** (`5.36×`) · `VQ-Xovr` **`11.38×`** (`9.40×`, `1.41 bits/val`).
 - **Source**: Silesia Compression Corpus `x-ray` 16-bit Medical X-Ray (S. Deorowicz) (Public Compression Benchmark Corpus (Silesia Corpus)).
 
-![silesia_xray_2d](images/samples/silesia_xray_2d.png)
+![silesia_xray_2d](images/samples/silesia_xray_2d-dark.png)
 
 High-resolution 16-bit digital medical X-ray radiograph (`2,230 × 1,900` `uint16`) from the Silesia benchmark corpus. Continuous soft-tissue attenuation gradients and skeletal edges vary smoothly across the detector plane (`lag-1 correlation 1.00` on both axes) over an 11–12-bit intensity range overlaid with X-ray photon quantum mottle.
 
@@ -641,7 +641,7 @@ High-resolution 16-bit digital medical X-ray radiograph (`2,230 × 1,900` `uint1
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`5.52×`** (`5.55×`) · `±0.25σ` **`6.88×`** (`3.94×`) · `±0.50σ` **`7.79×`** (`4.20×`) · `±1.00σ` **`9.02×`** (`4.53×`) · `VQ-Xovr` **`11.48×`** (`5.06×`, `1.39 bits/val`).
 - **Source**: Clinical Abdominal X-Ray Computed Tomography (`CT_Abdo.nii.gz`, NiiVue / TCIA Open Data) (BSD-2-Clause / Open Clinical Demo (niivue-demo-images)).
 
-![medical_ct_abdo_3d](images/samples/medical_ct_abdo_3d.png)
+![medical_ct_abdo_3d](images/samples/medical_ct_abdo_3d-dark.png)
 
 Three-dimensional clinical abdominal X-ray computed tomography (`CT`) volume (`256 × 178 × 255` `int16`) stored in calibrated physical Hounsfield units (`-1000 HU` = air, `0 HU` = water, `+40..+80 HU` = liver/muscle, `>+400 HU` = cortical bone and contrast). Circular scanner field-of-view masking marks `46.9%` of exterior corners as `nodata = -1024`, while `-1000 HU` lung and surrounding air plateaus test background separation (`LPCodecD` cuts compressed size at `±0.25σ` by `44.3%` over `LPCodec1`).
 
@@ -651,7 +651,7 @@ Three-dimensional clinical abdominal X-ray computed tomography (`CT`) volume (`2
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.15×`** (`1.15×`) · `±0.25σ` **`15.38×`** (`15.86×`) · `±0.50σ` **`19.87×`** (`20.58×`) · `±1.00σ` **`27.32×`** (`27.60×`) · `VQ-Xovr` **`53.12×`** (`43.98×`, `1.20 bits/val`).
 - **Source**: Zenodo 19086853 Multi-Coil Free-Breathing Breast MRI k-space (Isaieva et al., MRM 2023) (CC BY 4.0 (Zenodo)).
 
-![mri_kspace_complex_3d](images/samples/mri_kspace_complex_3d.png)
+![mri_kspace_complex_3d](images/samples/mri_kspace_complex_3d-dark.png)
 
 Raw multi-coil magnetic resonance scanner measurements (`8` receiver coils × `320 × 256` spatial-frequency samples, `complex128`) from free-breathing breast `MRI` (`Zenodo 19086853`). Signal amplitude spans six orders of magnitude from the central `k = 0` peak to outer thermal-noise corners, while an off-center field of view multiplies adjacent samples by a ~`107°` phase rotation per step (`ρ(Re) = -0.17` vs. `|ρ_C| = 0.53`).
 
@@ -661,7 +661,7 @@ Raw multi-coil magnetic resonance scanner measurements (`8` receiver coils × `3
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.94×`** (`2.97×`) · `±0.25σ` **`4.59×`** (`4.63×`) · `±0.50σ` **`5.56×`** (`5.63×`) · `±1.00σ` **`6.95×`** (`7.26×`) · `VQ-Xovr` **`9.55×`** (`9.84×`, `1.68 bits/val`).
 - **Source**: OpenNeuro ds000001 sub-01 T1w Structural Brain MRI (AWS Open Data) (CC0 / PDDL (OpenNeuro)).
 
-![openneuro_mri_t1w_3d](images/samples/openneuro_mri_t1w_3d.png)
+![openneuro_mri_t1w_3d](images/samples/openneuro_mri_t1w_3d-dark.png)
 
 Three-dimensional structural T1-weighted brain `MRI` scan (`128 × 160 × 160` `int16`, `OpenNeuro`), with `12.2%` zeroed background outside the head (`nodata = 0`). Gray matter, white matter, and cerebrospinal fluid vary smoothly in all three anatomical directions (`0.94–0.96`), while scanner zero-padding in frequency space smooths pixel-to-pixel coil noise.
 
@@ -671,7 +671,7 @@ Three-dimensional structural T1-weighted brain `MRI` scan (`128 × 160 × 160` `
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.32×`** (`1.31×`) · `±0.25σ` **`5.89×`** (`4.40×`) · `±0.50σ` **`7.11×`** (`5.01×`) · `±1.00σ` **`8.87×`** (`5.71×`) · `VQ-Xovr` **`20.19×`** (`8.45×`, `1.59 bits/val`).
 - **Source**: OpenNeuro ds003990 sub-01 7T T2*w Complex Brain MRI (part-mag + part-phase, AWS Open Data) (CC0 (OpenNeuro)).
 
-![openneuro_mri_t2star_complex_3d](images/samples/openneuro_mri_t2star_complex_3d.png)
+![openneuro_mri_t2star_complex_3d](images/samples/openneuro_mri_t2star_complex_3d-dark.png)
 
 High-field 7-Tesla 3D complex-valued brain `MRI` volume (`28 × 256 × 256` `complex64`, `OpenNeuro ds003990`) combining anatomical magnitude with magnetic-susceptibility phase (`6.0%` exact `0+0j` exterior air). Unlike raw `k`-space, image-domain real and imaginary parts are both spatially smooth (`0.98` in-plane, `0.82` through-plane) apart from localized `±π` phase wraps along veins and air-tissue sinuses.
 
@@ -681,7 +681,7 @@ High-field 7-Tesla 3D complex-valued brain `MRI` volume (`28 × 256 × 256` `com
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`5.28×`** (`5.28×`) · `±0.25σ` **`7.40×`** (`5.11×`) · `±0.50σ` **`9.69×`** (`4.57×`) · `±1.00σ` **`11.85×`** (`3.50×`) · `VQ-Xovr` **`14.87×`** (`2.49×`, `1.08 bits/val`).
 - **Source**: Silesia Compression Corpus `mr` DICOM 16-bit Cranial MRI (S. Deorowicz) (Public Compression Benchmark Corpus (Silesia Corpus)).
 
-![silesia_mr_3d](images/samples/silesia_mr_3d.png)
+![silesia_mr_3d](images/samples/silesia_mr_3d-dark.png)
 
 Nineteen-slice 3D clinical head magnetic resonance volume (`19 × 512 × 512` `uint16`) from the Silesia corpus. Unmasked exterior air around the skull occupies `28.1%` exact `0` voxels plus low-level Rayleigh coil noise, making this a sensitive detector for open-loop dither chatter on zero-clamped backgrounds (`LPCodecD` `7.45×` vs. `LPCodec1` `5.11×` at `±0.25σ`).
 
@@ -691,7 +691,7 @@ Nineteen-slice 3D clinical head magnetic resonance volume (`19 × 512 × 512` `u
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`28.64×`** (`14.56×`) · `±0.25σ` **`28.64×`** (`14.56×`) · `±0.50σ` **`28.64×`** (`14.56×`) · `±1.00σ` **`28.64×`** (`14.56×`) · `VQ-Xovr` **`28.64×`** (`14.56×`, `0.28 bits/val`).
 - **Source**: TotalSegmentator 3D Multi-Organ Clinical CT Segmentation (Wasserthal et al., Radiology: AI 2023) (Apache-2.0 / CC BY 4.0 (University Hospital Basel TotalSegmentator)).
 
-![totalseg_ct_organs_3d](images/samples/totalseg_ct_organs_3d.png)
+![totalseg_ct_organs_3d](images/samples/totalseg_ct_organs_3d-dark.png)
 
 Three-dimensional clinical CT multi-organ anatomical segmentation (`112 × 101 × 122` `uint8`) from `TotalSegmentator` (University Hospital Basel, CC BY 4.0). Each voxel stores one of `62` unordered anatomical structure IDs in `[0, 117]` covering visceral organs, individual vertebrae, left/right ribs, major blood vessels, and trunk muscles.
 
@@ -701,7 +701,7 @@ Three-dimensional clinical CT multi-organ anatomical segmentation (`112 × 101 �
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.89×`** (`2.89×`) · `±0.25σ` **`4.73×`** (`4.69×`) · `±0.50σ` **`6.44×`** (`6.35×`) · `±1.00σ` **`8.39×`** (`8.20×`) · `VQ-Xovr` **`9.97×`** (`9.69×`, `1.60 bits/val`).
 - **Source**: OpenNeuro ds000105 sub-1 Functional BOLD Brain MRI (AWS Open Data) (CC0 / PDDL (OpenNeuro)).
 
-![openneuro_fmri_bold_4d](images/samples/openneuro_fmri_bold_4d.png)
+![openneuro_fmri_bold_4d](images/samples/openneuro_fmri_bold_4d-dark.png)
 
 Four-dimensional resting-state functional brain `MRI` (`fMRI`) time series (`121` whole-brain volumes × `32 × 48 × 40` `int16` voxels, `2.5%` `nodata = 0`). Blood-oxygenation-level-dependent (`BOLD`) physiological fluctuations alter each voxel by less than `1–2%` around its static anatomical baseline, giving `1.00` correlation along time alongside `0.96–0.97` 3D spatial correlation.
 
@@ -718,7 +718,7 @@ Observational astronomy arrays across gravitational-wave interferometry, exoplan
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.22×`** (`1.22×`) · `±0.25σ` **`6.42×`** (`6.40×`) · `±0.50σ` **`7.13×`** (`7.11×`) · `±1.00σ` **`8.03×`** (`8.00×`) · `VQ-Xovr` **`54.32×`** (`40.73×`, `1.18 bits/val`).
 - **Source**: LIGO/Virgo GWOSC GW150914 Hanford H1 16 kHz Strain (GWTC-1 v3) (CC BY 4.0 (Gravitational Wave Open Science Center)).
 
-![ligo_gw150914_strain_1d](images/samples/ligo_gw150914_strain_1d.png)
+![ligo_gw150914_strain_1d](images/samples/ligo_gw150914_strain_1d-dark.png)
 
 Thirty-two seconds of `16,384 Hz` laser-interferometer dimensionless gravitational-wave strain (`524,288` `float64` samples) recorded by the `LIGO` Hanford detector around binary-black-hole merger `GW150914`. Large low-frequency ground-motion microseisms (`< 20 Hz`) give `0.996` sample-to-sample correlation while the astrophysical `50–400 Hz` sensitivity bucket sits four orders of magnitude lower in amplitude (`σ ≈ 1.5 × 10⁻²²`).
 
@@ -728,7 +728,7 @@ Thirty-two seconds of `16,384 Hz` laser-interferometer dimensionless gravitation
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.18×`** (`2.18×`) · `±0.25σ` **`10.14×`** (`9.65×`) · `±0.50σ` **`13.71×`** (`12.62×`) · `±1.00σ` **`19.26×`** (`17.32×`) · `VQ-Xovr` **`30.69×`** (`22.13×`, `1.04 bits/val`).
 - **Source**: NASA MAST TESS Sector 1 TIC 25155310 (WASP-18b) 2-min Light Curve (`stpubdata` AWS Open Data) (Public Domain (NASA / MIT / STScI MAST)).
 
-![tess_wasp18b_lc_1d](images/samples/tess_wasp18b_lc_1d.png)
+![tess_wasp18b_lc_1d](images/samples/tess_wasp18b_lc_1d-dark.png)
 
 Twenty-eight-day, 2-minute-cadence space-photometry brightness series (`20,076` `float32` samples in electrons/s, `9.0%` `NaN` during spacecraft momentum dumps) of exoplanet host star `WASP-18` from NASA `TESS`, paired with mission pipeline photon-and-readout uncertainties (`PDCSAP_FLUX_ERR`, median `12.6 e⁻/s`). Periodic `~1%` brightness dips every `22.6 hours` trace transits of the close-in giant planet `WASP-18b`.
 
@@ -738,7 +738,7 @@ Twenty-eight-day, 2-minute-cadence space-photometry brightness series (`20,076` 
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.21×`** (`1.21×`) · `±0.25σ` **`8.65×`** (`8.49×`) · `±0.50σ` **`11.54×`** (`11.22×`) · `±1.00σ` **`16.11×`** (`15.69×`) · `VQ-Xovr` **`26.01×`** (`20.51×`, `1.23 bits/val`).
 - **Source**: NASA LAMBDA WMAP DR5 9-Year W-Band (94 GHz) Sky Map (HEALPix r9 Nside=512 NESTED) (Public Domain (NASA GSFC LAMBDA)).
 
-![wmap_cmb_healpix_1d](images/samples/wmap_cmb_healpix_1d.png)
+![wmap_cmb_healpix_1d](images/samples/wmap_cmb_healpix_1d-dark.png)
 
 Full-sky `94 GHz` cosmic microwave background temperature-anisotropy map (`1,048,576` `float32` pixels in millikelvin) from NASA's 9-year `WMAP` release, paired with per-pixel radiometer noise `σ_0 / √N_obs` and stored in 1D `HEALPix NESTED` (hierarchical Z-order quadtree) pixel numbering (`lag-1 correlation 0.69`), combining zero-crossing primordial fluctuations with bright Galactic plane and point-source peaks.
 
@@ -748,7 +748,7 @@ Full-sky `94 GHz` cosmic microwave background temperature-anisotropy map (`1,048
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.62×`** (`2.61×`) · `±0.25σ` **`38.26×`** (`3.66×`) · `±0.50σ` **`50.89×`** (`3.75×`) · `±1.00σ` **`72.94×`** (`3.83×`) · `VQ-Xovr` **`148.99×`** (`3.91×`, `0.43 bits/val`).
 - **Source**: CHIME/FRB Catalog 1 FRB20180911A Calibrated Dynamic Spectrum (CANFAR DOI 10.11570/21.0007) (CHIME/FRB Public Data Release (CANFAR Data Citation DOI 10.11570/21.0007)).
 
-![chime_frb_waterfall_2d](images/samples/chime_frb_waterfall_2d.png)
+![chime_frb_waterfall_2d](images/samples/chime_frb_waterfall_2d-dark.png)
 
 Dispersion-corrected radio dynamic spectrum (`8,192` frequency channels across `400–800 MHz` × `96` millisecond time bins, `float64`) of extragalactic Fast Radio Burst `FRB20180911A` from `CHIME/FRB`. Human television and cellular interference excises `55.4%` of frequency rows as contiguous `NaN` stripes, while clean channels contain uncorrelated zero-mean radiometer noise (`ρ = 0.00`) plus the brief dispersed burst.
 
@@ -758,7 +758,7 @@ Dispersion-corrected radio dynamic spectrum (`8,192` frequency channels across `
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.48×`** (`1.48×`) · `±0.25σ` **`9.68×`** (`8.44×`) · `±0.50σ` **`12.30×`** (`10.55×`) · `±1.00σ` **`16.78×`** (`13.83×`) · `VQ-Xovr` **`27.62×`** (`20.54×`, `1.16 bits/val`).
 - **Source**: DESI Early Data Release SV3 Dark Tile 25909 Blue Coadd Spectra (`coadd-sv3-dark-25909.fits`) (CC BY 4.0 (DESI Collaboration / NOIRLab / NERSC)).
 
-![desi_galaxy_spectra_2d](images/samples/desi_galaxy_spectra_2d.png)
+![desi_galaxy_spectra_2d](images/samples/desi_galaxy_spectra_2d-dark.png)
 
 Seven hundred fifty optical fiber spectra (`750` galaxies/quasars × `2,751` blue-arm wavelength bins spanning `3600–5800 Å`, `float32`) from the Dark Energy Spectroscopic Instrument (`DESI` Early Data Release), paired with per-wavelength inverse-variance noise `σ = 1/√B_IVAR` (`19.7%` masked `NaN` fibers). Adjacent fibers target unrelated galaxies (`target` correlation `0.01`), whereas each spectrum is continuous along wavelength (`0.64`) with sharp emission lines.
 
@@ -768,7 +768,7 @@ Seven hundred fifty optical fiber spectra (`750` galaxies/quasars × `2,751` blu
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.61×`** (`1.61×`) · `±0.25σ` **`8.11×`** (`8.13×`) · `±0.50σ` **`10.30×`** (`10.29×`) · `±1.00σ` **`13.10×`** (`12.99×`) · `VQ-Xovr` **`16.37×`** (`16.15×`, `1.96 bits/val`).
 - **Source**: STScI MAST JWST ERO jw02736 SMACS J0723.3-7327 NIRCam L3 (F277W/F356W/F444W, AWS Open Data) (Public Domain (NASA / ESA / CSA / STScI MAST)).
 
-![jwst_smacs0723_nircam_3d](images/samples/jwst_smacs0723_nircam_3d.png)
+![jwst_smacs0723_nircam_3d](images/samples/jwst_smacs0723_nircam_3d-dark.png)
 
 Three-filter near-infrared image cube (`F277W, F356W, F444W`, `3 × 512 × 512` `float32` in `MJy/sr`) of gravitationally lensed galaxy cluster `SMACS J0723.3-7327` from the James Webb Space Telescope (`JWST`), paired with the pipeline's per-pixel detector+photon `ERR` cube. Over `85%` of pixels lie near a faint zodiacal-light sky floor (`σ ≈ 0.002 MJy/sr`), punctuated by foreground stars over `100,000×` brighter (`374 MJy/sr`).
 
@@ -778,7 +778,7 @@ Three-filter near-infrared image cube (`F277W, F356W, F444W`, `3 × 512 × 512` 
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`2.20×`** (`2.19×`) · `±0.25σ` **`14.72×`** (`14.80×`) · `±0.50σ` **`18.97×`** (`18.81×`) · `±1.00σ` **`25.36×`** (`24.08×`) · `VQ-Xovr` **`33.18×`** (`30.11×`, `0.96 bits/val`).
 - **Source**: STScI MAST JWST ERO jw02732 Stephan's Quintet MIRI MRS CH1-short IFU Cube (AWS Open Data) (Public Domain (NASA / ESA / CSA / STScI MAST)).
 
-![jwst_stephans_quintet_ifu_3d](images/samples/jwst_stephans_quintet_ifu_3d.png)
+![jwst_stephans_quintet_ifu_3d](images/samples/jwst_stephans_quintet_ifu_3d-dark.png)
 
 Mid-infrared 3D integral-field spectroscopy cube (`1,050` wavelength channels × `43 × 47` sky spaxels, `float32` in `MJy/sr`) of the active galactic nucleus `NGC 7319` in Stephan's Quintet (`JWST MIRI MRS`), paired with its 3D `ERR` uncertainty cube. The rotated sky footprint leaves `44.8%` `NaN` border voxels, while valid spaxels combine `1.00` spectral continuity, bright shock-excited emission lines, and zero-crossing halo noise.
 
@@ -788,7 +788,7 @@ Mid-infrared 3D integral-field spectroscopy cube (`1,050` wavelength channels ×
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.84×`** (`1.83×`) · `±0.25σ` **`12.76×`** (`12.56×`) · `±0.50σ` **`16.66×`** (`16.34×`) · `±1.00σ` **`23.02×`** (`22.34×`) · `VQ-Xovr` **`39.80×`** (`32.78×`, `0.80 bits/val`).
 - **Source**: NRAO XRADIO MeasurementSet v4 ALMA Band 7 Antennae Galaxies CO(3-2) Visibilities (ps.zarr) (ALMA / NRAO Public Test Archive (XRADIO MSv4)).
 
-![alma_antennae_vis_4d](images/samples/alma_antennae_vis_4d.png)
+![alma_antennae_vis_4d](images/samples/alma_antennae_vis_4d-dark.png)
 
 Four-dimensional millimeter-wave radio-interferometer visibility tensor (`70` time integrations × `86` antenna-pair baselines × `96` spectral channels across the `CO(3–2)` molecular line × `2` polarizations, `complex64`) of colliding galaxies `NGC 4038/4039` from `ALMA` (`NRAO XRADIO MeasurementSet v4`, `34.9%` `NaN`-flagged baselines). Visibility magnitudes correlate strongly (`0.80`) while interferometer phases rotate across baselines and frequency.
 
@@ -798,7 +798,7 @@ Four-dimensional millimeter-wave radio-interferometer visibility tensor (`70` ti
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.40×`** (`1.39×`) · `±0.25σ` **`10.11×`** (`6.22×`) · `±0.50σ` **`13.45×`** (`7.40×`) · `±1.00σ` **`19.66×`** (`9.02×`) · `VQ-Xovr` **`30.35×`** (`11.27×`, `1.05 bits/val`).
 - **Source**: NASA HelioCloud SDOML v2 SDO/HMI Photospheric Vector Magnetogram (2014 Solar Max, AWS Open Data) (CC BY 4.0 / NASA SDO & FDL SDOML v2).
 
-![sdo_hmi_bvec_4d](images/samples/sdo_hmi_bvec_4d.png)
+![sdo_hmi_bvec_4d](images/samples/sdo_hmi_bvec_4d-dark.png)
 
 Three-hour (`15` twelve-minute frames × `3` vector field components `[Bx, By, Bz]` × `256 × 256` pixels, `float32` in Gauss) solar photospheric vector magnetogram from NASA's Solar Dynamics Observatory (`SDO/HMI`), straddling an active sunspot group (`±2,300 G`) and `14.3%` circular off-limb space (`nodata = 0.0`). Fine quiet-Sun magnetic granulation crosses zero every few pixels (`spatial correlation 0.22`), with distinct noise floors between line-of-sight and transverse field components.
 
@@ -815,7 +815,7 @@ Continuous solid-Earth and deep-ocean wavefield recordings: a 256 kHz cabled-obs
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`3.51×`** (`3.51×`) · `±0.25σ` **`7.64×`** (`7.61×`) · `±0.50σ` **`9.72×`** (`9.67×`) · `±1.00σ` **`13.04×`** (`12.73×`) · `VQ-Xovr` **`23.64×`** (`19.34×`, `1.35 bits/val`).
 - **Source**: MBARI MARS Deep-Ocean Cabled Observatory 256 kHz Passive Acoustic Hydrophone (AWS Open Data) (CC BY 4.0 (Monterey Bay Aquarium Research Institute)).
 
-![mbari_hydrophone_1d](images/samples/mbari_hydrophone_1d.png)
+![mbari_hydrophone_1d](images/samples/mbari_hydrophone_1d-dark.png)
 
 Eight-second (`2,097,152`-sample) continuous `256 kHz` deep-sea passive acoustic pressure waveform recorded at `891 m` depth on Monterey Canyon's cabled `MARS` observatory (`MBARI`, exact signed 24-bit `PCM` samples stored in `int32`). Combines a static sensor DC offset (`-30,675` counts), smooth low-frequency ocean microseisms and shipping (`lag-1 correlation 0.99`), and broadband ultrasonic ambient acoustic noise up to `128 kHz`.
 
@@ -825,7 +825,7 @@ Eight-second (`2,097,152`-sample) continuous `256 kHz` deep-sea passive acoustic
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.31×`** (`1.31×`) · `±0.25σ` **`6.63×`** (`6.58×`) · `±0.50σ` **`8.18×`** (`8.08×`) · `±1.00σ` **`10.27×`** (`9.92×`) · `VQ-Xovr` **`19.78×`** (`17.54×`, `1.62 bits/val`).
 - **Source**: DOE OEDI PoroTomo Natural Laboratory Borehole Fiber-Optic DAS (`iDAS025`, Brady Hot Springs NV) (CC BY 4.0 / US DOE Open Energy Data Initiative (AWS Open Data)).
 
-![porotomo_das_2d](images/samples/porotomo_das_2d.png)
+![porotomo_das_2d](images/samples/porotomo_das_2d-dark.png)
 
 Four-second (`4,096` millisecond samples × `384` depth channels at `~1 m` spacing, `float32`) vertical borehole fiber-optic Distributed Acoustic Sensing (`DAS`) strain-rate recording from the `DOE PoroTomo` geothermal laboratory at Brady Hot Springs, Nevada. Laser interferometry along an optical fiber turns the cable into a dense seismic array where propagating seismic wavefronts correlate strongly across adjacent depth channels (`0.97`) and time (`0.84`).
 
@@ -842,7 +842,7 @@ Three-dimensional partial-differential-equation simulation cubes from the Depart
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.46×`** (`1.46×`) · `±0.25σ` **`12.20×`** (`11.61×`) · `±0.50σ` **`13.26×`** (`12.41×`) · `±1.00σ` **`14.38×`** (`13.37×`) · `VQ-Xovr` **`26.13×`** (`25.85×`, `2.45 bits/val`).
 - **Source**: DOE SDRBench LLNL Miranda Rayleigh-Taylor Instability DNS (`density`, float64) (SDRBench Open Scientific Benchmark (LLNL / ANL)).
 
-![miranda_density_3d](images/samples/miranda_density_3d.png)
+![miranda_density_3d](images/samples/miranda_density_3d-dark.png)
 
 Three-dimensional double-precision (`float64`) fluid density slab (`12 × 384 × 384`) across the active turbulent mixing layer of a Rayleigh–Taylor hydrodynamic instability simulated with Lawrence Livermore National Laboratory's `Miranda` code (`DOE SDRBench`). Buoyant mushroom plumes and Kelvin–Helmholtz vortices between light (`ρ = 1.0`) and heavy (`ρ = 3.0`) fluids produce ultra-smooth high-order PDE solutions (`lag-1 correlation 0.99–1.00` on all three axes).
 
@@ -852,7 +852,7 @@ Three-dimensional double-precision (`float64`) fluid density slab (`12 × 384 ×
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.58×`** (`1.57×`) · `±0.25σ` **`4.33×`** (`4.37×`) · `±0.50σ` **`5.00×`** (`5.06×`) · `±1.00σ` **`5.90×`** (`5.98×`) · `VQ-Xovr` **`20.74×`** (`21.39×`, `1.54 bits/val`).
 - **Source**: DOE SDRBench LBNL NYX Cosmological Hydrodynamics (`baryon_density`, 512^3 AMR) (SDRBench Open Scientific Benchmark (LBNL / ANL)).
 
-![nyx_baryon_density_3d](images/samples/nyx_baryon_density_3d.png)
+![nyx_baryon_density_3d](images/samples/nyx_baryon_density_3d-dark.png)
 
 Three-dimensional cosmological hydrodynamics slab (`8 × 512 × 512` `float32`) of dimensionless baryon overdensity `ρ_b / ρ̄_b` from Lawrence Berkeley National Laboratory's `NYX` adaptive-mesh code (`DOE SDRBench`). Strictly positive densities span five orders of magnitude from smooth underdense cosmic voids (`0.14`) across intersecting filament sheets up to collapsed galaxy-cluster halo cores (`14,130`), testing proportional relative-error bounds.
 
@@ -869,7 +869,7 @@ Long one-dimensional sensor-log columns (`823,743` rows each) recording event an
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`7.49×`** (`2.25×`) · `±0.25σ` **`7.49×`** (`2.25×`) · `±0.50σ` **`7.49×`** (`2.25×`) · `±1.00σ` **`7.49×`** (`2.25×`) · `VQ-Xovr` **`7.49×`** (`2.25×`, `8.54 bits/val`).
 - **Source**: Devin R. Smith / PCodec Air Quality Parquet `KafkaTimestamp` (Public Benchmark Dataset (pcodec/pcodec, arXiv:2502.06112)).
 
-![pco_airq_kafkats_1d](images/samples/pco_airq_kafkats_1d.png)
+![pco_airq_kafkats_1d](images/samples/pco_airq_kafkats_1d-dark.png)
 
 Message-broker ingestion timestamps (`823,743` `int64` nanosecond values) from a long-running particulate-matter air-quality stream (`PCodec` benchmark). Every timestamp is an exact integer multiple of `1,000,000 ns` (`1 ms` clock resolution), and network batching clusters inter-event steps around `~0, 1, 2, or 3` sensor intervals — directly exercising `LPCodecD`'s binary greatest-common-divisor (`IntMult`) scaling (`7.49×` vs. `LPCodec1` `2.25×`).
 
@@ -879,7 +879,7 @@ Message-broker ingestion timestamps (`823,743` `int64` nanosecond values) from a
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`3.02×`** (`2.33×`) · `±0.25σ` **`3.50×`** (`3.48×`) · `±0.50σ` **`4.59×`** (`4.55×`) · `±1.00σ` **`6.26×`** (`6.12×`) · `VQ-Xovr` **`10.52×`** (`9.18×`, `1.52 bits/val`).
 - **Source**: Devin R. Smith / PCodec Air Quality Parquet `p_0_3` (Public Benchmark Dataset (pcodec/pcodec, arXiv:2502.06112)).
 
-![pco_airq_p03_1d](images/samples/pco_airq_p03_1d.png)
+![pco_airq_p03_1d](images/samples/pco_airq_p03_1d-dark.png)
 
 Raw `0.3 µm` optical particle counter column (`823,743` `int16` rows) from the same air-quality sensor table. Sensor firmware reports values strictly as exact integer multiples of `3` (`0, 3, 6, 9, ...`), testing automatic integer stride detection alongside slow atmospheric aerosol trends (`lag-1 correlation 1.00`).
 
@@ -889,7 +889,7 @@ Raw `0.3 µm` optical particle counter column (`823,743` `int16` rows) from the 
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`11.47×`** (`11.25×`) · `±0.25σ` **`11.48×`** (`11.25×`) · `±0.50σ` **`11.48×`** (`11.25×`) · `±1.00σ` **`11.48×`** (`11.25×`) · `VQ-Xovr` **`23.27×`** (`12.05×`, `0.69 bits/val`).
 - **Source**: Devin R. Smith / PCodec Air Quality Parquet `pm_2_5` (Public Benchmark Dataset (pcodec/pcodec, arXiv:2502.06112)).
 
-![pco_airq_pm25_1d](images/samples/pco_airq_pm25_1d.png)
+![pco_airq_pm25_1d](images/samples/pco_airq_pm25_1d-dark.png)
 
 Derived fine particulate matter concentration (`PM2.5` in integer `µg/m³`, `823,743` `int16` rows, `12.0%` exact `0` clean-air readings) from the same sensor log. Slowly varying pollution episodes produce long integer staircase runs of identical or `±1` adjacent readings (`11.46×` lossless compression).
 
@@ -899,7 +899,7 @@ Derived fine particulate matter concentration (`PM2.5` in integer `µg/m³`, `82
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`3.39×`** (`2.22×`) · `±0.25σ` **`3.39×`** (`2.22×`) · `±0.50σ` **`3.39×`** (`2.22×`) · `±1.00σ` **`3.39×`** (`2.22×`) · `VQ-Xovr` **`3.39×`** (`2.22×`, `18.86 bits/val`).
 - **Source**: Devin R. Smith / PCodec Air Quality Parquet `timestamp` (Public Benchmark Dataset (pcodec/pcodec, arXiv:2502.06112)).
 
-![pco_airq_timestamp_1d](images/samples/pco_airq_timestamp_1d.png)
+![pco_airq_timestamp_1d](images/samples/pco_airq_timestamp_1d-dark.png)
 
 Device-side event clock column (`823,743` `int64` nanosecond values) paired with `pco_airq_kafkats_1d`. All timestamps are exact multiples of `1,000 ns` (`1 µs` resolution) advancing at a steady `~2.3 s` sensor cadence punctuated by occasional multi-minute power/telemetry gaps (`LPCodecD` `3.39×` vs. `LPCodec1` `2.22×`).
 
@@ -916,7 +916,7 @@ Passive acoustic biodiversity monitoring and reference audio waveforms: a 60-sec
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.77×`** (`1.77×`) · `±0.25σ` **`5.03×`** (`4.92×`) · `±0.50σ` **`6.89×`** (`6.63×`) · `±1.00σ` **`10.09×`** (`9.01×`) · `VQ-Xovr` **`18.43×`** (`11.83×`, `0.87 bits/val`).
 - **Source**: Point Abbaye Autonomous AudioMoth 48 kHz Avian Stopover Habitat Monitoring (`day263_rec3_earlyMay_e11.wav`, DOI 10.5281/zenodo.3964574) (CC BY 4.0 (Roark & Gaul 2020; AudioMoth 48 kHz biodiversity PAM)).
 
-![pam_audiomoth_bird_1d](images/samples/pam_audiomoth_bird_1d.png)
+![pam_audiomoth_bird_1d](images/samples/pam_audiomoth_bird_1d-dark.png)
 
 Sixty-second (`2,880,000`-sample) `48 kHz` 16-bit autonomous field recording (`int16`) from an Open Acoustic Devices `AudioMoth` passive acoustic monitoring unit deployed in migratory bird stopover forest habitat in Michigan (`Roark & Gaul 2020`, matching the global `48 kHz` audible soundscape schedule of the `LIFEPLAN` biodiversity survey). Narrowband `2–7 kHz` songbird vocalizations ride atop high-frequency analog `MEMS` microphone self-noise.
 
@@ -926,7 +926,7 @@ Sixty-second (`2,880,000`-sample) `48 kHz` 16-bit autonomous field recording (`i
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.71×`** (`1.71×`) · `±0.25σ` **`3.55×`** (`3.50×`) · `±0.50σ` **`4.46×`** (`4.36×`) · `±1.00σ` **`5.91×`** (`5.64×`) · `VQ-Xovr` **`10.14×`** (`8.80×`, `1.58 bits/val`).
 - **Source**: Ultrasonic 375 kHz Bat Echolocation & Madagascar Xanthopan praedicta Bioacoustics (`Xpraedicta11a.wav`, Dryad DOI 10.5061/dryad.6djh9w133 / Zenodo 6395164) (CC0 1.0 Public Domain (Rubin et al., Proc. R. Soc. B / Dryad)).
 
-![pam_bat_ultrasound_1d](images/samples/pam_bat_ultrasound_1d.png)
+![pam_bat_ultrasound_1d](images/samples/pam_bat_ultrasound_1d-dark.png)
 
 Ultrasonic `375 kHz` 16-bit bioacoustics recording (`3,653,632` `int16` samples, `9.74 s`, `Rubin et al. 2022`) capturing `20–120 kHz` bat echolocation sweeps and sonar-jamming ultrasonic clicks of Darwin's hawkmoth (*Xanthopan praedicta*, Madagascar), representing the `~384 kHz` ultrasonic biodiversity recording regime where autonomous field sensors generate up to `1 GB/day` per recorder.
 
@@ -936,7 +936,7 @@ Ultrasonic `375 kHz` 16-bit bioacoustics recording (`3,653,632` `int16` samples,
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.74×`** (`1.74×`) · `±0.25σ` **`2.32×`** (`2.30×`) · `±0.50σ` **`2.76×`** (`2.73×`) · `±1.00σ` **`3.25×`** (`3.20×`) · `VQ-Xovr` **`8.85×`** (`7.89×`, `1.81 bits/val`).
 - **Source**: Xiph.org Elephants Dream 48 kHz 16-bit Left-Channel Mono PCM (`t = 120s..180s`) (CC BY 2.5 (Blender Foundation / Xiph.org Test Media)).
 
-![xiph_ed_audio_mono_1d](images/samples/xiph_ed_audio_mono_1d.png)
+![xiph_ed_audio_mono_1d](images/samples/xiph_ed_audio_mono_1d-dark.png)
 
 Sixty-second (`2,880,000`-sample) `48 kHz` 16-bit signed integer mono audio excerpt (`t = 120..180 s`) from the *Elephants Dream* open-movie soundtrack (`Xiph.org`). Combines quiet dialogue/ambient passages, tonal harmonic oscillations (`lag-1 correlation 0.98`), and percussive broadband transients.
 
@@ -946,7 +946,7 @@ Sixty-second (`2,880,000`-sample) `48 kHz` 16-bit signed integer mono audio exce
 - **Phase-1A Compression (`LPCodecD` vs. `LPCodec1`)**: Lossless **`1.82×`** (`1.82×`) · `±0.25σ` **`2.46×`** (`2.44×`) · `±0.50σ` **`2.95×`** (`2.91×`) · `±1.00σ` **`3.51×`** (`3.43×`) · `VQ-Xovr` **`9.33×`** (`8.11×`, `1.72 bits/val`).
 - **Source**: Xiph.org Elephants Dream 48 kHz 16-bit Stereo PCM (`t = 120s..180s`) (CC BY 2.5 (Blender Foundation / Xiph.org Test Media)).
 
-![xiph_ed_audio_stereo_2d](images/samples/xiph_ed_audio_stereo_2d.png)
+![xiph_ed_audio_stereo_2d](images/samples/xiph_ed_audio_stereo_2d-dark.png)
 
 Two-channel stereo (`2,880,000 × 2` `[sample, channel]`, `int16`) version of the same 60-second `48 kHz` soundtrack excerpt. Strong temporal smoothness along `sample` (`0.98`) pairs with moderate left-right inter-channel correlation (`0.46`) from wide stereo panning and reverberation.
 
