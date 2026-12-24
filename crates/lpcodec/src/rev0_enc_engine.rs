@@ -21009,7 +21009,11 @@ pub(crate) mod nd {
             }
             let r64_perm = chunk_key.map(|ck| {
                 let r64_orig = fill_subchunk_global_r64(ck, full_strides, origin, sc_shape);
-                permute_slice(&r64_orig, sc_shape, &plan.perm)
+                if plan.perm.iter().enumerate().all(|(d, &p)| d == p) {
+                    r64_orig
+                } else {
+                    permute_slice(&r64_orig, sc_shape, &plan.perm)
+                }
             });
             let err_perm = err_map.map(|em| {
                 extract_subchunk_max_err_perm(
@@ -21743,32 +21747,45 @@ pub(crate) mod nd {
             (0..total_jobs).map(run_job).collect()
         } else {
             let n_workers = config.num_threads.min(total_jobs).min(64);
-            let chunk_sz = total_jobs.div_ceil(n_workers);
-            std::thread::scope(|s| {
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let mut slots: Vec<Option<EncodedTileResult>> = (0..total_jobs).map(|_| None).collect();
+            let parts: Vec<Vec<(usize, EncodedTileResult)>> = std::thread::scope(|s| {
                 let mut handles = Vec::with_capacity(n_workers);
-                for w in 0..n_workers {
-                    let j0 = w * chunk_sz;
-                    let j1 = ((w + 1) * chunk_sz).min(total_jobs);
-                    if j0 >= j1 {
-                        break;
-                    }
-                    let h = std::thread::Builder::new().spawn_scoped(s, move || {
-                        (j0..j1).map(run_job).collect::<Vec<_>>()
-                    });
-                    handles.push((j0, j1, h));
-                }
-                let mut merged = Vec::with_capacity(total_jobs);
-                for (j0, j1, h) in handles {
-                    match h {
-                        Ok(handle) => match handle.join() {
-                            Ok(part) => merged.extend(part),
-                            Err(_) => merged.extend((j0..j1).map(run_job)),
-                        },
-                        Err(_) => merged.extend((j0..j1).map(run_job)),
+                for _ in 0..n_workers {
+                    let next_ref = &next;
+                    let run_ref = &run_job;
+                    if let Ok(h) = std::thread::Builder::new().spawn_scoped(s, move || {
+                        let mut local = Vec::new();
+                        loop {
+                            let j = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if j >= total_jobs {
+                                break;
+                            }
+                            local.push((j, run_ref(j)));
+                        }
+                        local
+                    }) {
+                        handles.push(h);
                     }
                 }
-                merged
-            })
+                let mut collected = Vec::with_capacity(handles.len());
+                for h in handles {
+                    if let Ok(part) = h.join() {
+                        collected.push(part);
+                    }
+                }
+                collected
+            });
+            for part in parts {
+                for (j, res) in part {
+                    slots[j] = Some(res);
+                }
+            }
+            slots
+                .into_iter()
+                .enumerate()
+                .map(|(j, opt)| opt.unwrap_or_else(|| run_job(j)))
+                .collect()
         };
         let mut by_plan = Vec::with_capacity(n_plans);
         let mut iter = flat.into_iter();
@@ -21845,18 +21862,82 @@ pub(crate) mod nd {
             let mut best_cost = u64::MAX;
             let mut best_next_states = None;
 
-            for ci in 0..remaining.len() {
-                let mut total_cost = 0u64;
-                let mut trial_states = Vec::with_capacity(states.len());
-                for (u, diffs, w) in &states {
-                    let (nu, nd, cost) = greedy_step_pass(u, diffs, step, ci, *w, config);
-                    total_cost = total_cost.saturating_add(cost);
-                    trial_states.push((nu, nd, *w));
+            let n_rem = remaining.len();
+            let n_st = states.len();
+            let total_jobs = n_rem * n_st;
+            if config.num_threads > 1 && total_jobs >= 2 {
+                let states_ref = &states;
+                let run_step_job = |job_idx: usize| {
+                    let ci = job_idx / n_st;
+                    let si = job_idx % n_st;
+                    let (ref u, ref diffs, w) = states_ref[si];
+                    let (nu, nd, cost) = greedy_step_pass(u, diffs, step, ci, w, config);
+                    (nu, nd, w, cost)
+                };
+                let n_workers = config.num_threads.min(total_jobs).min(64);
+                let next = std::sync::atomic::AtomicUsize::new(0);
+                let mut slots: Vec<Option<_>> = (0..total_jobs).map(|_| None).collect();
+                let parts: Vec<Vec<(usize, _)>> = std::thread::scope(|s| {
+                    let mut handles = Vec::with_capacity(n_workers);
+                    for _ in 0..n_workers {
+                        let next_ref = &next;
+                        let run_ref = &run_step_job;
+                        if let Ok(h) = std::thread::Builder::new().spawn_scoped(s, move || {
+                            let mut local = Vec::new();
+                            loop {
+                                let j = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                if j >= total_jobs {
+                                    break;
+                                }
+                                local.push((j, run_ref(j)));
+                            }
+                            local
+                        }) {
+                            handles.push(h);
+                        }
+                    }
+                    let mut collected = Vec::with_capacity(handles.len());
+                    for h in handles {
+                        if let Ok(part) = h.join() {
+                            collected.push(part);
+                        }
+                    }
+                    collected
+                });
+                for part in parts {
+                    for (j, val) in part {
+                        slots[j] = Some(val);
+                    }
                 }
-                if total_cost < best_cost {
-                    best_cost = total_cost;
-                    best_ci = ci;
-                    best_next_states = Some(trial_states);
+                for ci in 0..n_rem {
+                    let mut total_cost = 0u64;
+                    let mut trial_states = Vec::with_capacity(n_st);
+                    for si in 0..n_st {
+                        let j = ci * n_st + si;
+                        let (nu, nd, w, cost) = slots[j].take().unwrap_or_else(|| run_step_job(j));
+                        total_cost = total_cost.saturating_add(cost);
+                        trial_states.push((nu, nd, w));
+                    }
+                    if total_cost < best_cost {
+                        best_cost = total_cost;
+                        best_ci = ci;
+                        best_next_states = Some(trial_states);
+                    }
+                }
+            } else {
+                for ci in 0..n_rem {
+                    let mut total_cost = 0u64;
+                    let mut trial_states = Vec::with_capacity(n_st);
+                    for (u, diffs, w) in &states {
+                        let (nu, nd, cost) = greedy_step_pass(u, diffs, step, ci, *w, config);
+                        total_cost = total_cost.saturating_add(cost);
+                        trial_states.push((nu, nd, *w));
+                    }
+                    if total_cost < best_cost {
+                        best_cost = total_cost;
+                        best_ci = ci;
+                        best_next_states = Some(trial_states);
+                    }
                 }
             }
 
@@ -22703,24 +22784,26 @@ pub(crate) mod nd {
                 Vec::new()
             } else {
                 let n_workers = config.num_threads.min(n_todo).min(256);
-                let chunk_sz = n_todo.div_ceil(n_workers);
-                std::thread::scope(|s| {
+                let next = std::sync::atomic::AtomicUsize::new(0);
+                let mut todo_slots: Vec<Option<EncodedTileResult>> = (0..n_todo).map(|_| None).collect();
+                let parts: Vec<Vec<(usize, EncodedTileResult)>> = std::thread::scope(|s| {
                     let mut handles = Vec::with_capacity(n_workers);
-                    for w_idx in 0..n_workers {
-                        let j0 = w_idx * chunk_sz;
-                        let j1 = ((w_idx + 1) * chunk_sz).min(n_todo);
-                        if j0 >= j1 {
-                            break;
-                        }
+                    for _ in 0..n_workers {
                         let grid_ref = &grid;
                         let strides_ref = &full_strides;
                         let plan_ref = &chosen_plan;
                         let lspec_ref = lossy_spec.as_ref();
                         let cdict_ref = cat_dict.as_ref();
-                        let tis_slice = &todo_tis[j0..j1];
-                        let h_res = std::thread::Builder::new().spawn_scoped(s, move || {
-                            let mut part = Vec::with_capacity(tis_slice.len());
-                            for &ti in tis_slice {
+                        let tis_ref = &todo_tis;
+                        let next_ref = &next;
+                        if let Ok(h) = std::thread::Builder::new().spawn_scoped(s, move || {
+                            let mut part = Vec::new();
+                            loop {
+                                let j = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                if j >= n_todo {
+                                    break;
+                                }
+                                let ti = tis_ref[j];
                                 let (origin, clipped) = grid_ref.tile_at(ti);
                                 let raw = extract_subchunk_raw(
                                     data,
@@ -22731,7 +22814,7 @@ pub(crate) mod nd {
                                     &clipped,
                                 );
                                 part.push((
-                                    ti,
+                                    j,
                                     encode_one_subchunk(
                                         &raw,
                                         &origin,
@@ -22753,52 +22836,58 @@ pub(crate) mod nd {
                                 ));
                             }
                             part
-                        });
-                        handles.push((j0, j1, h_res));
-                    }
-                    let mut merged = Vec::with_capacity(n_todo);
-                    for (j0, j1, h_res) in handles {
-                        if let Ok(h) = h_res
-                            && let Ok(part) = h.join()
-                        {
-                            merged.extend(part);
-                        } else {
-                            for &ti in &todo_tis[j0..j1] {
-                                let (origin, clipped) = grid.tile_at(ti);
-                                let raw = extract_subchunk_raw(
-                                    data,
-                                    dtype,
-                                    shape,
-                                    &full_strides,
-                                    &origin,
-                                    &clipped,
-                                );
-                                merged.push((
-                                    ti,
-                                    encode_one_subchunk(
-                                        &raw,
-                                        &origin,
-                                        &clipped,
-                                        shape,
-                                        &full_strides,
-                                        &chosen_plan,
-                                        dtype,
-                                        config,
-                                        chunk_key,
-                                        chunk_int_mult,
-                                        lossy_spec.as_ref(),
-                                        cat_dict.as_ref(),
-                                        reencode_exact,
-                                        active_valid_range,
-                                        err_map,
-                                        None,
-                                    ),
-                                ));
-                            }
+                        }) {
+                            handles.push(h);
                         }
                     }
-                    merged
-                })
+                    let mut collected = Vec::with_capacity(handles.len());
+                    for h in handles {
+                        if let Ok(part) = h.join() {
+                            collected.push(part);
+                        }
+                    }
+                    collected
+                });
+                for part in parts {
+                    for (j, res) in part {
+                        todo_slots[j] = Some(res);
+                    }
+                }
+                let mut merged = Vec::with_capacity(n_todo);
+                for (j, slot) in todo_slots.into_iter().enumerate() {
+                    let ti = todo_tis[j];
+                    let res = slot.unwrap_or_else(|| {
+                        let (origin, clipped) = grid.tile_at(ti);
+                        let raw = extract_subchunk_raw(
+                            data,
+                            dtype,
+                            shape,
+                            &full_strides,
+                            &origin,
+                            &clipped,
+                        );
+                        encode_one_subchunk(
+                            &raw,
+                            &origin,
+                            &clipped,
+                            shape,
+                            &full_strides,
+                            &chosen_plan,
+                            dtype,
+                            config,
+                            chunk_key,
+                            chunk_int_mult,
+                            lossy_spec.as_ref(),
+                            cat_dict.as_ref(),
+                            reencode_exact,
+                            active_valid_range,
+                            err_map,
+                            None,
+                        )
+                    });
+                    merged.push((ti, res));
+                }
+                merged
             };
             if can_reuse_cache {
                 for (ti, res) in computed {
