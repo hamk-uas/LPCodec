@@ -3804,6 +3804,7 @@ pub(crate) mod dither {
         lut
     };
 
+    #[derive(Default)]
     struct DitherCondWorkspace {
         stages: Vec<i64>,
         res: Vec<i64>,
@@ -3827,6 +3828,68 @@ pub(crate) mod dither {
                 row_outer_sum: vec![0i64; row_len],
                 row_cur: vec![0i64; row_len],
                 row_sp: vec![0i64; row_len * outer_m.max(1)],
+            }
+        }
+
+        fn ensure_size(&mut self, n: usize, eff_shape: &[usize]) {
+            let ndim = eff_shape.len();
+            let outer_m = ndim.saturating_sub(1);
+            let row_len = eff_shape.last().copied().unwrap_or(1).max(1);
+            let st_len = n * outer_m;
+            if self.stages.len() < st_len {
+                self.stages.resize(st_len, 0);
+            }
+            if self.res.len() != n {
+                self.res.resize(n, 0);
+            }
+            if self.d_bound.len() != n {
+                self.d_bound.resize(n, 128);
+            }
+            if self.flip_neg.len() != n {
+                self.flip_neg.resize(n, false);
+            }
+            if self.row_outer_sum.len() < row_len {
+                self.row_outer_sum.resize(row_len, 0);
+            }
+            if self.row_cur.len() < row_len {
+                self.row_cur.resize(row_len, 0);
+            }
+            let sp_len = row_len * outer_m.max(1);
+            if self.row_sp.len() < sp_len {
+                self.row_sp.resize(sp_len, 0);
+            }
+        }
+    }
+
+    std::thread_local! {
+        static DITHER_WS_PAIR: std::cell::RefCell<(DitherCondWorkspace, DitherCondWorkspace)> =
+            std::cell::RefCell::new((
+                DitherCondWorkspace::default(),
+                DitherCondWorkspace::default(),
+            ));
+    }
+
+    struct DitherWsPairGuard(Option<(DitherCondWorkspace, DitherCondWorkspace)>);
+
+    impl DitherWsPairGuard {
+        fn take(n: usize, eff_shape: &[usize]) -> Self {
+            let mut pair = DITHER_WS_PAIR.with(|c| std::mem::take(&mut *c.borrow_mut()));
+            pair.0.ensure_size(n, eff_shape);
+            pair.1.ensure_size(n, eff_shape);
+            Self(Some(pair))
+        }
+        fn split_mut(&mut self) -> (&mut DitherCondWorkspace, &mut DitherCondWorkspace) {
+            let p = self.0.as_mut().unwrap();
+            (&mut p.0, &mut p.1)
+        }
+    }
+
+    impl Drop for DitherWsPairGuard {
+        fn drop(&mut self) {
+            if let Some(pair) = self.0.take() {
+                let _ = DITHER_WS_PAIR.try_with(|c| {
+                    *c.borrow_mut() = pair;
+                });
             }
         }
     }
@@ -6036,8 +6099,8 @@ pub(crate) mod dither {
         }
         let all_valid = fg_valid.iter().all(|&v| v);
 
-        let mut ws = DitherCondWorkspace::new(n, eff_shape);
-        let mut best_ws = DitherCondWorkspace::new(n, eff_shape);
+        let mut ws_guard = DitherWsPairGuard::take(n, eff_shape);
+        let (ws, best_ws) = ws_guard.split_mut();
         forward_dither_cond_ws(
             &q_centered,
             u_q8_perm,
@@ -6046,11 +6109,11 @@ pub(crate) mod dither {
             &best_preds,
             scale,
             all_valid,
-            &mut best_ws,
+            best_ws,
         );
         let disable_pipe_eff = opts.disable_pipe || opts.pass0_only_cascade;
         let (mut best_proxy, init_max_d) =
-            price_dither_candidate(&best_ws, fg_valid, all_valid, &best_preds, disable_pipe_eff);
+            price_dither_candidate(best_ws, fg_valid, all_valid, &best_preds, disable_pipe_eff);
 
         let init_preds = best_preds.clone();
         let eval_cand = |cand: Vec<DitherAxisPred>,
@@ -6096,8 +6159,8 @@ pub(crate) mod dither {
                 ch_cand,
                 &mut best_preds,
                 &mut best_proxy,
-                &mut best_ws,
-                &mut ws,
+                best_ws,
+                ws,
             );
         }
 
@@ -6108,8 +6171,8 @@ pub(crate) mod dither {
                 vec![DitherAxisPred::Zero; m],
                 &mut best_preds,
                 &mut best_proxy,
-                &mut best_ws,
-                &mut ws,
+                best_ws,
+                ws,
             );
             if init_max_d <= 6 {
                 let half_preds: Vec<DitherAxisPred> = init_preds
@@ -6131,8 +6194,8 @@ pub(crate) mod dither {
                     half_preds,
                     &mut best_preds,
                     &mut best_proxy,
-                    &mut best_ws,
-                    &mut ws,
+                    best_ws,
+                    ws,
                 );
             }
         }
@@ -6159,8 +6222,8 @@ pub(crate) mod dither {
                 ema2_preds,
                 &mut best_preds,
                 &mut best_proxy,
-                &mut best_ws,
-                &mut ws,
+                best_ws,
+                ws,
             );
 
             // If `EMA(2)` won, also check `EMA(1)` (`α = 1/2`) and `EMA(3)` (`α = 1/8`):
@@ -6181,8 +6244,8 @@ pub(crate) mod dither {
                         ema_m,
                         &mut best_preds,
                         &mut best_proxy,
-                        &mut best_ws,
-                        &mut ws,
+                        best_ws,
+                        ws,
                     );
                 }
             }
@@ -6213,8 +6276,8 @@ pub(crate) mod dither {
                         cand,
                         &mut best_preds,
                         &mut best_proxy,
-                        &mut best_ws,
-                        &mut ws,
+                        best_ws,
+                        ws,
                     );
                 }
             }
@@ -6245,8 +6308,8 @@ pub(crate) mod dither {
                             cand,
                             &mut best_preds,
                             &mut best_proxy,
-                            &mut best_ws,
-                            &mut ws,
+                            best_ws,
+                            ws,
                         );
                     }
                 }
@@ -15823,6 +15886,246 @@ pub(crate) mod nd {
         rice_hdr + k_hdr + body
     }
 
+    /// Single-pass multi-candidate fused AR(2) scorer for 2..=8 non-zero `(coefs, a1)` candidates
+    /// (`!use_dual_hist`, `ma.is_zero()`). Produces exact bit-for-bit identical costs to calling
+    /// `score_ar2_forward_layer_fused` per candidate while reading `layer.vals` only once.
+    #[allow(clippy::too_many_arguments)]
+    fn score_ar2_forward_layer_fused_multi(
+        layer: &Layer,
+        eff_shape: &[usize],
+        p: usize,
+        cands: &[(Ar2Coefs, i32)],
+        startup: StartupMode,
+        shift: u32,
+        eff_width: u32,
+        shadow: ShadowMode,
+        k_min_eff: u32,
+        allow_rice: bool,
+    ) -> [u64; 8] {
+        let nc = cands.len();
+        debug_assert!((2..=8).contains(&nc));
+        let k_hdr = k_header_bits(eff_width, k_min_eff) as u64;
+        let rice_hdr = if allow_rice { 1u64 } else { 0u64 };
+        let axis_len = eff_shape[p];
+        let inner: usize = eff_shape[p + 1..].iter().product();
+        let block = axis_len * inner;
+        let outer = layer.vals.len() / block;
+
+        let mut a1_sans = [0i32; 8];
+        for ci in 0..nc {
+            a1_sans[ci] = sanitize_ar1_1lag(cands[ci].1, shift);
+        }
+
+        let mut all_counts = [[0u64; 65]; 8];
+        let mut n_valid = 0usize;
+
+        for o in 0..outer {
+            let base = o * block;
+            let v_blk = &layer.valid[base..base + block];
+            if !v_blk[0] && !v_blk.iter().any(|&v| v) {
+                continue;
+            }
+            let dense_t0 = if v_blk[0] && v_blk.iter().all(|&v| v) {
+                Some(0usize)
+            } else if !shadow.residual_uses_kalman()
+                && axis_len >= 2
+                && !v_blk[0]
+                && v_blk[..inner].iter().all(|&v| !v)
+                && v_blk[inner..].iter().all(|&v| v)
+            {
+                Some(1usize)
+            } else {
+                None
+            };
+            if let Some(t0) = dense_t0 {
+                let vals = &layer.vals[base + t0 * inner..base + block];
+                let len_t = axis_len - t0;
+                n_valid += len_t * inner;
+                let mut row0_counts = [0u64; 65];
+                for &v in &vals[..inner] {
+                    row0_counts[signed_bit_depth(v).min(eff_width) as usize] += 1;
+                }
+                for ci in 0..nc {
+                    for b in 0..=eff_width as usize {
+                        all_counts[ci][b] += row0_counts[b];
+                    }
+                }
+                if len_t >= 2 {
+                    for i in 0..inner {
+                        let v0 = vals[inner + i];
+                        let v1 = vals[i];
+                        for ci in 0..nc {
+                            let pred = if startup == StartupMode::RawC1 {
+                                predict_ar2(v1, 0, cands[ci].0, shift, eff_width)
+                            } else {
+                                predict_gain(v1, a1_sans[ci], shift, eff_width)
+                            };
+                            let r = wrap_sub(v0, pred, eff_width);
+                            all_counts[ci][signed_bit_depth(r).min(eff_width) as usize] += 1;
+                        }
+                    }
+                    if eff_width + shift <= 28 {
+                        let half = 1i32 << (shift - 1);
+                        let half_w = 1i32 << (eff_width - 1);
+                        let lo_w = -half_w;
+                        let hi_w = half_w - 1;
+                        let sh32 = 32 - eff_width;
+                        if nc == 2 {
+                            let (c1a, c2a) = (cands[0].0.c1, cands[0].0.c2);
+                            let (c1b, c2b) = (cands[1].0.c1, cands[1].0.c2);
+                            let (mut ca, mut cb) = ([0u64; 65], [0u64; 65]);
+                            for t in 2..len_t {
+                                let row0 = &vals[t * inner..(t + 1) * inner];
+                                let row1 = &vals[(t - 1) * inner..t * inner];
+                                let row2 = &vals[(t - 2) * inner..(t - 1) * inner];
+                                for i in 0..inner {
+                                    let x0 = row0[i] as i32;
+                                    let x1 = row1[i] as i32;
+                                    let x2 = row2[i] as i32;
+                                    let pa = ((c1a * x1 + c2a * x2 + half) >> shift).clamp(lo_w, hi_w);
+                                    let ra = x0.wrapping_sub(pa).wrapping_shl(sh32) >> sh32;
+                                    let za = ((ra as u32) << 1) ^ ((ra >> 31) as u32);
+                                    ca[(32 - za.leading_zeros()).min(eff_width) as usize] += 1;
+                                    let pb = ((c1b * x1 + c2b * x2 + half) >> shift).clamp(lo_w, hi_w);
+                                    let rb = x0.wrapping_sub(pb).wrapping_shl(sh32) >> sh32;
+                                    let zb = ((rb as u32) << 1) ^ ((rb >> 31) as u32);
+                                    cb[(32 - zb.leading_zeros()).min(eff_width) as usize] += 1;
+                                }
+                            }
+                            for b in 0..=eff_width as usize {
+                                all_counts[0][b] += ca[b];
+                                all_counts[1][b] += cb[b];
+                            }
+                        } else if nc == 3 {
+                            let (c1a, c2a) = (cands[0].0.c1, cands[0].0.c2);
+                            let (c1b, c2b) = (cands[1].0.c1, cands[1].0.c2);
+                            let (c1c, c2c) = (cands[2].0.c1, cands[2].0.c2);
+                            let (mut ca, mut cb, mut cc) = ([0u64; 65], [0u64; 65], [0u64; 65]);
+                            for t in 2..len_t {
+                                let row0 = &vals[t * inner..(t + 1) * inner];
+                                let row1 = &vals[(t - 1) * inner..t * inner];
+                                let row2 = &vals[(t - 2) * inner..(t - 1) * inner];
+                                for i in 0..inner {
+                                    let x0 = row0[i] as i32;
+                                    let x1 = row1[i] as i32;
+                                    let x2 = row2[i] as i32;
+                                    let pa = ((c1a * x1 + c2a * x2 + half) >> shift).clamp(lo_w, hi_w);
+                                    let ra = x0.wrapping_sub(pa).wrapping_shl(sh32) >> sh32;
+                                    let za = ((ra as u32) << 1) ^ ((ra >> 31) as u32);
+                                    ca[(32 - za.leading_zeros()).min(eff_width) as usize] += 1;
+                                    let pb = ((c1b * x1 + c2b * x2 + half) >> shift).clamp(lo_w, hi_w);
+                                    let rb = x0.wrapping_sub(pb).wrapping_shl(sh32) >> sh32;
+                                    let zb = ((rb as u32) << 1) ^ ((rb >> 31) as u32);
+                                    cb[(32 - zb.leading_zeros()).min(eff_width) as usize] += 1;
+                                    let pc = ((c1c * x1 + c2c * x2 + half) >> shift).clamp(lo_w, hi_w);
+                                    let rc = x0.wrapping_sub(pc).wrapping_shl(sh32) >> sh32;
+                                    let zc = ((rc as u32) << 1) ^ ((rc >> 31) as u32);
+                                    cc[(32 - zc.leading_zeros()).min(eff_width) as usize] += 1;
+                                }
+                            }
+                            for b in 0..=eff_width as usize {
+                                all_counts[0][b] += ca[b];
+                                all_counts[1][b] += cb[b];
+                                all_counts[2][b] += cc[b];
+                            }
+                        } else {
+                            for ci in 0..nc {
+                                let c1 = cands[ci].0.c1;
+                                let c2 = cands[ci].0.c2;
+                                let cnt = &mut all_counts[ci];
+                                for t in 2..len_t {
+                                    let row0 = &vals[t * inner..(t + 1) * inner];
+                                    let row1 = &vals[(t - 1) * inner..t * inner];
+                                    let row2 = &vals[(t - 2) * inner..(t - 1) * inner];
+                                    for i in 0..inner {
+                                        let pred = ((c1 * (row1[i] as i32) + c2 * (row2[i] as i32) + half) >> shift)
+                                            .clamp(lo_w, hi_w);
+                                        let r = (row0[i] as i32).wrapping_sub(pred).wrapping_shl(sh32) >> sh32;
+                                        let z = ((r as u32) << 1) ^ ((r >> 31) as u32);
+                                        cnt[(32 - z.leading_zeros()).min(eff_width) as usize] += 1;
+                                    }
+                                }
+                            }
+                        }
+                    } else if eff_width + shift <= 58 {
+                        let half = 1i64 << (shift - 1);
+                        let half_w = 1i64 << (eff_width - 1);
+                        let lo_w = -half_w;
+                        let hi_w = half_w - 1;
+                        let sh64 = 64 - eff_width;
+                        for ci in 0..nc {
+                            let c1 = cands[ci].0.c1 as i64;
+                            let c2 = cands[ci].0.c2 as i64;
+                            let cnt = &mut all_counts[ci];
+                            for t in 2..len_t {
+                                let row0 = &vals[t * inner..(t + 1) * inner];
+                                let row1 = &vals[(t - 1) * inner..t * inner];
+                                let row2 = &vals[(t - 2) * inner..(t - 1) * inner];
+                                for i in 0..inner {
+                                    let pred = ((c1 * row1[i] + c2 * row2[i] + half) >> shift)
+                                        .clamp(lo_w, hi_w);
+                                    let r = row0[i].wrapping_sub(pred).wrapping_shl(sh64) >> sh64;
+                                    cnt[signed_bit_depth(r).min(eff_width) as usize] += 1;
+                                }
+                            }
+                        }
+                    } else {
+                        for ci in 0..nc {
+                            let c = cands[ci].0;
+                            let cnt = &mut all_counts[ci];
+                            for t in 2..len_t {
+                                let t_off = t * inner;
+                                let p1_off = (t - 1) * inner;
+                                let p2_off = (t - 2) * inner;
+                                for i in 0..inner {
+                                    let pred = predict_ar2(vals[p1_off + i], vals[p2_off + i], c, shift, eff_width);
+                                    let r = wrap_sub(vals[t_off + i], pred, eff_width);
+                                    cnt[signed_bit_depth(r).min(eff_width) as usize] += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            for i in 0..inner {
+                let mut sts = [
+                    Ar2State::with_startup(cands[0].0, cands[0].1, startup, Ma2Coefs::default(), shift, eff_width, shadow);
+                    8
+                ];
+                for ci in 1..nc {
+                    sts[ci] = Ar2State::with_startup(
+                        cands[ci].0, cands[ci].1, startup, Ma2Coefs::default(), shift, eff_width, shadow,
+                    );
+                }
+                for t in 0..axis_len {
+                    let idx = base + t * inner + i;
+                    if layer.valid[idx] {
+                        let v = layer.vals[idx];
+                        n_valid += 1;
+                        for ci in 0..nc {
+                            let r = sts[ci].encode_valid(v);
+                            all_counts[ci][signed_bit_depth(r).min(eff_width) as usize] += 1;
+                        }
+                    } else {
+                        for ci in 0..nc {
+                            sts[ci].on_nodata();
+                        }
+                    }
+                }
+            }
+        }
+        let mut out = [0u64; 8];
+        if n_valid == 0 {
+            return out;
+        }
+        for ci in 0..nc {
+            let (_, body) = best_signed_subexp_k(&all_counts[ci], eff_width, k_min_eff);
+            out[ci] = rice_hdr + k_hdr + body;
+        }
+        out
+    }
+
     /// Zero-allocation fused residual computation + entropy scoring for an anchor-peeled delta
     /// candidate along axis `p`. Produces the exact same bit count as `peel_undiff_forward` +
     /// scoring the peeled body layer.
@@ -16818,7 +17121,7 @@ pub(crate) mod nd {
                         for c in 1..c_len {
                             let cur = vals[c] as f64;
                             diag[c] += cur * cur;
-                            cross[(c - 1) * MAX_CHANNEL_SLICES + c] += prev * cur;
+                            cross[(c - 1) * c_len + c] += prev * cur;
                             prev = cur;
                         }
                     }
@@ -16833,7 +17136,7 @@ pub(crate) mod nd {
                         }
                         for r in 0..c_len {
                             let xr = vf[r];
-                            let crow = &mut cross[r * MAX_CHANNEL_SLICES..r * MAX_CHANNEL_SLICES + c_len];
+                            let crow = &mut cross[r * c_len..(r + 1) * c_len];
                             for c in (r + 1)..c_len {
                                 crow[c] += xr * vf[c];
                             }
@@ -16861,7 +17164,7 @@ pub(crate) mod nd {
                     for c in 1..c_len {
                         let cur = vals[c] as f64;
                         diag[c] += cur * cur;
-                        cross[(c - 1) * MAX_CHANNEL_SLICES + c] += prev * cur;
+                        cross[(c - 1) * c_len + c] += prev * cur;
                         prev = cur;
                     }
                 } else {
@@ -16873,7 +17176,7 @@ pub(crate) mod nd {
                     }
                     for r in 0..c_len {
                         let xr = vf[r];
-                        let crow = &mut cross[r * MAX_CHANNEL_SLICES..r * MAX_CHANNEL_SLICES + c_len];
+                        let crow = &mut cross[r * c_len..(r + 1) * c_len];
                         for c in (r + 1)..c_len {
                             crow[c] += xr * vf[c];
                         }
@@ -16890,7 +17193,7 @@ pub(crate) mod nd {
                 let eval_pair = |r: usize| -> (i32, f64) {
                     let xx = diag[r];
                     let yy = diag[c];
-                    let xy = cross[r * MAX_CHANNEL_SLICES + c];
+                    let xy = cross[r * c_len + c];
                     if valid_rows < 2 || !(xx > 0.0) || !xx.is_finite() {
                         return (0, 0.0);
                     }
@@ -18224,25 +18527,92 @@ pub(crate) mod nd {
                     config.short_axis_ar1,
                     eff_robust,
                 );
-                let a1_sd0 = stepdown_ar2_for_mode(cands[0], shift, startup);
-                let mut best_cost = eval_homo_cost(cands[0], a1_sd0, Ma2Coefs::default());
+                let mut best_cost = u64::MAX;
                 let mut best_ar = cands[0];
-                let mut best_a1 = a1_sd0;
+                let mut best_a1 = stepdown_ar2_for_mode(cands[0], shift, startup);
                 let mut best_ma = Ma2Coefs::default();
 
-                for &c in &cands[1..] {
-                    let a1_sd = stepdown_ar2_for_mode(c, shift, startup);
-                    let cost = eval_homo_cost(c, a1_sd, Ma2Coefs::default());
-                    let better = if c.c1 == 0 && c.c2 == 0 {
-                        cost <= best_cost
+                let mut nz_pairs = [(Ar2Coefs::default(), 0i32); 8];
+                let mut nz_count = 0usize;
+                let mut has_zero = false;
+                for &c in &cands {
+                    if c.c1 == 0 && c.c2 == 0 {
+                        has_zero = true;
+                    } else if nz_count < 8 {
+                        nz_pairs[nz_count] = (c, stepdown_ar2_for_mode(c, shift, startup));
+                        nz_count += 1;
+                    }
+                }
+                if !use_dual && nz_count >= 2 && (nz_count + usize::from(has_zero)) == cands.len() {
+                    let mut total_layer_costs = [0u64; 8];
+                    for l in layers {
+                        let lc = score_ar2_forward_layer_fused_multi(
+                            l,
+                            eff_shape,
+                            p,
+                            &nz_pairs[..nz_count],
+                            startup,
+                            shift,
+                            eff_width,
+                            eff_shadow,
+                            k_min_eff,
+                            config.enable_rice,
+                        );
+                        for ci in 0..nz_count {
+                            total_layer_costs[ci] += lc[ci];
+                        }
+                    }
+                    let zero_cost = if has_zero {
+                        eval_homo_cost(Ar2Coefs::default(), 0, Ma2Coefs::default())
                     } else {
-                        cost < best_cost
+                        u64::MAX
                     };
-                    if better {
-                        best_ar = c;
-                        best_a1 = a1_sd;
-                        best_ma = Ma2Coefs::default();
-                        best_cost = cost;
+                    let mut nz_i = 0usize;
+                    for (ci, &c) in cands.iter().enumerate() {
+                        let (a1_sd, cost) = if c.c1 == 0 && c.c2 == 0 {
+                            (0i32, zero_cost)
+                        } else {
+                            let a1_sd = nz_pairs[nz_i].1;
+                            let cost = coef_bit_cost(c, shift)
+                                + explicit_a1_bit_cost(c, a1_sd, startup, shift)
+                                + ma_bit_cost(Ma2Coefs::default(), ma_order, shift)
+                                + total_layer_costs[nz_i];
+                            nz_i += 1;
+                            (a1_sd, cost)
+                        };
+                        let better = if ci == 0 {
+                            true
+                        } else if c.c1 == 0 && c.c2 == 0 {
+                            cost <= best_cost
+                        } else {
+                            cost < best_cost
+                        };
+                        if better {
+                            best_ar = c;
+                            best_a1 = a1_sd;
+                            best_ma = Ma2Coefs::default();
+                            best_cost = cost;
+                        }
+                    }
+                } else {
+                    let a1_sd0 = stepdown_ar2_for_mode(cands[0], shift, startup);
+                    best_cost = eval_homo_cost(cands[0], a1_sd0, Ma2Coefs::default());
+                    best_ar = cands[0];
+                    best_a1 = a1_sd0;
+                    for &c in &cands[1..] {
+                        let a1_sd = stepdown_ar2_for_mode(c, shift, startup);
+                        let cost = eval_homo_cost(c, a1_sd, Ma2Coefs::default());
+                        let better = if c.c1 == 0 && c.c2 == 0 {
+                            cost <= best_cost
+                        } else {
+                            cost < best_cost
+                        };
+                        if better {
+                            best_ar = c;
+                            best_a1 = a1_sd;
+                            best_ma = Ma2Coefs::default();
+                            best_cost = cost;
+                        }
                     }
                 }
 
@@ -21328,15 +21698,102 @@ pub(crate) mod nd {
     /// Uses single-axis greedy steps for steps `0..ndim-2`, then evaluates the final 2 remaining axes
     /// in both orders with the exact sub-chunk encoder so trailing channel-mode, per-slice `k[c]`, and
     /// mask XOR-stride interactions are captured exactly.
+    type EncodedTileResult = (Vec<u8>, SubchunkModeStat, bool, BitBreakdown);
+
+    /// Deterministic parallel evaluation of `plans × raw_samples` for order selection.
+    fn eval_plans_on_samples_par(
+        plans: &[DimPlan],
+        raw_samples: &[(Vec<u64>, Vec<usize>)],
+        ndim: usize,
+        dtype: Dtype,
+        config: &EncodeConfig,
+    ) -> Vec<Vec<EncodedTileResult>> {
+        let n_plans = plans.len();
+        let n_samp = raw_samples.len();
+        let total_jobs = n_plans * n_samp;
+        if total_jobs == 0 {
+            return vec![Vec::new(); n_plans];
+        }
+        let z_orig = vec![0usize; ndim];
+        let run_job = |job_idx: usize| -> EncodedTileResult {
+            let pi = job_idx / n_samp;
+            let si = job_idx % n_samp;
+            let (ref raw, ref sc_shape) = raw_samples[si];
+            let sc_strides = compute_strides(sc_shape);
+            encode_one_subchunk(
+                raw,
+                &z_orig,
+                sc_shape,
+                sc_shape,
+                &sc_strides,
+                &plans[pi],
+                dtype,
+                config,
+                None,
+                None,
+                None,
+                None,
+                false,
+                ResolvedValidRange::default(),
+                None,
+                None,
+            )
+        };
+        let flat: Vec<EncodedTileResult> = if config.num_threads <= 1 || total_jobs <= 1 {
+            (0..total_jobs).map(run_job).collect()
+        } else {
+            let n_workers = config.num_threads.min(total_jobs).min(64);
+            let chunk_sz = total_jobs.div_ceil(n_workers);
+            std::thread::scope(|s| {
+                let mut handles = Vec::with_capacity(n_workers);
+                for w in 0..n_workers {
+                    let j0 = w * chunk_sz;
+                    let j1 = ((w + 1) * chunk_sz).min(total_jobs);
+                    if j0 >= j1 {
+                        break;
+                    }
+                    let h = std::thread::Builder::new().spawn_scoped(s, move || {
+                        (j0..j1).map(run_job).collect::<Vec<_>>()
+                    });
+                    handles.push((j0, j1, h));
+                }
+                let mut merged = Vec::with_capacity(total_jobs);
+                for (j0, j1, h) in handles {
+                    match h {
+                        Ok(handle) => match handle.join() {
+                            Ok(part) => merged.extend(part),
+                            Err(_) => merged.extend((j0..j1).map(run_job)),
+                        },
+                        Err(_) => merged.extend((j0..j1).map(run_job)),
+                    }
+                }
+                merged
+            })
+        };
+        let mut by_plan = Vec::with_capacity(n_plans);
+        let mut iter = flat.into_iter();
+        for _ in 0..n_plans {
+            let mut v = Vec::with_capacity(n_samp);
+            for _ in 0..n_samp {
+                v.push(iter.next().unwrap());
+            }
+            by_plan.push(v);
+        }
+        by_plan
+    }
+
+    /// Greedy forward axis-order selector (`O(n^2)`), returning `(best_plan, winning_sample_tiles)`.
+    /// At `remaining.len() == 2`, evaluates both final candidate permutations in parallel and returns
+    /// the winning encoded sample tiles so `encode_array_inner` can reuse them without re-encoding.
     fn select_order_greedy_forward(
         raw_samples: &[(Vec<u64>, Vec<usize>)],
         mapped_samples: &[(Vec<i64>, Vec<bool>, Vec<usize>, u32)],
         ndim: usize,
         dtype: Dtype,
         config: &EncodeConfig,
-    ) -> DimPlan {
+    ) -> (DimPlan, Vec<EncodedTileResult>) {
         if ndim <= 1 || mapped_samples.is_empty() {
-            return DimPlan::identity(ndim);
+            return (DimPlan::identity(ndim), Vec::new());
         }
 
         let mut remaining: Vec<usize> = (0..ndim).collect();
@@ -21358,66 +21815,30 @@ pub(crate) mod nd {
                 break;
             }
             if remaining.len() == 2 {
-                // Exact evaluation of the 2 remaining orders (a, b) vs (b, a).
                 let mut p1 = chosen.clone();
                 p1.push(remaining[0]);
                 p1.push(remaining[1]);
                 let mut p2 = chosen.clone();
                 p2.push(remaining[1]);
                 p2.push(remaining[0]);
-                let plan1 = DimPlan {
-                    perm: p1,
-                    groups: vec![1; ndim],
+                let plans = [
+                    DimPlan {
+                        perm: p1,
+                        groups: vec![1; ndim],
+                    },
+                    DimPlan {
+                        perm: p2,
+                        groups: vec![1; ndim],
+                    },
+                ];
+                let mut results = eval_plans_on_samples_par(&plans, raw_samples, ndim, dtype, config);
+                let bytes1: usize = results[0].iter().map(|r| r.0.len()).sum();
+                let bytes2: usize = results[1].iter().map(|r| r.0.len()).sum();
+                return if bytes2 < bytes1 {
+                    (plans[1].clone(), results.swap_remove(1))
+                } else {
+                    (plans[0].clone(), results.swap_remove(0))
                 };
-                let plan2 = DimPlan {
-                    perm: p2,
-                    groups: vec![1; ndim],
-                };
-                let mut bytes1 = 0usize;
-                let mut bytes2 = 0usize;
-                for (raw, sc_shape) in raw_samples {
-                    let sc_strides = compute_strides(sc_shape);
-                    let z_orig = vec![0usize; ndim];
-                    let (b1, _, _, _) = encode_one_subchunk(
-                        raw,
-                        &z_orig,
-                        sc_shape,
-                        sc_shape,
-                        &sc_strides,
-                        &plan1,
-                        dtype,
-                        config,
-                        None,
-                        None,
-                        None,
-                        None,
-                        false,
-                        ResolvedValidRange::default(),
-                        None,
-                        None,
-                    );
-                    bytes1 += b1.len();
-                    let (b2, _, _, _) = encode_one_subchunk(
-                        raw,
-                        &z_orig,
-                        sc_shape,
-                        sc_shape,
-                        &sc_strides,
-                        &plan2,
-                        dtype,
-                        config,
-                        None,
-                        None,
-                        None,
-                        None,
-                        false,
-                        ResolvedValidRange::default(),
-                        None,
-                        None,
-                    );
-                    bytes2 += b2.len();
-                }
-                return if bytes2 < bytes1 { plan2 } else { plan1 };
             }
 
             let mut best_ci = 0usize;
@@ -21445,21 +21866,24 @@ pub(crate) mod nd {
             }
         }
 
-        DimPlan {
-            perm: chosen,
-            groups: vec![1; ndim],
-        }
+        (
+            DimPlan {
+                perm: chosen,
+                groups: vec![1; ndim],
+            },
+            Vec::new(),
+        )
     }
 
-    /// O(n!) exhaustive permutation selector over sampled sub-chunks.
+    /// O(n!) exhaustive permutation selector over sampled sub-chunks (parallelized across plans × samples).
     fn select_order_exhaustive(
         raw_samples: &[(Vec<u64>, Vec<usize>)],
         ndim: usize,
         dtype: Dtype,
         config: &EncodeConfig,
-    ) -> DimPlan {
+    ) -> (DimPlan, Vec<EncodedTileResult>) {
         if ndim <= 1 || raw_samples.is_empty() {
-            return DimPlan::identity(ndim);
+            return (DimPlan::identity(ndim), Vec::new());
         }
         if ndim > 4 {
             let mapped: Vec<_> = raw_samples
@@ -21474,40 +21898,17 @@ pub(crate) mod nd {
         }
 
         let perms = DimPlan::all_permutations(ndim);
-        let mut best_plan = DimPlan::identity(ndim);
+        let mut results = eval_plans_on_samples_par(&perms, raw_samples, ndim, dtype, config);
+        let mut best_idx = 0usize;
         let mut best_bytes = usize::MAX;
-        let z_orig = vec![0usize; ndim];
-
-        for plan in perms {
-            let mut total_bytes = 0usize;
-            for (raw, sc_shape) in raw_samples {
-                let sc_strides = compute_strides(sc_shape);
-                let (b, _, _, _) = encode_one_subchunk(
-                    raw,
-                    &z_orig,
-                    sc_shape,
-                    sc_shape,
-                    &sc_strides,
-                    &plan,
-                    dtype,
-                    config,
-                    None,
-                    None,
-                    None,
-                    None,
-                    false,
-                    ResolvedValidRange::default(),
-                    None,
-                    None,
-                );
-                total_bytes += b.len();
-            }
+        for (pi, res_vec) in results.iter().enumerate() {
+            let total_bytes: usize = res_vec.iter().map(|r| r.0.len()).sum();
             if total_bytes < best_bytes {
                 best_bytes = total_bytes;
-                best_plan = plan;
+                best_idx = pi;
             }
         }
-        best_plan
+        (perms[best_idx].clone(), results.swap_remove(best_idx))
     }
 
     /// Encode an arbitrary ND C-contiguous little-endian byte buffer into a self-describing `LPCodec2` chunk.
@@ -22074,6 +22475,7 @@ pub(crate) mod nd {
         }
         let lossy_enabled = lossy_spec.is_some();
 
+        let mut order_sample_cache: Vec<(usize, EncodedTileResult)> = Vec::new();
         let chosen_plan = if num_elems == 0 {
             match &config.order_strategy {
                 OrderStrategy::Fixed(p) => {
@@ -22120,6 +22522,7 @@ pub(crate) mod nd {
                             config.order_sample_subchunks.min(4)
                         };
                         let idxs = select_sample_tile_indices(num_tiles, cap_samples);
+                        let mut sample_tile_ids = Vec::with_capacity(idxs.len());
                         let mut raw_samples = Vec::with_capacity(idxs.len());
                         let mut mapped_samples = Vec::with_capacity(idxs.len());
                         for idx in idxs {
@@ -22139,16 +22542,28 @@ pub(crate) mod nd {
                                 config.float_mode,
                             );
                             if valid.iter().any(|&v| v) {
+                                sample_tile_ids.push(idx);
                                 raw_samples.push((raw, clipped.clone()));
                                 mapped_samples.push((vals, valid, clipped, eff_w));
                             }
                         }
-                        select_order_greedy_forward(&raw_samples, &mapped_samples, ndim, dtype, config)
+                        let (plan, cached) = select_order_greedy_forward(
+                            &raw_samples,
+                            &mapped_samples,
+                            ndim,
+                            dtype,
+                            config,
+                        );
+                        if cached.len() == sample_tile_ids.len() {
+                            order_sample_cache =
+                                sample_tile_ids.into_iter().zip(cached).collect();
+                        }
+                        plan
                     }
                     OrderStrategy::Exhaustive => {
                         let idxs = select_sample_tile_indices(num_tiles, config.order_sample_subchunks);
                         let mut samples = Vec::with_capacity(idxs.len());
-                        for idx in idxs {
+                        for &idx in &idxs {
                             let (origin, clipped) = grid.tile_at(idx);
                             let raw = extract_subchunk_raw(
                                 data,
@@ -22160,7 +22575,12 @@ pub(crate) mod nd {
                             );
                             samples.push((raw, clipped));
                         }
-                        select_order_exhaustive(&samples, ndim, dtype, config)
+                        let (plan, cached) =
+                            select_order_exhaustive(&samples, ndim, dtype, config);
+                        if cached.len() == idxs.len() {
+                            order_sample_cache = idxs.into_iter().zip(cached).collect();
+                        }
+                        plan
                     }
                 }
             }
@@ -22215,12 +22635,41 @@ pub(crate) mod nd {
             None
         };
 
+        // Reuse winning sample-tile frames from order selection whenever tile-encoding inputs match exactly.
+        let can_reuse_cache = !order_sample_cache.is_empty()
+            && !lossy_enabled
+            && chunk_key.is_none()
+            && chunk_int_mult.is_none()
+            && lossy_spec.is_none()
+            && cat_dict.is_none()
+            && !reencode_exact
+            && active_valid_range.is_none()
+            && err_map.is_none()
+            && entropy_acc.is_none();
+        let mut cached_by_ti: Vec<Option<EncodedTileResult>> = if can_reuse_cache {
+            let mut m_vec: Vec<Option<EncodedTileResult>> = (0..num_tiles).map(|_| None).collect();
+            for (ti, res) in order_sample_cache {
+                if ti < num_tiles {
+                    m_vec[ti] = Some(res);
+                }
+            }
+            m_vec
+        } else {
+            Vec::new()
+        };
+
         // Encode all sub-chunks independently (sequentially or deterministically across worker threads).
         let encoded_tiles: Vec<(Vec<u8>, SubchunkModeStat, bool, BitBreakdown)> = if num_elems == 0 {
             Vec::new()
         } else if config.num_threads <= 1 || num_tiles <= 1 || entropy_acc.is_some() {
             let mut out_tiles = Vec::with_capacity(num_tiles);
             for ti in 0..num_tiles {
+                if can_reuse_cache
+                    && let Some(cached) = cached_by_ti[ti].take()
+                {
+                    out_tiles.push(cached);
+                    continue;
+                }
                 let (origin, clipped) = grid.tile_at(ti);
                 let raw = extract_subchunk_raw(data, dtype, shape, &full_strides, &origin, &clipped);
                 out_tiles.push(encode_one_subchunk(
@@ -22244,96 +22693,121 @@ pub(crate) mod nd {
             }
             out_tiles
         } else {
-            let n_workers = config.num_threads.min(num_tiles).min(256);
-            let chunk_sz = num_tiles.div_ceil(n_workers);
-            std::thread::scope(|s| {
-                let mut handles = Vec::with_capacity(n_workers);
-                for w_idx in 0..n_workers {
-                    let t0 = w_idx * chunk_sz;
-                    let t1 = ((w_idx + 1) * chunk_sz).min(num_tiles);
-                    if t0 >= t1 {
-                        break;
-                    }
-                    let grid_ref = &grid;
-                    let strides_ref = &full_strides;
-                    let plan_ref = &chosen_plan;
-                    let lspec_ref = lossy_spec.as_ref();
-                    let cdict_ref = cat_dict.as_ref();
-                    let h_res = std::thread::Builder::new().spawn_scoped(s, move || {
-                        let mut part = Vec::with_capacity(t1 - t0);
-                        for ti in t0..t1 {
-                            let (origin, clipped) = grid_ref.tile_at(ti);
-                            let raw = extract_subchunk_raw(
-                                data,
-                                dtype,
-                                shape,
-                                strides_ref,
-                                &origin,
-                                &clipped,
-                            );
-                            part.push(encode_one_subchunk(
-                                &raw,
-                                &origin,
-                                &clipped,
-                                shape,
-                                strides_ref,
-                                plan_ref,
-                                dtype,
-                                config,
-                                chunk_key,
-                                chunk_int_mult,
-                                lspec_ref,
-                                cdict_ref,
-                                reencode_exact,
-                                active_valid_range,
-                                err_map,
-                                None,
-                            ));
+            let todo_tis: Vec<usize> = if can_reuse_cache {
+                (0..num_tiles).filter(|&ti| cached_by_ti[ti].is_none()).collect()
+            } else {
+                (0..num_tiles).collect()
+            };
+            let n_todo = todo_tis.len();
+            let computed: Vec<(usize, EncodedTileResult)> = if n_todo == 0 {
+                Vec::new()
+            } else {
+                let n_workers = config.num_threads.min(n_todo).min(256);
+                let chunk_sz = n_todo.div_ceil(n_workers);
+                std::thread::scope(|s| {
+                    let mut handles = Vec::with_capacity(n_workers);
+                    for w_idx in 0..n_workers {
+                        let j0 = w_idx * chunk_sz;
+                        let j1 = ((w_idx + 1) * chunk_sz).min(n_todo);
+                        if j0 >= j1 {
+                            break;
                         }
-                        part
-                    });
-                    handles.push((t0, t1, h_res));
-                }
-                let mut merged = Vec::with_capacity(num_tiles);
-                for (t0, t1, h_res) in handles {
-                    if let Ok(h) = h_res
-                        && let Ok(part) = h.join()
-                    {
-                        merged.extend(part);
-                    } else {
-                        for ti in t0..t1 {
-                            let (origin, clipped) = grid.tile_at(ti);
-                            let raw = extract_subchunk_raw(
-                                data,
-                                dtype,
-                                shape,
-                                &full_strides,
-                                &origin,
-                                &clipped,
-                            );
-                            merged.push(encode_one_subchunk(
-                                &raw,
-                                &origin,
-                                &clipped,
-                                shape,
-                                &full_strides,
-                                &chosen_plan,
-                                dtype,
-                                config,
-                                chunk_key,
-                                chunk_int_mult,
-                                lossy_spec.as_ref(),
-                                cat_dict.as_ref(),
-                                reencode_exact,
-                                active_valid_range,
-                                err_map,
-                                None,
-                            ));
+                        let grid_ref = &grid;
+                        let strides_ref = &full_strides;
+                        let plan_ref = &chosen_plan;
+                        let lspec_ref = lossy_spec.as_ref();
+                        let cdict_ref = cat_dict.as_ref();
+                        let tis_slice = &todo_tis[j0..j1];
+                        let h_res = std::thread::Builder::new().spawn_scoped(s, move || {
+                            let mut part = Vec::with_capacity(tis_slice.len());
+                            for &ti in tis_slice {
+                                let (origin, clipped) = grid_ref.tile_at(ti);
+                                let raw = extract_subchunk_raw(
+                                    data,
+                                    dtype,
+                                    shape,
+                                    strides_ref,
+                                    &origin,
+                                    &clipped,
+                                );
+                                part.push((
+                                    ti,
+                                    encode_one_subchunk(
+                                        &raw,
+                                        &origin,
+                                        &clipped,
+                                        shape,
+                                        strides_ref,
+                                        plan_ref,
+                                        dtype,
+                                        config,
+                                        chunk_key,
+                                        chunk_int_mult,
+                                        lspec_ref,
+                                        cdict_ref,
+                                        reencode_exact,
+                                        active_valid_range,
+                                        err_map,
+                                        None,
+                                    ),
+                                ));
+                            }
+                            part
+                        });
+                        handles.push((j0, j1, h_res));
+                    }
+                    let mut merged = Vec::with_capacity(n_todo);
+                    for (j0, j1, h_res) in handles {
+                        if let Ok(h) = h_res
+                            && let Ok(part) = h.join()
+                        {
+                            merged.extend(part);
+                        } else {
+                            for &ti in &todo_tis[j0..j1] {
+                                let (origin, clipped) = grid.tile_at(ti);
+                                let raw = extract_subchunk_raw(
+                                    data,
+                                    dtype,
+                                    shape,
+                                    &full_strides,
+                                    &origin,
+                                    &clipped,
+                                );
+                                merged.push((
+                                    ti,
+                                    encode_one_subchunk(
+                                        &raw,
+                                        &origin,
+                                        &clipped,
+                                        shape,
+                                        &full_strides,
+                                        &chosen_plan,
+                                        dtype,
+                                        config,
+                                        chunk_key,
+                                        chunk_int_mult,
+                                        lossy_spec.as_ref(),
+                                        cat_dict.as_ref(),
+                                        reencode_exact,
+                                        active_valid_range,
+                                        err_map,
+                                        None,
+                                    ),
+                                ));
+                            }
                         }
                     }
+                    merged
+                })
+            };
+            if can_reuse_cache {
+                for (ti, res) in computed {
+                    cached_by_ti[ti] = Some(res);
                 }
-                merged
-            })
+                cached_by_ti.into_iter().map(|o| o.unwrap()).collect()
+            } else {
+                computed.into_iter().map(|(_, res)| res).collect()
+            }
         };
 
         let dir_width = choose_dir_width(encoded_tiles.iter().map(|(b, _, _, _)| b.len()));
@@ -31955,6 +32429,366 @@ pub(crate) mod bridge {
             g /= s;
         }
         c
+    }
+
+    fn read_le_word(bytes: &[u8], bw: usize, idx: usize) -> u64 {
+        let off = idx * bw;
+        let mut v = 0u64;
+        for b in 0..bw {
+            v |= (bytes[off + b] as u64) << (b * 8);
+        }
+        v
+    }
+
+    #[inline(always)]
+    fn advance_coord(shape: &[usize], coord: &mut [usize; 15], ndim: usize) {
+        let mut d = ndim;
+        while d > 0 {
+            d -= 1;
+            let next = coord[d] + 1;
+            if next < shape[d] {
+                coord[d] = next;
+                return;
+            }
+            coord[d] = 0;
+        }
+    }
+
+    pub(crate) fn dither_witness_block_outside(
+        dir: &crate::decoder::ChunkDirectory,
+        dtype: crate::dtype::Dtype,
+        data: &[u8],
+        dec: &[u8],
+        chunk_key: [u32; 4],
+        start: usize,
+        end: usize,
+    ) -> Vec<crate::rev0_encode::DitherElemWitness> {
+        let default_w = crate::rev0_encode::DitherElemWitness {
+            int_step: 3,
+            q: 0,
+            sbits: 0,
+            b_bits: 1,
+            is_compand: false,
+            compand: crate::dither::CompandDitherParams {
+                scale_sub_bits: 0,
+                b_bits: 1,
+                drop_b: 0,
+                q_knee: 1,
+                x_knee_raw: 0,
+            },
+            rel_wire: 0,
+        };
+        let len = end.saturating_sub(start);
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut out = vec![default_w; len];
+            let Some(ref lspec) = dir.tile_hdr.lossy_spec else {
+                return out;
+            };
+            let bw = dtype.byte_width();
+            if end * bw > data.len() || end * bw > dec.len() {
+                return out;
+            }
+            let ldt = conv_base_dtype(dtype);
+            let lnd = conv_nodata(dir.nodata());
+            let shape = dir.shape();
+            let ndim = shape.len().min(15);
+            let mut coord = global_idx_to_coord(shape, start);
+
+            let mut rbuf = [0u64; 16];
+            let mut rbase = usize::MAX;
+
+            // Hoist knot metadata outside the block loop.
+            let mut knot_modes = [LabAxisKnotMode::Broadcast; 15];
+            let mut k_strides = [1usize; 15];
+            match lspec {
+                crate::rev0_step_map::Rev0LossySpec::SmoothKnotInt { axis_modes, knot_shape, .. }
+                | crate::rev0_step_map::Rev0LossySpec::SmoothKnotFloat { axis_modes, knot_shape, .. } => {
+                    for d in 0..ndim.min(axis_modes.len()) {
+                        knot_modes[d] = conv_knot_mode(axis_modes[d]);
+                    }
+                    if ndim >= 2 {
+                        for d in (0..ndim - 1).rev() {
+                            k_strides[d] = k_strides[d + 1]
+                                .saturating_mul(knot_shape.get(d + 1).copied().unwrap_or(1));
+                        }
+                    }
+                }
+                _ => {}
+            }
+
+            for off_i in 0..len {
+                let global_idx = start + off_i;
+                let raw = read_le_word(data, bw, global_idx);
+                let recon = read_le_word(dec, bw, global_idx);
+                if recon != raw {
+                    let blk_base = global_idx & !15usize;
+                    let lane = global_idx & 15usize;
+                    let r64 = if blk_base <= usize::MAX - 16 {
+                        if rbase != blk_base {
+                            rbuf = super::dither::dither_u64_x16(chunk_key, blk_base as u64);
+                            rbase = blk_base;
+                        }
+                        rbuf[lane]
+                    } else {
+                        super::dither::dither_u64_at(chunk_key, global_idx as u64)
+                    };
+                    out[off_i] = dither_witness_for_elem_fast(
+                        lspec,
+                        ldt,
+                        lnd,
+                        raw,
+                        recon,
+                        r64,
+                        &coord[..ndim],
+                        &knot_modes[..ndim],
+                        &k_strides[..ndim],
+                    );
+                }
+                advance_coord(shape, &mut coord, ndim);
+            }
+            out
+        }))
+        .unwrap_or_else(|_| vec![default_w; len])
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn dither_witness_for_elem_fast(
+        lspec: &crate::rev0_step_map::Rev0LossySpec,
+        ldt: LabDtype,
+        lnd: LabNodata,
+        raw: u64,
+        recon: u64,
+        r64: u64,
+        coord: &[usize],
+        knot_modes: &[LabAxisKnotMode],
+        k_strides: &[usize],
+    ) -> crate::rev0_encode::DitherElemWitness {
+        let mut w = crate::rev0_encode::DitherElemWitness {
+            int_step: 3,
+            q: 0,
+            sbits: 0,
+            b_bits: 1,
+            is_compand: false,
+            compand: crate::dither::CompandDitherParams {
+                scale_sub_bits: 0,
+                b_bits: 1,
+                drop_b: 0,
+                q_knee: 1,
+                x_knee_raw: 0,
+            },
+            rel_wire: 0,
+        };
+        match lspec {
+            crate::rev0_step_map::Rev0LossySpec::IntUniform { step } => {
+                let st = *step;
+                w.int_step = st;
+                let u = super::dither::dither_int_mulhi64(r64, st);
+                let q1 = super::dither::quantize_int_odd_step(ldt, recon, st, u);
+                if super::dither::int_dither_recon(ldt, q1, st, u) == recon {
+                    w.q = q1;
+                } else {
+                    let q0 = super::dither::quantize_int_odd_step(ldt, raw, st, u);
+                    for cand_q in [q0, q1.saturating_sub(1), q1.saturating_add(1), q0.saturating_sub(1), q0.saturating_add(1)] {
+                        if super::dither::int_dither_recon(ldt, cand_q, st, u) == recon {
+                            w.q = cand_q;
+                            break;
+                        }
+                    }
+                }
+            }
+            crate::rev0_step_map::Rev0LossySpec::ExactSlicesInt { axis, steps } => {
+                let ax = (*axis).min(coord.len().saturating_sub(1));
+                let st = steps.get(coord.get(ax).copied().unwrap_or(0)).copied().unwrap_or(3);
+                w.int_step = st;
+                let u = super::dither::dither_int_mulhi64(r64, st);
+                let q1 = super::dither::quantize_int_odd_step(ldt, recon, st, u);
+                if super::dither::int_dither_recon(ldt, q1, st, u) == recon {
+                    w.q = q1;
+                } else {
+                    let q0 = super::dither::quantize_int_odd_step(ldt, raw, st, u);
+                    for cand_q in [q0, q1.saturating_sub(1), q1.saturating_add(1), q0.saturating_sub(1), q0.saturating_add(1)] {
+                        if super::dither::int_dither_recon(ldt, cand_q, st, u) == recon {
+                            w.q = cand_q;
+                            break;
+                        }
+                    }
+                }
+            }
+            crate::rev0_step_map::Rev0LossySpec::SmoothKnotInt {
+                knot_shape,
+                knots,
+                base_half,
+                ..
+            } => {
+                let lv = eval_smooth_knot_level_at(knot_modes, knot_shape, k_strides, knots, coord);
+                let st = int_q4_step(ldt, *base_half, lv);
+                w.int_step = st;
+                let u = super::dither::dither_int_mulhi64(r64, st);
+                let q1 = super::dither::quantize_int_odd_step(ldt, recon, st, u);
+                if super::dither::int_dither_recon(ldt, q1, st, u) == recon {
+                    w.q = q1;
+                } else {
+                    let q0 = super::dither::quantize_int_odd_step(ldt, raw, st, u);
+                    for cand_q in [q0, q1.saturating_sub(1), q1.saturating_add(1), q0.saturating_sub(1), q0.saturating_add(1)] {
+                        if super::dither::int_dither_recon(ldt, cand_q, st, u) == recon {
+                            w.q = cand_q;
+                            break;
+                        }
+                    }
+                }
+            }
+            crate::rev0_step_map::Rev0LossySpec::FloatAbsUniform {
+                scale_sub_bits,
+                b_bits,
+            } => {
+                let sb = *scale_sub_bits;
+                let bb = *b_bits;
+                w.sbits = sb;
+                w.b_bits = bb;
+                let step = raw_float_to_f64(ldt, sb) * ((1u64 << (bb + 1)) as f64);
+                let u_odd = super::dither::dither_dyadic_odd(r64, bb);
+                let u_unit = (u_odd as f64) / ((1u64 << (bb + 1)) as f64);
+                let q1 = (raw_float_to_f64(ldt, recon) / step + u_unit).round() as i64;
+                if super::dither::float_abs_dither_recon(ldt, q1, sb, bb, r64) == recon {
+                    w.q = q1;
+                } else {
+                    let q0 = (raw_float_to_f64(ldt, raw) / step + u_unit).round() as i64;
+                    for cand_q in [q0, q1.saturating_sub(1), q1.saturating_add(1), q0.saturating_sub(1), q0.saturating_add(1)] {
+                        if super::dither::float_abs_dither_recon(ldt, cand_q, sb, bb, r64) == recon {
+                            w.q = cand_q;
+                            break;
+                        }
+                    }
+                }
+            }
+            crate::rev0_step_map::Rev0LossySpec::ExactSlicesFloat {
+                axis,
+                scales,
+            } => {
+                let ax = (*axis).min(coord.len().saturating_sub(1));
+                let (sb, bb) = scales.get(coord.get(ax).copied().unwrap_or(0)).copied().flatten().unwrap_or((0, 1));
+                w.sbits = sb;
+                w.b_bits = bb;
+                let step = raw_float_to_f64(ldt, sb) * ((1u64 << (bb + 1)) as f64);
+                let u_odd = super::dither::dither_dyadic_odd(r64, bb);
+                let u_unit = (u_odd as f64) / ((1u64 << (bb + 1)) as f64);
+                let q1 = (raw_float_to_f64(ldt, recon) / step + u_unit).round() as i64;
+                if super::dither::float_abs_dither_recon(ldt, q1, sb, bb, r64) == recon {
+                    w.q = q1;
+                } else {
+                    let q0 = (raw_float_to_f64(ldt, raw) / step + u_unit).round() as i64;
+                    for cand_q in [q0, q1.saturating_sub(1), q1.saturating_add(1), q0.saturating_sub(1), q0.saturating_add(1)] {
+                        if super::dither::float_abs_dither_recon(ldt, cand_q, sb, bb, r64) == recon {
+                            w.q = cand_q;
+                            break;
+                        }
+                    }
+                }
+            }
+            crate::rev0_step_map::Rev0LossySpec::SmoothKnotFloat {
+                knot_shape,
+                knots,
+                base_sbits,
+                b_bits,
+                ..
+            } => {
+                let lv = eval_smooth_knot_level_at(knot_modes, knot_shape, k_strides, knots, coord);
+                let sb = float_q4_sbits(ldt, *base_sbits, lv);
+                let bb = *b_bits;
+                w.sbits = sb;
+                w.b_bits = bb;
+                let step = raw_float_to_f64(ldt, sb) * ((1u64 << (bb + 1)) as f64);
+                let u_odd = super::dither::dither_dyadic_odd(r64, bb);
+                let u_unit = (u_odd as f64) / ((1u64 << (bb + 1)) as f64);
+                let q1 = (raw_float_to_f64(ldt, recon) / step + u_unit).round() as i64;
+                if super::dither::float_abs_dither_recon(ldt, q1, sb, bb, r64) == recon {
+                    w.q = q1;
+                } else {
+                    let q0 = (raw_float_to_f64(ldt, raw) / step + u_unit).round() as i64;
+                    for cand_q in [q0, q1.saturating_sub(1), q1.saturating_add(1), q0.saturating_sub(1), q0.saturating_add(1)] {
+                        if super::dither::float_abs_dither_recon(ldt, cand_q, sb, bb, r64) == recon {
+                            w.q = cand_q;
+                            break;
+                        }
+                    }
+                }
+            }
+            crate::rev0_step_map::Rev0LossySpec::FloatShotCompand {
+                scale_sub_bits,
+                b_bits,
+                keepbits,
+                q_knee,
+            } => {
+                let sb = *scale_sub_bits;
+                let bb = *b_bits;
+                let kb = *keepbits;
+                let qk = *q_knee;
+                let m = ldt.mantissa_bits();
+                let drop_b = m.saturating_sub(kb);
+                let mag_mask = (1u64 << (ldt.bit_width() - 1)) - 1;
+                let sign_shift = ldt.bit_width() - 1;
+                let x_knee_raw = lab_soft_ieee_mul_i64((qk as i64) << (bb + 1), sb, ldt) & mag_mask;
+                w.is_compand = true;
+                w.compand = crate::dither::CompandDitherParams {
+                    scale_sub_bits: sb,
+                    b_bits: bb,
+                    drop_b,
+                    q_knee: qk,
+                    x_knee_raw,
+                };
+                let two_b_i = 1i64 << bb;
+                let u_odd = 2 * ((r64 >> (64 - bb)) as i64) + 1 - two_b_i;
+                let step0 = raw_float_to_f64(ldt, sb) * ((1u64 << (bb + 1)) as f64);
+                let estimate_q = |r_in: u64| -> i64 {
+                    let raw_mag = r_in & mag_mask;
+                    if raw_mag <= x_knee_raw {
+                        let qf = raw_float_to_f64(ldt, r_in) / step0 + (u_odd as f64) / ((1u64 << (bb + 1)) as f64);
+                        if qf.is_finite() { qf.round() as i64 } else { 0 }
+                    } else {
+                        let sign_neg = ((r_in >> sign_shift) & 1) != 0;
+                        let mag_diff = raw_mag - x_knee_raw;
+                        let num_abs = ((qk as u128) << (bb + 1)) + (((mag_diff as u128) << (bb + 1)) >> drop_b);
+                        let num_signed = if sign_neg { -(num_abs as i128) } else { num_abs as i128 };
+                        let sum = num_signed + (u_odd as i128);
+                        let denom = 1i128 << (bb + 1);
+                        let qe = if sum >= 0 { (sum + denom / 2) / denom } else { -((-sum + denom / 2) / denom) };
+                        qe as i64
+                    }
+                };
+                let q1 = estimate_q(recon);
+                if super::step_map::compand_dither_recon_raw(
+                    ldt, q1, sb, bb, drop_b, qk as i64, x_knee_raw, true, r64,
+                ) == recon
+                {
+                    w.q = q1;
+                    return w;
+                }
+                let q0 = estimate_q(raw);
+                for base in [q1, q0] {
+                    for dlt in [0i64, -1, 1, -2, 2] {
+                        let cq = base.saturating_add(dlt);
+                        if super::step_map::compand_dither_recon_raw(
+                            ldt, cq, sb, bb, drop_b, qk as i64, x_knee_raw, true, r64,
+                        ) == recon
+                        {
+                            w.q = cq;
+                            return w;
+                        }
+                    }
+                }
+            }
+            crate::rev0_step_map::Rev0LossySpec::FloatRel {
+                keepbits,
+                unsigned_zero,
+            } => {
+                let cw = super::dither::quantize_float_rel_dither(
+                    ldt, lnd, raw, *keepbits, *unsigned_zero, r64,
+                );
+                w.rel_wire = cw;
+            }
+        }
+        w
     }
 
     pub(crate) fn dither_witness_for_elem_outside(

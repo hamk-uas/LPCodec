@@ -945,7 +945,7 @@ fn tcb_and_verification_loophole_audit() {
         ("rev0_encode.rs", "reencode_rev0_hint"),
         ("rev0_encode.rs", "mux_subchunk_frames_hint"),
         ("rev0_encode.rs", "encode_subchunk_frame_rev0_hint"),
-        ("rev0_encode.rs", "dither_witness_for_elem_hint"),
+        ("rev0_encode.rs", "dither_witness_block_hint"),
         ("dither.rs", "auto_dither_key_hint"),
         ("par.rs", "effective_threads"),
         ("par.rs", "run"),

@@ -11,9 +11,9 @@ use crate::decoder::{
     spec_decode_array, spec_decode_plan_tile,
 };
 use crate::dither::{
-    CompandDitherParams, DitherMode, SubchunkDither, auto_dither_key_hint,
-    check_compand_dither_or_exact_exec, check_float_abs_dither_or_exact_exec,
-    check_float_rel_dither_or_exact_exec, check_int_dither_or_exact_exec,
+    CompandDitherParams, DitherMode, DitherStream16, SubchunkDither, auto_dither_key_hint,
+    check_compand_dither_or_exact_r64_exec, check_float_abs_dither_or_exact_r64_exec,
+    check_float_rel_dither_or_exact_r64_exec, check_int_dither_or_exact_r64_exec,
     float_rel_dither_elem_exec,
 };
 #[cfg(verus_only)]
@@ -143,16 +143,17 @@ fn encode_subchunk_frame_rev0_hint(
 }
 
 #[cfg_attr(verus_only, verifier::external_body)]
-fn dither_witness_for_elem_hint(
+fn dither_witness_block_hint(
     dir: &ChunkDirectory,
     dtype: Dtype,
-    raw: u64,
-    recon: u64,
+    data: &[u8],
+    dec: &[u8],
     chunk_key: [u32; 4],
-    global_idx: usize,
-) -> DitherElemWitness {
-    crate::rev0_enc_engine::bridge::dither_witness_for_elem_outside(
-        dir, dtype, raw, recon, chunk_key, global_idx,
+    start: usize,
+    end: usize,
+) -> Vec<DitherElemWitness> {
+    crate::rev0_enc_engine::bridge::dither_witness_block_outside(
+        dir, dtype, data, dec, chunk_key, start, end,
     )
 }
 
@@ -1879,6 +1880,16 @@ pub(crate) fn encode_array_relative_rev0(
                                     }))
                                 })),
                     {
+                        let wits: Vec<DitherElemWitness> = if need_rel_dith && lossy_wire_active && !pure_rel_mode {
+                            dither_witness_block_hint(dir_ref, dtype, data, dec_slice, ck_opt.unwrap(), start, end)
+                        } else {
+                            Vec::new()
+                        };
+                        let mut dstream = if need_rel_dith {
+                            DitherStream16::new(ck_opt.unwrap())
+                        } else {
+                            DitherStream16::new([0u32; 4])
+                        };
                         let mut rok = true;
                         let mut i: usize = start;
                         while i < end && rok
@@ -1888,7 +1899,7 @@ pub(crate) fn encode_array_relative_rev0(
                                 bw == dtype.byte_width_spec(),
                                 data@.len() == (num_elems as nat) * (bw as nat),
                                 dec_slice@.len() == data@.len(),
-                                need_rel_dith ==> (ck_opt.is_some() && keep_eff_sz == keep_signed_zero && cats_slice@.len() == 0),
+                                need_rel_dith ==> (ck_opt.is_some() && dstream.key_spec() == ck_opt.unwrap() && dstream.wf(ck_opt.unwrap()) && keep_eff_sz == keep_signed_zero && cats_slice@.len() == 0),
                                 pure_rel_mode == (
                                     unclamped
                                     && keepbits <= 50u32
@@ -1981,11 +1992,17 @@ pub(crate) fn encode_array_relative_rev0(
                                         rok = false;
                                     }
                                 } else {
-                                    let w = dither_witness_for_elem_hint(dir_ref, dtype, r0, r1, ck, i);
-                                    if !check_float_rel_dither_or_exact_exec(
-                                        dtype, nd, r0, r1, keepbits, keep_signed_zero, w.rel_wire, ck, i,
-                                    ) {
+                                    let wi = i - start;
+                                    if wi >= wits.len() {
                                         rok = false;
+                                    } else {
+                                        let w = wits[wi];
+                                        let r64 = dstream.get(i);
+                                        if !check_float_rel_dither_or_exact_r64_exec(
+                                            dtype, nd, r0, r1, keepbits, keep_signed_zero, w.rel_wire, r64, ck, i,
+                                        ) {
+                                            rok = false;
+                                        }
                                     }
                                 }
                             }
@@ -2607,6 +2624,16 @@ pub(crate) fn encode_array_int_abs_rev0(
                                     ))
                                 })),
                     {
+                        let wits: Vec<DitherElemWitness> = if need_abs_dith && lossy_wire_active {
+                            dither_witness_block_hint(dir_ref, dtype, data, dec_slice, ck_opt.unwrap(), start, end)
+                        } else {
+                            Vec::new()
+                        };
+                        let mut dstream = if need_abs_dith {
+                            DitherStream16::new(ck_opt.unwrap())
+                        } else {
+                            DitherStream16::new([0u32; 4])
+                        };
                         let mut rok = true;
                         let mut i: usize = start;
                         while i < end && rok
@@ -2617,7 +2644,7 @@ pub(crate) fn encode_array_int_abs_rev0(
                                 bw == dtype.byte_width_spec(),
                                 data@.len() == (num_elems as nat) * (bw as nat),
                                 dec_slice@.len() == data@.len(),
-                                need_abs_dith ==> ck_opt.is_some(),
+                                need_abs_dith ==> (ck_opt.is_some() && dstream.key_spec() == ck_opt.unwrap() && dstream.wf(ck_opt.unwrap())),
                                 rok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
                                     start as int <= k < i as int ==> ({
                                         let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
@@ -2658,9 +2685,15 @@ pub(crate) fn encode_array_int_abs_rev0(
                                         rok = false;
                                     }
                                 } else {
-                                    let w = dither_witness_for_elem_hint(dir_ref, dtype, r0, r1, ck, i);
-                                    if !check_int_dither_or_exact_exec(dtype, r0, r1, w.int_step, w.q, ck, i) {
+                                    let wi = i - start;
+                                    if wi >= wits.len() {
                                         rok = false;
+                                    } else {
+                                        let w = wits[wi];
+                                        let r64 = dstream.get(i);
+                                        if !check_int_dither_or_exact_r64_exec(dtype, r0, r1, w.int_step, w.q, r64, ck, i) {
+                                            rok = false;
+                                        }
                                     }
                                 }
                             }
@@ -2956,6 +2989,16 @@ pub(crate) fn encode_array_float_abs_rev0(
                                     ))
                                 })),
                     {
+                        let wits: Vec<DitherElemWitness> = if need_abs_dith && lossy_wire_active {
+                            dither_witness_block_hint(dir_ref, dtype, data, dec_slice, ck_opt.unwrap(), start, end)
+                        } else {
+                            Vec::new()
+                        };
+                        let mut dstream = if need_abs_dith {
+                            DitherStream16::new(ck_opt.unwrap())
+                        } else {
+                            DitherStream16::new([0u32; 4])
+                        };
                         let mut rok = true;
                         let mut i: usize = start;
                         while i < end && rok
@@ -2967,7 +3010,7 @@ pub(crate) fn encode_array_float_abs_rev0(
                                 bw == dtype.byte_width_spec(),
                                 data@.len() == (num_elems as nat) * (bw as nat),
                                 dec_slice@.len() == data@.len(),
-                                need_abs_dith ==> ck_opt.is_some(),
+                                need_abs_dith ==> (ck_opt.is_some() && dstream.key_spec() == ck_opt.unwrap() && dstream.wf(ck_opt.unwrap())),
                                 rok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
                                     start as int <= k < i as int ==> ({
                                         let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
@@ -3021,18 +3064,24 @@ pub(crate) fn encode_array_float_abs_rev0(
                                         rok = false;
                                     }
                                 } else {
-                                    let w = dither_witness_for_elem_hint(dir_ref, dtype, r0, r1, ck, i);
-                                    let dith_ok = if w.is_compand {
-                                        check_compand_dither_or_exact_exec(
-                                            dtype, r0, r1, keep_sz, w.compand, w.q, ck, i,
-                                        )
-                                    } else {
-                                        check_float_abs_dither_or_exact_exec(
-                                            dtype, r0, r1, keep_sz, w.sbits, w.b_bits, w.q, ck, i,
-                                        )
-                                    };
-                                    if !dith_ok {
+                                    let wi = i - start;
+                                    if wi >= wits.len() {
                                         rok = false;
+                                    } else {
+                                        let w = wits[wi];
+                                        let r64 = dstream.get(i);
+                                        let dith_ok = if w.is_compand {
+                                            check_compand_dither_or_exact_r64_exec(
+                                                dtype, r0, r1, keep_sz, w.compand, w.q, r64, ck, i,
+                                            )
+                                        } else {
+                                            check_float_abs_dither_or_exact_r64_exec(
+                                                dtype, r0, r1, keep_sz, w.sbits, w.b_bits, w.q, r64, ck, i,
+                                            )
+                                        };
+                                        if !dith_ok {
+                                            rok = false;
+                                        }
                                     }
                                 }
                             }
@@ -3418,6 +3467,16 @@ pub(crate) fn encode_array_float_abs_and_rel_rev0(
                                     ))
                                 })),
                     {
+                        let wits: Vec<DitherElemWitness> = if need_abs_dith && lossy_wire_active {
+                            dither_witness_block_hint(dir_ref, dtype, data, dec_slice, ck_opt.unwrap(), start, end)
+                        } else {
+                            Vec::new()
+                        };
+                        let mut dstream = if need_abs_dith {
+                            DitherStream16::new(ck_opt.unwrap())
+                        } else {
+                            DitherStream16::new([0u32; 4])
+                        };
                         let mut rok = true;
                         let mut i: usize = start;
                         while i < end && rok
@@ -3429,7 +3488,7 @@ pub(crate) fn encode_array_float_abs_and_rel_rev0(
                                 bw == dtype.byte_width_spec(),
                                 data@.len() == (num_elems as nat) * (bw as nat),
                                 dec_slice@.len() == data@.len(),
-                                need_abs_dith ==> ck_opt.is_some(),
+                                need_abs_dith ==> (ck_opt.is_some() && dstream.key_spec() == ck_opt.unwrap() && dstream.wf(ck_opt.unwrap())),
                                 rok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
                                     start as int <= k < i as int ==> ({
                                         let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
@@ -3503,18 +3562,24 @@ pub(crate) fn encode_array_float_abs_and_rel_rev0(
                                         rok = false;
                                     }
                                 } else {
-                                    let w = dither_witness_for_elem_hint(dir_ref, dtype, r0, r1, ck, i);
-                                    let dith_ok = if w.is_compand {
-                                        check_compand_dither_or_exact_exec(
-                                            dtype, r0, r1, keep_sz, w.compand, w.q, ck, i,
-                                        )
-                                    } else {
-                                        check_float_abs_dither_or_exact_exec(
-                                            dtype, r0, r1, keep_sz, w.sbits, w.b_bits, w.q, ck, i,
-                                        )
-                                    };
-                                    if !dith_ok {
+                                    let wi = i - start;
+                                    if wi >= wits.len() {
                                         rok = false;
+                                    } else {
+                                        let w = wits[wi];
+                                        let r64 = dstream.get(i);
+                                        let dith_ok = if w.is_compand {
+                                            check_compand_dither_or_exact_r64_exec(
+                                                dtype, r0, r1, keep_sz, w.compand, w.q, r64, ck, i,
+                                            )
+                                        } else {
+                                            check_float_abs_dither_or_exact_r64_exec(
+                                                dtype, r0, r1, keep_sz, w.sbits, w.b_bits, w.q, r64, ck, i,
+                                            )
+                                        };
+                                        if !dith_ok {
+                                            rok = false;
+                                        }
                                     }
                                 }
                             }
@@ -4281,6 +4346,16 @@ pub(crate) fn encode_array_hetero_rev0(
                                     ))
                                 })),
                     {
+                        let wits: Vec<DitherElemWitness> = if need_abs_dith && lossy_wire_active {
+                            dither_witness_block_hint(dir_ref, dtype, data, dec_slice, ck_opt.unwrap(), start, end)
+                        } else {
+                            Vec::new()
+                        };
+                        let mut dstream = if need_abs_dith {
+                            DitherStream16::new(ck_opt.unwrap())
+                        } else {
+                            DitherStream16::new([0u32; 4])
+                        };
                         let mut rok = true;
                         let mut i: usize = start;
                         while i < end && rok
@@ -4303,7 +4378,7 @@ pub(crate) fn encode_array_hetero_rev0(
                                     #[trigger] full_strides_slice@[d] as nat == crate::order::shape_suffix_prod(shape@, d + 1),
                                 forall|d: int| 0 <= d < ndim ==>
                                     #[trigger] padded_strides_slice@[d] as nat == crate::order::shape_suffix_prod(padded_vec@, d + 1),
-                                need_abs_dith ==> ck_opt.is_some(),
+                                need_abs_dith ==> (ck_opt.is_some() && dstream.key_spec() == ck_opt.unwrap() && dstream.wf(ck_opt.unwrap())),
                                 rok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
                                     start as int <= k < i as int ==> ({
                                         let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
@@ -4394,22 +4469,28 @@ pub(crate) fn encode_array_hetero_rev0(
                                         rok = false;
                                     }
                                 } else {
-                                    let w = dither_witness_for_elem_hint(dir_ref, dtype, r0, r1, ck, i);
-                                    let dith_ok = if dtype.is_float() {
-                                        if w.is_compand {
-                                            check_compand_dither_or_exact_exec(
-                                                dtype, r0, r1, keep_sz, w.compand, w.q, ck, i,
-                                            )
-                                        } else {
-                                            check_float_abs_dither_or_exact_exec(
-                                                dtype, r0, r1, keep_sz, w.sbits, w.b_bits, w.q, ck, i,
-                                            )
-                                        }
-                                    } else {
-                                        check_int_dither_or_exact_exec(dtype, r0, r1, w.int_step, w.q, ck, i)
-                                    };
-                                    if !dith_ok {
+                                    let wi = i - start;
+                                    if wi >= wits.len() {
                                         rok = false;
+                                    } else {
+                                        let w = wits[wi];
+                                        let r64 = dstream.get(i);
+                                        let dith_ok = if dtype.is_float() {
+                                            if w.is_compand {
+                                                check_compand_dither_or_exact_r64_exec(
+                                                    dtype, r0, r1, keep_sz, w.compand, w.q, r64, ck, i,
+                                                )
+                                            } else {
+                                                check_float_abs_dither_or_exact_r64_exec(
+                                                    dtype, r0, r1, keep_sz, w.sbits, w.b_bits, w.q, r64, ck, i,
+                                                )
+                                            }
+                                        } else {
+                                            check_int_dither_or_exact_r64_exec(dtype, r0, r1, w.int_step, w.q, r64, ck, i)
+                                        };
+                                        if !dith_ok {
+                                            rok = false;
+                                        }
                                     }
                                 }
                             }

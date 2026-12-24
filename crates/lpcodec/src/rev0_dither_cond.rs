@@ -34,7 +34,10 @@ use crate::rev0_prim::{
     decode_dither_ar2_q4_spec, int_raw_to_signed_rev0_spec, int_signed_to_raw_rev0_spec,
     stepdown_ar2_lut31b_spec,
 };
-use crate::subexp::{read_rice_esc, read_signed_subexp, read_unsigned_subexp};
+use crate::subexp::{
+    read_rice_esc, read_rice_esc_pair, read_signed_subexp, read_signed_subexp_pair,
+    read_unsigned_subexp,
+};
 #[cfg(verus_only)]
 use crate::subexp::{
     decode_rice_esc_spec, decode_signed_subexp_spec, decode_unsigned_subexp_spec,
@@ -3680,6 +3683,677 @@ fn advance_dither_coord_exec(eff_shape: &[usize], coord: &mut Vec<usize>, m: usi
     proof { reveal(advance_dither_coord_loop_spec); }
 }
 
+proof fn lemma_ring_mod_distinct(t: int, idx: int, rlen: int)
+    requires
+        rlen >= 1,
+        0 <= t < idx,
+        idx - t < rlen,
+    ensures
+        t % rlen != idx % rlen,
+{
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(t, rlen);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(idx, rlen);
+    if t % rlen == idx % rlen {
+        let qt = t / rlen;
+        let qi = idx / rlen;
+        assert(idx - t == rlen * (qi - qt)) by (nonlinear_arith)
+            requires
+                t == rlen * qt + (t % rlen),
+                idx == rlen * qi + (idx % rlen),
+                t % rlen == idx % rlen;
+        assert(qi > qt ==> rlen * (qi - qt) >= rlen) by (nonlinear_arith)
+            requires rlen >= 1;
+        assert(qi <= qt ==> rlen * (qi - qt) <= 0) by (nonlinear_arith)
+            requires rlen >= 1;
+        assert(false);
+    }
+}
+
+proof fn lemma_ring_lag1(idx: int, st: int, rlen: int, pos: int)
+    requires
+        st >= 1,
+        rlen == st || rlen == 2 * st,
+        idx >= st,
+        pos == idx % rlen,
+    ensures
+        ((idx - st) % rlen) == (if rlen == st { pos } else if pos >= st { pos - st } else { pos + st }),
+{
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(idx, rlen);
+    let q = idx / rlen;
+    if rlen == st {
+        assert(idx - st == rlen * (q - 1) + pos) by (nonlinear_arith)
+            requires idx == rlen * q + pos, rlen == st;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(idx - st, rlen, q - 1, pos);
+    } else if pos >= st {
+        assert(idx - st == rlen * q + (pos - st)) by (nonlinear_arith)
+            requires idx == rlen * q + pos;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(idx - st, rlen, q, pos - st);
+    } else {
+        assert(idx - st == rlen * (q - 1) + (pos + st)) by (nonlinear_arith)
+            requires idx == rlen * q + pos, rlen == 2 * st;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(idx - st, rlen, q - 1, pos + st);
+    }
+}
+
+proof fn lemma_ring_lag2(idx: int, st: int, rlen: int, pos: int)
+    requires
+        st >= 1,
+        rlen == 2 * st,
+        idx >= 2 * st,
+        pos == idx % rlen,
+    ensures
+        ((idx - 2 * st) % rlen) == pos,
+{
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(idx, rlen);
+    let q = idx / rlen;
+    assert(idx - 2 * st == rlen * (q - 1) + pos) by (nonlinear_arith)
+        requires idx == rlen * q + pos, rlen == 2 * st;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(idx - 2 * st, rlen, q - 1, pos);
+}
+
+proof fn lemma_ring_pos_next(idx: int, rlen: int, pos: int)
+    requires
+        rlen >= 1,
+        idx >= 0,
+        pos == idx % rlen,
+    ensures
+        ((idx + 1) % rlen) == (if pos + 1 == rlen { 0 } else { pos + 1 }),
+{
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(idx, rlen);
+    let q = idx / rlen;
+    if pos + 1 == rlen {
+        assert(idx + 1 == (q + 1) * rlen + 0) by (nonlinear_arith)
+            requires idx == rlen * q + pos, pos + 1 == rlen;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(idx + 1, rlen, q + 1, 0);
+    } else {
+        assert(idx + 1 == q * rlen + (pos + 1)) by (nonlinear_arith)
+            requires idx == rlen * q + pos;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(idx + 1, rlen, q, pos + 1);
+    }
+}
+
+/// Compact L1-resident rolling wavefront for `dither_cond` predictor stages.
+///
+/// Allocates `0` bytes for `Zero` / unit-length axes, `stride` `i64`s for `Ema` axes,
+/// and `2 * stride` `i64`s for `Ar2` axes — typically `6x–128x` smaller than `n * m`.
+struct DitherWavefront {
+    ring: Vec<i64>,
+    ring_off: Vec<usize>,
+    ring_len: Vec<usize>,
+    ring_pos: Vec<usize>,
+}
+
+impl DitherWavefront {
+    spec fn wf_meta(
+        &self,
+        eff_shape: Seq<usize>,
+        strides: Seq<usize>,
+        preds: Seq<DitherAxisPred>,
+        m: usize,
+        idx: nat,
+    ) -> bool {
+        &&& self.ring@.len() <= usize::MAX
+        &&& self.ring_off@.len() == m
+        &&& self.ring_len@.len() == m
+        &&& self.ring_pos@.len() == m
+        &&& forall|a: int| 0 <= a < m ==> ({
+            let rl = #[trigger] self.ring_len@[a];
+            let ro = self.ring_off@[a];
+            let rp = self.ring_pos@[a];
+            let st = strides[a];
+            &&& (ro as nat) + (rl as nat) <= self.ring@.len()
+            &&& match preds[a] {
+                DitherAxisPred::Zero => rl == 0,
+                DitherAxisPred::Ema(_) => if eff_shape[a] < 2 { rl == 0 } else { rl == st },
+                DitherAxisPred::Ar2(_) => if eff_shape[a] < 2 { rl == 0 } else { rl as nat == 2 * (st as nat) },
+            }
+            &&& (rl > 0 ==> (rp < rl && (rp as int) == (idx as int) % (rl as int)))
+        })
+        &&& forall|a1: int, a2: int|
+            0 <= a1 < a2 < m ==> (self.ring_off@[a1] as nat) + (self.ring_len@[a1] as nat) <= (self.ring_off@[a2] as nat)
+    }
+
+    spec fn matches_stages(
+        &self,
+        flat_stages: Seq<i64>,
+        fg_valid: Seq<bool>,
+        idx: nat,
+        n: usize,
+        m: usize,
+    ) -> bool {
+        forall|a: int, t: int|
+            0 <= a < m && self.ring_len@[a] > 0 && 0 <= t < idx && (idx as int) - t <= self.ring_len@[a] as int && fg_valid[t]
+                ==> #[trigger] self.ring@[(self.ring_off@[a] as int) + (t % (self.ring_len@[a] as int))]
+                    == flat_stages[a * (n as int) + t]
+    }
+
+    fn new(
+        eff_shape: &[usize],
+        strides: &[usize],
+        preds: &[DitherAxisPred],
+        n: usize,
+        m: usize,
+    ) -> (wf: Self)
+        requires
+            m <= 15,
+            n <= (usize::MAX / 32),
+            eff_shape@.len() == m,
+            strides@.len() == m,
+            preds@.len() == m,
+            forall|a: int| 0 <= a < m ==> 1 <= (#[trigger] strides@[a] as nat) <= (n as nat) + 1,
+        ensures
+            wf.wf_meta(eff_shape@, strides@, preds@, m, 0),
+    {
+        let mut ring_off: Vec<usize> = Vec::with_capacity(m);
+        let mut ring_len: Vec<usize> = Vec::with_capacity(m);
+        let mut ring_pos: Vec<usize> = Vec::with_capacity(m);
+        let mut total: usize = 0;
+        let mut a: usize = 0;
+        while a < m
+            invariant
+                0 <= a <= m <= 15,
+                n <= (usize::MAX / 32),
+                eff_shape@.len() == m,
+                strides@.len() == m,
+                preds@.len() == m,
+                ring_off@.len() == a,
+                ring_len@.len() == a,
+                ring_pos@.len() == a,
+                (total as nat) <= (a as nat) * (2 * ((n as nat) + 1)),
+                forall|k: int| 0 <= k < m ==> 1 <= (#[trigger] strides@[k] as nat) <= (n as nat) + 1,
+                forall|k: int| 0 <= k < a ==> ({
+                    let rl = #[trigger] ring_len@[k];
+                    let ro = ring_off@[k];
+                    let st = strides@[k];
+                    &&& (ro as nat) + (rl as nat) <= total as nat
+                    &&& ring_pos@[k] == 0usize
+                    &&& match preds@[k] {
+                        DitherAxisPred::Zero => rl == 0,
+                        DitherAxisPred::Ema(_) => if eff_shape@[k] < 2 { rl == 0 } else { rl == st },
+                        DitherAxisPred::Ar2(_) => if eff_shape@[k] < 2 { rl == 0 } else { rl as nat == 2 * (st as nat) },
+                    }
+                }),
+                forall|a1: int, a2: int|
+                    0 <= a1 < a2 < a ==> (ring_off@[a1] as nat) + (ring_len@[a1] as nat) <= (ring_off@[a2] as nat),
+            decreases m - a,
+        {
+            let st = strides[a];
+            proof {
+                assert(
+                    2 * ((st as nat)) <= 2 * ((n as nat) + 1)
+                    && (total as nat) + 2 * ((n as nat) + 1) <= ((a as nat) + 1) * (2 * ((n as nat) + 1))
+                    && ((a as nat) + 1) * (2 * ((n as nat) + 1)) <= (usize::MAX as nat)
+                ) by (nonlinear_arith)
+                    requires
+                        a < m,
+                        m <= 15,
+                        n <= (usize::MAX / 32),
+                        st as nat <= (n as nat) + 1,
+                        total as nat <= (a as nat) * (2 * ((n as nat) + 1));
+            }
+            let rlen: usize = match preds[a] {
+                DitherAxisPred::Zero => 0,
+                DitherAxisPred::Ema(_) => if eff_shape[a] < 2 { 0 } else { st },
+                DitherAxisPred::Ar2(_) => if eff_shape[a] < 2 { 0 } else { 2 * st },
+            };
+            ring_off.push(total);
+            ring_len.push(rlen);
+            ring_pos.push(0);
+            total = total + rlen;
+            a += 1;
+        }
+        let ring = make_zero_i64_vec_dither(total);
+        DitherWavefront {
+            ring,
+            ring_off,
+            ring_len,
+            ring_pos,
+        }
+    }
+
+    #[inline(always)]
+    fn eval_preds(
+        &self,
+        eff_shape: &[usize],
+        strides: &[usize],
+        preds: &[DitherAxisPred],
+        a1s: &[i32],
+        coord: &[usize],
+        fg_valid: &[bool],
+        stage_preds: &mut Vec<i64>,
+        idx: usize,
+        n: usize,
+        m: usize,
+        all_valid: bool,
+        Ghost(flat_stages): Ghost<Seq<i64>>,
+    ) -> (y_hat_q8: i64)
+        requires
+            idx < n,
+            m <= 15,
+            n <= (usize::MAX / 32),
+            eff_shape@.len() == m,
+            strides@.len() == m,
+            preds@.len() == m,
+            a1s@.len() == m,
+            coord@.len() == m,
+            old(stage_preds)@.len() == m,
+            fg_valid@.len() == n,
+            flat_stages.len() == (n as nat) * (m as nat),
+            all_valid ==> forall|k: int| 0 <= k < n ==> #[trigger] fg_valid@[k],
+            forall|k: int| 0 <= k < m ==> 1 <= (#[trigger] strides@[k] as nat) <= (n as nat) + 1,
+            forall|k: int| 0 <= k < m ==> -15 <= #[trigger] a1s@[k] <= 16,
+            forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+            self.wf_meta(eff_shape@, strides@, preds@, m, idx as nat),
+            self.matches_stages(flat_stages, fg_valid@, idx as nat, n, m),
+        ensures
+            final(stage_preds)@.len() == m,
+            forall|k: int| 0 <= k < m && self.ring_len@[k] == 0 ==> final(stage_preds)@[k] == 0i64,
+            (final(stage_preds)@, y_hat_q8)
+                == eval_dither_stage_preds_spec(
+                    eff_shape@, strides@, preds@, a1s@, coord@, fg_valid@, flat_stages, idx, n, m,
+                ),
+            final(stage_preds)@
+                == eval_dither_stage_preds_spec(
+                    eff_shape@, strides@, preds@, a1s@, coord@, fg_valid@, flat_stages, idx, n, m,
+                ).0,
+            y_hat_q8
+                == eval_dither_stage_preds_spec(
+                    eff_shape@, strides@, preds@, a1s@, coord@, fg_valid@, flat_stages, idx, n, m,
+                ).1,
+    {
+        proof { reveal(eval_dither_stage_preds_spec); }
+        let mut y_hat_q8: i64 = 0;
+        let mut sp_acc: Ghost<Seq<i64>> = Ghost(Seq::empty());
+        let mut a: usize = 0;
+        while a < m
+            invariant
+                0 <= a <= m <= 15,
+                idx < n,
+                n <= (usize::MAX / 32),
+                all_valid ==> forall|k: int| 0 <= k < n ==> #[trigger] fg_valid@[k],
+                eff_shape@.len() == m,
+                strides@.len() == m,
+                preds@.len() == m,
+                a1s@.len() == m,
+                coord@.len() == m,
+                stage_preds@.len() == m,
+                fg_valid@.len() == n,
+                flat_stages.len() == (n as nat) * (m as nat),
+                sp_acc@.len() == a,
+                forall|k: int| 0 <= k < a ==> #[trigger] stage_preds@[k] == sp_acc@[k],
+                forall|k: int| 0 <= k < a && self.ring_len@[k] == 0 ==> stage_preds@[k] == 0i64,
+                forall|k: int| 0 <= k < m ==> 1 <= (#[trigger] strides@[k] as nat) <= (n as nat) + 1,
+                forall|k: int| 0 <= k < m ==> -15 <= #[trigger] a1s@[k] <= 16,
+                forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+                self.wf_meta(eff_shape@, strides@, preds@, m, idx as nat),
+                self.matches_stages(flat_stages, fg_valid@, idx as nat, n, m),
+                eval_dither_stage_preds_spec(
+                    eff_shape@, strides@, preds@, a1s@, coord@, fg_valid@, flat_stages, idx, n, m,
+                ) == eval_dither_stage_preds_loop_spec(
+                    eff_shape@, strides@, preds@, a1s@, coord@, fg_valid@, flat_stages, idx, n, m,
+                    a as nat, sp_acc@, y_hat_q8,
+                ),
+            decreases m - a,
+        {
+            proof { reveal(eval_dither_stage_preds_loop_spec); }
+            let rlen = self.ring_len[a];
+            let p_a: i64 = if rlen == 0 {
+                0
+            } else {
+                let off = self.ring_off[a];
+                let pos = self.ring_pos[a];
+                let st_a = strides[a];
+                let ca = coord[a];
+                match preds[a] {
+                    DitherAxisPred::Zero => 0,
+                    DitherAxisPred::Ar2(c) => {
+                        if ca >= 2
+                            && idx >= 2 * st_a
+                            && (all_valid || (fg_valid[idx - st_a] && fg_valid[idx - 2 * st_a]))
+                        {
+                            if c.c1 == 0 && c.c2 == 0 {
+                                0
+                            } else {
+                                let p1 = if pos >= st_a { pos - st_a } else { pos + st_a };
+                                proof {
+                                    lemma_ring_lag1(idx as int, st_a as int, rlen as int, pos as int);
+                                    lemma_ring_lag2(idx as int, st_a as int, rlen as int, pos as int);
+                                    let t1: int = (idx - st_a) as int;
+                                    let t2: int = (idx - 2 * st_a) as int;
+                                    assert(self.ring@[(self.ring_off@[a as int] as int) + (t1 % (self.ring_len@[a as int] as int))]
+                                        == flat_stages[(a as int) * (n as int) + t1]);
+                                    assert(self.ring@[(self.ring_off@[a as int] as int) + (t2 % (self.ring_len@[a as int] as int))]
+                                        == flat_stages[(a as int) * (n as int) + t2]);
+                                }
+                                eval_q4_pair_sat64(self.ring[off + p1], self.ring[off + pos], c.c1, c.c2)
+                            }
+                        } else if ca >= 1 && idx >= st_a && (all_valid || fg_valid[idx - st_a]) {
+                            let a1 = a1s[a];
+                            if a1 == 0 {
+                                0
+                            } else {
+                                let p1 = if pos >= st_a { pos - st_a } else { pos + st_a };
+                                proof {
+                                    lemma_ring_lag1(idx as int, st_a as int, rlen as int, pos as int);
+                                    let t1: int = (idx - st_a) as int;
+                                    assert(self.ring@[(self.ring_off@[a as int] as int) + (t1 % (self.ring_len@[a as int] as int))]
+                                        == flat_stages[(a as int) * (n as int) + t1]);
+                                }
+                                eval_q4_1lag_sat64(self.ring[off + p1], a1)
+                            }
+                        } else {
+                            0
+                        }
+                    }
+                    DitherAxisPred::Ema(_) => {
+                        if ca >= 1 && idx >= st_a && (all_valid || fg_valid[idx - st_a]) {
+                            proof {
+                                lemma_ring_lag1(idx as int, st_a as int, rlen as int, pos as int);
+                                let t1: int = (idx - st_a) as int;
+                                assert(self.ring@[(self.ring_off@[a as int] as int) + (t1 % (self.ring_len@[a as int] as int))]
+                                    == flat_stages[(a as int) * (n as int) + t1]);
+                            }
+                            self.ring[off + pos]
+                        } else {
+                            0
+                        }
+                    }
+                }
+            };
+            stage_preds.set(a, p_a);
+            sp_acc = Ghost(sp_acc@.push(p_a));
+            y_hat_q8 = sat_add_i64(y_hat_q8, p_a);
+            a += 1;
+        }
+        proof {
+            reveal(eval_dither_stage_preds_loop_spec);
+            assert(stage_preds@ =~= sp_acc@);
+        }
+        y_hat_q8
+    }
+
+    #[inline(always)]
+    fn update_stages(
+        &mut self,
+        eff_shape: &[usize],
+        strides: &[usize],
+        preds: &[DitherAxisPred],
+        coord: &[usize],
+        fg_valid: &[bool],
+        stage_preds: &[i64],
+        cur_r_init: i64,
+        idx: usize,
+        n: usize,
+        m: usize,
+        all_valid: bool,
+        Ghost(flat_stages): Ghost<Seq<i64>>,
+    ) -> (next_flat: Ghost<Seq<i64>>)
+        requires
+            idx < n,
+            m <= 15,
+            n <= (usize::MAX / 32),
+            eff_shape@.len() == m,
+            strides@.len() == m,
+            preds@.len() == m,
+            coord@.len() == m,
+            stage_preds@.len() == m,
+            fg_valid@.len() == n,
+            fg_valid@[idx as int],
+            flat_stages.len() == (n as nat) * (m as nat),
+            all_valid ==> forall|k: int| 0 <= k < n ==> #[trigger] fg_valid@[k],
+            forall|k: int| 0 <= k < m ==> 1 <= (#[trigger] strides@[k] as nat) <= (n as nat) + 1,
+            forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+            forall|k: int| 0 <= k < m && old(self).ring_len@[k] == 0 ==> stage_preds@[k] == 0i64,
+            old(self).wf_meta(eff_shape@, strides@, preds@, m, idx as nat),
+            old(self).matches_stages(flat_stages, fg_valid@, idx as nat, n, m),
+        ensures
+            final(self).wf_meta(eff_shape@, strides@, preds@, m, (idx + 1) as nat),
+            next_flat@.len() == (n as nat) * (m as nat),
+            next_flat@ == update_dither_stages_spec(
+                strides@, preds@, coord@, fg_valid@, stage_preds@, flat_stages, cur_r_init, idx, n, m,
+            ),
+            final(self).matches_stages(next_flat@, fg_valid@, (idx + 1) as nat, n, m),
+    {
+        proof { reveal(update_dither_stages_spec); }
+        let mut ghost_flat: Ghost<Seq<i64>> = Ghost(flat_stages);
+        let mut cur_r: i64 = cur_r_init;
+        let mut ua: usize = 0;
+        while ua < m
+            invariant
+                0 <= ua <= m <= 15,
+                idx < n,
+                n <= (usize::MAX / 32),
+                eff_shape@.len() == m,
+                strides@.len() == m,
+                preds@.len() == m,
+                coord@.len() == m,
+                stage_preds@.len() == m,
+                fg_valid@.len() == n,
+                fg_valid@[idx as int],
+                ghost_flat@.len() == (n as nat) * (m as nat),
+                all_valid ==> forall|k: int| 0 <= k < n ==> #[trigger] fg_valid@[k],
+                forall|k: int| 0 <= k < m ==> 1 <= (#[trigger] strides@[k] as nat) <= (n as nat) + 1,
+                forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+                forall|k: int| 0 <= k < m && self.ring_len@[k] == 0 ==> stage_preds@[k] == 0i64,
+                self.ring_off@ == old(self).ring_off@,
+                self.ring_len@ == old(self).ring_len@,
+                self.ring_off@.len() == m,
+                self.ring_len@.len() == m,
+                self.ring@.len() == old(self).ring@.len(),
+                self.ring@.len() <= usize::MAX,
+                self.ring_pos@.len() == m,
+                forall|a: int| 0 <= a < m ==> ({
+                    let rl = #[trigger] self.ring_len@[a];
+                    let ro = self.ring_off@[a];
+                    let rp = self.ring_pos@[a];
+                    let st = strides@[a];
+                    &&& (ro as nat) + (rl as nat) <= self.ring@.len()
+                    &&& match preds@[a] {
+                        DitherAxisPred::Zero => rl == 0,
+                        DitherAxisPred::Ema(_) => if eff_shape@[a] < 2 { rl == 0 } else { rl == st },
+                        DitherAxisPred::Ar2(_) => if eff_shape@[a] < 2 { rl == 0 } else { rl as nat == 2 * (st as nat) },
+                    }
+                    &&& (rl > 0 && a < ua ==> (rp < rl && (rp as int) == ((idx + 1) as int) % (rl as int)))
+                    &&& (rl > 0 && a >= ua ==> (rp < rl && (rp as int) == (idx as int) % (rl as int)))
+                }),
+                forall|a1: int, a2: int|
+                    0 <= a1 < a2 < m ==> (self.ring_off@[a1] as nat) + (self.ring_len@[a1] as nat) <= (self.ring_off@[a2] as nat),
+                forall|a: int, t: int|
+                    0 <= a < ua && self.ring_len@[a] > 0 && 0 <= t <= idx && ((idx + 1) as int) - t <= self.ring_len@[a] as int && fg_valid@[t]
+                        ==> #[trigger] self.ring@[(self.ring_off@[a] as int) + (t % (self.ring_len@[a] as int))]
+                            == ghost_flat@[a * (n as int) + t],
+                forall|a: int, t: int|
+                    ua <= a < m && self.ring_len@[a] > 0 && 0 <= t < idx && (idx as int) - t <= self.ring_len@[a] as int && fg_valid@[t]
+                        ==> #[trigger] self.ring@[(self.ring_off@[a] as int) + (t % (self.ring_len@[a] as int))]
+                            == ghost_flat@[a * (n as int) + t],
+                update_dither_stages_spec(
+                    strides@, preds@, coord@, fg_valid@, stage_preds@, flat_stages, cur_r_init, idx, n, m,
+                ) == update_dither_stages_loop_spec(
+                    strides@, preds@, coord@, fg_valid@, stage_preds@, ghost_flat@, cur_r, idx, n, m, ua as nat,
+                ),
+            decreases m - ua,
+        {
+            proof { reveal(update_dither_stages_loop_spec); }
+            let rlen = self.ring_len[ua];
+            let st_a = strides[ua];
+            if rlen > 0 {
+                let off = self.ring_off[ua];
+                let pos = self.ring_pos[ua];
+                let stored: i64 = match preds[ua] {
+                    DitherAxisPred::Ema(m_sh) => {
+                        if coord[ua] >= 1 && idx >= st_a && (all_valid || fg_valid[idx - st_a]) {
+                            ema_round_step_sat64(stage_preds[ua], cur_r, m_sh)
+                        } else {
+                            cur_r
+                        }
+                    }
+                    _ => cur_r,
+                };
+                let ghost pre_ring = self.ring@;
+                let ghost pre_flat = ghost_flat@;
+                self.ring.set(off + pos, stored);
+                let next_pos = if pos + 1 == rlen { 0 } else { pos + 1 };
+                self.ring_pos.set(ua, next_pos);
+                let ghost dst_off: int = ((ua as nat) * (n as nat) + (idx as nat)) as int;
+                ghost_flat = Ghost(pre_flat.update(dst_off, stored));
+                proof {
+                    lemma_ring_pos_next(idx as int, rlen as int, pos as int);
+                    assert(0 <= dst_off < (n as int) * (m as int)) by (nonlinear_arith)
+                        requires ua < m, idx < n, dst_off == (ua as int) * (n as int) + (idx as int);
+                    assert forall|a: int, t: int|
+                        0 <= a <= ua as int && self.ring_len@[a] > 0 && 0 <= t <= idx as int
+                        && ((idx + 1) as int) - t <= self.ring_len@[a] as int && fg_valid@[t]
+                    implies #[trigger] self.ring@[(self.ring_off@[a] as int) + (t % (self.ring_len@[a] as int))]
+                        == ghost_flat@[a * (n as int) + t]
+                    by {
+                        if a == ua as int {
+                            if t == idx as int {
+                                assert((self.ring_off@[a] as int) + (t % (self.ring_len@[a] as int)) == (off + pos) as int);
+                            } else {
+                                lemma_ring_mod_distinct(t, idx as int, rlen as int);
+                                assert((self.ring_off@[a] as int) + (t % (self.ring_len@[a] as int)) != (off + pos) as int);
+                                assert(a * (n as int) + t != dst_off);
+                            }
+                        } else {
+                            assert((self.ring_off@[a] as int) + (self.ring_len@[a] as int) <= off as int);
+                            assert((self.ring_off@[a] as int) + (t % (self.ring_len@[a] as int)) != (off + pos) as int);
+                            assert(a * (n as int) + t != dst_off) by (nonlinear_arith)
+                                requires 0 <= a < ua, 0 <= t <= idx < n, dst_off == (ua as int) * (n as int) + (idx as int);
+                        }
+                    };
+                    assert forall|a: int, t: int|
+                        (ua + 1) as int <= a < m && self.ring_len@[a] > 0 && 0 <= t < idx as int
+                        && (idx as int) - t <= self.ring_len@[a] as int && fg_valid@[t]
+                    implies #[trigger] self.ring@[(self.ring_off@[a] as int) + (t % (self.ring_len@[a] as int))]
+                        == ghost_flat@[a * (n as int) + t]
+                    by {
+                        assert((off as int) + (rlen as int) <= (self.ring_off@[a] as int));
+                        assert((self.ring_off@[a] as int) + (t % (self.ring_len@[a] as int)) != (off + pos) as int);
+                        assert(a * (n as int) + t != dst_off) by (nonlinear_arith)
+                            requires ua < a, 0 <= t < n, 0 <= idx < n, dst_off == (ua as int) * (n as int) + (idx as int);
+                    };
+                }
+                if ua + 1 < m {
+                    cur_r = sat_sub_i64(cur_r, stage_preds[ua]);
+                }
+            } else {
+                let ghost stored_g: i64 = match preds@[ua as int] {
+                    DitherAxisPred::Ema(m_sh) => {
+                        if coord@[ua as int] >= 1 && idx >= st_a && fg_valid@[(idx - st_a) as int] {
+                            ema_round_step_sat64_spec(stage_preds@[ua as int], cur_r, m_sh)
+                        } else {
+                            cur_r
+                        }
+                    }
+                    _ => cur_r,
+                };
+                let ghost dst_off: int = ((ua as nat) * (n as nat) + (idx as nat)) as int;
+                let ghost pre_flat = ghost_flat@;
+                ghost_flat = Ghost(pre_flat.update(dst_off, stored_g));
+                proof {
+                    assert(stage_preds@[ua as int] == 0i64);
+                    assert(sat_sub_i64_spec(cur_r, 0i64) == cur_r);
+                    assert(0 <= dst_off < (n as int) * (m as int)) by (nonlinear_arith)
+                        requires ua < m, idx < n, dst_off == (ua as int) * (n as int) + (idx as int);
+                    assert forall|a: int, t: int|
+                        0 <= a <= ua as int && self.ring_len@[a] > 0 && 0 <= t <= idx as int
+                        && ((idx + 1) as int) - t <= self.ring_len@[a] as int && fg_valid@[t]
+                    implies #[trigger] self.ring@[(self.ring_off@[a] as int) + (t % (self.ring_len@[a] as int))]
+                        == ghost_flat@[a * (n as int) + t]
+                    by {
+                        assert(a != ua as int);
+                        assert(a * (n as int) + t != dst_off) by (nonlinear_arith)
+                            requires 0 <= a < ua, 0 <= t <= idx < n, dst_off == (ua as int) * (n as int) + (idx as int);
+                    };
+                    assert forall|a: int, t: int|
+                        (ua + 1) as int <= a < m && self.ring_len@[a] > 0 && 0 <= t < idx as int
+                        && (idx as int) - t <= self.ring_len@[a] as int && fg_valid@[t]
+                    implies #[trigger] self.ring@[(self.ring_off@[a] as int) + (t % (self.ring_len@[a] as int))]
+                        == ghost_flat@[a * (n as int) + t]
+                    by {
+                        assert(a * (n as int) + t != dst_off) by (nonlinear_arith)
+                            requires ua < a, 0 <= t < n, 0 <= idx < n, dst_off == (ua as int) * (n as int) + (idx as int);
+                    };
+                }
+            }
+            ua += 1;
+        }
+        proof { reveal(update_dither_stages_loop_spec); }
+        ghost_flat
+    }
+
+    #[inline(always)]
+    fn advance_pos_only(
+        &mut self,
+        eff_shape: &[usize],
+        strides: &[usize],
+        preds: &[DitherAxisPred],
+        fg_valid: &[bool],
+        idx: usize,
+        n: usize,
+        m: usize,
+        Ghost(flat_stages): Ghost<Seq<i64>>,
+    )
+        requires
+            idx < n,
+            m <= 15,
+            eff_shape@.len() == m,
+            strides@.len() == m,
+            preds@.len() == m,
+            fg_valid@.len() == n,
+            !fg_valid@[idx as int],
+            old(self).wf_meta(eff_shape@, strides@, preds@, m, idx as nat),
+            old(self).matches_stages(flat_stages, fg_valid@, idx as nat, n, m),
+        ensures
+            final(self).wf_meta(eff_shape@, strides@, preds@, m, (idx + 1) as nat),
+            final(self).matches_stages(flat_stages, fg_valid@, (idx + 1) as nat, n, m),
+    {
+        let mut a: usize = 0;
+        while a < m
+            invariant
+                0 <= a <= m <= 15,
+                idx < n,
+                eff_shape@.len() == m,
+                strides@.len() == m,
+                preds@.len() == m,
+                fg_valid@.len() == n,
+                !fg_valid@[idx as int],
+                self.ring@ == old(self).ring@,
+                self.ring_off@ == old(self).ring_off@,
+                self.ring_len@ == old(self).ring_len@,
+                self.ring_off@.len() == m,
+                self.ring_len@.len() == m,
+                self.ring_pos@.len() == m,
+                forall|k: int| 0 <= k < m ==> ({
+                    let rl = #[trigger] self.ring_len@[k];
+                    let ro = self.ring_off@[k];
+                    let rp = self.ring_pos@[k];
+                    let st = strides@[k];
+                    &&& (ro as nat) + (rl as nat) <= self.ring@.len()
+                    &&& match preds@[k] {
+                        DitherAxisPred::Zero => rl == 0,
+                        DitherAxisPred::Ema(_) => if eff_shape@[k] < 2 { rl == 0 } else { rl == st },
+                        DitherAxisPred::Ar2(_) => if eff_shape@[k] < 2 { rl == 0 } else { rl as nat == 2 * (st as nat) },
+                    }
+                    &&& (rl > 0 && k < a ==> (rp < rl && (rp as int) == ((idx + 1) as int) % (rl as int)))
+                    &&& (rl > 0 && k >= a ==> (rp < rl && (rp as int) == (idx as int) % (rl as int)))
+                }),
+                forall|a1: int, a2: int|
+                    0 <= a1 < a2 < m ==> (self.ring_off@[a1] as nat) + (self.ring_len@[a1] as nat) <= (self.ring_off@[a2] as nat),
+            decreases m - a,
+        {
+            let rlen = self.ring_len[a];
+            if rlen > 0 {
+                let pos = self.ring_pos[a];
+                let next_pos = if pos + 1 == rlen { 0 } else { pos + 1 };
+                self.ring_pos.set(a, next_pos);
+                proof { lemma_ring_pos_next(idx as int, rlen as int, pos as int); }
+            }
+            a += 1;
+        }
+    }
+}
+
 #[verifier::opaque]
 pub open spec fn decode_dither_pipe_loop_spec(
     bb: Seq<nat>,
@@ -3965,7 +4639,8 @@ fn decode_dither_pipe_run_exec<'r, 'a>(
             requires n <= (usize::MAX / 32), m <= 15;
     }
     let mut q_vals = make_zero_i64_vec_dither(n);
-    let mut stages = make_zero_i64_vec_dither(n * m);
+    let mut wf = DitherWavefront::new(eff_shape, strides, preds, n, m);
+    let mut flat_stages: Ghost<Seq<i64>> = Ghost(Seq::new((n as nat) * (m as nat), |_i: int| 0i64));
     let mut coord = make_zero_usize_vec_dither(m);
     let mut stage_preds = make_zero_i64_vec_dither(m);
     let mut all_valid = true;
@@ -4008,7 +4683,9 @@ fn decode_dither_pipe_run_exec<'r, 'a>(
             q_vals@.len() == n,
             coord@.len() == m,
             stage_preds@.len() == m,
-            stages@.len() == (n as nat) * (m as nat),
+            flat_stages@.len() == (n as nat) * (m as nat),
+            wf.wf_meta(eff_shape@, strides@, preds@, m, idx as nat),
+            wf.matches_stages(flat_stages@, fg_valid@, idx as nat, n, m),
             forall|a: int| 0 <= a < m ==> 1 <= (#[trigger] strides@[a] as nat) <= (n as nat) + 1,
             forall|k: int| 0 <= k < m ==> -15 <= #[trigger] a1s@[k] <= 16,
             forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
@@ -4046,26 +4723,26 @@ fn decode_dither_pipe_run_exec<'r, 'a>(
                 n,
                 m,
                 coord@,
-                stages@,
+                flat_stages@,
                 q_vals@,
             ),
         decreases n - idx,
     {
         proof { reveal(decode_dither_pipe_loop_spec); }
         if all_valid || fg_valid[idx] {
-            let y_hat_q8 = eval_dither_stage_preds_exec(
+            let y_hat_q8 = wf.eval_preds(
                 eff_shape,
                 strides,
                 preds,
                 a1s,
                 &coord,
                 fg_valid,
-                &stages,
                 &mut stage_preds,
                 idx,
                 n,
                 m,
                 all_valid,
+                flat_stages,
             );
             let elem_dc = match scale {
                 Rev0DitherScale::Uniform => 0i64,
@@ -4124,18 +4801,22 @@ fn decode_dither_pipe_run_exec<'r, 'a>(
             let qi = wrapping_add_i64_exec(q_hat, r_i);
             q_vals.set(idx, qi);
             let cur_r = eval_scale_recon_y_q8_rev0(scale, idx, n, qi, u_q8_perm[idx], elem_dc);
-            update_dither_stages_exec(
+            flat_stages = wf.update_stages(
+                eff_shape,
                 strides,
                 preds,
                 &coord,
                 fg_valid,
                 &stage_preds,
-                &mut stages,
                 cur_r,
                 idx,
                 n,
                 m,
+                all_valid,
+                flat_stages,
             );
+        } else {
+            wf.advance_pos_only(eff_shape, strides, preds, fg_valid, idx, n, m, flat_stages);
         }
         advance_dither_coord_exec(eff_shape, &mut coord, m);
         idx += 1;
@@ -4639,46 +5320,168 @@ fn read_dense_dither_resids_exec(
     let ghost p0 = old(reader).pos() as int;
     let mut out: Vec<i64> = Vec::with_capacity(n);
     proof { assert(out@ =~= Seq::empty()); }
-    let mut i: usize = 0;
-    while i < n
+    let mut all_valid = true;
+    let mut vi: usize = 0;
+    while vi < n && all_valid
         invariant
-            reader.wf(),
-            reader.data_spec() == old(reader).data_spec(),
-            bb == bytes_bits(old(reader).data_spec()),
-            p0 == old(reader).pos() as int,
+            0 <= vi <= n,
             fg_valid@.len() == n,
-            out@.len() == i,
-            2 <= eff_w <= 64,
-            k_dense < eff_w,
-            0 <= i <= n,
-            decode_dense_dither_resids_spec(bb, p0, fg_valid@, use_rice, k_dense, eff_w, n)
-                == decode_dense_dither_resids_loop_spec(
-                    bb,
-                    reader.pos() as int,
-                    fg_valid@,
-                    use_rice,
-                    k_dense,
-                    eff_w,
-                    i as nat,
-                    n,
-                    out@,
-                ),
-        decreases n - i,
+            all_valid ==> forall|k: int| 0 <= k < vi ==> #[trigger] fg_valid@[k],
+        decreases n - vi,
     {
-        proof { reveal(decode_dense_dither_resids_loop_spec); }
-        let ghost pre_out = out@;
-        let v: i64 = if fg_valid[i] {
-            if use_rice {
-                read_rice_esc(reader, k_dense, eff_w)?
-            } else {
-                read_signed_subexp(reader, k_dense, eff_w)?
+        if !fg_valid[vi] {
+            all_valid = false;
+        }
+        vi += 1;
+    }
+    let mut i: usize = 0;
+    if all_valid {
+        if use_rice {
+            while n - i >= 2
+                invariant
+                    reader.wf(),
+                    reader.data_spec() == old(reader).data_spec(),
+                    bb == bytes_bits(old(reader).data_spec()),
+                    p0 == old(reader).pos() as int,
+                    fg_valid@.len() == n,
+                    forall|k: int| 0 <= k < n ==> #[trigger] fg_valid@[k],
+                    out@.len() == i,
+                    2 <= eff_w <= 64,
+                    k_dense < eff_w,
+                    use_rice,
+                    0 <= i <= n,
+                    decode_dense_dither_resids_spec(bb, p0, fg_valid@, use_rice, k_dense, eff_w, n)
+                        == decode_dense_dither_resids_loop_spec(
+                            bb, reader.pos() as int, fg_valid@, use_rice, k_dense, eff_w, i as nat, n, out@,
+                        ),
+                decreases n - i,
+            {
+                proof {
+                    reveal_with_fuel(decode_dense_dither_resids_loop_spec, 3);
+                    assert(fg_valid@[i as int] && fg_valid@[(i + 1) as int]);
+                }
+                let ghost pre_out = out@;
+                let (v0, v1) = read_rice_esc_pair(reader, k_dense, eff_w)?;
+                out.push(v0);
+                out.push(v1);
+                proof { assert(out@ =~= pre_out.push(v0).push(v1)); }
+                i += 2;
             }
+            if i < n {
+                proof {
+                    reveal(decode_dense_dither_resids_loop_spec);
+                    assert(fg_valid@[i as int]);
+                }
+                let ghost pre_pos = reader.pos() as int;
+                let ghost pre_out = out@;
+                let v = read_rice_esc(reader, k_dense, eff_w)?;
+                out.push(v);
+                proof {
+                    assert(out@ =~= pre_out.push(v));
+                    assert(decode_dense_dither_resids_loop_spec(
+                        bb, pre_pos, fg_valid@, use_rice, k_dense, eff_w, i as nat, n, pre_out,
+                    ) == decode_dense_dither_resids_loop_spec(
+                        bb, reader.pos() as int, fg_valid@, use_rice, k_dense, eff_w, (i + 1) as nat, n, out@,
+                    ));
+                }
+                i += 1;
+            }
+            proof { reveal(decode_dense_dither_resids_loop_spec); }
+            return Ok(out);
         } else {
-            0
-        };
-        out.push(v);
-        proof { assert(out@ =~= pre_out.push(v)); }
-        i += 1;
+            while n - i >= 2
+                invariant
+                    reader.wf(),
+                    reader.data_spec() == old(reader).data_spec(),
+                    bb == bytes_bits(old(reader).data_spec()),
+                    p0 == old(reader).pos() as int,
+                    fg_valid@.len() == n,
+                    forall|k: int| 0 <= k < n ==> #[trigger] fg_valid@[k],
+                    out@.len() == i,
+                    2 <= eff_w <= 64,
+                    k_dense < eff_w,
+                    !use_rice,
+                    0 <= i <= n,
+                    decode_dense_dither_resids_spec(bb, p0, fg_valid@, use_rice, k_dense, eff_w, n)
+                        == decode_dense_dither_resids_loop_spec(
+                            bb, reader.pos() as int, fg_valid@, use_rice, k_dense, eff_w, i as nat, n, out@,
+                        ),
+                decreases n - i,
+            {
+                proof {
+                    reveal_with_fuel(decode_dense_dither_resids_loop_spec, 3);
+                    assert(fg_valid@[i as int] && fg_valid@[(i + 1) as int]);
+                }
+                let ghost pre_out = out@;
+                let (v0, v1) = read_signed_subexp_pair(reader, k_dense, eff_w)?;
+                out.push(v0);
+                out.push(v1);
+                proof { assert(out@ =~= pre_out.push(v0).push(v1)); }
+                i += 2;
+            }
+            if i < n {
+                proof {
+                    reveal(decode_dense_dither_resids_loop_spec);
+                    assert(fg_valid@[i as int]);
+                }
+                let ghost pre_pos = reader.pos() as int;
+                let ghost pre_out = out@;
+                let v = read_signed_subexp(reader, k_dense, eff_w)?;
+                out.push(v);
+                proof {
+                    assert(out@ =~= pre_out.push(v));
+                    assert(decode_dense_dither_resids_loop_spec(
+                        bb, pre_pos, fg_valid@, use_rice, k_dense, eff_w, i as nat, n, pre_out,
+                    ) == decode_dense_dither_resids_loop_spec(
+                        bb, reader.pos() as int, fg_valid@, use_rice, k_dense, eff_w, (i + 1) as nat, n, out@,
+                    ));
+                }
+                i += 1;
+            }
+            proof { reveal(decode_dense_dither_resids_loop_spec); }
+            return Ok(out);
+        }
+    } else {
+        while i < n
+            invariant
+                reader.wf(),
+                reader.data_spec() == old(reader).data_spec(),
+                bb == bytes_bits(old(reader).data_spec()),
+                p0 == old(reader).pos() as int,
+                fg_valid@.len() == n,
+                out@.len() == i,
+                2 <= eff_w <= 64,
+                k_dense < eff_w,
+                0 <= i <= n,
+                decode_dense_dither_resids_spec(bb, p0, fg_valid@, use_rice, k_dense, eff_w, n)
+                    == decode_dense_dither_resids_loop_spec(
+                        bb,
+                        reader.pos() as int,
+                        fg_valid@,
+                        use_rice,
+                        k_dense,
+                        eff_w,
+                        i as nat,
+                        n,
+                        out@,
+                    ),
+            decreases n - i,
+        {
+            proof { reveal(decode_dense_dither_resids_loop_spec); }
+            let ghost pre_out = out@;
+            let v: i64 = if fg_valid[i] {
+                if use_rice {
+                    read_rice_esc(reader, k_dense, eff_w)?
+                } else {
+                    read_signed_subexp(reader, k_dense, eff_w)?
+                }
+            } else {
+                0
+            };
+            out.push(v);
+            proof { assert(out@ =~= pre_out.push(v)); }
+            i += 1;
+        }
     }
     proof { reveal(decode_dense_dither_resids_loop_spec); }
     Ok(out)
@@ -5467,13 +6270,29 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
             requires n <= (usize::MAX / 32), m <= 15;
     }
     let mut q_vals = make_zero_i64_vec_dither(n);
-    let mut stages = make_zero_i64_vec_dither(n * m);
+    let mut wf = DitherWavefront::new(eff_shape, strides, preds, n, m);
+    let mut flat_stages: Ghost<Seq<i64>> = Ghost(Seq::new((n as nat) * (m as nat), |_i: int| 0i64));
     let mut coord = make_zero_usize_vec_dither(m);
     let mut stage_preds = make_zero_i64_vec_dither(m);
+    let mut all_valid = true;
+    let mut vi: usize = 0;
+    while vi < n && all_valid
+        invariant
+            0 <= vi <= n,
+            fg_valid@.len() == n,
+            all_valid ==> forall|k: int| 0 <= k < vi ==> #[trigger] fg_valid@[k],
+        decreases n - vi,
+    {
+        if !fg_valid[vi] {
+            all_valid = false;
+        }
+        vi += 1;
+    }
 
     let mut idx: usize = 0;
     while idx < n
         invariant
+            all_valid ==> forall|k: int| 0 <= k < n ==> #[trigger] fg_valid@[k],
             0 <= idx <= n,
             n == u_q8_perm@.len(),
             n <= (usize::MAX / 32),
@@ -5489,7 +6308,9 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
             q_vals@.len() == n,
             coord@.len() == m,
             stage_preds@.len() == m,
-            stages@.len() == (n as nat) * (m as nat),
+            flat_stages@.len() == (n as nat) * (m as nat),
+            wf.wf_meta(eff_shape@, strides@, preds@, m, idx as nat),
+            wf.matches_stages(flat_stages@, fg_valid@, idx as nat, n, m),
             forall|a: int| 0 <= a < m ==> 1 <= (#[trigger] strides@[a] as nat) <= (n as nat) + 1,
             forall|k: int| 0 <= k < m ==> -15 <= #[trigger] a1s@[k] <= 16,
             forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
@@ -5517,26 +6338,26 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
                 n,
                 m,
                 coord@,
-                stages@,
+                flat_stages@,
                 q_vals@,
             ),
         decreases n - idx,
     {
         proof { reveal(reconstruct_dither_nonpipe_loop_spec); }
-        if fg_valid[idx] {
-            let y_hat_q8 = eval_dither_stage_preds_exec(
+        if all_valid || fg_valid[idx] {
+            let y_hat_q8 = wf.eval_preds(
                 eff_shape,
                 strides,
                 preds,
                 a1s,
                 &coord,
                 fg_valid,
-                &stages,
                 &mut stage_preds,
                 idx,
                 n,
                 m,
-                false,
+                all_valid,
+                flat_stages,
             );
             let elem_dc = match scale {
                 Rev0DitherScale::Uniform => 0i64,
@@ -5553,18 +6374,22 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
             let qi = wrapping_add_i64_exec(q_hat, res_vec[idx]);
             q_vals.set(idx, qi);
             let cur_r = eval_scale_recon_y_q8_rev0(scale, idx, n, qi, u_q8_perm[idx], elem_dc);
-            update_dither_stages_exec(
+            flat_stages = wf.update_stages(
+                eff_shape,
                 strides,
                 preds,
                 &coord,
                 fg_valid,
                 &stage_preds,
-                &mut stages,
                 cur_r,
                 idx,
                 n,
                 m,
+                all_valid,
+                flat_stages,
             );
+        } else {
+            wf.advance_pos_only(eff_shape, strides, preds, fg_valid, idx, n, m, flat_stages);
         }
         advance_dither_coord_exec(eff_shape, &mut coord, m);
         idx += 1;

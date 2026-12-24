@@ -18,7 +18,10 @@ use crate::error::LpcodecError;
 use crate::mask::{decode_mask, encode_mask};
 #[cfg(verus_only)]
 use crate::mask::{decode_mask_spec, lemma_mask_cw_decode, mask_cw_ok};
-use crate::subexp::{read_rice_esc, read_signed_subexp, write_rice_esc, write_signed_subexp};
+use crate::subexp::{
+    read_rice_esc, read_rice_esc_pair, read_signed_subexp, read_signed_subexp_pair,
+    write_rice_esc, write_signed_subexp,
+};
 #[cfg(verus_only)]
 use crate::subexp::{
     decode_rice_esc_spec, decode_signed_subexp_spec, in_signed_width,
@@ -1974,7 +1977,7 @@ fn read_single_resids_into(
         }
         let mut i: usize = k0;
         if use_rice {
-            while i < l_len
+            while l_len - i >= 2
                 invariant
                     k0 <= i <= l_len,
                     l_len == valid@.len(),
@@ -1991,6 +1994,27 @@ fn read_single_resids_into(
                 decreases l_len - i,
             {
                 proof {
+                    reveal_with_fuel(decode_single_into_spec, 3);
+                    assert(valid@[i as int] && valid@[(i + 1) as int]);
+                }
+                let ghost pre_pos = reader.pos() as int;
+                let ghost pre_vals = vals@;
+                let (v0, v1) = read_rice_esc_pair(reader, k, eff_width)?;
+                vals.set(i, v0);
+                vals.set(i + 1, v1);
+                proof {
+                    let mid_vals = pre_vals.update(i as int, v0);
+                    assert(vals@ =~= mid_vals.update((i + 1) as int, v1));
+                    let p1 = decode_rice_esc_spec(bb, pre_pos, k, eff_width).unwrap().1;
+                    assert(decode_single_into_spec(bb, pre_pos, pre_vals, valid@, k, eff_width, use_rice, i as int)
+                        == decode_single_into_spec(bb, p1, mid_vals, valid@, k, eff_width, use_rice, (i + 1) as int));
+                    assert(decode_single_into_spec(bb, p1, mid_vals, valid@, k, eff_width, use_rice, (i + 1) as int)
+                        == decode_single_into_spec(bb, reader.pos() as int, vals@, valid@, k, eff_width, use_rice, (i + 2) as int));
+                }
+                i += 2;
+            }
+            if i < l_len {
+                proof {
                     reveal_with_fuel(decode_single_into_spec, 2);
                     assert(valid@[i as int]);
                 }
@@ -2003,10 +2027,9 @@ fn read_single_resids_into(
                     assert(decode_single_into_spec(bb, pre_pos, pre_vals, valid@, k, eff_width, use_rice, i as int)
                         == decode_single_into_spec(bb, reader.pos() as int, vals@, valid@, k, eff_width, use_rice, (i + 1) as int));
                 }
-                i += 1;
             }
         } else {
-            while i < l_len
+            while l_len - i >= 2
                 invariant
                     k0 <= i <= l_len,
                     l_len == valid@.len(),
@@ -2023,6 +2046,27 @@ fn read_single_resids_into(
                 decreases l_len - i,
             {
                 proof {
+                    reveal_with_fuel(decode_single_into_spec, 3);
+                    assert(valid@[i as int] && valid@[(i + 1) as int]);
+                }
+                let ghost pre_pos = reader.pos() as int;
+                let ghost pre_vals = vals@;
+                let (v0, v1) = read_signed_subexp_pair(reader, k, eff_width)?;
+                vals.set(i, v0);
+                vals.set(i + 1, v1);
+                proof {
+                    let mid_vals = pre_vals.update(i as int, v0);
+                    assert(vals@ =~= mid_vals.update((i + 1) as int, v1));
+                    let p1 = decode_signed_subexp_spec(bb, pre_pos, k, eff_width).unwrap().1;
+                    assert(decode_single_into_spec(bb, pre_pos, pre_vals, valid@, k, eff_width, use_rice, i as int)
+                        == decode_single_into_spec(bb, p1, mid_vals, valid@, k, eff_width, use_rice, (i + 1) as int));
+                    assert(decode_single_into_spec(bb, p1, mid_vals, valid@, k, eff_width, use_rice, (i + 1) as int)
+                        == decode_single_into_spec(bb, reader.pos() as int, vals@, valid@, k, eff_width, use_rice, (i + 2) as int));
+                }
+                i += 2;
+            }
+            if i < l_len {
+                proof {
                     reveal_with_fuel(decode_single_into_spec, 2);
                     assert(valid@[i as int]);
                 }
@@ -2035,7 +2079,6 @@ fn read_single_resids_into(
                     assert(decode_single_into_spec(bb, pre_pos, pre_vals, valid@, k, eff_width, use_rice, i as int)
                         == decode_single_into_spec(bb, reader.pos() as int, vals@, valid@, k, eff_width, use_rice, (i + 1) as int));
                 }
-                i += 1;
             }
         }
         proof { reveal_with_fuel(decode_single_into_spec, 2); }
@@ -2141,12 +2184,38 @@ fn check_last_slice_has_valid(valid: &[bool], last_len: usize, outer: usize, c: 
     false
 }
 
+proof fn lemma_slice_last_has_valid_witness(
+    valid: Seq<bool>,
+    last_len: int,
+    outer: int,
+    c: int,
+    o: int,
+    w: int,
+)
+    requires
+        last_len >= 1,
+        0 <= c < last_len,
+        outer == (valid.len() as int) / last_len,
+        0 <= o <= w < outer,
+        valid[w * last_len + c],
+    ensures
+        slice_last_has_valid_spec(valid, last_len, outer, c, o),
+    decreases w - o,
+{
+    if o < w {
+        if !valid[o * last_len + c] {
+            lemma_slice_last_has_valid_witness(valid, last_len, outer, c, o + 1, w);
+        }
+    }
+}
+
 fn read_last_axis_slice_into(
     reader: &mut BitReader<'_>,
     vals: &mut Vec<i64>,
     valid: &[bool],
     last_len: usize,
     outer: usize,
+    o0_dense: usize,
     c: usize,
     kc: u32,
     eff_width: u32,
@@ -2158,6 +2227,8 @@ fn read_last_axis_slice_into(
         last_len >= 1,
         c < last_len,
         outer as nat == valid@.len() / (last_len as nat),
+        o0_dense <= outer,
+        forall|o: int| o0_dense <= o < outer ==> #[trigger] valid@[o * (last_len as int) + (c as int)],
         1 <= eff_width <= 64,
         kc < eff_width,
     ensures
@@ -2200,14 +2271,16 @@ fn read_last_axis_slice_into(
     let ghost bb = bytes_bits(reader.data_spec());
     let vlen = valid.len();
     let mut o: usize = 0;
+    let mut idx: usize = c;
     if use_rice {
-        while o < outer
+        while o < o0_dense
             invariant
-                0 <= o <= outer,
+                0 <= o <= o0_dense <= outer,
                 last_len >= 1,
                 c < last_len,
                 vlen == valid@.len(),
                 outer as nat == (vlen as nat) / (last_len as nat),
+                o < outer ==> idx as nat == (o as nat) * (last_len as nat) + (c as nat),
                 vals@.len() == vlen,
                 reader.wf(),
                 reader.data_spec() == old(reader).data_spec(),
@@ -2215,26 +2288,24 @@ fn read_last_axis_slice_into(
                 1 <= eff_width <= 64,
                 kc < eff_width,
                 use_rice,
+                forall|row: int| o0_dense <= row < outer ==> #[trigger] valid@[row * (last_len as int) + (c as int)],
                 decode_last_axis_slice_into_spec(
                     bb, old(reader).pos() as int, old(vals)@, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, 0,
                 ) == decode_last_axis_slice_into_spec(
                     bb, reader.pos() as int, vals@, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, o as int,
                 ),
-            decreases outer - o,
+            decreases o0_dense - o,
         {
             proof {
-                assert((o as nat) * (last_len as nat) + (c as nat) < (vlen as nat)
-                    && (o as nat) * (last_len as nat) <= (vlen as nat)) by (nonlinear_arith)
+                assert((o as nat) * (last_len as nat) + (c as nat) < (vlen as nat)) by (nonlinear_arith)
                     requires o < outer, c < last_len, outer as nat == (vlen as nat) / (last_len as nat), last_len >= 1;
             }
-            let idx = o * last_len + c;
             let ghost pre_pos = reader.pos() as int;
             let ghost pre_vals = vals@;
             if valid[idx] {
                 let v = read_rice_esc(reader, kc, eff_width)?;
                 vals.set(idx, v);
                 proof {
-                    assert(idx as int == (o as int) * (last_len as int) + (c as int));
                     assert(vals@ =~= pre_vals.update(idx as int, v));
                     assert(decode_last_axis_slice_into_spec(
                         bb, pre_pos, pre_vals, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, o as int,
@@ -2244,15 +2315,115 @@ fn read_last_axis_slice_into(
                 }
             }
             o += 1;
+            if o < outer {
+                proof {
+                    assert((idx as nat) + (last_len as nat) == (o as nat) * (last_len as nat) + (c as nat)
+                        && (o as nat) * (last_len as nat) + (c as nat) < (vlen as nat)) by (nonlinear_arith)
+                        requires o >= 1, o < outer, c < last_len,
+                                 idx as nat == ((o - 1) as nat) * (last_len as nat) + (c as nat),
+                                 outer as nat == (vlen as nat) / (last_len as nat), last_len >= 1;
+                }
+                idx += last_len;
+            }
         }
-    } else {
-        while o < outer
+        while outer - o >= 2
             invariant
-                0 <= o <= outer,
+                o0_dense <= o <= outer,
                 last_len >= 1,
                 c < last_len,
                 vlen == valid@.len(),
                 outer as nat == (vlen as nat) / (last_len as nat),
+                o < outer ==> idx as nat == (o as nat) * (last_len as nat) + (c as nat),
+                vals@.len() == vlen,
+                reader.wf(),
+                reader.data_spec() == old(reader).data_spec(),
+                bb == bytes_bits(old(reader).data_spec()),
+                1 <= eff_width <= 64,
+                kc < eff_width,
+                use_rice,
+                forall|row: int| o0_dense <= row < outer ==> #[trigger] valid@[row * (last_len as int) + (c as int)],
+                decode_last_axis_slice_into_spec(
+                    bb, old(reader).pos() as int, old(vals)@, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, 0,
+                ) == decode_last_axis_slice_into_spec(
+                    bb, reader.pos() as int, vals@, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, o as int,
+                ),
+            decreases outer - o,
+        {
+            proof {
+                reveal_with_fuel(decode_last_axis_slice_into_spec, 3);
+                assert((o as nat) * (last_len as nat) + (c as nat) < (vlen as nat)
+                    && ((o + 1) as nat) * (last_len as nat) + (c as nat) < (vlen as nat)
+                    && (idx as nat) + (last_len as nat) == ((o + 1) as nat) * (last_len as nat) + (c as nat)) by (nonlinear_arith)
+                    requires outer - o >= 2, c < last_len,
+                             idx as nat == (o as nat) * (last_len as nat) + (c as nat),
+                             outer as nat == (vlen as nat) / (last_len as nat), last_len >= 1;
+                assert(idx as int == (o as int) * (last_len as int) + (c as int));
+                assert((idx + last_len) as int == ((o + 1) as int) * (last_len as int) + (c as int));
+                assert(valid@[(o as int) * (last_len as int) + (c as int)]);
+                assert(valid@[((o + 1) as int) * (last_len as int) + (c as int)]);
+            }
+            let idx1 = idx + last_len;
+            let ghost pre_pos = reader.pos() as int;
+            let ghost pre_vals = vals@;
+            let (v0, v1) = read_rice_esc_pair(reader, kc, eff_width)?;
+            vals.set(idx, v0);
+            vals.set(idx1, v1);
+            proof {
+                let mid_vals = pre_vals.update(idx as int, v0);
+                assert(vals@ =~= mid_vals.update(idx1 as int, v1));
+                let p1 = decode_rice_esc_spec(bb, pre_pos, kc, eff_width).unwrap().1;
+                assert(decode_last_axis_slice_into_spec(
+                    bb, pre_pos, pre_vals, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, o as int,
+                ) == decode_last_axis_slice_into_spec(
+                    bb, p1, mid_vals, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, (o + 1) as int,
+                ));
+                assert(decode_last_axis_slice_into_spec(
+                    bb, p1, mid_vals, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, (o + 1) as int,
+                ) == decode_last_axis_slice_into_spec(
+                    bb, reader.pos() as int, vals@, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, (o + 2) as int,
+                ));
+            }
+            o += 2;
+            if o < outer {
+                proof {
+                    assert((idx1 as nat) + (last_len as nat) == (o as nat) * (last_len as nat) + (c as nat)
+                        && (o as nat) * (last_len as nat) + (c as nat) < (vlen as nat)) by (nonlinear_arith)
+                        requires o >= 2, o < outer, c < last_len,
+                                 idx1 as nat == ((o - 1) as nat) * (last_len as nat) + (c as nat),
+                                 outer as nat == (vlen as nat) / (last_len as nat), last_len >= 1;
+                }
+                idx = idx1 + last_len;
+            }
+        }
+        if o < outer {
+            proof {
+                assert((o as nat) * (last_len as nat) + (c as nat) < (vlen as nat)) by (nonlinear_arith)
+                    requires o < outer, c < last_len, outer as nat == (vlen as nat) / (last_len as nat), last_len >= 1;
+                assert(idx as int == (o as int) * (last_len as int) + (c as int));
+                assert(valid@[(o as int) * (last_len as int) + (c as int)]);
+            }
+            let ghost pre_pos = reader.pos() as int;
+            let ghost pre_vals = vals@;
+            let v = read_rice_esc(reader, kc, eff_width)?;
+            vals.set(idx, v);
+            proof {
+                assert(vals@ =~= pre_vals.update(idx as int, v));
+                assert(decode_last_axis_slice_into_spec(
+                    bb, pre_pos, pre_vals, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, o as int,
+                ) == decode_last_axis_slice_into_spec(
+                    bb, reader.pos() as int, vals@, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, (o + 1) as int,
+                ));
+            }
+        }
+    } else {
+        while o < o0_dense
+            invariant
+                0 <= o <= o0_dense <= outer,
+                last_len >= 1,
+                c < last_len,
+                vlen == valid@.len(),
+                outer as nat == (vlen as nat) / (last_len as nat),
+                o < outer ==> idx as nat == (o as nat) * (last_len as nat) + (c as nat),
                 vals@.len() == vlen,
                 reader.wf(),
                 reader.data_spec() == old(reader).data_spec(),
@@ -2260,26 +2431,24 @@ fn read_last_axis_slice_into(
                 1 <= eff_width <= 64,
                 kc < eff_width,
                 !use_rice,
+                forall|row: int| o0_dense <= row < outer ==> #[trigger] valid@[row * (last_len as int) + (c as int)],
                 decode_last_axis_slice_into_spec(
                     bb, old(reader).pos() as int, old(vals)@, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, 0,
                 ) == decode_last_axis_slice_into_spec(
                     bb, reader.pos() as int, vals@, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, o as int,
                 ),
-            decreases outer - o,
+            decreases o0_dense - o,
         {
             proof {
-                assert((o as nat) * (last_len as nat) + (c as nat) < (vlen as nat)
-                    && (o as nat) * (last_len as nat) <= (vlen as nat)) by (nonlinear_arith)
+                assert((o as nat) * (last_len as nat) + (c as nat) < (vlen as nat)) by (nonlinear_arith)
                     requires o < outer, c < last_len, outer as nat == (vlen as nat) / (last_len as nat), last_len >= 1;
             }
-            let idx = o * last_len + c;
             let ghost pre_pos = reader.pos() as int;
             let ghost pre_vals = vals@;
             if valid[idx] {
                 let v = read_signed_subexp(reader, kc, eff_width)?;
                 vals.set(idx, v);
                 proof {
-                    assert(idx as int == (o as int) * (last_len as int) + (c as int));
                     assert(vals@ =~= pre_vals.update(idx as int, v));
                     assert(decode_last_axis_slice_into_spec(
                         bb, pre_pos, pre_vals, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, o as int,
@@ -2289,6 +2458,105 @@ fn read_last_axis_slice_into(
                 }
             }
             o += 1;
+            if o < outer {
+                proof {
+                    assert((idx as nat) + (last_len as nat) == (o as nat) * (last_len as nat) + (c as nat)
+                        && (o as nat) * (last_len as nat) + (c as nat) < (vlen as nat)) by (nonlinear_arith)
+                        requires o >= 1, o < outer, c < last_len,
+                                 idx as nat == ((o - 1) as nat) * (last_len as nat) + (c as nat),
+                                 outer as nat == (vlen as nat) / (last_len as nat), last_len >= 1;
+                }
+                idx += last_len;
+            }
+        }
+        while outer - o >= 2
+            invariant
+                o0_dense <= o <= outer,
+                last_len >= 1,
+                c < last_len,
+                vlen == valid@.len(),
+                outer as nat == (vlen as nat) / (last_len as nat),
+                o < outer ==> idx as nat == (o as nat) * (last_len as nat) + (c as nat),
+                vals@.len() == vlen,
+                reader.wf(),
+                reader.data_spec() == old(reader).data_spec(),
+                bb == bytes_bits(old(reader).data_spec()),
+                1 <= eff_width <= 64,
+                kc < eff_width,
+                !use_rice,
+                forall|row: int| o0_dense <= row < outer ==> #[trigger] valid@[row * (last_len as int) + (c as int)],
+                decode_last_axis_slice_into_spec(
+                    bb, old(reader).pos() as int, old(vals)@, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, 0,
+                ) == decode_last_axis_slice_into_spec(
+                    bb, reader.pos() as int, vals@, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, o as int,
+                ),
+            decreases outer - o,
+        {
+            proof {
+                reveal_with_fuel(decode_last_axis_slice_into_spec, 3);
+                assert((o as nat) * (last_len as nat) + (c as nat) < (vlen as nat)
+                    && ((o + 1) as nat) * (last_len as nat) + (c as nat) < (vlen as nat)
+                    && (idx as nat) + (last_len as nat) == ((o + 1) as nat) * (last_len as nat) + (c as nat)) by (nonlinear_arith)
+                    requires outer - o >= 2, c < last_len,
+                             idx as nat == (o as nat) * (last_len as nat) + (c as nat),
+                             outer as nat == (vlen as nat) / (last_len as nat), last_len >= 1;
+                assert(idx as int == (o as int) * (last_len as int) + (c as int));
+                assert((idx + last_len) as int == ((o + 1) as int) * (last_len as int) + (c as int));
+                assert(valid@[(o as int) * (last_len as int) + (c as int)]);
+                assert(valid@[((o + 1) as int) * (last_len as int) + (c as int)]);
+            }
+            let idx1 = idx + last_len;
+            let ghost pre_pos = reader.pos() as int;
+            let ghost pre_vals = vals@;
+            let (v0, v1) = read_signed_subexp_pair(reader, kc, eff_width)?;
+            vals.set(idx, v0);
+            vals.set(idx1, v1);
+            proof {
+                let mid_vals = pre_vals.update(idx as int, v0);
+                assert(vals@ =~= mid_vals.update(idx1 as int, v1));
+                let p1 = decode_signed_subexp_spec(bb, pre_pos, kc, eff_width).unwrap().1;
+                assert(decode_last_axis_slice_into_spec(
+                    bb, pre_pos, pre_vals, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, o as int,
+                ) == decode_last_axis_slice_into_spec(
+                    bb, p1, mid_vals, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, (o + 1) as int,
+                ));
+                assert(decode_last_axis_slice_into_spec(
+                    bb, p1, mid_vals, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, (o + 1) as int,
+                ) == decode_last_axis_slice_into_spec(
+                    bb, reader.pos() as int, vals@, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, (o + 2) as int,
+                ));
+            }
+            o += 2;
+            if o < outer {
+                proof {
+                    assert((idx1 as nat) + (last_len as nat) == (o as nat) * (last_len as nat) + (c as nat)
+                        && (o as nat) * (last_len as nat) + (c as nat) < (vlen as nat)) by (nonlinear_arith)
+                        requires o >= 2, o < outer, c < last_len,
+                                 idx1 as nat == ((o - 1) as nat) * (last_len as nat) + (c as nat),
+                                 outer as nat == (vlen as nat) / (last_len as nat), last_len >= 1;
+                }
+                idx = idx1 + last_len;
+            }
+        }
+        if o < outer {
+            proof {
+                assert((o as nat) * (last_len as nat) + (c as nat) < (vlen as nat)) by (nonlinear_arith)
+                    requires o < outer, c < last_len, outer as nat == (vlen as nat) / (last_len as nat), last_len >= 1;
+                assert(idx as int == (o as int) * (last_len as int) + (c as int));
+                assert(valid@[(o as int) * (last_len as int) + (c as int)]);
+            }
+            let ghost pre_pos = reader.pos() as int;
+            let ghost pre_vals = vals@;
+            let v = read_signed_subexp(reader, kc, eff_width)?;
+            vals.set(idx, v);
+            proof {
+                assert(vals@ =~= pre_vals.update(idx as int, v));
+                assert(decode_last_axis_slice_into_spec(
+                    bb, pre_pos, pre_vals, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, o as int,
+                ) == decode_last_axis_slice_into_spec(
+                    bb, reader.pos() as int, vals@, valid@, last_len as int, outer as int, c as int, kc, eff_width, use_rice, (o + 1) as int,
+                ));
+            }
         }
     }
     Ok(())
@@ -2348,6 +2616,52 @@ fn read_last_axis_all_into(
 {
     let ghost bb = bytes_bits(reader.data_spec());
     let outer = valid.len() / last_len;
+    let o0_dense: usize = match find_all_true_suffix(valid) {
+        Some(k0) => {
+            if k0 == 0 {
+                proof {
+                    assert forall|row: int, col: int|
+                        0 <= row < outer && 0 <= col < last_len
+                    implies #[trigger] valid@[row * (last_len as int) + col]
+                    by {
+                        assert(0 <= row * (last_len as int) + col < valid@.len()) by (nonlinear_arith)
+                            requires 0 <= row < outer, 0 <= col < last_len,
+                                     outer as nat == valid@.len() / (last_len as nat), last_len >= 1;
+                    };
+                }
+                0
+            } else {
+                let q = (k0 - 1) / last_len;
+                proof {
+                    vstd::arithmetic::div_mod::lemma_fundamental_div_mod((k0 - 1) as int, last_len as int);
+                    assert(q < valid@.len()) by (nonlinear_arith)
+                        requires k0 <= valid@.len(), last_len >= 1,
+                                 (k0 - 1) as int == (last_len as int) * (q as int) + (((k0 - 1) as int) % (last_len as int)),
+                                 (((k0 - 1) as int) % (last_len as int)) >= 0;
+                    assert(((q + 1) as int) * (last_len as int) >= k0 as int) by (nonlinear_arith)
+                        requires last_len >= 1,
+                                 (k0 - 1) as int == (last_len as int) * (q as int) + (((k0 - 1) as int) % (last_len as int)),
+                                 (((k0 - 1) as int) % (last_len as int)) < (last_len as int);
+                }
+                let res_o0 = if q + 1 < outer { q + 1 } else { outer };
+                proof {
+                    assert forall|row: int, col: int|
+                        res_o0 <= row < outer && 0 <= col < last_len
+                    implies #[trigger] valid@[row * (last_len as int) + col]
+                    by {
+                        assert(k0 as int <= row * (last_len as int) + col
+                            && row * (last_len as int) + col < valid@.len()) by (nonlinear_arith)
+                            requires res_o0 <= row < outer, 0 <= col < last_len,
+                                     res_o0 == q + 1 || res_o0 == outer,
+                                     ((q + 1) as int) * (last_len as int) >= k0 as int,
+                                     outer as nat == valid@.len() / (last_len as nat), last_len >= 1;
+                    };
+                }
+                res_o0
+            }
+        }
+        None => outer,
+    };
     let mut prev_k: Option<u32> = None;
     let mut c: usize = 0;
     while c < last_len
@@ -2356,6 +2670,9 @@ fn read_last_axis_all_into(
             last_len >= 1,
             outer as nat == valid@.len() / (last_len as nat),
             outer as int == (valid@.len() as int) / (last_len as int),
+            o0_dense <= outer,
+            forall|row: int, col: int|
+                o0_dense <= row < outer && 0 <= col < last_len ==> #[trigger] valid@[row * (last_len as int) + col],
             vals@.len() == valid@.len(),
             reader.wf(),
             reader.data_spec() == old(reader).data_spec(),
@@ -2370,11 +2687,22 @@ fn read_last_axis_all_into(
         decreases last_len - c,
     {
         proof { reveal_with_fuel(decode_last_axis_all_spec, 2); }
-        let s_has_valid = check_last_slice_has_valid(valid, last_len, outer, c);
+        let s_has_valid = if o0_dense < outer {
+            proof {
+                assert(valid@[(o0_dense as int) * (last_len as int) + (c as int)]);
+                lemma_slice_last_has_valid_witness(valid@, last_len as int, outer as int, c as int, 0, o0_dense as int);
+            }
+            true
+        } else {
+            check_last_slice_has_valid(valid, last_len, outer, c)
+        };
         if s_has_valid {
             let kc = read_slice_k_exec(reader, prev_k, eff_width, k_hdr_bits)?;
             prev_k = Some(kc);
-            read_last_axis_slice_into(reader, vals, valid, last_len, outer, c, kc, eff_width, use_rice)?;
+            proof {
+                assert forall|row: int| o0_dense <= row < outer implies #[trigger] valid@[row * (last_len as int) + (c as int)] by {};
+            }
+            read_last_axis_slice_into(reader, vals, valid, last_len, outer, o0_dense, c, kc, eff_width, use_rice)?;
         }
         c += 1;
     }
@@ -2463,7 +2791,7 @@ fn read_first_axis_slice_into(
     if check_slice_all_true(valid, base, inner) {
         let mut i: usize = 0;
         if use_rice {
-            while i < inner
+            while inner - i >= 2
                 invariant
                     0 <= i <= inner,
                     vlen == valid@.len(),
@@ -2486,6 +2814,34 @@ fn read_first_axis_slice_into(
                 let idx = base + i;
                 let ghost pre_pos = reader.pos() as int;
                 let ghost pre_vals = vals@;
+                proof {
+                    reveal_with_fuel(decode_first_axis_slice_into_spec, 3);
+                    assert(valid@[idx as int] && valid@[(idx + 1) as int]);
+                }
+                let (v0, v1) = read_rice_esc_pair(reader, kc, eff_width)?;
+                vals.set(idx, v0);
+                vals.set(idx + 1, v1);
+                proof {
+                    let mid_vals = pre_vals.update(idx as int, v0);
+                    assert(vals@ =~= mid_vals.update((idx + 1) as int, v1));
+                    let p1 = decode_rice_esc_spec(bb, pre_pos, kc, eff_width).unwrap().1;
+                    assert(decode_first_axis_slice_into_spec(
+                        bb, pre_pos, pre_vals, valid@, base as int, inner as int, kc, eff_width, use_rice, i as int,
+                    ) == decode_first_axis_slice_into_spec(
+                        bb, p1, mid_vals, valid@, base as int, inner as int, kc, eff_width, use_rice, (i + 1) as int,
+                    ));
+                    assert(decode_first_axis_slice_into_spec(
+                        bb, p1, mid_vals, valid@, base as int, inner as int, kc, eff_width, use_rice, (i + 1) as int,
+                    ) == decode_first_axis_slice_into_spec(
+                        bb, reader.pos() as int, vals@, valid@, base as int, inner as int, kc, eff_width, use_rice, (i + 2) as int,
+                    ));
+                }
+                i += 2;
+            }
+            if i < inner {
+                let idx = base + i;
+                let ghost pre_pos = reader.pos() as int;
+                let ghost pre_vals = vals@;
                 proof { assert(valid@[idx as int]); }
                 let v = read_rice_esc(reader, kc, eff_width)?;
                 vals.set(idx, v);
@@ -2498,10 +2854,9 @@ fn read_first_axis_slice_into(
                         bb, reader.pos() as int, vals@, valid@, base as int, inner as int, kc, eff_width, use_rice, (i + 1) as int,
                     ));
                 }
-                i += 1;
             }
         } else {
-            while i < inner
+            while inner - i >= 2
                 invariant
                     0 <= i <= inner,
                     vlen == valid@.len(),
@@ -2524,6 +2879,34 @@ fn read_first_axis_slice_into(
                 let idx = base + i;
                 let ghost pre_pos = reader.pos() as int;
                 let ghost pre_vals = vals@;
+                proof {
+                    reveal_with_fuel(decode_first_axis_slice_into_spec, 3);
+                    assert(valid@[idx as int] && valid@[(idx + 1) as int]);
+                }
+                let (v0, v1) = read_signed_subexp_pair(reader, kc, eff_width)?;
+                vals.set(idx, v0);
+                vals.set(idx + 1, v1);
+                proof {
+                    let mid_vals = pre_vals.update(idx as int, v0);
+                    assert(vals@ =~= mid_vals.update((idx + 1) as int, v1));
+                    let p1 = decode_signed_subexp_spec(bb, pre_pos, kc, eff_width).unwrap().1;
+                    assert(decode_first_axis_slice_into_spec(
+                        bb, pre_pos, pre_vals, valid@, base as int, inner as int, kc, eff_width, use_rice, i as int,
+                    ) == decode_first_axis_slice_into_spec(
+                        bb, p1, mid_vals, valid@, base as int, inner as int, kc, eff_width, use_rice, (i + 1) as int,
+                    ));
+                    assert(decode_first_axis_slice_into_spec(
+                        bb, p1, mid_vals, valid@, base as int, inner as int, kc, eff_width, use_rice, (i + 1) as int,
+                    ) == decode_first_axis_slice_into_spec(
+                        bb, reader.pos() as int, vals@, valid@, base as int, inner as int, kc, eff_width, use_rice, (i + 2) as int,
+                    ));
+                }
+                i += 2;
+            }
+            if i < inner {
+                let idx = base + i;
+                let ghost pre_pos = reader.pos() as int;
+                let ghost pre_vals = vals@;
                 proof { assert(valid@[idx as int]); }
                 let v = read_signed_subexp(reader, kc, eff_width)?;
                 vals.set(idx, v);
@@ -2536,7 +2919,6 @@ fn read_first_axis_slice_into(
                         bb, reader.pos() as int, vals@, valid@, base as int, inner as int, kc, eff_width, use_rice, (i + 1) as int,
                     ));
                 }
-                i += 1;
             }
         }
         return Ok(());

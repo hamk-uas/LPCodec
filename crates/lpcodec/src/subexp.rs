@@ -3,7 +3,7 @@ use crate::bitstream::{BitReader, BitWriter, u64_trailing_ones};
 use crate::bitstream::{
     bits_of, bytes_bits, is_bits, lemma_bits_of, lemma_bits_of_ones, lemma_bits_of_split,
     lemma_bytes_bits, lemma_pow2_eq_u64_shift, lemma_read_unary_prefix, lemma_read_unary_skip_ones,
-    lemma_wbits_bit_at, lemma_wbits_bound, lemma_wbits_divmod, lemma_wbits_prefix,
+    lemma_shr_acc_wbits, lemma_wbits_bit_at, lemma_wbits_bound, lemma_wbits_divmod, lemma_wbits_prefix,
     lemma_wbits_subrange, lemma_wbits_suffix, ones_seq, read_unary_spec, wbits,
 };
 use crate::error::LpcodecError;
@@ -924,6 +924,135 @@ pub fn read_signed_subexp(
     read_signed_subexp_slow(reader, k, width)
 }
 
+#[inline(always)]
+fn try_decode_signed_subexp_peek(
+    acc: u64,
+    avail: u32,
+    k: u32,
+    width: u32,
+    Ghost(bb): Ghost<Seq<nat>>,
+    Ghost(p0): Ghost<int>,
+) -> (res: Option<(i64, u32)>)
+    requires
+        is_bits(bb),
+        0 <= p0,
+        avail <= 63,
+        p0 + avail <= bb.len(),
+        acc as nat == wbits(bb, p0, avail as nat),
+        1 <= width <= 64,
+        k < width,
+    ensures
+        match res {
+            Some((v, n)) => {
+                1 <= n <= avail
+                && in_signed_width(v, width)
+                && decode_signed_subexp_spec(bb, p0, k, width) == Some((v, p0 + n as int))
+            }
+            None => true,
+        },
+{
+    let max_ones = width - k;
+    let u_fast = u64_trailing_ones(acc);
+    if u_fast == 0 {
+        if k + 1 <= avail {
+            if k == 0 {
+                proof {
+                    lemma_peek_unary_and_suffix(bb, p0, acc, avail, max_ones, 0, 0);
+                    if width < 64 {
+                        let shift: u32 = (64 - width) as u32;
+                        assert((((0u64 << shift) as i64) >> shift) == 0i64) by (bit_vector) requires 1 <= shift <= 63;
+                    }
+                }
+                return Some((0, 1));
+            }
+            let raw = (acc >> 1) & low_mask_u64(k);
+            let v = sign_extend(raw, k);
+            proof {
+                lemma_peek_unary_and_suffix(bb, p0, acc, avail, max_ones, 0, k);
+                lemma_in_signed_width_widen(v, k, width);
+            }
+            return Some((v, k + 1));
+        }
+    } else if u_fast < max_ones {
+        let d = k + u_fast;
+        if u_fast + d <= avail {
+            if d == 1 {
+                proof {
+                    lemma_peek_unary_and_suffix(bb, p0, acc, avail, max_ones, 1, 0);
+                    if width == 64 {
+                        assert((((-1i64) as u64) as i64) == -1i64) by (bit_vector);
+                    } else {
+                        let shift: u32 = (64 - width) as u32;
+                        assert((((-1i64 as u64) << shift) as i64) >> shift == -1i64) by (bit_vector) requires 1 <= shift <= 63;
+                    }
+                }
+                return Some((-1, 2));
+            }
+            let suf_bits = d - 1;
+            let suffix = (acc >> (u_fast + 1)) & low_mask_u64(suf_bits);
+            let sign_bit = ((suffix >> (d - 2)) & 1) ^ 1;
+            let full = suffix | (sign_bit << suf_bits);
+            let v = sign_extend(full, d);
+            proof {
+                lemma_peek_unary_and_suffix(bb, p0, acc, avail, max_ones, u_fast, suf_bits);
+                lemma_in_signed_width_widen(v, d, width);
+            }
+            return Some((v, u_fast + d));
+        }
+    }
+    None
+}
+
+/// Register-buffered 2-symbol `read_signed_subexp` fast path (one refill check & one `consume_avail` per pair).
+#[inline(always)]
+pub(crate) fn read_signed_subexp_pair(
+    reader: &mut BitReader<'_>,
+    k: u32,
+    width: u32,
+) -> (res: Result<(i64, i64), LpcodecError>)
+    requires
+        old(reader).wf(),
+        1 <= width <= 64,
+        k < width,
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match decode_signed_subexp_spec(bytes_bits(old(reader).data_spec()), old(reader).pos() as int, k, width) {
+            Some((v0, p1)) => match decode_signed_subexp_spec(bytes_bits(old(reader).data_spec()), p1, k, width) {
+                Some((v1, p2)) => res == Ok((v0, v1))
+                    && final(reader).pos() as int == p2
+                    && in_signed_width(v0, width)
+                    && in_signed_width(v1, width),
+                None => res.is_err(),
+            },
+            None => res.is_err(),
+        },
+{
+    let ghost bb = bytes_bits(reader.data_spec());
+    let ghost p0 = reader.pos() as int;
+    proof { lemma_bytes_bits(reader.data_spec()); }
+
+    reader.ensure_refill_min(if k < 20 { 48 } else { 56 });
+    let (acc, avail) = reader.peek_bits_avail();
+    if let Some((v0, n0)) = try_decode_signed_subexp_peek(acc, avail, k, width, Ghost(bb), Ghost(p0)) {
+        let acc1 = acc >> n0;
+        let avail1 = avail - n0;
+        proof {
+            lemma_shr_acc_wbits(acc, bb, p0, n0, avail);
+        }
+        if let Some((v1, n1)) = try_decode_signed_subexp_peek(acc1, avail1, k, width, Ghost(bb), Ghost(p0 + n0 as int)) {
+            reader.consume_avail(n0 + n1);
+            return Ok((v0, v1));
+        }
+        reader.consume_avail(n0);
+        let v1 = read_signed_subexp(reader, k, width)?;
+        return Ok((v0, v1));
+    }
+    let v0 = read_signed_subexp_slow(reader, k, width)?;
+    let v1 = read_signed_subexp(reader, k, width)?;
+    Ok((v0, v1))
+}
+
 proof fn lemma_in_signed_width_widen(v: i64, w1: u32, w2: u32)
     requires
         in_signed_width(v, w1),
@@ -1352,6 +1481,109 @@ pub fn read_rice_esc(
     }
 
     read_rice_esc_slow(reader, k, width)
+}
+
+#[inline(always)]
+fn try_decode_rice_esc_peek(
+    acc: u64,
+    avail: u32,
+    k: u32,
+    width: u32,
+    Ghost(bb): Ghost<Seq<nat>>,
+    Ghost(p0): Ghost<int>,
+) -> (res: Option<(i64, u32)>)
+    requires
+        is_bits(bb),
+        0 <= p0,
+        avail <= 63,
+        p0 + avail <= bb.len(),
+        acc as nat == wbits(bb, p0, avail as nat),
+        1 <= width <= 64,
+        k < width,
+    ensures
+        match res {
+            Some((v, n)) => {
+                1 <= n <= avail
+                && in_signed_width(v, width)
+                && decode_rice_esc_spec(bb, p0, k, width) == Some((v, p0 + n as int))
+            }
+            None => true,
+        },
+{
+    let u_fast = u64_trailing_ones(acc);
+    if u_fast < RICE_ESCAPE_CAP && u_fast + 1 + k <= avail {
+        let rem = if k == 0 {
+            0u64
+        } else {
+            (acc >> (u_fast + 1)) & low_mask_u64(k)
+        };
+        let z = ((u_fast as u64) << k) | rem;
+        proof {
+            lemma_peek_unary_and_suffix(bb, p0, acc, avail, RICE_ESCAPE_CAP, u_fast, k);
+        }
+        if width < 64 && z >= (1u64 << width) {
+            return None;
+        }
+        let v = zigzag_decode(z);
+        proof {
+            lemma_zigzag_bijection(v, z, width);
+            if width == 64 {
+                assert(((v as u64) as i64) == v) by (bit_vector);
+            }
+        }
+        return Some((v, u_fast + 1 + k));
+    }
+    None
+}
+
+/// Register-buffered 2-symbol `read_rice_esc` fast path (one refill check & one `consume_avail` per pair).
+#[inline(always)]
+pub(crate) fn read_rice_esc_pair(
+    reader: &mut BitReader<'_>,
+    k: u32,
+    width: u32,
+) -> (res: Result<(i64, i64), LpcodecError>)
+    requires
+        old(reader).wf(),
+        1 <= width <= 64,
+        k < width,
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match decode_rice_esc_spec(bytes_bits(old(reader).data_spec()), old(reader).pos() as int, k, width) {
+            Some((v0, p1)) => match decode_rice_esc_spec(bytes_bits(old(reader).data_spec()), p1, k, width) {
+                Some((v1, p2)) => res == Ok((v0, v1))
+                    && final(reader).pos() as int == p2
+                    && in_signed_width(v0, width)
+                    && in_signed_width(v1, width),
+                None => res.is_err(),
+            },
+            None => res.is_err(),
+        },
+{
+    let ghost bb = bytes_bits(reader.data_spec());
+    let ghost p0 = reader.pos() as int;
+    proof { lemma_bytes_bits(reader.data_spec()); }
+
+    reader.ensure_refill_min(if k < 20 { 48 } else { 56 });
+    let (acc, avail) = reader.peek_bits_avail();
+    if let Some((v0, n0)) = try_decode_rice_esc_peek(acc, avail, k, width, Ghost(bb), Ghost(p0)) {
+        let acc1 = acc >> n0;
+        let avail1 = avail - n0;
+        proof {
+            lemma_shr_acc_wbits(acc, bb, p0, n0, avail);
+        }
+        if let Some((v1, n1)) = try_decode_rice_esc_peek(acc1, avail1, k, width, Ghost(bb), Ghost(p0 + n0 as int)) {
+            reader.consume_avail(n0 + n1);
+            return Ok((v0, v1));
+        }
+        reader.consume_avail(n0);
+        let v1 = read_rice_esc(reader, k, width)?;
+        return Ok((v0, v1));
+    }
+    let v0 = read_rice_esc_slow(reader, k, width)?;
+    let v1 = read_rice_esc(reader, k, width)?;
+    Ok((v0, v1))
 }
 
 /// Exact bit length of `write_rice_esc(value, k, width)`.

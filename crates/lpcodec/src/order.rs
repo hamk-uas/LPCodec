@@ -1863,6 +1863,59 @@ pub proof fn lemma_odometer_next_row(
 
 /// Verified panic-free forward permutation for `u64` slices (`permute_slice` for encoder),
 /// proved exact against `permute_u64_spec`!
+pub(crate) proof fn lemma_permute_identity_eq(
+    src: Seq<u64>,
+    orig_shape: Seq<usize>,
+    perm: Seq<usize>,
+)
+    requires
+        is_valid_perm(perm, orig_shape.len()),
+        forall|d: int| 0 <= d < orig_shape.len() ==> orig_shape[d] >= 1,
+        forall|d: int| 0 <= d < orig_shape.len() ==> perm[d] as int == d,
+        src.len() as nat == shape_suffix_prod(orig_shape, 0),
+    ensures
+        permute_u64_spec(src, orig_shape, perm) =~= src,
+{
+    let ndim = orig_shape.len();
+    let total = src.len();
+    assert(perm_shape_spec(orig_shape, perm) =~= orig_shape);
+    assert(Seq::new(ndim, |d: int| shape_suffix_prod(orig_shape, perm[d] as int + 1))
+        =~= Seq::new(ndim, |d: int| shape_suffix_prod(orig_shape, d + 1)));
+    assert forall|j: int| 0 <= j < total implies src[j] == permute_u64_spec(src, orig_shape, perm)[j] by {
+        lemma_mixed_radix_reconstruct(j as nat, orig_shape, 0);
+        vstd::arithmetic::div_mod::lemma_small_mod(j as nat, total as nat);
+        assert(perm_to_orig_flat(orig_shape, perm, j as nat) == j as nat);
+    };
+}
+
+pub(crate) proof fn lemma_unpermute_identity_eq(
+    src: Seq<u64>,
+    orig_shape: Seq<usize>,
+    perm: Seq<usize>,
+)
+    requires
+        is_valid_perm(perm, orig_shape.len()),
+        forall|d: int| 0 <= d < orig_shape.len() ==> orig_shape[d] >= 1,
+        forall|d: int| 0 <= d < orig_shape.len() ==> perm[d] as int == d,
+        src.len() as nat == shape_suffix_prod(orig_shape, 0),
+    ensures
+        unpermute_u64_spec(src, orig_shape, perm) =~= src,
+{
+    let ndim = orig_shape.len();
+    let total = src.len();
+    assert(perm_shape_spec(orig_shape, perm) =~= orig_shape);
+    assert(Seq::new(ndim, |d: int| shape_suffix_prod(orig_shape, perm[d] as int + 1))
+        =~= Seq::new(ndim, |d: int| shape_suffix_prod(orig_shape, d + 1)));
+    assert forall|j: int| 0 <= j < total implies #[trigger] perm_to_orig_flat(orig_shape, perm, j as nat) == j as nat by {
+        lemma_mixed_radix_reconstruct(j as nat, orig_shape, 0);
+        vstd::arithmetic::div_mod::lemma_small_mod(j as nat, total as nat);
+    };
+    assert forall|i: int| 0 <= i < total implies src[i] == unpermute_u64_spec(src, orig_shape, perm)[i] by {
+        let j = lemma_perm_to_orig_surjective(orig_shape, perm, i as nat);
+        assert(src[i] == src[j as int]);
+    };
+}
+
 pub(crate) fn permute_u64_checked(
     src: &[u64],
     orig_shape: &[usize],

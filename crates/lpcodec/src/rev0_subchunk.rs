@@ -825,6 +825,29 @@ pub(crate) fn fill_subchunk_global_r64_perm_rev0(
         clip_strides.as_slice(),
         n,
     )?;
+    let mut is_id = true;
+    let mut pd: usize = 0;
+    while pd < ndim && is_id
+        invariant
+            0 <= pd <= ndim,
+            ndim == perm@.len(),
+            is_id ==> forall|k: int| 0 <= k < pd ==> #[trigger] perm@[k] == k as usize,
+        decreases ndim - pd,
+    {
+        if perm[pd] != pd {
+            is_id = false;
+        }
+        pd += 1;
+    }
+    if is_id {
+        proof {
+            crate::decoder::lemma_shape_prod_nonzero_all_pos_pub(clipped@, clipped@.len() as int);
+            crate::order::lemma_shape_prod_eq_suffix_prod(clipped@);
+            assert(perm@ =~= Seq::new(ndim as nat, |i: int| i as usize));
+            crate::order::lemma_permute_identity_eq(r64_orig@, clipped@, perm@);
+        }
+        return Ok(r64_orig);
+    }
     Ok(permute_tile_u64_rev0(r64_orig.as_slice(), clipped, perm))
 }
 
@@ -5262,6 +5285,32 @@ fn d_to_u_q8_rev0(d: i64, step: u64) -> (res: i64)
     if step == 0 {
         return 0;
     }
+    if d >= -0x00FF_FFFFi64 && d <= 0x00FF_FFFFi64 && step <= (u32::MAX as u64) {
+        let st32: u32 = step as u32;
+        if d >= 0 {
+            let d32: u32 = d as u32;
+            let num32: u32 = d32 << 8u32;
+            let q32: u32 = num32 / st32;
+            proof {
+                assert((d32 << 8u32) == d32 * 256u32) by (bit_vector)
+                    requires d32 <= 0x00FF_FFFFu32;
+                assert((num32 as nat) == (d as nat) * 256nat);
+                assert((q32 as nat) == (num32 as nat) / (step as nat));
+            }
+            return q32 as i64;
+        } else {
+            let mag32: u32 = (0i64 - d) as u32;
+            let num32: u32 = mag32 << 8u32;
+            let q32: u32 = num32 / st32;
+            proof {
+                assert((mag32 << 8u32) == mag32 * 256u32) by (bit_vector)
+                    requires mag32 <= 0x00FF_FFFFu32;
+                assert((num32 as nat) == (mag32 as nat) * 256nat);
+                assert((q32 as nat) == (num32 as nat) / (step as nat));
+            }
+            return 0i64 - (q32 as i64);
+        }
+    }
     if d >= -0x00FF_FFFF_FFFF_FFFFi64 && d <= 0x00FF_FFFF_FFFF_FFFFi64 {
         if d >= 0 {
             let d64: u64 = d as u64;
@@ -8373,11 +8422,34 @@ fn gather_orig_slice_gidx_loop_exec(
         gather_orig_slice_gidx_loop_spec(origin_ax, cd, st_ax, slice_len, 0, n, Seq::empty());
     let mut orig_g: Vec<u64> = Vec::with_capacity(n);
     proof { assert(orig_g@ =~= Seq::empty()); }
+    if n == 0 {
+        proof { reveal(gather_orig_slice_gidx_loop_spec); }
+        return Ok(orig_g);
+    }
+    if cd == 0 {
+        proof {
+            assert(gather_orig_slice_gidx_loop_spec(
+                origin_ax, cd, st_ax, slice_len, 0nat, n, Seq::empty(),
+            ).is_none()) by { reveal(gather_orig_slice_gidx_loop_spec); };
+        }
+        return Err(LpcodecError::InvalidHeader("zero clipped dim in exact_slices"));
+    }
     let mut idx: usize = 0;
+    let mut sub: usize = 0;
+    let mut lc: usize = 0;
+    proof {
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(0, st_ax as int, 0, 0);
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(0, cd as int, 0, 0);
+    }
     while idx < n
         invariant
             0 <= idx <= n,
             st_ax >= 1,
+            cd >= 1,
+            sub < st_ax,
+            lc < cd,
+            sub as int == (idx as int) % (st_ax as int),
+            lc as int == ((idx as int) / (st_ax as int)) % (cd as int),
             orig_g@.len() == idx,
             forall|k: int| 0 <= k < idx ==> (#[trigger] orig_g@[k] as nat) < (slice_len as nat),
             init_g
@@ -8403,15 +8475,6 @@ fn gather_orig_slice_gidx_loop_exec(
         decreases n - idx,
     {
         let ghost pre_g = orig_g@;
-        if cd == 0 {
-            proof {
-                assert(gather_orig_slice_gidx_loop_spec(
-                    origin_ax, cd, st_ax, slice_len, idx as nat, n, pre_g,
-                ).is_none()) by { reveal(gather_orig_slice_gidx_loop_spec); };
-            }
-            return Err(LpcodecError::InvalidHeader("zero clipped dim in exact_slices"));
-        }
-        let lc = (idx / st_ax) % cd;
         let gc = match origin_ax.checked_add(lc) {
             Some(v) => v,
             None => {
@@ -8433,6 +8496,9 @@ fn gather_orig_slice_gidx_loop_exec(
         }
         let g64 = gc as u64;
         orig_g.push(g64);
+        let ghost pre_idx = idx as int;
+        let ghost pre_sub = sub as int;
+        let ghost pre_lc = lc as int;
         proof {
             assert(orig_g@ =~= pre_g.push(g64));
             assert(gather_orig_slice_gidx_loop_spec(
@@ -8442,6 +8508,48 @@ fn gather_orig_slice_gidx_loop_exec(
             )) by { reveal(gather_orig_slice_gidx_loop_spec); };
         }
         idx += 1;
+        sub += 1;
+        if sub == st_ax {
+            sub = 0;
+            lc += 1;
+            if lc == cd {
+                lc = 0;
+            }
+            proof {
+                let q = pre_idx / (st_ax as int);
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod(pre_idx, st_ax as int);
+                assert(pre_idx + 1 == (q + 1) * (st_ax as int) + 0) by (nonlinear_arith)
+                    requires pre_idx == (st_ax as int) * q + pre_sub, pre_sub + 1 == st_ax as int;
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                    pre_idx + 1, st_ax as int, q + 1, 0,
+                );
+                let q2 = q / (cd as int);
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod(q, cd as int);
+                if pre_lc + 1 == cd as int {
+                    assert(q + 1 == (q2 + 1) * (cd as int) + 0) by (nonlinear_arith)
+                        requires q == (cd as int) * q2 + pre_lc, pre_lc + 1 == cd as int;
+                    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                        q + 1, cd as int, q2 + 1, 0,
+                    );
+                } else {
+                    assert(q + 1 == q2 * (cd as int) + (pre_lc + 1)) by (nonlinear_arith)
+                        requires q == (cd as int) * q2 + pre_lc;
+                    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                        q + 1, cd as int, q2, pre_lc + 1,
+                    );
+                }
+            }
+        } else {
+            proof {
+                let q = pre_idx / (st_ax as int);
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod(pre_idx, st_ax as int);
+                assert(pre_idx + 1 == q * (st_ax as int) + (pre_sub + 1)) by (nonlinear_arith)
+                    requires pre_idx == (st_ax as int) * q + pre_sub;
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                    pre_idx + 1, st_ax as int, q, pre_sub + 1,
+                );
+            }
+        }
     }
     proof {
         assert(gather_orig_slice_gidx_loop_spec(
@@ -12488,7 +12596,35 @@ pub(crate) fn decode_one_subchunk_ext_rev0(
             assert((v & u64::MAX) == v) by (bit_vector);
         };
     }
-    let out_orig = unpermute_tile_u64_rev0(perm_raw.as_slice(), clipped, perm_slice);
+    let out_orig = {
+        let mut is_id = true;
+        let mut pd: usize = 0;
+        while pd < clipped.len() && is_id
+            invariant
+                0 <= pd <= clipped@.len(),
+                perm_slice@.len() == clipped@.len(),
+                is_id ==> forall|k: int| 0 <= k < pd ==> #[trigger] perm_slice@[k] == k as usize,
+            decreases clipped@.len() - pd,
+        {
+            if perm_slice[pd] != pd {
+                is_id = false;
+            }
+            pd += 1;
+        }
+        if is_id {
+            proof {
+                if perm_raw@.len() > 0 {
+                    crate::decoder::lemma_shape_prod_nonzero_all_pos_pub(clipped@, clipped@.len() as int);
+                    crate::order::lemma_shape_prod_eq_suffix_prod(clipped@);
+                    crate::order::lemma_unpermute_identity_eq(perm_raw@, clipped@, perm_slice@);
+                }
+                assert(perm_raw@ =~= unpermute_tile_u64_rev0_spec(perm_raw@, clipped@, perm_slice@));
+            }
+            perm_raw
+        } else {
+            unpermute_tile_u64_rev0(perm_raw.as_slice(), clipped, perm_slice)
+        }
+    };
     let out_clamped = if hdr.valid_range.is_none() && matches!(sc_mode, Rev0ScMode::Lp) {
         proof {
             let wm = dt.width_mask_spec();

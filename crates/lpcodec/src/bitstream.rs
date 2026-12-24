@@ -1277,7 +1277,7 @@ pub(crate) fn u64_trailing_ones(x: u64) -> (t: u32)
     t
 }
 
-proof fn lemma_shr_acc_wbits(acc: u64, bb: Seq<nat>, cur_p: int, step: u32, avail: u32)
+pub(crate) proof fn lemma_shr_acc_wbits(acc: u64, bb: Seq<nat>, cur_p: int, step: u32, avail: u32)
     requires
         is_bits(bb),
         0 <= cur_p,

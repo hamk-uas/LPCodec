@@ -921,7 +921,7 @@ pub(crate) fn dither_u64_x16(sc_key: [u32; 4], base_idx: usize) -> (out16: [u64;
 }
 
 /// 16-element (`x8` `Threefry-4x32-12`) buffered dither keystream cache for encode/decode loops.
-struct DitherStream16 {
+pub(crate) struct DitherStream16 {
     sc_key: [u32; 4],
     buf: [u64; 16],
     base: usize,
@@ -929,7 +929,11 @@ struct DitherStream16 {
 }
 
 impl DitherStream16 {
-    closed spec fn wf(&self, key: [u32; 4]) -> bool {
+    pub(crate) closed spec fn key_spec(&self) -> [u32; 4] {
+        self.sc_key
+    }
+
+    pub(crate) closed spec fn wf(&self, key: [u32; 4]) -> bool {
         self.sc_key == key
         && (self.loaded ==> (
             (self.base & 15usize) == 0usize
@@ -938,8 +942,9 @@ impl DitherStream16 {
     }
 
     #[inline]
-    fn new(sc_key: [u32; 4]) -> (res: Self)
+    pub(crate) fn new(sc_key: [u32; 4]) -> (res: Self)
         ensures
+            res.key_spec() == sc_key,
             res.wf(sc_key),
     {
         Self {
@@ -951,13 +956,13 @@ impl DitherStream16 {
     }
 
     #[inline]
-    fn get(&mut self, idx: usize) -> (r64: u64)
+    pub(crate) fn get(&mut self, idx: usize) -> (r64: u64)
         requires
-            old(self).wf(old(self).sc_key),
+            old(self).wf(old(self).key_spec()),
         ensures
-            final(self).sc_key == old(self).sc_key,
-            final(self).wf(old(self).sc_key),
-            r64 == dither_u64_at_spec(old(self).sc_key, idx as nat),
+            final(self).key_spec() == old(self).key_spec(),
+            final(self).wf(old(self).key_spec()),
+            r64 == dither_u64_at_spec(old(self).key_spec(), idx as nat),
     {
         let blk_base: usize = idx & !15usize;
         let lane: usize = idx & 15usize;
@@ -3203,6 +3208,87 @@ pub(crate) fn check_float_rel_dither_or_exact_exec(
         return false;
     }
     let r64 = dither_u64_at(chunk_key, global_idx);
+    check_float_rel_dither_or_exact_r64_exec(
+        dtype, nodata, raw, recon, keepbits, keep_signed_zero, wire_hint, r64, chunk_key, global_idx,
+    )
+}
+
+/// Verified `O(1)` witness check for `float_rel_elem_dither_or_exact_spec` using pre-fetched `r64`.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(crate) fn check_float_rel_dither_or_exact_r64_exec(
+    dtype: Dtype,
+    nodata: NodataValue,
+    raw: u64,
+    recon: u64,
+    keepbits: u32,
+    keep_signed_zero: bool,
+    wire_hint: u64,
+    r64: u64,
+    chunk_key: [u32; 4],
+    global_idx: usize,
+) -> (ok: bool)
+    requires
+        dtype.is_float_spec(),
+        (raw & dtype.width_mask_spec()) == raw,
+        (recon & dtype.width_mask_spec()) == recon,
+        r64 == dither_u64_at_spec(chunk_key, global_idx as nat),
+    ensures
+        ok ==> float_rel_elem_dither_or_exact_spec(
+            dtype,
+            nodata,
+            raw,
+            recon,
+            keepbits,
+            keep_signed_zero,
+            chunk_key,
+            global_idx as nat,
+        ),
+{
+    if recon == raw {
+        return true;
+    }
+    if !keep_signed_zero && float_is_zero_dith_exec(dtype, raw) && recon == 0 {
+        return true;
+    }
+    let m: u32 = match dtype {
+        Dtype::F16 => 10u32,
+        Dtype::BF16 => 7u32,
+        Dtype::F32 => 23u32,
+        _ => 52u32,
+    };
+    let exp_mask: u64 = match dtype {
+        Dtype::F16 => 0x1Fu64,
+        Dtype::BF16 | Dtype::F32 => 0xFFu64,
+        _ => 0x7FFu64,
+    };
+    if keepbits > 50 || keepbits + 2 > m {
+        return false;
+    }
+    let drop_dith: u32 = if keepbits == 0 { m - 2 } else { (m - keepbits) - 1 };
+    proof {
+        assert(1u32 <= drop_dith && drop_dith <= 50u32) by (nonlinear_arith)
+            requires
+                keepbits <= 50u32,
+                keepbits + 2u32 <= m,
+                m == 7u32 || m == 10u32 || m == 23u32 || m == 52u32,
+                drop_dith == (if keepbits == 0u32 { m - 2u32 } else { (m - keepbits) - 1u32 });
+        assert(1u32 <= drop_dith && drop_dith <= 50u32 ==> (1u64 << drop_dith) >= 2u64) by (bit_vector);
+    }
+    let wm = dtype.width_mask();
+    let d_mask: u64 = (1u64 << drop_dith) - 1;
+    let w_exp: u64 = (wire_hint >> m) & exp_mask;
+    proof {
+        assert(w_exp <= exp_mask) by (bit_vector) requires w_exp == ((wire_hint >> m) & exp_mask);
+    }
+    if (wire_hint & wm) != wire_hint
+        || (wire_hint & d_mask) != 0
+        || nodata.is_nodata_raw(dtype, wire_hint)
+        || w_exp < 2
+        || w_exp + 1 >= exp_mask
+    {
+        return false;
+    }
     let cand = float_rel_dither_recon(dtype, nodata, wire_hint, drop_dith, r64);
     let matched = recon == cand;
     proof {
@@ -3256,6 +3342,36 @@ pub(crate) fn check_int_dither_or_exact_exec(
     }
     let rdt = crate::rev0_prim::Rev0Dtype::from_base_dtype(dtype);
     let r64 = dither_u64_at(chunk_key, global_idx);
+    check_int_dither_or_exact_r64_exec(dtype, raw, recon, step_hint, q_hint, r64, chunk_key, global_idx)
+}
+
+/// Verified `O(1)` witness check for `int_elem_dither_or_exact_spec` using pre-fetched `r64`.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(crate) fn check_int_dither_or_exact_r64_exec(
+    dtype: Dtype,
+    raw: u64,
+    recon: u64,
+    step_hint: u64,
+    q_hint: i64,
+    r64: u64,
+    chunk_key: [u32; 4],
+    global_idx: usize,
+) -> (ok: bool)
+    requires
+        !dtype.is_float_spec(),
+        r64 == dither_u64_at_spec(chunk_key, global_idx as nat),
+    ensures
+        ok ==> int_elem_dither_or_exact_spec(dtype, raw, recon, chunk_key, global_idx as nat),
+{
+    if recon == raw {
+        return true;
+    }
+    let wm = dtype.width_mask();
+    if step_hint < 3 || step_hint > wm || (step_hint & 1) != 1 {
+        return false;
+    }
+    let rdt = crate::rev0_prim::Rev0Dtype::from_base_dtype(dtype);
     let u = dither_int_mulhi64(r64, step_hint);
     let cand = crate::rev0_dither_cond::int_dither_recon_rev0(rdt, q_hint, step_hint, u);
     let matched = recon == cand;
@@ -3308,6 +3424,48 @@ pub(crate) fn check_float_abs_dither_or_exact_exec(
         return false;
     }
     let r64 = dither_u64_at(chunk_key, global_idx);
+    check_float_abs_dither_or_exact_r64_exec(
+        dtype, raw, recon, keep_signed_zero, sbits_hint, b_hint, q_hint, r64, chunk_key, global_idx,
+    )
+}
+
+/// Verified `O(1)` witness check for `float_abs_elem_dither_or_exact_spec` using pre-fetched `r64`.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(crate) fn check_float_abs_dither_or_exact_r64_exec(
+    dtype: Dtype,
+    raw: u64,
+    recon: u64,
+    keep_signed_zero: bool,
+    sbits_hint: u64,
+    b_hint: u32,
+    q_hint: i64,
+    r64: u64,
+    chunk_key: [u32; 4],
+    global_idx: usize,
+) -> (ok: bool)
+    requires
+        dtype.is_float_spec(),
+        r64 == dither_u64_at_spec(chunk_key, global_idx as nat),
+    ensures
+        ok ==> float_abs_elem_dither_or_exact_spec(
+            dtype,
+            raw,
+            recon,
+            keep_signed_zero,
+            chunk_key,
+            global_idx as nat,
+        ),
+{
+    if recon == raw {
+        return true;
+    }
+    if !keep_signed_zero && float_is_zero_dith_exec(dtype, raw) && recon == 0 {
+        return true;
+    }
+    if b_hint < 1 || b_hint > 16 || !check_valid_float_scale_sub_bits(dtype, sbits_hint) {
+        return false;
+    }
     let cand = crate::rev0_subchunk::float_abs_dither_recon_rev0(dtype, q_hint, sbits_hint, b_hint, r64);
     let matched = recon == cand;
     proof {
@@ -3394,6 +3552,53 @@ pub(crate) fn check_compand_dither_or_exact_exec(
         return false;
     }
     let r64 = dither_u64_at(chunk_key, global_idx);
+    check_compand_dither_or_exact_r64_exec(
+        dtype, raw, recon, keep_signed_zero, cp, q_hint, r64, chunk_key, global_idx,
+    )
+}
+
+/// Verified `O(1)` witness check for `float_abs_elem_dither_or_exact_spec` (`FloatShotCompand`) using pre-fetched `r64`.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(crate) fn check_compand_dither_or_exact_r64_exec(
+    dtype: Dtype,
+    raw: u64,
+    recon: u64,
+    keep_signed_zero: bool,
+    cp: CompandDitherParams,
+    q_hint: i64,
+    r64: u64,
+    chunk_key: [u32; 4],
+    global_idx: usize,
+) -> (ok: bool)
+    requires
+        dtype.is_float_spec(),
+        r64 == dither_u64_at_spec(chunk_key, global_idx as nat),
+    ensures
+        ok ==> float_abs_elem_dither_or_exact_spec(
+            dtype,
+            raw,
+            recon,
+            keep_signed_zero,
+            chunk_key,
+            global_idx as nat,
+        ),
+{
+    if recon == raw {
+        return true;
+    }
+    if !keep_signed_zero && float_is_zero_dith_exec(dtype, raw) && recon == 0 {
+        return true;
+    }
+    if cp.b_bits < 1
+        || cp.b_bits > 16
+        || cp.drop_b > 52
+        || cp.q_knee < 1
+        || cp.q_knee >= (1u64 << 44)
+        || !check_valid_float_scale_sub_bits(dtype, cp.scale_sub_bits)
+    {
+        return false;
+    }
     let cand = eval_compand_dither_opaque_exec(dtype, cp, q_hint, r64);
     let matched = recon == cand;
     proof {
