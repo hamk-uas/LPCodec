@@ -15745,6 +15745,35 @@ pub(crate) mod nd {
             && valid[first_ok..].iter().all(|&v| v)
         {
             let slice = &vals[first_ok..];
+            if slice.len() <= u32::MAX as usize && eff_width <= 31 {
+                let mut c0 = [0u32; 65];
+                let mut c1 = [0u32; 65];
+                let chunks = slice.chunks_exact(4);
+                let rem = chunks.remainder();
+                for ch in chunks {
+                    let v0 = ch[0] as i32;
+                    let z0 = ((v0 as u32) << 1) ^ ((v0 >> 31) as u32);
+                    let v1 = ch[1] as i32;
+                    let z1 = ((v1 as u32) << 1) ^ ((v1 >> 31) as u32);
+                    let v2 = ch[2] as i32;
+                    let z2 = ((v2 as u32) << 1) ^ ((v2 >> 31) as u32);
+                    let v3 = ch[3] as i32;
+                    let z3 = ((v3 as u32) << 1) ^ ((v3 >> 31) as u32);
+                    c0[(32 - z0.leading_zeros()).min(eff_width) as usize] += 1;
+                    c1[(32 - z1.leading_zeros()).min(eff_width) as usize] += 1;
+                    c0[(32 - z2.leading_zeros()).min(eff_width) as usize] += 1;
+                    c1[(32 - z3.leading_zeros()).min(eff_width) as usize] += 1;
+                }
+                for &v in rem {
+                    let vi = v as i32;
+                    let z = ((vi as u32) << 1) ^ ((vi >> 31) as u32);
+                    c0[(32 - z.leading_zeros()).min(eff_width) as usize] += 1;
+                }
+                for b in 0..=eff_width as usize {
+                    counts[b] = (c0[b] as u64) + (c1[b] as u64);
+                }
+                return (counts, slice.len());
+            }
             for &v in slice {
                 let d = signed_bit_depth(v).min(eff_width) as usize;
                 counts[d] += 1;
@@ -16169,6 +16198,45 @@ pub(crate) mod nd {
                                 all_counts[1][b] += cb[b];
                                 all_counts[2][b] += cc[b];
                             }
+                        } else if nc == 4 {
+                            let (c1a, c2a) = (cands[0].0.c1, cands[0].0.c2);
+                            let (c1b, c2b) = (cands[1].0.c1, cands[1].0.c2);
+                            let (c1c, c2c) = (cands[2].0.c1, cands[2].0.c2);
+                            let (c1d, c2d) = (cands[3].0.c1, cands[3].0.c2);
+                            let (mut ca, mut cb, mut cc, mut cd) =
+                                ([0u64; 65], [0u64; 65], [0u64; 65], [0u64; 65]);
+                            for t in 2..len_t {
+                                let row0 = &vals[t * inner..(t + 1) * inner];
+                                let row1 = &vals[(t - 1) * inner..t * inner];
+                                let row2 = &vals[(t - 2) * inner..(t - 1) * inner];
+                                for i in 0..inner {
+                                    let x0 = row0[i] as i32;
+                                    let x1 = row1[i] as i32;
+                                    let x2 = row2[i] as i32;
+                                    let pa = ((c1a * x1 + c2a * x2 + half) >> shift).clamp(lo_w, hi_w);
+                                    let ra = x0.wrapping_sub(pa).wrapping_shl(sh32) >> sh32;
+                                    let za = ((ra as u32) << 1) ^ ((ra >> 31) as u32);
+                                    ca[(32 - za.leading_zeros()).min(eff_width) as usize] += 1;
+                                    let pb = ((c1b * x1 + c2b * x2 + half) >> shift).clamp(lo_w, hi_w);
+                                    let rb = x0.wrapping_sub(pb).wrapping_shl(sh32) >> sh32;
+                                    let zb = ((rb as u32) << 1) ^ ((rb >> 31) as u32);
+                                    cb[(32 - zb.leading_zeros()).min(eff_width) as usize] += 1;
+                                    let pc = ((c1c * x1 + c2c * x2 + half) >> shift).clamp(lo_w, hi_w);
+                                    let rc = x0.wrapping_sub(pc).wrapping_shl(sh32) >> sh32;
+                                    let zc = ((rc as u32) << 1) ^ ((rc >> 31) as u32);
+                                    cc[(32 - zc.leading_zeros()).min(eff_width) as usize] += 1;
+                                    let pd = ((c1d * x1 + c2d * x2 + half) >> shift).clamp(lo_w, hi_w);
+                                    let rd = x0.wrapping_sub(pd).wrapping_shl(sh32) >> sh32;
+                                    let zd = ((rd as u32) << 1) ^ ((rd >> 31) as u32);
+                                    cd[(32 - zd.leading_zeros()).min(eff_width) as usize] += 1;
+                                }
+                            }
+                            for b in 0..=eff_width as usize {
+                                all_counts[0][b] += ca[b];
+                                all_counts[1][b] += cb[b];
+                                all_counts[2][b] += cc[b];
+                                all_counts[3][b] += cd[b];
+                            }
                         } else {
                             for ci in 0..nc {
                                 let c1 = cands[ci].0.c1;
@@ -16194,19 +16262,74 @@ pub(crate) mod nd {
                         let lo_w = -half_w;
                         let hi_w = half_w - 1;
                         let sh64 = 64 - eff_width;
-                        for ci in 0..nc {
-                            let c1 = cands[ci].0.c1 as i64;
-                            let c2 = cands[ci].0.c2 as i64;
-                            let cnt = &mut all_counts[ci];
+                        if nc == 2 {
+                            let (c1a, c2a) = (cands[0].0.c1 as i64, cands[0].0.c2 as i64);
+                            let (c1b, c2b) = (cands[1].0.c1 as i64, cands[1].0.c2 as i64);
+                            let (mut ca, mut cb) = ([0u64; 65], [0u64; 65]);
                             for t in 2..len_t {
                                 let row0 = &vals[t * inner..(t + 1) * inner];
                                 let row1 = &vals[(t - 1) * inner..t * inner];
                                 let row2 = &vals[(t - 2) * inner..(t - 1) * inner];
                                 for i in 0..inner {
-                                    let pred = ((c1 * row1[i] + c2 * row2[i] + half) >> shift)
-                                        .clamp(lo_w, hi_w);
-                                    let r = row0[i].wrapping_sub(pred).wrapping_shl(sh64) >> sh64;
-                                    cnt[signed_bit_depth(r).min(eff_width) as usize] += 1;
+                                    let x0 = row0[i];
+                                    let x1 = row1[i];
+                                    let x2 = row2[i];
+                                    let pa = ((c1a * x1 + c2a * x2 + half) >> shift).clamp(lo_w, hi_w);
+                                    let ra = x0.wrapping_sub(pa).wrapping_shl(sh64) >> sh64;
+                                    ca[signed_bit_depth(ra).min(eff_width) as usize] += 1;
+                                    let pb = ((c1b * x1 + c2b * x2 + half) >> shift).clamp(lo_w, hi_w);
+                                    let rb = x0.wrapping_sub(pb).wrapping_shl(sh64) >> sh64;
+                                    cb[signed_bit_depth(rb).min(eff_width) as usize] += 1;
+                                }
+                            }
+                            for b in 0..=eff_width as usize {
+                                all_counts[0][b] += ca[b];
+                                all_counts[1][b] += cb[b];
+                            }
+                        } else if nc == 3 {
+                            let (c1a, c2a) = (cands[0].0.c1 as i64, cands[0].0.c2 as i64);
+                            let (c1b, c2b) = (cands[1].0.c1 as i64, cands[1].0.c2 as i64);
+                            let (c1c, c2c) = (cands[2].0.c1 as i64, cands[2].0.c2 as i64);
+                            let (mut ca, mut cb, mut cc) = ([0u64; 65], [0u64; 65], [0u64; 65]);
+                            for t in 2..len_t {
+                                let row0 = &vals[t * inner..(t + 1) * inner];
+                                let row1 = &vals[(t - 1) * inner..t * inner];
+                                let row2 = &vals[(t - 2) * inner..(t - 1) * inner];
+                                for i in 0..inner {
+                                    let x0 = row0[i];
+                                    let x1 = row1[i];
+                                    let x2 = row2[i];
+                                    let pa = ((c1a * x1 + c2a * x2 + half) >> shift).clamp(lo_w, hi_w);
+                                    let ra = x0.wrapping_sub(pa).wrapping_shl(sh64) >> sh64;
+                                    ca[signed_bit_depth(ra).min(eff_width) as usize] += 1;
+                                    let pb = ((c1b * x1 + c2b * x2 + half) >> shift).clamp(lo_w, hi_w);
+                                    let rb = x0.wrapping_sub(pb).wrapping_shl(sh64) >> sh64;
+                                    cb[signed_bit_depth(rb).min(eff_width) as usize] += 1;
+                                    let pc = ((c1c * x1 + c2c * x2 + half) >> shift).clamp(lo_w, hi_w);
+                                    let rc = x0.wrapping_sub(pc).wrapping_shl(sh64) >> sh64;
+                                    cc[signed_bit_depth(rc).min(eff_width) as usize] += 1;
+                                }
+                            }
+                            for b in 0..=eff_width as usize {
+                                all_counts[0][b] += ca[b];
+                                all_counts[1][b] += cb[b];
+                                all_counts[2][b] += cc[b];
+                            }
+                        } else {
+                            for ci in 0..nc {
+                                let c1 = cands[ci].0.c1 as i64;
+                                let c2 = cands[ci].0.c2 as i64;
+                                let cnt = &mut all_counts[ci];
+                                for t in 2..len_t {
+                                    let row0 = &vals[t * inner..(t + 1) * inner];
+                                    let row1 = &vals[(t - 1) * inner..t * inner];
+                                    let row2 = &vals[(t - 2) * inner..(t - 1) * inner];
+                                    for i in 0..inner {
+                                        let pred = ((c1 * row1[i] + c2 * row2[i] + half) >> shift)
+                                            .clamp(lo_w, hi_w);
+                                        let r = row0[i].wrapping_sub(pred).wrapping_shl(sh64) >> sh64;
+                                        cnt[signed_bit_depth(r).min(eff_width) as usize] += 1;
+                                    }
                                 }
                             }
                         }
@@ -16260,6 +16383,295 @@ pub(crate) mod nd {
         if n_valid == 0 {
             return out;
         }
+        for ci in 0..nc {
+            let (_, body) = best_signed_subexp_k(&all_counts[ci], eff_width, k_min_eff);
+            out[ci] = rice_hdr + k_hdr + body;
+        }
+        out
+    }
+
+    /// Single-pass multi-candidate fused delta-domain AR(2) scorer (computes `d1, d2` once per
+    /// element and scores `2..=8` candidates in registers).
+    #[allow(clippy::too_many_arguments)]
+    fn score_peel_undiff_forward_fused_multi(
+        undiff: &Layer,
+        axis_len: usize,
+        tail_len: usize,
+        cands: &[(Ar2Coefs, i32)],
+        startup: StartupMode,
+        shift: u32,
+        eff_width: u32,
+        shadow: ShadowMode,
+        k_min_eff: u32,
+        allow_rice: bool,
+    ) -> [u64; 8] {
+        let nc = cands.len();
+        debug_assert!((2..=8).contains(&nc));
+        let k_hdr = k_header_bits(eff_width, k_min_eff) as u64;
+        let rice_hdr = if allow_rice { 1u64 } else { 0u64 };
+        let all_valid = axis_len >= 1
+            && tail_len >= 1
+            && undiff.valid[0]
+            && undiff.valid.iter().all(|&v| v);
+
+        if !all_valid {
+            let mut out = [0u64; 8];
+            for ci in 0..nc {
+                out[ci] = score_peel_undiff_forward_fused(
+                    undiff,
+                    axis_len,
+                    tail_len,
+                    cands[ci].0,
+                    cands[ci].1,
+                    startup,
+                    Ma2Coefs::default(),
+                    shift,
+                    eff_width,
+                    shadow,
+                    false,
+                    k_min_eff,
+                    allow_rice,
+                );
+            }
+            return out;
+        }
+        if axis_len < 2 {
+            return [0u64; 8];
+        }
+
+        let mut all_counts = [[0u64; 65]; 8];
+        let src = &undiff.vals;
+        let mut a1_sans = [0i32; 8];
+        for ci in 0..nc {
+            a1_sans[ci] = sanitize_ar1_1lag(cands[ci].1, shift);
+        }
+
+        // t = 1 (`d1` is shared across all candidates!) and t = 2 (1-lag startup).
+        let mut row1_counts = [0u64; 65];
+        if axis_len >= 3 {
+            for i in 0..tail_len {
+                let d1 = wrap_sub(src[tail_len + i], src[i], eff_width);
+                row1_counts[signed_bit_depth(d1).min(eff_width) as usize] += 1;
+                let s1 = src[tail_len + i];
+                let s2 = src[2 * tail_len + i];
+                for ci in 0..nc {
+                    let pd = if startup == StartupMode::RawC1 {
+                        predict_ar2(d1, 0, cands[ci].0, shift, eff_width)
+                    } else {
+                        predict_gain(d1, a1_sans[ci], shift, eff_width)
+                    };
+                    let pl = wrap_add(s1, pd, eff_width);
+                    let r = wrap_sub(s2, pl, eff_width);
+                    all_counts[ci][signed_bit_depth(r).min(eff_width) as usize] += 1;
+                }
+            }
+        } else {
+            for i in 0..tail_len {
+                let d1 = wrap_sub(src[tail_len + i], src[i], eff_width);
+                row1_counts[signed_bit_depth(d1).min(eff_width) as usize] += 1;
+            }
+        }
+        for ci in 0..nc {
+            for b in 0..=eff_width as usize {
+                all_counts[ci][b] += row1_counts[b];
+            }
+        }
+
+        // t = 3..axis_len: compute `d1, d2` ONCE per element and score all candidates!
+        if axis_len >= 4 {
+            if eff_width + shift <= 28 {
+                let half = 1i32 << (shift - 1);
+                let half_w = 1i32 << (eff_width - 1);
+                let lo_w = -half_w;
+                let hi_w = half_w - 1;
+                let sh32 = 32 - eff_width;
+                if nc == 2 {
+                    let (c1a, c2a) = (cands[0].0.c1, cands[0].0.c2);
+                    let (c1b, c2b) = (cands[1].0.c1, cands[1].0.c2);
+                    let (mut ca, mut cb) = ([0u64; 65], [0u64; 65]);
+                    for t in 3..axis_len {
+                        let r0 = &src[t * tail_len..(t + 1) * tail_len];
+                        let r1 = &src[(t - 1) * tail_len..t * tail_len];
+                        let r2 = &src[(t - 2) * tail_len..(t - 1) * tail_len];
+                        let r3 = &src[(t - 3) * tail_len..(t - 2) * tail_len];
+                        for i in 0..tail_len {
+                            let s0 = r0[i] as i32;
+                            let s1 = r1[i] as i32;
+                            let s2 = r2[i] as i32;
+                            let s3 = r3[i] as i32;
+                            let d0 = s0.wrapping_sub(s1).wrapping_shl(sh32) >> sh32;
+                            let d1 = s1.wrapping_sub(s2).wrapping_shl(sh32) >> sh32;
+                            let d2 = s2.wrapping_sub(s3).wrapping_shl(sh32) >> sh32;
+                            let pa = ((c1a * d1 + c2a * d2 + half) >> shift).clamp(lo_w, hi_w);
+                            let ra = d0.wrapping_sub(pa).wrapping_shl(sh32) >> sh32;
+                            let za = ((ra as u32) << 1) ^ ((ra >> 31) as u32);
+                            ca[(32 - za.leading_zeros()).min(eff_width) as usize] += 1;
+                            let pb = ((c1b * d1 + c2b * d2 + half) >> shift).clamp(lo_w, hi_w);
+                            let rb = d0.wrapping_sub(pb).wrapping_shl(sh32) >> sh32;
+                            let zb = ((rb as u32) << 1) ^ ((rb >> 31) as u32);
+                            cb[(32 - zb.leading_zeros()).min(eff_width) as usize] += 1;
+                        }
+                    }
+                    for b in 0..=eff_width as usize {
+                        all_counts[0][b] += ca[b];
+                        all_counts[1][b] += cb[b];
+                    }
+                } else if nc == 3 {
+                    let (c1a, c2a) = (cands[0].0.c1, cands[0].0.c2);
+                    let (c1b, c2b) = (cands[1].0.c1, cands[1].0.c2);
+                    let (c1c, c2c) = (cands[2].0.c1, cands[2].0.c2);
+                    let (mut ca, mut cb, mut cc) = ([0u64; 65], [0u64; 65], [0u64; 65]);
+                    for t in 3..axis_len {
+                        let r0 = &src[t * tail_len..(t + 1) * tail_len];
+                        let r1 = &src[(t - 1) * tail_len..t * tail_len];
+                        let r2 = &src[(t - 2) * tail_len..(t - 1) * tail_len];
+                        let r3 = &src[(t - 3) * tail_len..(t - 2) * tail_len];
+                        for i in 0..tail_len {
+                            let s0 = r0[i] as i32;
+                            let s1 = r1[i] as i32;
+                            let s2 = r2[i] as i32;
+                            let s3 = r3[i] as i32;
+                            let d0 = s0.wrapping_sub(s1).wrapping_shl(sh32) >> sh32;
+                            let d1 = s1.wrapping_sub(s2).wrapping_shl(sh32) >> sh32;
+                            let d2 = s2.wrapping_sub(s3).wrapping_shl(sh32) >> sh32;
+                            let pa = ((c1a * d1 + c2a * d2 + half) >> shift).clamp(lo_w, hi_w);
+                            let ra = d0.wrapping_sub(pa).wrapping_shl(sh32) >> sh32;
+                            let za = ((ra as u32) << 1) ^ ((ra >> 31) as u32);
+                            ca[(32 - za.leading_zeros()).min(eff_width) as usize] += 1;
+                            let pb = ((c1b * d1 + c2b * d2 + half) >> shift).clamp(lo_w, hi_w);
+                            let rb = d0.wrapping_sub(pb).wrapping_shl(sh32) >> sh32;
+                            let zb = ((rb as u32) << 1) ^ ((rb >> 31) as u32);
+                            cb[(32 - zb.leading_zeros()).min(eff_width) as usize] += 1;
+                            let pc = ((c1c * d1 + c2c * d2 + half) >> shift).clamp(lo_w, hi_w);
+                            let rc = d0.wrapping_sub(pc).wrapping_shl(sh32) >> sh32;
+                            let zc = ((rc as u32) << 1) ^ ((rc >> 31) as u32);
+                            cc[(32 - zc.leading_zeros()).min(eff_width) as usize] += 1;
+                        }
+                    }
+                    for b in 0..=eff_width as usize {
+                        all_counts[0][b] += ca[b];
+                        all_counts[1][b] += cb[b];
+                        all_counts[2][b] += cc[b];
+                    }
+                } else if nc == 4 {
+                    let (c1a, c2a) = (cands[0].0.c1, cands[0].0.c2);
+                    let (c1b, c2b) = (cands[1].0.c1, cands[1].0.c2);
+                    let (c1c, c2c) = (cands[2].0.c1, cands[2].0.c2);
+                    let (c1d, c2d) = (cands[3].0.c1, cands[3].0.c2);
+                    let (mut ca, mut cb, mut cc, mut cd) =
+                        ([0u64; 65], [0u64; 65], [0u64; 65], [0u64; 65]);
+                    for t in 3..axis_len {
+                        let r0 = &src[t * tail_len..(t + 1) * tail_len];
+                        let r1 = &src[(t - 1) * tail_len..t * tail_len];
+                        let r2 = &src[(t - 2) * tail_len..(t - 1) * tail_len];
+                        let r3 = &src[(t - 3) * tail_len..(t - 2) * tail_len];
+                        for i in 0..tail_len {
+                            let s0 = r0[i] as i32;
+                            let s1 = r1[i] as i32;
+                            let s2 = r2[i] as i32;
+                            let s3 = r3[i] as i32;
+                            let d0 = s0.wrapping_sub(s1).wrapping_shl(sh32) >> sh32;
+                            let d1 = s1.wrapping_sub(s2).wrapping_shl(sh32) >> sh32;
+                            let d2 = s2.wrapping_sub(s3).wrapping_shl(sh32) >> sh32;
+                            let pa = ((c1a * d1 + c2a * d2 + half) >> shift).clamp(lo_w, hi_w);
+                            let ra = d0.wrapping_sub(pa).wrapping_shl(sh32) >> sh32;
+                            let za = ((ra as u32) << 1) ^ ((ra >> 31) as u32);
+                            ca[(32 - za.leading_zeros()).min(eff_width) as usize] += 1;
+                            let pb = ((c1b * d1 + c2b * d2 + half) >> shift).clamp(lo_w, hi_w);
+                            let rb = d0.wrapping_sub(pb).wrapping_shl(sh32) >> sh32;
+                            let zb = ((rb as u32) << 1) ^ ((rb >> 31) as u32);
+                            cb[(32 - zb.leading_zeros()).min(eff_width) as usize] += 1;
+                            let pc = ((c1c * d1 + c2c * d2 + half) >> shift).clamp(lo_w, hi_w);
+                            let rc = d0.wrapping_sub(pc).wrapping_shl(sh32) >> sh32;
+                            let zc = ((rc as u32) << 1) ^ ((rc >> 31) as u32);
+                            cc[(32 - zc.leading_zeros()).min(eff_width) as usize] += 1;
+                            let pd = ((c1d * d1 + c2d * d2 + half) >> shift).clamp(lo_w, hi_w);
+                            let rd = d0.wrapping_sub(pd).wrapping_shl(sh32) >> sh32;
+                            let zd = ((rd as u32) << 1) ^ ((rd >> 31) as u32);
+                            cd[(32 - zd.leading_zeros()).min(eff_width) as usize] += 1;
+                        }
+                    }
+                    for b in 0..=eff_width as usize {
+                        all_counts[0][b] += ca[b];
+                        all_counts[1][b] += cb[b];
+                        all_counts[2][b] += cc[b];
+                        all_counts[3][b] += cd[b];
+                    }
+                } else {
+                    for t in 3..axis_len {
+                        let r0 = &src[t * tail_len..(t + 1) * tail_len];
+                        let r1 = &src[(t - 1) * tail_len..t * tail_len];
+                        let r2 = &src[(t - 2) * tail_len..(t - 1) * tail_len];
+                        let r3 = &src[(t - 3) * tail_len..(t - 2) * tail_len];
+                        for i in 0..tail_len {
+                            let s0 = r0[i] as i32;
+                            let s1 = r1[i] as i32;
+                            let s2 = r2[i] as i32;
+                            let s3 = r3[i] as i32;
+                            let d0 = s0.wrapping_sub(s1).wrapping_shl(sh32) >> sh32;
+                            let d1 = s1.wrapping_sub(s2).wrapping_shl(sh32) >> sh32;
+                            let d2 = s2.wrapping_sub(s3).wrapping_shl(sh32) >> sh32;
+                            for ci in 0..nc {
+                                let p = ((cands[ci].0.c1 * d1 + cands[ci].0.c2 * d2 + half) >> shift)
+                                    .clamp(lo_w, hi_w);
+                                let r = d0.wrapping_sub(p).wrapping_shl(sh32) >> sh32;
+                                let z = ((r as u32) << 1) ^ ((r >> 31) as u32);
+                                all_counts[ci][(32 - z.leading_zeros()).min(eff_width) as usize] += 1;
+                            }
+                        }
+                    }
+                }
+            } else if eff_width + shift <= 58 {
+                let half = 1i64 << (shift - 1);
+                let half_w = 1i64 << (eff_width - 1);
+                let lo_w = -half_w;
+                let hi_w = half_w - 1;
+                let sh64 = 64 - eff_width;
+                for t in 3..axis_len {
+                    let r0 = &src[t * tail_len..(t + 1) * tail_len];
+                    let r1 = &src[(t - 1) * tail_len..t * tail_len];
+                    let r2 = &src[(t - 2) * tail_len..(t - 1) * tail_len];
+                    let r3 = &src[(t - 3) * tail_len..(t - 2) * tail_len];
+                    for i in 0..tail_len {
+                        let s0 = r0[i];
+                        let s1 = r1[i];
+                        let s2 = r2[i];
+                        let s3 = r3[i];
+                        let d0 = s0.wrapping_sub(s1).wrapping_shl(sh64) >> sh64;
+                        let d1 = s1.wrapping_sub(s2).wrapping_shl(sh64) >> sh64;
+                        let d2 = s2.wrapping_sub(s3).wrapping_shl(sh64) >> sh64;
+                        for ci in 0..nc {
+                            let c1 = cands[ci].0.c1 as i64;
+                            let c2 = cands[ci].0.c2 as i64;
+                            let p = ((c1 * d1 + c2 * d2 + half) >> shift).clamp(lo_w, hi_w);
+                            let r = d0.wrapping_sub(p).wrapping_shl(sh64) >> sh64;
+                            all_counts[ci][signed_bit_depth(r).min(eff_width) as usize] += 1;
+                        }
+                    }
+                }
+            } else {
+                for t in 3..axis_len {
+                    let t0 = t * tail_len;
+                    let t1 = (t - 1) * tail_len;
+                    let t2 = (t - 2) * tail_len;
+                    let t3 = (t - 3) * tail_len;
+                    for i in 0..tail_len {
+                        let d1 = wrap_sub(src[t1 + i], src[t2 + i], eff_width);
+                        let d2 = wrap_sub(src[t2 + i], src[t3 + i], eff_width);
+                        let s1 = src[t1 + i];
+                        let s0 = src[t0 + i];
+                        for ci in 0..nc {
+                            let pd = predict_ar2(d1, d2, cands[ci].0, shift, eff_width);
+                            let pl = wrap_add(s1, pd, eff_width);
+                            let r = wrap_sub(s0, pl, eff_width);
+                            all_counts[ci][signed_bit_depth(r).min(eff_width) as usize] += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut out = [0u64; 8];
         for ci in 0..nc {
             let (_, body) = best_signed_subexp_k(&all_counts[ci], eff_width, k_min_eff);
             out[ci] = rice_hdr + k_hdr + body;
@@ -17291,13 +17703,21 @@ pub(crate) mod nd {
 
         'scan: for layer in layers {
             let outer = layer.vals.len() / c_len;
-            let layer_all_valid = !layer.valid.is_empty()
-                && layer.valid[0]
-                && layer.valid.iter().all(|&v| v);
-            if layer_all_valid {
-                valid_rows += outer as u64;
+            let dense_start_o = if layer.valid.last() == Some(&true) {
+                layer.valid.iter().position(|&v| v).and_then(|first_ok| {
+                    if first_ok % c_len == 0 && layer.valid[first_ok..].iter().all(|&v| v) {
+                        Some(first_ok / c_len)
+                    } else {
+                        None
+                    }
+                })
+            } else {
+                None
+            };
+            if let Some(start_o) = dense_start_o {
+                valid_rows += (outer - start_o) as u64;
                 if adj_only {
-                    for o in 0..outer {
+                    for o in start_o..outer {
                         let vals = &layer.vals[o * c_len..(o + 1) * c_len];
                         let mut prev = vals[0] as f64;
                         diag[0] += prev * prev;
@@ -17309,7 +17729,38 @@ pub(crate) mod nd {
                         }
                     }
                 } else {
-                    for o in 0..outer {
+                    let mut o = start_o;
+                    while o + 4 <= outer {
+                        let v0 = &layer.vals[o * c_len..(o + 1) * c_len];
+                        let v1 = &layer.vals[(o + 1) * c_len..(o + 2) * c_len];
+                        let v2 = &layer.vals[(o + 2) * c_len..(o + 3) * c_len];
+                        let v3 = &layer.vals[(o + 3) * c_len..(o + 4) * c_len];
+                        let mut f0 = [0.0f64; MAX_CHANNEL_SLICES];
+                        let mut f1 = [0.0f64; MAX_CHANNEL_SLICES];
+                        let mut f2 = [0.0f64; MAX_CHANNEL_SLICES];
+                        let mut f3 = [0.0f64; MAX_CHANNEL_SLICES];
+                        for c in 0..c_len {
+                            let x0 = v0[c] as f64;
+                            let x1 = v1[c] as f64;
+                            let x2 = v2[c] as f64;
+                            let x3 = v3[c] as f64;
+                            f0[c] = x0;
+                            f1[c] = x1;
+                            f2[c] = x2;
+                            f3[c] = x3;
+                            diag[c] += x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3;
+                        }
+                        for r in 0..c_len {
+                            let (xr0, xr1, xr2, xr3) = (f0[r], f1[r], f2[r], f3[r]);
+                            let crow = &mut cross[r * c_len..(r + 1) * c_len];
+                            for c in (r + 1)..c_len {
+                                crow[c] +=
+                                    xr0 * f0[c] + xr1 * f1[c] + xr2 * f2[c] + xr3 * f3[c];
+                            }
+                        }
+                        o += 4;
+                    }
+                    while o < outer {
                         let vals = &layer.vals[o * c_len..(o + 1) * c_len];
                         let mut vf = [0.0f64; MAX_CHANNEL_SLICES];
                         for c in 0..c_len {
@@ -17324,6 +17775,7 @@ pub(crate) mod nd {
                                 crow[c] += xr * vf[c];
                             }
                         }
+                        o += 1;
                     }
                 }
                 continue;
@@ -18172,11 +18624,27 @@ pub(crate) mod nd {
             if let Some(start_o) = start_o_all {
                 let n_rows = (outer - start_o) as u32;
                 slice_totals.fill(n_rows);
-                for o in start_o..outer {
-                    let vals_row = &layer.vals[o * last_len..(o + 1) * last_len];
-                    for c in 0..last_len {
-                        let bin = super::subexp::mantissa_bin(super::subexp::zigzag_encode(vals_row[c])).min(max_bin);
-                        flat_bins[c * active_len + bin] += 1;
+                if eff_width <= 31 {
+                    for o in start_o..outer {
+                        let vals_row = &layer.vals[o * last_len..(o + 1) * last_len];
+                        for c in 0..last_len {
+                            let vi = vals_row[c] as i32;
+                            let z = ((vi as u32) << 1) ^ ((vi >> 31) as u32);
+                            let s = 28 - (z | 8).leading_zeros();
+                            let bin = (((s as usize) << 3) + ((z >> s) as usize)).min(max_bin);
+                            flat_bins[c * active_len + bin] += 1;
+                        }
+                    }
+                } else {
+                    for o in start_o..outer {
+                        let vals_row = &layer.vals[o * last_len..(o + 1) * last_len];
+                        for c in 0..last_len {
+                            let bin = super::subexp::mantissa_bin(super::subexp::zigzag_encode(
+                                vals_row[c],
+                            ))
+                            .min(max_bin);
+                            flat_bins[c * active_len + bin] += 1;
+                        }
                     }
                 }
             } else {
@@ -19108,20 +19576,53 @@ pub(crate) mod nd {
                             cands.push(c_d2);
                         }
 
-                        let a1_0 = stepdown_ar2_for_mode(cands[0], shift, startup);
-                        let mut best_bits = eval_cand_cost(cands[0], a1_0, Ma2Coefs::default());
+                        let mut best_bits = u64::MAX;
                         let mut best_c = cands[0];
-                        let mut best_a1 = a1_0;
+                        let mut best_a1 = stepdown_ar2_for_mode(cands[0], shift, startup);
                         let mut best_ma = Ma2Coefs::default();
 
-                        for &c in &cands[1..] {
-                            let a1_sd = stepdown_ar2_for_mode(c, shift, startup);
-                            let bits2 = eval_cand_cost(c, a1_sd, Ma2Coefs::default());
-                            if bits2 < best_bits {
-                                best_c = c;
-                                best_a1 = a1_sd;
-                                best_ma = Ma2Coefs::default();
-                                best_bits = bits2;
+                        if !use_dual && cands.len() >= 2 && cands.len() <= 8 {
+                            let mut pairs = [(Ar2Coefs::default(), 0i32); 8];
+                            for (ci, &c) in cands.iter().enumerate() {
+                                pairs[ci] = (c, stepdown_ar2_for_mode(c, shift, startup));
+                            }
+                            let body_costs = score_peel_undiff_forward_fused_multi(
+                                u_layer,
+                                axis_len,
+                                tail_len,
+                                &pairs[..cands.len()],
+                                startup,
+                                shift,
+                                eff_width,
+                                eff_shadow,
+                                k_min_eff,
+                                config.enable_rice,
+                            );
+                            for ci in 0..cands.len() {
+                                let (c, a1_sd) = pairs[ci];
+                                let total = coef_bit_cost(c, shift)
+                                    + explicit_a1_bit_cost(c, a1_sd, startup, shift)
+                                    + ma_bit_cost(Ma2Coefs::default(), ma_order, shift)
+                                    + body_costs[ci];
+                                if total < best_bits {
+                                    best_c = c;
+                                    best_a1 = a1_sd;
+                                    best_ma = Ma2Coefs::default();
+                                    best_bits = total;
+                                }
+                            }
+                        } else {
+                            let a1_0 = stepdown_ar2_for_mode(cands[0], shift, startup);
+                            best_bits = eval_cand_cost(cands[0], a1_0, Ma2Coefs::default());
+                            for &c in &cands[1..] {
+                                let a1_sd = stepdown_ar2_for_mode(c, shift, startup);
+                                let bits2 = eval_cand_cost(c, a1_sd, Ma2Coefs::default());
+                                if bits2 < best_bits {
+                                    best_c = c;
+                                    best_a1 = a1_sd;
+                                    best_ma = Ma2Coefs::default();
+                                    best_bits = bits2;
+                                }
                             }
                         }
 
@@ -22210,13 +22711,22 @@ pub(crate) mod nd {
     type EncodedTileResult = (Vec<u8>, SubchunkModeStat, bool, BitBreakdown);
 
     /// Deterministic parallel evaluation of `plans × raw_samples` for order selection.
-    fn eval_plans_on_samples_par(
+    type EncodedTileResultWithHint = (
+        Vec<u8>,
+        SubchunkModeStat,
+        bool,
+        BitBreakdown,
+        Option<crate::rev0_lossless_enc::Rev0LosslessTileHint>,
+    );
+
+    fn eval_plans_on_samples_par_inner(
         plans: &[DimPlan],
         raw_samples: &[(Vec<u64>, Vec<usize>)],
         ndim: usize,
         dtype: Dtype,
         config: &EncodeConfig,
-    ) -> Vec<Vec<EncodedTileResult>> {
+        capture_hint: bool,
+    ) -> Vec<Vec<EncodedTileResultWithHint>> {
         let n_plans = plans.len();
         let n_samp = raw_samples.len();
         let total_jobs = n_plans * n_samp;
@@ -22224,12 +22734,12 @@ pub(crate) mod nd {
             return vec![Vec::new(); n_plans];
         }
         let z_orig = vec![0usize; ndim];
-        let run_job = |job_idx: usize| -> EncodedTileResult {
+        let run_job = |job_idx: usize| -> EncodedTileResultWithHint {
             let pi = job_idx / n_samp;
             let si = job_idx % n_samp;
             let (ref raw, ref sc_shape) = raw_samples[si];
             let sc_strides = compute_strides(sc_shape);
-            encode_one_subchunk(
+            encode_one_subchunk_inner(
                 raw,
                 &z_orig,
                 sc_shape,
@@ -22246,15 +22756,17 @@ pub(crate) mod nd {
                 ResolvedValidRange::default(),
                 None,
                 None,
+                capture_hint,
             )
         };
-        let flat: Vec<EncodedTileResult> = if config.num_threads <= 1 || total_jobs <= 1 {
+        let flat: Vec<EncodedTileResultWithHint> = if config.num_threads <= 1 || total_jobs <= 1 {
             (0..total_jobs).map(run_job).collect()
         } else {
             let n_workers = config.num_threads.min(total_jobs).min(64);
             let next = std::sync::atomic::AtomicUsize::new(0);
-            let mut slots: Vec<Option<EncodedTileResult>> = (0..total_jobs).map(|_| None).collect();
-            let parts: Vec<Vec<(usize, EncodedTileResult)>> = std::thread::scope(|s| {
+            let mut slots: Vec<Option<EncodedTileResultWithHint>> =
+                (0..total_jobs).map(|_| None).collect();
+            let parts: Vec<Vec<(usize, EncodedTileResultWithHint)>> = std::thread::scope(|s| {
                 let mut handles = Vec::with_capacity(n_workers);
                 for _ in 0..n_workers {
                     let next_ref = &next;
@@ -22304,6 +22816,19 @@ pub(crate) mod nd {
         by_plan
     }
 
+    fn eval_plans_on_samples_par(
+        plans: &[DimPlan],
+        raw_samples: &[(Vec<u64>, Vec<usize>)],
+        ndim: usize,
+        dtype: Dtype,
+        config: &EncodeConfig,
+    ) -> Vec<Vec<EncodedTileResult>> {
+        eval_plans_on_samples_par_inner(plans, raw_samples, ndim, dtype, config, false)
+            .into_iter()
+            .map(|v| v.into_iter().map(|(b, s, m, bd, _)| (b, s, m, bd)).collect())
+            .collect()
+    }
+
     /// Greedy forward axis-order selector (`O(n^2)`), returning `(best_plan, winning_sample_tiles)`.
     /// At `remaining.len() == 2`, evaluates both final candidate permutations in parallel and returns
     /// the winning encoded sample tiles so `encode_array_inner` can reuse them without re-encoding.
@@ -22314,6 +22839,22 @@ pub(crate) mod nd {
         dtype: Dtype,
         config: &EncodeConfig,
     ) -> (DimPlan, Vec<EncodedTileResult>) {
+        let (plan, res) =
+            select_order_greedy_forward_inner(raw_samples, mapped_samples, ndim, dtype, config, false);
+        (
+            plan,
+            res.into_iter().map(|(b, s, m, bd, _)| (b, s, m, bd)).collect(),
+        )
+    }
+
+    fn select_order_greedy_forward_inner(
+        raw_samples: &[(Vec<u64>, Vec<usize>)],
+        mapped_samples: &[(Vec<i64>, Vec<bool>, Vec<usize>, u32)],
+        ndim: usize,
+        dtype: Dtype,
+        config: &EncodeConfig,
+        capture_hint: bool,
+    ) -> (DimPlan, Vec<EncodedTileResultWithHint>) {
         if ndim <= 1 || mapped_samples.is_empty() {
             return (DimPlan::identity(ndim), Vec::new());
         }
@@ -22353,7 +22894,14 @@ pub(crate) mod nd {
                         groups: vec![1; ndim],
                     },
                 ];
-                let mut results = eval_plans_on_samples_par(&plans, raw_samples, ndim, dtype, config);
+                let mut results = eval_plans_on_samples_par_inner(
+                    &plans,
+                    raw_samples,
+                    ndim,
+                    dtype,
+                    config,
+                    capture_hint,
+                );
                 let bytes1: usize = results[0].iter().map(|r| r.0.len()).sum();
                 let bytes2: usize = results[1].iter().map(|r| r.0.len()).sum();
                 return if bytes2 < bytes1 {
@@ -22468,6 +23016,20 @@ pub(crate) mod nd {
         dtype: Dtype,
         config: &EncodeConfig,
     ) -> (DimPlan, Vec<EncodedTileResult>) {
+        let (plan, res) = select_order_exhaustive_inner(raw_samples, ndim, dtype, config, false);
+        (
+            plan,
+            res.into_iter().map(|(b, s, m, bd, _)| (b, s, m, bd)).collect(),
+        )
+    }
+
+    fn select_order_exhaustive_inner(
+        raw_samples: &[(Vec<u64>, Vec<usize>)],
+        ndim: usize,
+        dtype: Dtype,
+        config: &EncodeConfig,
+        capture_hint: bool,
+    ) -> (DimPlan, Vec<EncodedTileResultWithHint>) {
         if ndim <= 1 || raw_samples.is_empty() {
             return (DimPlan::identity(ndim), Vec::new());
         }
@@ -22480,11 +23042,25 @@ pub(crate) mod nd {
                     (v, m, s.clone(), w)
                 })
                 .collect();
-            return select_order_greedy_forward(raw_samples, &mapped, ndim, dtype, config);
+            return select_order_greedy_forward_inner(
+                raw_samples,
+                &mapped,
+                ndim,
+                dtype,
+                config,
+                capture_hint,
+            );
         }
 
         let perms = DimPlan::all_permutations(ndim);
-        let mut results = eval_plans_on_samples_par(&perms, raw_samples, ndim, dtype, config);
+        let mut results = eval_plans_on_samples_par_inner(
+            &perms,
+            raw_samples,
+            ndim,
+            dtype,
+            config,
+            capture_hint,
+        );
         let mut best_idx = 0usize;
         let mut best_bytes = usize::MAX;
         for (pi, res_vec) in results.iter().enumerate() {
@@ -22581,6 +23157,8 @@ pub(crate) mod nd {
         };
         let grid = SubchunkGrid::new(shape, &sc_shape)?;
         let num_tiles = grid.total_tiles();
+        let mut cached_sample_hints: Vec<(usize, crate::rev0_lossless_enc::Rev0LosslessTileHint)> =
+            Vec::new();
         let chosen_plan = if num_elems == 0 {
             match &config.order_strategy {
                 OrderStrategy::Fixed(p) => {
@@ -22626,6 +23204,7 @@ pub(crate) mod nd {
                             config.order_sample_subchunks.min(4)
                         };
                         let idxs = select_sample_tile_indices(num_tiles, cap_samples);
+                        let mut sample_tile_ids = Vec::with_capacity(idxs.len());
                         let mut raw_samples = Vec::with_capacity(idxs.len());
                         let mut mapped_samples = Vec::with_capacity(idxs.len());
                         for idx in idxs {
@@ -22645,17 +23224,28 @@ pub(crate) mod nd {
                                 config.float_mode,
                             );
                             if valid.iter().any(|&v| v) {
+                                sample_tile_ids.push(idx);
                                 raw_samples.push((raw, clipped.clone()));
                                 mapped_samples.push((vals, valid, clipped, eff_w));
                             }
                         }
-                        let (plan, _) = select_order_greedy_forward(
+                        let (plan, cached) = select_order_greedy_forward_inner(
                             &raw_samples,
                             &mapped_samples,
                             ndim,
                             dtype,
                             config,
+                            true,
                         );
+                        if cached.len() == sample_tile_ids.len() {
+                            for (tid, (_, _, _, _, h_opt)) in
+                                sample_tile_ids.into_iter().zip(cached.into_iter())
+                            {
+                                if let Some(h) = h_opt {
+                                    cached_sample_hints.push((tid, h));
+                                }
+                            }
+                        }
                         plan
                     }
                     OrderStrategy::Exhaustive => {
@@ -22674,7 +23264,18 @@ pub(crate) mod nd {
                             );
                             samples.push((raw, clipped));
                         }
-                        let (plan, _) = select_order_exhaustive(&samples, ndim, dtype, config);
+                        let (plan, cached) = select_order_exhaustive_inner(
+                            &samples, ndim, dtype, config, true,
+                        );
+                        if cached.len() == idxs.len() {
+                            for (tid, (_, _, _, _, h_opt)) in
+                                idxs.into_iter().zip(cached.into_iter())
+                            {
+                                if let Some(h) = h_opt {
+                                    cached_sample_hints.push((tid, h));
+                                }
+                            }
+                        }
                         plan
                     }
                 }
@@ -22689,6 +23290,9 @@ pub(crate) mod nd {
         } else {
             None
         };
+        if chunk_int_mult.is_some() || cat_dict.is_some() {
+            cached_sample_hints.clear();
+        }
         let lab_ovr = LabResearchOverrides::from_config(config);
         let hdr_stub = write_chunk_header_and_knot(
             dtype,
@@ -22723,11 +23327,13 @@ pub(crate) mod nd {
             cat_is_sem,
             vr_min: resolved_valid_range.min_raw,
             vr_max: resolved_valid_range.max_raw,
+            cached_tiles: cached_sample_hints,
         })
     }
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn choose_lossless_tile_hint(
+        ti: usize,
         raw_orig: &[u64],
         origin: &[usize],
         clipped: &[usize],
@@ -22737,6 +23343,9 @@ pub(crate) mod nd {
         dtype: Dtype,
         config: &EncodeConfig,
     ) -> crate::rev0_lossless_enc::Rev0LosslessTileHint {
+        if let Some((_, cached)) = plan.cached_tiles.iter().find(|(id, _)| *id == ti) {
+            return cached.clone();
+        }
         let dtype = dtype.canonicalize().unwrap_or(dtype);
         let norm_nodata = config.nodata.normalize_for_dtype(dtype);
         let mut owned_cfg: Option<EncodeConfig> = None;
@@ -33276,6 +33885,7 @@ pub(crate) mod bridge {
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn choose_lossless_tile_hint_outside(
+        ti: usize,
         raw_orig: &[u64],
         origin: &[usize],
         clipped: &[usize],
@@ -33287,6 +33897,7 @@ pub(crate) mod bridge {
     ) -> crate::rev0_lossless_enc::Rev0LosslessTileHint {
         let cfg = conv_config(config, None);
         super::nd::choose_lossless_tile_hint(
+            ti,
             raw_orig,
             origin,
             clipped,

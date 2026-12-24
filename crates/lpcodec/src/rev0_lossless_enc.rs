@@ -3332,6 +3332,7 @@ pub(crate) struct Rev0LosslessChunkPlanHint {
     pub(crate) cat_is_sem: bool,
     pub(crate) vr_min: Option<u64>,
     pub(crate) vr_max: Option<u64>,
+    pub(crate) cached_tiles: Vec<(usize, Rev0LosslessTileHint)>,
 }
 
 proof fn lemma_has_any_some_all_none(co: Seq<Option<u64>>, i: nat)
@@ -5353,6 +5354,7 @@ fn plan_lossless_chunk_rev0_hint(
 
 #[cfg_attr(verus_only, verifier::external_body)]
 fn choose_lossless_tile_hint(
+    ti: usize,
     raw_orig: &[u64],
     origin: &[usize],
     clipped: &[usize],
@@ -5363,6 +5365,7 @@ fn choose_lossless_tile_hint(
     config: &EncodeConfig,
 ) -> Rev0LosslessTileHint {
     crate::rev0_enc_engine::bridge::choose_lossless_tile_hint_outside(
+        ti,
         raw_orig,
         origin,
         clipped,
@@ -5749,6 +5752,7 @@ fn grid_tile_coords_exec(
 #[cfg_attr(verus_only, verifier::spinoff_prover)]
 #[cfg_attr(verus_only, verifier::rlimit(120))]
 fn encode_one_lossless_subchunk_rev0_verified(
+    ti: usize,
     raw_orig: &[u64],
     origin: &[usize],
     clipped: &[usize],
@@ -5798,7 +5802,7 @@ fn encode_one_lossless_subchunk_rev0_verified(
         Err(_) => return encode_raw_subchunk_rev0_verified(raw_orig, origin, clipped, full_strides, hdr, bdt),
     };
     let tile_hint = choose_lossless_tile_hint(
-        raw_orig, origin, clipped, full_shape, full_strides, plan_hint, bdt, config,
+        ti, raw_orig, origin, clipped, full_shape, full_strides, plan_hint, bdt, config,
     );
     match tile_hint {
         Rev0LosslessTileHint::Raw => {
@@ -6026,6 +6030,7 @@ pub(crate) fn encode_lossless_chunk_rev0_verified(
                 requires raw_orig@.len() <= num_elems, dtype.byte_width_spec() >= 1;
         }
         let tb = encode_one_lossless_subchunk_rev0_verified(
+            ti,
             raw_orig.as_slice(),
             origin.as_slice(),
             clipped.as_slice(),
