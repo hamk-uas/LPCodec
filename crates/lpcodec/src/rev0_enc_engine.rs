@@ -3499,6 +3499,94 @@ pub(crate) mod dither {
     /// allowing unclipped rail codes (`q = -1` at `0` or `max_qu + 1` at `U_max`) so wide-type
     /// decoding stays unbiased at boundaries while native-type clamping holds `|x_hat - x| <= step / 2`.
     #[inline(always)]
+    pub(crate) fn inv40_for_step(step: u64) -> u64 {
+        if step >= 1 && step < (1u64 << 24) {
+            ((1u64 << 40) + step - 1) / step
+        } else {
+            0
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn int_unsigned_mid(dtype: Dtype, step: u64) -> i64 {
+        if !dtype.is_unsigned_int() || step <= 1 {
+            return 0;
+        }
+        let max_u = dtype.width_mask() as u128;
+        let max_qu = (max_u + (step as u128) / 2) / (step as u128);
+        (max_qu / 2) as i64
+    }
+
+    #[inline(always)]
+    pub(crate) fn quantize_int_odd_step_fast(
+        dtype: Dtype,
+        raw: u64,
+        step: u64,
+        d: i64,
+        inv40: u64,
+        mid: i64,
+    ) -> i64 {
+        if step <= 1 {
+            return int_raw_to_signed(dtype, raw);
+        }
+        let w = dtype.bit_width();
+        if w <= 60 && step <= (1u64 << 60) {
+            let s = step as i64;
+            let half = s >> 1;
+            if dtype.is_unsigned_int() {
+                let shifted = ((raw & dtype.width_mask()) as i64) + d;
+                let qu = if shifted >= 0 {
+                    let num = (shifted + half) as u64;
+                    if inv40 != 0 && step <= 65_535 && num < (1u64 << 24) {
+                        ((num * inv40) >> 40) as i64
+                    } else {
+                        (num as i64) / s
+                    }
+                } else {
+                    let num = (-shifted + half) as u64;
+                    if inv40 != 0 && step <= 65_535 && num < (1u64 << 24) {
+                        -(((num * inv40) >> 40) as i64)
+                    } else {
+                        -((num as i64) / s)
+                    }
+                };
+                return qu - mid;
+            } else {
+                let x = int_raw_to_signed(dtype, raw) + d;
+                return if x >= 0 {
+                    let num = (x + half) as u64;
+                    if inv40 != 0 && step <= 65_535 && num < (1u64 << 24) {
+                        ((num * inv40) >> 40) as i64
+                    } else {
+                        (num as i64) / s
+                    }
+                } else {
+                    let num = (-x + half) as u64;
+                    if inv40 != 0 && step <= 65_535 && num < (1u64 << 24) {
+                        -(((num * inv40) >> 40) as i64)
+                    } else {
+                        -((num as i64) / s)
+                    }
+                };
+            }
+        }
+        quantize_int_odd_step(dtype, raw, step, d)
+    }
+
+    #[inline(always)]
+    pub(crate) fn d_to_u_q8_inv40(d: i64, step: u64, inv40: u64) -> i64 {
+        if step <= 1 {
+            return 0;
+        }
+        let ad = d.unsigned_abs();
+        if inv40 != 0 && ad < (1u64 << 24) {
+            let mag = ((ad * inv40) >> 32) as i64;
+            if d < 0 { -mag } else { mag }
+        } else {
+            ((d as i128) * 256 / (step as i128)) as i64
+        }
+    }
+
     pub(crate) fn quantize_int_odd_step(dtype: Dtype, raw: u64, step: u64, d: i64) -> i64 {
         if step <= 1 {
             return int_raw_to_signed(dtype, raw);
@@ -3793,6 +3881,8 @@ pub(crate) mod dither {
         IntStepPerElem {
             dtype: Dtype,
             steps: &'a [u64],
+            inv40s: &'a [u64],
+            mids: &'a [i64],
             d_vec: &'a [i64],
             x_dc: DcLookup<'a>,
         },
@@ -3983,6 +4073,55 @@ pub(crate) mod dither {
     }
 
     #[inline(always)]
+    fn int_microblock_predict_q_fast(
+        dtype: Dtype,
+        y_hat_q8: i64,
+        x_dc: i64,
+        step: u64,
+        inv40: u64,
+        mid: i64,
+        d: i64,
+    ) -> (i64, u8, bool) {
+        let w = dtype.bit_width();
+        if w <= 48 && step <= (1u64 << 48) {
+            let x_cont_q8 = x_dc.saturating_mul(256).saturating_add(y_hat_q8);
+            let (dom_lo, dom_hi) = if dtype.is_unsigned_int() {
+                (0i64, dtype.width_mask() as i64)
+            } else {
+                let half = 1i64 << (w - 1);
+                (-half, half - 1)
+            };
+            let x_hat = (x_cont_q8.saturating_add(128) >> 8).clamp(dom_lo, dom_hi);
+            let raw_pred = if dtype.is_unsigned_int() {
+                x_hat as u64
+            } else {
+                int_signed_to_raw(dtype, x_hat)
+            };
+            let q_hat = if inv40 != 0 {
+                quantize_int_odd_step_fast(dtype, raw_pred, step, d, inv40, mid)
+            } else {
+                quantize_int_odd_step(dtype, raw_pred, step, d)
+            };
+            if step <= 1 {
+                return (q_hat, 128, false);
+            }
+            let center_math = int_dither_recon_wide(dtype, q_hat, step, d) as i64;
+            let diff_q8 = x_cont_q8.saturating_sub(center_math.saturating_mul(256));
+            let ad = diff_q8.unsigned_abs();
+            let q_div = if inv40 != 0 && step <= 65_535 && ad < (1u64 << 24) {
+                let mag = ((ad * inv40) >> 40) as i64;
+                if diff_q8 < 0 { -mag } else { mag }
+            } else {
+                diff_q8 / (step as i64)
+            };
+            let f_q8 = q_div.clamp(-128, 127);
+            let d_b = (128 - f_q8.abs()) as u8;
+            return (q_hat, d_b, f_q8 < 0);
+        }
+        int_microblock_predict_q(dtype, y_hat_q8, x_dc, step, d)
+    }
+
+    #[inline(always)]
     fn int_microblock_predict_q(
         dtype: Dtype,
         y_hat_q8: i64,
@@ -4062,16 +4201,27 @@ pub(crate) mod dither {
                 let k = u >> 4;
                 let r = (u & 15) as usize;
                 let f_dc = fine_dc.at(idx);
-                let fine_q8 = (f_dc as i128) * 256 + (y_hat_q8 as i128);
                 let sh = 24 + k;
-                let half = 1i128 << (sh - 1);
                 let inv = INV_16_PLUS_R_Q24[r];
-                let y_loc = if fine_q8 >= 0 {
-                    (fine_q8 * inv + half) >> sh
+                let y_loc = if sh < 62 && f_dc.unsigned_abs() < (1u64 << 31) && y_hat_q8.unsigned_abs() < (1u64 << 39) {
+                    let fine_q8 = (f_dc << 8) + y_hat_q8;
+                    let half = 1i64 << (sh - 1);
+                    let inv64 = inv as i64;
+                    if fine_q8 >= 0 {
+                        (fine_q8 * inv64 + half) >> sh
+                    } else {
+                        -((-fine_q8 * inv64 + half) >> sh)
+                    }
                 } else {
-                    -((-fine_q8 * inv + half) >> sh)
-                }
-                .clamp(i64::MIN as i128 / 2, i64::MAX as i128 / 2) as i64;
+                    let fine_q8 = (f_dc as i128) * 256 + (y_hat_q8 as i128);
+                    let half = 1i128 << (sh - 1);
+                    if fine_q8 >= 0 {
+                        (fine_q8 * inv + half) >> sh
+                    } else {
+                        -((-fine_q8 * inv + half) >> sh)
+                    }
+                    .clamp(i64::MIN as i128 / 2, i64::MAX as i128 / 2) as i64
+                };
                 let s_q8 = y_loc.saturating_add(u_q8_i);
                 let q_hat = s_q8.saturating_add(128) >> 8;
                 let f_q8 = (s_q8 - (q_hat << 8)).clamp(-128, 127);
@@ -4080,9 +4230,23 @@ pub(crate) mod dither {
             DitherScaleModel::IntStepPerElem {
                 dtype,
                 steps,
+                inv40s,
+                mids,
                 d_vec,
                 x_dc,
-            } => int_microblock_predict_q(dtype, y_hat_q8, x_dc.at(idx), steps[idx], d_vec[idx]),
+            } => {
+                let inv40 = inv40s.get(idx).copied().unwrap_or(0);
+                let mid = mids.get(idx).copied().unwrap_or(0);
+                int_microblock_predict_q_fast(
+                    dtype,
+                    y_hat_q8,
+                    x_dc.at(idx),
+                    steps[idx],
+                    inv40,
+                    mid,
+                    d_vec[idx],
+                )
+            }
         }
     }
 
@@ -4106,6 +4270,8 @@ pub(crate) mod dither {
             DitherScaleModel::IntStepPerElem {
                 dtype,
                 steps,
+                inv40s: _,
+                mids: _,
                 d_vec,
                 x_dc,
             } => {
@@ -4440,6 +4606,7 @@ pub(crate) mod dither {
     fn forward_dither_cond_ws(
         q_vals: &[i64],
         u_q8: &[i64],
+        y_tilde: &[i64],
         valid: &[bool],
         eff_shape: &[usize],
         preds: &[DitherAxisPred],
@@ -4559,6 +4726,7 @@ pub(crate) mod dither {
                     let row_outer = &ws.row_outer_sum[..row_len];
                     let q_row = &q_vals[row_base..row_base + row_len];
                     let u_row = &u_q8[row_base..row_base + row_len];
+                    let yt_row = &y_tilde[row_base..row_base + row_len];
                     let res_row = &mut ws.res[row_base..row_base + row_len];
                     let db_row = &mut ws.d_bound[row_base..row_base + row_len];
                     let fn_row = &mut ws.flip_neg[row_base..row_base + row_len];
@@ -4579,7 +4747,7 @@ pub(crate) mod dither {
                                 res_row[c] = qi.wrapping_sub(q_hat);
                                 db_row[c] = (128 - f_q8.abs()) as u8;
                                 fn_row[c] = f_q8 < 0;
-                                cur_row[c] = (qi << 8).saturating_sub(u);
+                                cur_row[c] = yt_row[c];
                             }
                         }
                         DitherAxisPred::Ar2(lc) => {
@@ -4594,7 +4762,7 @@ pub(crate) mod dither {
                                 res_row[0] = qi.wrapping_sub(q_hat);
                                 db_row[0] = (128 - f_q8.abs()) as u8;
                                 fn_row[0] = f_q8 < 0;
-                                let cur0 = (qi << 8).saturating_sub(u);
+                                let cur0 = yt_row[0];
                                 cur_row[0] = cur0;
                                 last_s1 = cur0.saturating_sub(out_s);
                             }
@@ -4610,7 +4778,7 @@ pub(crate) mod dither {
                                 res_row[1] = qi.wrapping_sub(q_hat);
                                 db_row[1] = (128 - f_q8.abs()) as u8;
                                 fn_row[1] = f_q8 < 0;
-                                let cur0 = (qi << 8).saturating_sub(u);
+                                let cur0 = yt_row[1];
                                 cur_row[1] = cur0;
                                 last_s2 = last_s1;
                                 last_s1 = cur0.saturating_sub(out_s);
@@ -4629,7 +4797,7 @@ pub(crate) mod dither {
                                 res_row[c] = qi.wrapping_sub(q_hat);
                                 db_row[c] = (128 - f_q8.abs()) as u8;
                                 fn_row[c] = f_q8 < 0;
-                                let cur0 = (qi << 8).saturating_sub(u);
+                                let cur0 = yt_row[c];
                                 cur_row[c] = cur0;
                                 last_s2 = last_s1;
                                 last_s1 = cur0.saturating_sub(out_s);
@@ -4647,7 +4815,7 @@ pub(crate) mod dither {
                                 res_row[0] = qi.wrapping_sub(q_hat);
                                 db_row[0] = (128 - f_q8.abs()) as u8;
                                 fn_row[0] = f_q8 < 0;
-                                let cur0 = (qi << 8).saturating_sub(u);
+                                let cur0 = yt_row[0];
                                 cur_row[0] = cur0;
                                 last_s1 = cur0.saturating_sub(out_s);
                             }
@@ -4661,7 +4829,7 @@ pub(crate) mod dither {
                                 res_row[c] = qi.wrapping_sub(q_hat);
                                 db_row[c] = (128 - f_q8.abs()) as u8;
                                 fn_row[c] = f_q8 < 0;
-                                let cur0 = (qi << 8).saturating_sub(u);
+                                let cur0 = yt_row[c];
                                 cur_row[c] = cur0;
                                 let cur_last = cur0.saturating_sub(out_s);
                                 last_s1 = last_s1.saturating_add(
@@ -4690,7 +4858,7 @@ pub(crate) mod dither {
                                 res_row[c] = qi.wrapping_sub(q_hat);
                                 db_row[c] = (128 - f_q8.abs()) as u8;
                                 fn_row[c] = f_q8 < 0;
-                                let cur0 = (qi << 8).saturating_sub(u);
+                                let cur0 = yt_row[c];
                                 cur_row[c] = cur0;
                                 if c < MAX_DITHER_CH_SLICES {
                                     pix_innov[c] = cur0.saturating_sub(out_s);
@@ -4738,7 +4906,7 @@ pub(crate) mod dither {
                         ws.d_bound[idx] = d_b;
                         ws.flip_neg[idx] = fn_b;
 
-                        let cur0 = eval_scale_recon_y_q8(scale, idx, qi, u_q8[idx]);
+                        let cur0 = y_tilde[idx];
                         ws.row_cur[c] = cur0;
                         let cur_last = cur0.saturating_sub(out_s);
                         if c < MAX_DITHER_CH_SLICES {
@@ -4861,7 +5029,7 @@ pub(crate) mod dither {
                         ws.d_bound[idx] = d_b;
                         ws.flip_neg[idx] = fn_b;
 
-                        let mut cur_r = eval_scale_recon_y_q8(scale, idx, q_vals[idx], u_q8[idx]);
+                        let mut cur_r = y_tilde[idx];
                         for a in 0..outer_m {
                             let a_off = a * n;
                             ws.stages[a_off + idx] = match preds[a] {
@@ -5402,7 +5570,7 @@ pub(crate) mod dither {
         }
 
         // Candidate A: Run-length sparse (`is_rlc = true`):
-        // `num_nz - 1` (`Subexp(3, 24)`) + `k_run` (`5` bits) + `all_plus_one` (`1` bit) + runs & nonzeros.
+        // Compute exact bit length without writing bits unless RLC wins!
         let mut runs_and_nz: Vec<(u64, i64)> = Vec::new();
         let mut cur_run = 0u64;
         let mut all_plus_one = true;
@@ -5424,7 +5592,7 @@ pub(crate) mod dither {
             }
         }
 
-        let mut best_w: Option<BitWriter> = None;
+        let mut rlc_best: Option<(u64, u32, u32)> = None;
         if rlc_valid && !runs_and_nz.is_empty() {
             let mut rcnt = [0u64; (PIPE_RUN_WIDTH as usize) + 1];
             let mut mcnt = [0u64; 65];
@@ -5435,12 +5603,63 @@ pub(crate) mod dither {
                     mcnt[signed_bit_depth(ev).min(eff_w) as usize] += 1;
                 }
             }
-            let (k_run, _) = best_unsigned_subexp_k(&rcnt, PIPE_RUN_WIDTH, 0);
-            let (k_mag, _) = if all_plus_one {
+            let (k_run, run_bits) = best_unsigned_subexp_k(&rcnt, PIPE_RUN_WIDTH, 0);
+            let (k_mag, mag_bits) = if all_plus_one {
                 (0, 0)
             } else {
                 best_signed_subexp_k(&mcnt, eff_w, 0)
             };
+            let nz_hdr = super::subexp::unsigned_subexp_len(
+                unsigned_bit_depth((runs_and_nz.len() - 1) as u64).min(24),
+                3,
+                24,
+            ) as u64;
+            let kr_hdr = super::subexp::unsigned_subexp_len(
+                unsigned_bit_depth(k_run as u64).min(5),
+                2,
+                5,
+            ) as u64;
+            let rlc_bits = 1u64
+                + nz_hdr
+                + kr_hdr
+                + 1
+                + (if all_plus_one { 0 } else { k_hdr as u64 })
+                + run_bits
+                + mag_bits;
+            rlc_best = Some((rlc_bits, k_run, k_mag));
+        }
+
+        // Candidate B: Dense (`is_rlc = false`), comparing exact bit lengths of oriented vs unoriented.
+        let mut hist = DualEntropyHist::new(eff_w);
+        hist.push_slice(vals);
+        let ((sk0, sb0), (rk0, rb0)) = hist.solve_both(0);
+        let (use_r0, kd0, db0) = if rb0 < sb0 { (true, rk0, rb0) } else { (false, sk0, sb0) };
+        let dense0_bits = 3u64 + (k_hdr as u64) + db0;
+
+        hist.reset(eff_w);
+        hist.push_slice(orig_vals);
+        let ((sk1, sb1), (rk1, rb1)) = hist.solve_both(0);
+        let (use_r1, kd1, db1) = if rb1 < sb1 { (true, rk1, rb1) } else { (false, sk1, sb1) };
+        let dense1_bits = 3u64 + (k_hdr as u64) + db1;
+
+        // Match exact tie-breaking of sequential `wd.bit_len() < best_w.bit_len()`:
+        // RLC -> oriented Dense (strict `<`) -> unoriented Dense (strict `<`).
+        let mut best_kind = 0u8; // 0 = RLC, 1 = Dense(orient=true), 2 = Dense(orient=false)
+        let mut best_bits = u64::MAX;
+        if let Some((rb, _, _)) = rlc_best {
+            best_kind = 0;
+            best_bits = rb;
+        }
+        if dense0_bits < best_bits {
+            best_kind = 1;
+            best_bits = dense0_bits;
+        }
+        if dense1_bits < best_bits {
+            best_kind = 2;
+        }
+
+        if best_kind == 0 {
+            let (_, k_run, k_mag) = rlc_best.unwrap();
             let mut wr = BitWriter::new();
             wr.write_bit(true); // is_rlc = 1
             write_unsigned_subexp(&mut wr, (runs_and_nz.len() - 1) as u64, 3, 24);
@@ -5456,35 +5675,29 @@ pub(crate) mod dither {
                     write_signed_subexp(&mut wr, ev, k_mag, eff_w);
                 }
             }
-            best_w = Some(wr);
-        }
-
-        // Candidate B: Dense (`is_rlc = false`), choosing between oriented (`vals`) and unoriented (`orig_vals`).
-        for (orient, src) in [(true, vals), (false, orig_vals)] {
-            let mut hist = DualEntropyHist::new(eff_w);
-            for &v in src {
-                hist.push(v);
-            }
-            let ((sk, sb), (rk, rb)) = hist.solve_both(0);
-            let (use_r, kd) = if rb < sb { (true, rk) } else { (false, sk) };
+            wr
+        } else {
+            let (orient, src, use_r, kd) = if best_kind == 1 {
+                (true, vals, use_r0, kd0)
+            } else {
+                (false, orig_vals, use_r1, kd1)
+            };
             let mut wd = BitWriter::new();
             wd.write_bit(false); // is_rlc = 0
             wd.write_bit(orient);
             wd.write_bit(use_r);
             wd.write_bits(kd as u64, k_hdr);
-            for &v in src {
-                if use_r {
+            if use_r {
+                for &v in src {
                     write_rice_esc(&mut wd, v, kd, eff_w);
-                } else {
+                }
+            } else {
+                for &v in src {
                     write_signed_subexp(&mut wd, v, kd, eff_w);
                 }
             }
-            if best_w.as_ref().is_none_or(|b| wd.bit_len() < b.bit_len()) {
-                best_w = Some(wd);
-            }
+            wd
         }
-
-        best_w.unwrap_or_default()
     }
 
     fn extract_substream_bytes(
@@ -5818,16 +6031,30 @@ pub(crate) mod dither {
             let mut cnt = [0u64; 65];
             let mut runs = 1u64;
             let mut prev_nz = false;
-            for (i, &ok) in fg_valid.iter().enumerate() {
-                let is_nz = ok && ws.res[i] != 0;
-                if is_nz != prev_nz {
-                    runs += 1;
-                    prev_nz = is_nz;
+            if all_valid {
+                for &v in &ws.res {
+                    let is_nz = v != 0;
+                    if is_nz != prev_nz {
+                        runs += 1;
+                        prev_nz = is_nz;
+                    }
+                    if is_nz {
+                        let ev = if v > 0 { v - 1 } else { v };
+                        cnt[signed_bit_depth(ev).min(eff_w) as usize] += 1;
+                    }
                 }
-                if is_nz {
-                    let v = ws.res[i];
-                    let ev = if v > 0 { v - 1 } else { v };
-                    cnt[signed_bit_depth(ev).min(eff_w) as usize] += 1;
+            } else {
+                for (i, &ok) in fg_valid.iter().enumerate() {
+                    let is_nz = ok && ws.res[i] != 0;
+                    if is_nz != prev_nz {
+                        runs += 1;
+                        prev_nz = is_nz;
+                    }
+                    if is_nz {
+                        let v = ws.res[i];
+                        let ev = if v > 0 { v - 1 } else { v };
+                        cnt[signed_bit_depth(ev).min(eff_w) as usize] += 1;
+                    }
                 }
             }
             let avg_run = (ws.res.len() as u64) / runs.max(1);
@@ -5845,8 +6072,8 @@ pub(crate) mod dither {
             let mut b_nz = [0u64; 3];
             let mut b_all_p1 = [true; 3];
             let mut b_mcnt = [[0u64; 65]; 3];
-            for (i, &ok) in fg_valid.iter().enumerate() {
-                if ok {
+            if all_valid {
+                for i in 0..ws.res.len() {
                     let db = ws.d_bound[i];
                     if db <= tau {
                         let bi = pipe_band_index(db);
@@ -5860,6 +6087,26 @@ pub(crate) mod dither {
                             }
                             let ev = if r_ori > 0 { r_ori - 1 } else { r_ori };
                             b_mcnt[bi][signed_bit_depth(ev).min(eff_w) as usize] += 1;
+                        }
+                    }
+                }
+            } else {
+                for (i, &ok) in fg_valid.iter().enumerate() {
+                    if ok {
+                        let db = ws.d_bound[i];
+                        if db <= tau {
+                            let bi = pipe_band_index(db);
+                            let r = ws.res[i];
+                            let r_ori = if ws.flip_neg[i] { r.wrapping_neg() } else { r };
+                            b_hists[bi].push(r_ori);
+                            if r_ori != 0 {
+                                b_nz[bi] += 1;
+                                if r_ori != 1 {
+                                    b_all_p1[bi] = false;
+                                }
+                                let ev = if r_ori > 0 { r_ori - 1 } else { r_ori };
+                                b_mcnt[bi][signed_bit_depth(ev).min(eff_w) as usize] += 1;
+                            }
                         }
                     }
                 }
@@ -6088,6 +6335,24 @@ pub(crate) mod dither {
             slice_dcs: &elem_slice_dcs,
             slice_inner: elem_dc_inner,
         };
+        let mut elem_inv40s: Vec<u64> = Vec::new();
+        let mut elem_mids: Vec<i64> = Vec::new();
+        if let Some(DitherElemScale::IntStep { dtype: dt, steps, .. }) = elem_scale {
+            elem_inv40s.reserve(steps.len());
+            elem_mids.reserve(steps.len());
+            let mut prev_st = u64::MAX;
+            let mut prev_inv = 0u64;
+            let mut prev_mid = 0i64;
+            for &st in steps {
+                if st != prev_st {
+                    prev_st = st;
+                    prev_inv = inv40_for_step(st);
+                    prev_mid = int_unsigned_mid(dt, st);
+                }
+                elem_inv40s.push(prev_inv);
+                elem_mids.push(prev_mid);
+            }
+        }
         let scale = match elem_scale {
             Some(DitherElemScale::FloatQ4 { q4_levels, r0 }) => DitherScaleModel::FloatQ4PerElem {
                 q4_levels,
@@ -6101,6 +6366,8 @@ pub(crate) mod dither {
             }) => DitherScaleModel::IntStepPerElem {
                 dtype: dt,
                 steps,
+                inv40s: &elem_inv40s,
+                mids: &elem_mids,
                 d_vec,
                 x_dc: dc_lookup,
             },
@@ -6138,6 +6405,7 @@ pub(crate) mod dither {
         forward_dither_cond_ws(
             &q_centered,
             u_q8_perm,
+            &y_tilde,
             fg_valid,
             eff_shape,
             &best_preds,
@@ -6161,6 +6429,7 @@ pub(crate) mod dither {
             forward_dither_cond_ws(
                 &q_centered,
                 u_q8_perm,
+                &y_tilde,
                 fg_valid,
                 eff_shape,
                 &cand,
@@ -6502,34 +6771,45 @@ pub(crate) mod dither {
         }
 
         let best_res = &best_ws.res;
-        let max_d = best_res
-            .iter()
-            .zip(fg_valid.iter())
-            .filter(|&(_, &ok)| ok)
-            .map(|(&v, _)| signed_bit_depth(v))
-            .max()
-            .unwrap_or(0);
-        let eff_w = (max_d + 1).clamp(2, 64);
         let hdr_prefix_bits = writer.bit_len() as u64;
         let mut chose_pipe = false;
         let can_ps_rmode = can_dither_perslice_rmode(eff_shape, n);
 
+        let mut max_d = 0u32;
         let mut n_val = 0usize;
         let mut n_zero = 0usize;
-        let mut hist = DualEntropyHist::new(eff_w);
         let mut tau_max = 0u8;
-        for (i, &ok) in fg_valid.iter().enumerate() {
-            if ok {
+        let mut bins_u64 = [0u64; 504];
+        if all_valid {
+            n_val = n;
+            for i in 0..n {
                 let v = best_res[i];
-                n_val += 1;
+                let bin = super::subexp::mantissa_bin(super::subexp::zigzag_encode(v));
+                bins_u64[bin] += 1;
                 if v == 0 {
                     n_zero += 1;
                 } else {
+                    max_d = max_d.max(signed_bit_depth(v));
                     tau_max = tau_max.max(best_ws.d_bound[i]);
                 }
-                hist.push(v);
+            }
+        } else {
+            for (i, &ok) in fg_valid.iter().enumerate() {
+                if ok {
+                    let v = best_res[i];
+                    let bin = super::subexp::mantissa_bin(super::subexp::zigzag_encode(v));
+                    bins_u64[bin] += 1;
+                    n_val += 1;
+                    if v == 0 {
+                        n_zero += 1;
+                    } else {
+                        max_d = max_d.max(signed_bit_depth(v));
+                        tau_max = tau_max.max(best_ws.d_bound[i]);
+                    }
+                }
             }
         }
+        let eff_w = (max_d + 1).clamp(2, 64);
 
         if n_val == 0 || n_zero == n_val {
             // Conditional `AllZero` prefix: `1111` (4b) when `can_ps_rmode`, `111` (3b) otherwise — ZERO `eff_w` bits!
@@ -6556,34 +6836,35 @@ pub(crate) mod dither {
             return (writer, audit);
         }
 
+        let mut hist = DualEntropyHist::new(eff_w);
+        hist.load_u64_bins(
+            &bins_u64[..super::subexp::mantissa_hist_len(eff_w)],
+            n_val as u64,
+        );
         let k_hdr = k_header_bits(eff_w, 0);
         let ((sk, sb), (rk, rb)) = hist.solve_both(0);
-        let (use_rice_dense, k_dense) = if rb < sb { (true, rk) } else { (false, sk) };
-
-        // Build Candidate `Dense` (`0` = 1-bit prefix + `use_rice` + `eff_w` + `k_dense`):
-        let mut w_dense = writer.clone();
-        w_dense.write_bit(false);
-        w_dense.write_bit(use_rice_dense);
-        write_dither_eff_w(&mut w_dense, eff_w);
-        w_dense.write_bits(k_dense as u64, k_hdr);
-        for (&v, &ok) in best_res.iter().zip(fg_valid.iter()) {
-            if ok {
-                if use_rice_dense {
-                    write_rice_esc(&mut w_dense, v, k_dense, eff_w);
-                } else {
-                    write_signed_subexp(&mut w_dense, v, k_dense, eff_w);
-                }
-            }
-        }
-        let mut best_out = w_dense;
+        let (use_rice_dense, k_dense, dense_body_bits) =
+            if rb < sb { (true, rk, rb) } else { (false, sk, sb) };
+        let ew_bits = super::subexp::unsigned_subexp_len(
+            super::subexp::unsigned_bit_depth((eff_w - 2) as u64).min(6),
+            2,
+            6,
+        ) as u64;
+        // Defer emitting `Dense` unless it beats `SparseMask`, `PIPE`, and `PerSliceK`!
+        let mut best_bits: u64 = hdr_prefix_bits + 2 + ew_bits + (k_hdr as u64) + dense_body_bits;
+        let mut best_out: Option<BitWriter> = None;
 
         // Candidate `SparseMask` (`1110` when `can_ps_rmode`, `110` otherwise):
         if n_zero * 2 > n_val && n_val >= 16 {
-            let nz_mask: Vec<bool> = best_res
-                .iter()
-                .zip(fg_valid.iter())
-                .map(|(&v, &ok)| ok && v != 0)
-                .collect();
+            let nz_mask: Vec<bool> = if all_valid {
+                best_res.iter().map(|&v| v != 0).collect()
+            } else {
+                best_res
+                    .iter()
+                    .zip(fg_valid.iter())
+                    .map(|(&v, &ok)| ok && v != 0)
+                    .collect()
+            };
             let mut cnt = [0u64; 65];
             for (&v, &is_nz) in best_res.iter().zip(nz_mask.iter()) {
                 if is_nz {
@@ -6591,7 +6872,7 @@ pub(crate) mod dither {
                     cnt[signed_bit_depth(ev).min(eff_w) as usize] += 1;
                 }
             }
-            let (k_nz, _) = best_signed_subexp_k(&cnt, eff_w, 0);
+            let (k_nz, nz_bits) = best_signed_subexp_k(&cnt, eff_w, 0);
             let mut w_sp = writer.clone();
             w_sp.write_bit(true);
             w_sp.write_bit(true);
@@ -6603,25 +6884,37 @@ pub(crate) mod dither {
             }
             write_dither_eff_w(&mut w_sp, eff_w);
             encode_mask(&mut w_sp, &nz_mask, eff_shape, mask_coding);
-            w_sp.write_bits(k_nz as u64, k_hdr);
-            for (&v, &is_nz) in best_res.iter().zip(nz_mask.iter()) {
-                if is_nz {
-                    let ev = if v > 0 { v - 1 } else { v };
-                    write_signed_subexp(&mut w_sp, ev, k_nz, eff_w);
+            if (w_sp.bit_len() as u64) + (k_hdr as u64) + nz_bits < best_bits {
+                w_sp.write_bits(k_nz as u64, k_hdr);
+                for (&v, &is_nz) in best_res.iter().zip(nz_mask.iter()) {
+                    if is_nz {
+                        let ev = if v > 0 { v - 1 } else { v };
+                        write_signed_subexp(&mut w_sp, ev, k_nz, eff_w);
+                    }
                 }
-            }
-            if w_sp.bit_len() < best_out.bit_len() {
-                best_out = w_sp;
+                if (w_sp.bit_len() as u64) < best_bits {
+                    best_bits = w_sp.bit_len() as u64;
+                    best_out = Some(w_sp);
+                }
             }
         }
 
         // Candidate `PIPE` (`10` = 2-bit prefix + `pipe_eff_w` + `tau` + 3 band lengths + 3 bands):
         if !disable_pipe_eff && n_val >= 32 && (tau_max < 120 || n_zero * 5 > n_val * 2) {
-            let mut band_ori = [Vec::new(), Vec::new(), Vec::new()];
-            let mut band_raw = [Vec::new(), Vec::new(), Vec::new()];
+            let cap_est = (n / 3).min(4096);
+            let mut band_ori = [
+                Vec::with_capacity(cap_est),
+                Vec::with_capacity(cap_est),
+                Vec::with_capacity(cap_est),
+            ];
+            let mut band_raw = [
+                Vec::with_capacity(cap_est),
+                Vec::with_capacity(cap_est),
+                Vec::with_capacity(cap_est),
+            ];
             let mut max_ori_d = 0u32;
-            for i in 0..n {
-                if fg_valid[i] {
+            if all_valid {
+                for i in 0..n {
                     let db = best_ws.d_bound[i];
                     if db <= tau_max {
                         let bi = pipe_band_index(db);
@@ -6634,6 +6927,24 @@ pub(crate) mod dither {
                         max_ori_d = max_ori_d.max(signed_bit_depth(r_ori));
                         band_ori[bi].push(r_ori);
                         band_raw[bi].push(r);
+                    }
+                }
+            } else {
+                for i in 0..n {
+                    if fg_valid[i] {
+                        let db = best_ws.d_bound[i];
+                        if db <= tau_max {
+                            let bi = pipe_band_index(db);
+                            let r = best_res[i];
+                            let r_ori = if best_ws.flip_neg[i] {
+                                r.wrapping_neg()
+                            } else {
+                                r
+                            };
+                            max_ori_d = max_ori_d.max(signed_bit_depth(r_ori));
+                            band_ori[bi].push(r_ori);
+                            band_raw[bi].push(r);
+                        }
                     }
                 }
             }
@@ -6660,8 +6971,9 @@ pub(crate) mod dither {
             w_pipe.append_bitwriter(&b0);
             w_pipe.append_bitwriter(&b1);
             w_pipe.append_bitwriter(&b2);
-            if w_pipe.bit_len() < best_out.bit_len() {
-                best_out = w_pipe;
+            if (w_pipe.bit_len() as u64) < best_bits {
+                best_bits = w_pipe.bit_len() as u64;
+                best_out = Some(w_pipe);
                 chose_pipe = true;
             }
         }
@@ -6682,11 +6994,6 @@ pub(crate) mod dither {
                 }
             }
             let dk_w = (k_hdr + 1).max(2);
-            let ew_bits = super::subexp::unsigned_subexp_len(
-                super::subexp::unsigned_bit_depth((eff_w - 2) as u64).min(6),
-                2,
-                6,
-            ) as u64;
             let mut best_ps: Option<(usize, bool, Vec<u32>, u64)> = None;
             for ax in cand_axes {
                 let c_len = eff_shape[ax];
@@ -6792,12 +7099,12 @@ pub(crate) mod dither {
                 }
             }
             if let Some((ax, is_r, ks, tot)) = best_ps
-                && (writer.bit_len() as u64 + tot) < (best_out.bit_len() as u64)
+                && (writer.bit_len() as u64 + tot) < best_bits
             {
                 let c_len = eff_shape[ax];
                 let inner = strides[ax];
                 let dk_w = (k_hdr + 1).max(2);
-                let mut w_ps = writer;
+                let mut w_ps = writer.clone();
                 w_ps.write_bit(true);
                 w_ps.write_bit(true);
                 w_ps.write_bit(false);
@@ -6821,28 +7128,72 @@ pub(crate) mod dither {
                         let kc = ks[c];
                         let base = ob + c * inner;
                         if is_r {
-                            for j in 0..inner {
-                                let i = base + j;
-                                if all_valid || fg_valid[i] {
-                                    write_rice_esc(&mut w_ps, best_res[i], kc, eff_w);
+                            if all_valid {
+                                for &v in &best_res[base..base + inner] {
+                                    write_rice_esc(&mut w_ps, v, kc, eff_w);
                                 }
+                            } else {
+                                for j in 0..inner {
+                                    let i = base + j;
+                                    if fg_valid[i] {
+                                        write_rice_esc(&mut w_ps, best_res[i], kc, eff_w);
+                                    }
+                                }
+                            }
+                        } else if all_valid {
+                            for &v in &best_res[base..base + inner] {
+                                write_signed_subexp(&mut w_ps, v, kc, eff_w);
                             }
                         } else {
                             for j in 0..inner {
                                 let i = base + j;
-                                if all_valid || fg_valid[i] {
+                                if fg_valid[i] {
                                     write_signed_subexp(&mut w_ps, best_res[i], kc, eff_w);
                                 }
                             }
                         }
                     }
                 }
-                if w_ps.bit_len() < best_out.bit_len() {
-                    best_out = w_ps;
+                if (w_ps.bit_len() as u64) < best_bits {
+                    best_out = Some(w_ps);
                     chose_pipe = false;
                 }
             }
         }
+
+        let best_out = match best_out {
+            Some(w) => w,
+            None => {
+                // Emit `Dense` (`0` = 1-bit prefix + `use_rice` + `eff_w` + `k_dense`):
+                let mut w_dense = writer;
+                w_dense.write_bit(false);
+                w_dense.write_bit(use_rice_dense);
+                write_dither_eff_w(&mut w_dense, eff_w);
+                w_dense.write_bits(k_dense as u64, k_hdr);
+                if all_valid {
+                    if use_rice_dense {
+                        for &v in best_res {
+                            write_rice_esc(&mut w_dense, v, k_dense, eff_w);
+                        }
+                    } else {
+                        for &v in best_res {
+                            write_signed_subexp(&mut w_dense, v, k_dense, eff_w);
+                        }
+                    }
+                } else {
+                    for (&v, &ok) in best_res.iter().zip(fg_valid.iter()) {
+                        if ok {
+                            if use_rice_dense {
+                                write_rice_esc(&mut w_dense, v, k_dense, eff_w);
+                            } else {
+                                write_signed_subexp(&mut w_dense, v, k_dense, eff_w);
+                            }
+                        }
+                    }
+                }
+                w_dense
+            }
+        };
 
         let audit = if PIPE_AUDIT_ENABLED.load(Ordering::Relaxed) {
             Some(compute_tile_pipe_audit(
@@ -7293,6 +7644,8 @@ pub(crate) mod dither {
                     DitherScaleModel::IntStepPerElem {
                         dtype: dt,
                         steps,
+                        inv40s: &[],
+                        mids: &[],
                         d_vec,
                         x_dc: dc_lookup,
                     },
@@ -13043,6 +13396,8 @@ pub(crate) mod lossy_subchunk {
 
             ChunkLossySpec::IntUniform { step } => {
                 let st = *step;
+                let inv40 = super::dither::inv40_for_step(st);
+                let mid = super::dither::int_unsigned_mid(dtype, st);
                 let bg_cand = select_lossy_background(
                     raw_perm,
                     nodata_valid,
@@ -13077,7 +13432,7 @@ pub(crate) mod lossy_subchunk {
                             continue;
                         }
                         let d = r64_perm.map_or(0, |a| dither_int_mulhi64(a[i], st));
-                        let qi = quantize_int_odd_step(dtype, r0, st, d);
+                        let qi = super::dither::quantize_int_odd_step_fast(dtype, r0, st, d, inv40, mid);
                         let elem_e = elem_max_err_perm.map_or(default_e, |em| em[i]);
                         if let Some(cq) = choose_int_lattice_q(
                             dtype,
@@ -13094,7 +13449,7 @@ pub(crate) mod lossy_subchunk {
                         ) {
                             q_perm[i] = cq;
                             d_vec[i] = d;
-                            u_q8_perm[i] = d_to_u_q8(d, st);
+                            u_q8_perm[i] = super::dither::d_to_u_q8_inv40(d, st, inv40);
                         } else {
                             outlier_mask[i] = true;
                             pt_words.push(clamp_raw_to_valid_range(dtype, r0, valid_range));
@@ -13319,6 +13674,16 @@ pub(crate) mod lossy_subchunk {
 
             ChunkLossySpec::ExactSlicesInt { axis, steps } => {
                 let elem_steps = per_slice_subchunk_perm(*axis, steps, origin, sc_shape, plan_perm);
+                let slice_inv40: Vec<u64> = steps.iter().map(|&s| super::dither::inv40_for_step(s)).collect();
+                let slice_mid: Vec<i64> = steps.iter().map(|&s| super::dither::int_unsigned_mid(dtype, s)).collect();
+                let elem_inv40 = per_slice_subchunk_perm(*axis, &slice_inv40, origin, sc_shape, plan_perm);
+                let elem_mid: Vec<i64> = {
+                    let u_mid: Vec<u64> = slice_mid.iter().map(|&m| m as u64).collect();
+                    per_slice_subchunk_perm(*axis, &u_mid, origin, sc_shape, plan_perm)
+                        .into_iter()
+                        .map(|m| m as i64)
+                        .collect()
+                };
                 let force_casc = sc_shape.get(*axis).copied().unwrap_or(1) >= 2
                     && sc_shape.get(*axis).copied().unwrap_or(1) <= 32;
                 let bg_cand = select_lossy_background(
@@ -13372,8 +13737,10 @@ pub(crate) mod lossy_subchunk {
                                 q_perm[i] = int_raw_to_signed(dtype, r0);
                             }
                         } else {
+                            let inv40 = elem_inv40[i];
+                            let mid = elem_mid[i];
                             let d = r64_perm.map_or(0, |a| dither_int_mulhi64(a[i], st));
-                            let qi = quantize_int_odd_step(dtype, r0, st, d);
+                            let qi = super::dither::quantize_int_odd_step_fast(dtype, r0, st, d, inv40, mid);
                             let default_e = ((st - 1) / 2) as f64;
                             let elem_e = elem_max_err_perm.map_or(default_e, |em| em[i]);
                             if let Some(cq) = choose_int_lattice_q(
@@ -13391,7 +13758,7 @@ pub(crate) mod lossy_subchunk {
                             ) {
                                 q_perm[i] = cq;
                                 d_vec[i] = d;
-                                u_q8_perm[i] = d_to_u_q8(d, st);
+                                u_q8_perm[i] = super::dither::d_to_u_q8_inv40(d, st, inv40);
                             } else {
                                 outlier_mask[i] = true;
                                 pt_words.push(clamp_raw_to_valid_range(dtype, r0, valid_range));
@@ -13644,9 +14011,18 @@ pub(crate) mod lossy_subchunk {
                     sc_shape,
                     plan_perm,
                 );
+                let mut step_lut = [0u64; 256];
+                let mut inv40_lut = [0u64; 256];
+                let mut mid_lut = [0i64; 256];
+                for lv in 0..256usize {
+                    let st = int_q4_step(dtype, *base_half, lv as u8);
+                    step_lut[lv] = st;
+                    inv40_lut[lv] = super::dither::inv40_for_step(st);
+                    mid_lut[lv] = super::dither::int_unsigned_mid(dtype, st);
+                }
                 let elem_steps: Vec<u64> = q4_levels
                     .iter()
-                    .map(|&lv| int_q4_step(dtype, *base_half, lv))
+                    .map(|&lv| step_lut[lv as usize])
                     .collect();
                 let bg_cand = select_lossy_background(
                     raw_perm,
@@ -13680,7 +14056,8 @@ pub(crate) mod lossy_subchunk {
                             pt_words.push(r0);
                             continue;
                         }
-                        let st = elem_steps[i];
+                        let lv = q4_levels[i] as usize;
+                        let st = step_lut[lv];
                         if st <= 1 {
                             let r_clamped = finalize_lossy_fg_raw(
                                 dtype,
@@ -13699,8 +14076,10 @@ pub(crate) mod lossy_subchunk {
                                 q_perm[i] = int_raw_to_signed(dtype, r0);
                             }
                         } else {
+                            let inv40 = inv40_lut[lv];
+                            let mid = mid_lut[lv];
                             let d = r64_perm.map_or(0, |a| dither_int_mulhi64(a[i], st));
-                            let qi = quantize_int_odd_step(dtype, r0, st, d);
+                            let qi = super::dither::quantize_int_odd_step_fast(dtype, r0, st, d, inv40, mid);
                             let default_e = ((st - 1) / 2) as f64;
                             let elem_e = elem_max_err_perm.map_or(default_e, |em| em[i]);
                             if let Some(cq) = choose_int_lattice_q(
@@ -13718,7 +14097,7 @@ pub(crate) mod lossy_subchunk {
                             ) {
                                 q_perm[i] = cq;
                                 d_vec[i] = d;
-                                u_q8_perm[i] = d_to_u_q8(d, st);
+                                u_q8_perm[i] = super::dither::d_to_u_q8_inv40(d, st, inv40);
                             } else {
                                 outlier_mask[i] = true;
                                 pt_words.push(clamp_raw_to_valid_range(dtype, r0, valid_range));
@@ -13835,6 +14214,13 @@ pub(crate) mod lossy_subchunk {
                 let r0_q4 = ((*base_sbits >> (m - 4)) & 15) as u8;
                 let bb = *b_bits;
                 let two_b_f = (1u64 << bb) as f64;
+                let inv_2twob = 1.0 / (2.0 * two_b_f);
+                let mut sbits_lut = [0u64; 256];
+                let mut step_lut = [0.0f64; 256];
+                for lv in 0..256usize {
+                    sbits_lut[lv] = float_q4_sbits(dtype, *base_sbits, lv as u8);
+                    step_lut[lv] = float_q4_step_f64(dtype, *base_sbits, bb, lv as u8);
+                }
                 let bg_cand = select_lossy_background(
                     raw_perm,
                     nodata_valid,
@@ -13866,9 +14252,9 @@ pub(crate) mod lossy_subchunk {
                             pt_words.push(r0);
                             continue;
                         }
-                        let lv = q4_levels[i];
-                        let sbits = float_q4_sbits(dtype, *base_sbits, lv);
-                        let step = float_q4_step_f64(dtype, *base_sbits, bb, lv);
+                        let lv = q4_levels[i] as usize;
+                        let sbits = sbits_lut[lv];
+                        let step = step_lut[lv];
                         let default_e = 0.5 * step;
                         let x = raw_float_to_f64(dtype, r0);
                         let r64 = r64_perm.map_or(1u64 << (bb - 1), |a| a[i]);
@@ -13877,7 +14263,7 @@ pub(crate) mod lossy_subchunk {
                         } else {
                             0
                         };
-                        let qf = (x / step + (u_odd as f64) / (2.0 * two_b_f)).round();
+                        let qf = (x / step + (u_odd as f64) * inv_2twob).round();
                         if !qf.is_finite() || qf.abs() > (MAX_FLOAT_ABS_Q - 2) as f64 {
                             outlier_mask[i] = true;
                             pt_words.push(clamp_raw_to_valid_range(dtype, r0, valid_range));
@@ -34105,6 +34491,13 @@ pub(crate) mod bridge {
             let mut rbase = usize::MAX;
 
             // Hoist knot metadata outside the block loop.
+            let needs_coord = matches!(
+                lspec,
+                crate::rev0_step_map::Rev0LossySpec::ExactSlicesInt { .. }
+                    | crate::rev0_step_map::Rev0LossySpec::ExactSlicesFloat { .. }
+                    | crate::rev0_step_map::Rev0LossySpec::SmoothKnotInt { .. }
+                    | crate::rev0_step_map::Rev0LossySpec::SmoothKnotFloat { .. }
+            );
             let mut knot_modes = [LabAxisKnotMode::Broadcast; 15];
             let mut k_strides = [1usize; 15];
             match lspec {
@@ -34121,6 +34514,93 @@ pub(crate) mod bridge {
                     }
                 }
                 _ => {}
+            }
+
+            // Fast block-hoisted witness loops for the hottest uniform/slice specs:
+            if let crate::rev0_step_map::Rev0LossySpec::IntUniform { step } = lspec {
+                let st = *step;
+                let inv40 = super::dither::inv40_for_step(st);
+                let mid = super::dither::int_unsigned_mid(ldt, st);
+                for off_i in 0..len {
+                    let global_idx = start + off_i;
+                    let raw = read_le_word(data, bw, global_idx);
+                    let recon = read_le_word(dec, bw, global_idx);
+                    if recon != raw {
+                        let blk_base = global_idx & !15usize;
+                        let lane = global_idx & 15usize;
+                        let r64 = if blk_base <= usize::MAX - 16 {
+                            if rbase != blk_base {
+                                rbuf = super::dither::dither_u64_x16(chunk_key, blk_base as u64);
+                                rbase = blk_base;
+                            }
+                            rbuf[lane]
+                        } else {
+                            super::dither::dither_u64_at(chunk_key, global_idx as u64)
+                        };
+                        let u = super::dither::dither_int_mulhi64(r64, st);
+                        let q1 = super::dither::quantize_int_odd_step_fast(ldt, recon, st, u, inv40, mid);
+                        let mut w = default_w;
+                        w.int_step = st;
+                        if super::dither::int_dither_recon(ldt, q1, st, u) == recon {
+                            w.q = q1;
+                        } else {
+                            let q0 = super::dither::quantize_int_odd_step_fast(ldt, raw, st, u, inv40, mid);
+                            for cand_q in [q0, q1.saturating_sub(1), q1.saturating_add(1), q0.saturating_sub(1), q0.saturating_add(1)] {
+                                if super::dither::int_dither_recon(ldt, cand_q, st, u) == recon {
+                                    w.q = cand_q;
+                                    break;
+                                }
+                            }
+                        }
+                        out[off_i] = w;
+                    }
+                }
+                return out;
+            }
+            if let crate::rev0_step_map::Rev0LossySpec::ExactSlicesInt { axis, steps } = lspec {
+                let ax = (*axis).min(ndim.saturating_sub(1));
+                let inv40s: Vec<u64> = steps.iter().map(|&s| super::dither::inv40_for_step(s)).collect();
+                let mids: Vec<i64> = steps.iter().map(|&s| super::dither::int_unsigned_mid(ldt, s)).collect();
+                for off_i in 0..len {
+                    let global_idx = start + off_i;
+                    let raw = read_le_word(data, bw, global_idx);
+                    let recon = read_le_word(dec, bw, global_idx);
+                    if recon != raw {
+                        let blk_base = global_idx & !15usize;
+                        let lane = global_idx & 15usize;
+                        let r64 = if blk_base <= usize::MAX - 16 {
+                            if rbase != blk_base {
+                                rbuf = super::dither::dither_u64_x16(chunk_key, blk_base as u64);
+                                rbase = blk_base;
+                            }
+                            rbuf[lane]
+                        } else {
+                            super::dither::dither_u64_at(chunk_key, global_idx as u64)
+                        };
+                        let c_ax = coord[ax];
+                        let st = steps.get(c_ax).copied().unwrap_or(3);
+                        let inv40 = inv40s.get(c_ax).copied().unwrap_or(0);
+                        let mid = mids.get(c_ax).copied().unwrap_or(0);
+                        let u = super::dither::dither_int_mulhi64(r64, st);
+                        let q1 = super::dither::quantize_int_odd_step_fast(ldt, recon, st, u, inv40, mid);
+                        let mut w = default_w;
+                        w.int_step = st;
+                        if super::dither::int_dither_recon(ldt, q1, st, u) == recon {
+                            w.q = q1;
+                        } else {
+                            let q0 = super::dither::quantize_int_odd_step_fast(ldt, raw, st, u, inv40, mid);
+                            for cand_q in [q0, q1.saturating_sub(1), q1.saturating_add(1), q0.saturating_sub(1), q0.saturating_add(1)] {
+                                if super::dither::int_dither_recon(ldt, cand_q, st, u) == recon {
+                                    w.q = cand_q;
+                                    break;
+                                }
+                            }
+                        }
+                        out[off_i] = w;
+                    }
+                    advance_coord(shape, &mut coord, ndim);
+                }
+                return out;
             }
 
             for off_i in 0..len {
@@ -34151,7 +34631,9 @@ pub(crate) mod bridge {
                         &k_strides[..ndim],
                     );
                 }
-                advance_coord(shape, &mut coord, ndim);
+                if needs_coord {
+                    advance_coord(shape, &mut coord, ndim);
+                }
             }
             out
         }))
