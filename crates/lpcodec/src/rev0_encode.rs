@@ -1268,6 +1268,35 @@ pub(crate) fn encode_array_lossless_rev0(
     let (num_elems, def_sc, def_num_sc) = validate_shape_and_config_std(data, dtype, shape, config)?;
     let unclamped = config.valid_range.is_none() && config.categorical_values.is_empty();
     let nd = config.nodata.normalize_for_dtype(dtype);
+    // Stage 4B constructive single-pass lossless encoder (zero post-hoc full-chunk decode,
+    // zero `dec_bytes` allocation, zero `memcmp`!).
+    if num_elems > 0
+        && subchunk_dither.is_none()
+        && unclamped
+        && data.len() <= (isize::MAX as usize)
+        && data.len() + 1 <= (usize::MAX / 8)
+        && num_elems <= ((isize::MAX as usize) / 8)
+    {
+        if let Some((enc, stats)) = crate::rev0_lossless_enc::encode_lossless_chunk_rev0_verified(
+            data, dtype, shape, num_elems, config,
+        ) {
+            proof {
+                let bw = dtype.byte_width_spec() as int;
+                assert forall|i: int| #![trigger le_bytes_to_u64_spec(data@, dtype, i * bw)]
+                    0 <= i < num_elems as int
+                implies ({
+                    let r0 = le_bytes_to_u64_spec(data@, dtype, i * bw);
+                    crate::quant::cat_and_valid_range_elem_ok(
+                        dtype, nd, config.valid_range, config.categorical_values@, r0, r0,
+                    )
+                }) by {
+                    let r0 = le_bytes_to_u64_spec(data@, dtype, i * bw);
+                    assert(!crate::quant::seq_contains_u64_spec(config.categorical_values@, r0));
+                };
+            }
+            return Ok((enc, stats));
+        }
+    }
     let rdt = Rev0Dtype::from_base_dtype(dtype);
     match encode_chunk_rev0_hint(data, rdt, shape, config, subchunk_dither) {
         Ok((cand_enc, mut cand_stats)) => {

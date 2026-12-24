@@ -1835,6 +1835,14 @@ impl ChunkDirectory {
         self.sc_lens.as_slice()
     }
 
+    #[inline]
+    pub(crate) fn tile_hdr(&self) -> (res: &Rev0TileHdr)
+        ensures
+            res.spec_view() == self.tile_hdr_spec(),
+    {
+        &self.tile_hdr
+    }
+
     /// Return the 128-bit chunk-global `Threefry-4x32-12` dither key stored in the `"LPCodec2"`
     /// chunk header (`Some(key)` when subtractive dithering is active, `None` otherwise).
     #[inline]

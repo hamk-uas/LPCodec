@@ -134,7 +134,7 @@ pub open spec fn tz_hdr_bits_rev0_spec(dtype: Dtype) -> u32 {
 }
 
 #[inline]
-const fn tz_hdr_bits_rev0(dtype: Dtype) -> (tb: u32)
+pub(crate) const fn tz_hdr_bits_rev0(dtype: Dtype) -> (tb: u32)
     ensures
         tb == tz_hdr_bits_rev0_spec(dtype),
         tb <= 6,

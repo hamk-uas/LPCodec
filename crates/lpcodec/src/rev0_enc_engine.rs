@@ -49,6 +49,25 @@ pub(crate) mod bitstream {
             }
         }
 
+        /// Advance `bit_len()` by `nbits` zero bits in O(1) (for exact bit-length accounting
+        /// when the verified constructive encoder will emit the real bitstream).
+        #[inline]
+        pub(crate) fn write_zero_bits(&mut self, mut nbits: usize) {
+            while nbits > 0 && self.nacc != 0 {
+                let take = nbits.min((64 - self.nacc) as usize) as u32;
+                self.write_bits(0, take);
+                nbits -= take as usize;
+            }
+            if nbits >= 8 {
+                let full_bytes = nbits >> 3;
+                self.out.resize(self.out.len() + full_bytes, 0);
+                nbits &= 7;
+            }
+            if nbits > 0 {
+                self.write_bits(0, nbits as u32);
+            }
+        }
+
         /// Write the low `nbits` (0..=64) of `value`, LSB first, flushing 8-byte words on overflow.
         #[inline(always)]
         pub(crate) fn write_bits(&mut self, value: u64, nbits: u32) {
@@ -14931,7 +14950,7 @@ pub(crate) mod nd {
     const MAX_PER_SLICE_K: usize = 256;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    enum DirWidth {
+    pub(super) enum DirWidth {
         U8,
         U16,
         U32,
@@ -18402,7 +18421,33 @@ pub(crate) mod nd {
         config: &EncodeConfig,
         bd: &mut BitBreakdown,
         entropy_acc: Option<&mut EvalAcc>,
-    ) {
+        capture: bool,
+    ) -> Option<crate::rev0_lossless_enc::Rev0LosslessLpHint> {
+        let can_capture = capture
+            && sem_cat_bits.is_none()
+            && !config.warmup_margin_k
+            && config.coef_shift == 4
+            && config.k_min == 0
+            && config.kalman_ma == KalmanMaMode::Off
+            && config.startup_mode == StartupMode::StepDownLut31B
+            && config.sparse_zero
+            && config.enable_rice
+            && match float_meta {
+                None => !dtype.is_float(),
+                Some(fm) => {
+                    dtype.is_float()
+                        && fm.kind == FloatEncodingKind::TotalOrderTzSqueeze
+                        && fm.all_nans_canonical
+                }
+            };
+        let dom_bg_opt = if config.dominant_bg { bg_raw } else { None };
+        let tz_squeeze_opt = float_meta.and_then(|fm| {
+            if fm.kind == FloatEncodingKind::TotalOrderTzSqueeze {
+                Some((fm.tz, fm.e_min))
+            } else {
+                None
+            }
+        });
         if !matches!(config.nodata, NodataValue::None) {
             let b0 = writer.bit_len();
             writer.write_bit(has_nodata);
@@ -18492,7 +18537,7 @@ pub(crate) mod nd {
                 let mut bd_plain = BitBreakdown::default();
                 w_plain.write_bit(false);
                 bd_plain.bg_meta_bits += 1;
-                encode_subchunk_lp_shadow_and_cascade(
+                let plain_cap = encode_subchunk_lp_shadow_and_cascade(
                     &mut w_plain,
                     active_vals.clone(),
                     eff_valid.clone(),
@@ -18503,6 +18548,7 @@ pub(crate) mod nd {
                     config,
                     &mut bd_plain,
                     None,
+                    can_capture,
                 );
 
                 let mut w_gcd = BitWriter::new();
@@ -18524,7 +18570,7 @@ pub(crate) mod nd {
                 bd_gcd.bg_meta_bits += w_gcd.bit_len() - b0_g;
                 let skip_zero_corner = eff_valid.first() == Some(&true);
                 let mut ent_gcd = entropy_acc.as_deref().map(EvalAcc::empty_like);
-                encode_subchunk_lp_shadow_and_cascade(
+                let gcd_cap = encode_subchunk_lp_shadow_and_cascade(
                     &mut w_gcd,
                     q_vals,
                     eff_valid.clone(),
@@ -18535,6 +18581,7 @@ pub(crate) mod nd {
                     config,
                     &mut bd_gcd,
                     ent_gcd.as_mut(),
+                    can_capture,
                 );
                 if w_gcd.bit_len() < w_plain.bit_len() {
                     bd.add_assign(&bd_gcd);
@@ -18542,12 +18589,30 @@ pub(crate) mod nd {
                         acc.add_assign(e);
                     }
                     copy_bitwriter(writer, w_gcd);
-                    return;
+                    return gcd_cap.map(|(sgk, pass_hints, layer_choices)| {
+                        crate::rev0_lossless_enc::Rev0LosslessLpHint {
+                            dom_bg: dom_bg_opt,
+                            tz_squeeze: tz_squeeze_opt,
+                            gcd_meta: Some((base, mult, q_width)),
+                            short_gap_kalman: sgk,
+                            pass_hints,
+                            layer_choices,
+                        }
+                    });
                 }
                 if entropy_acc.is_none() {
                     bd.add_assign(&bd_plain);
                     copy_bitwriter(writer, w_plain);
-                    return;
+                    return plain_cap.map(|(sgk, pass_hints, layer_choices)| {
+                        crate::rev0_lossless_enc::Rev0LosslessLpHint {
+                            dom_bg: dom_bg_opt,
+                            tz_squeeze: tz_squeeze_opt,
+                            gcd_meta: None,
+                            short_gap_kalman: sgk,
+                            pass_hints,
+                            layer_choices,
+                        }
+                    });
                 }
                 // Fall through with `has_gcd = false` only when `entropy_acc` is requested.
             }
@@ -18556,7 +18621,7 @@ pub(crate) mod nd {
         }
 
         let _ = (&mut active_vals, &mut active_eff_width);
-        encode_subchunk_lp_shadow_and_cascade(
+        let cap = encode_subchunk_lp_shadow_and_cascade(
             writer,
             active_vals,
             eff_valid,
@@ -18567,7 +18632,16 @@ pub(crate) mod nd {
             config,
             bd,
             entropy_acc,
+            can_capture,
         );
+        cap.map(|(sgk, pass_hints, layer_choices)| crate::rev0_lossless_enc::Rev0LosslessLpHint {
+            dom_bg: dom_bg_opt,
+            tz_squeeze: tz_squeeze_opt,
+            gcd_meta: None,
+            short_gap_kalman: sgk,
+            pass_hints,
+            layer_choices,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -18582,7 +18656,12 @@ pub(crate) mod nd {
         config: &EncodeConfig,
         bd: &mut BitBreakdown,
         entropy_acc: Option<&mut EvalAcc>,
-    ) {
+        capture: bool,
+    ) -> Option<(
+        bool,
+        Vec<crate::rev0_lossless_enc::Rev0PassHint>,
+        Vec<crate::layer_entropy::LayerEntropyChoice>,
+    )> {
         let has_any_invalid = eff_valid.iter().any(|&v| !v);
         if config.adaptive_short_gap && has_nodata {
             if has_any_invalid
@@ -18593,7 +18672,7 @@ pub(crate) mod nd {
                 let mut w_zero = BitWriter::new();
                 let mut bd_zero = BitBreakdown::default();
                 let mut ent_zero = entropy_acc.as_deref().map(EvalAcc::empty_like);
-                encode_subchunk_lp_cascade_tail(
+                let cap_zero = encode_subchunk_lp_cascade_tail(
                     &mut w_zero,
                     vals.clone(),
                     eff_valid.clone(),
@@ -18604,11 +18683,12 @@ pub(crate) mod nd {
                     config,
                     &mut bd_zero,
                     ent_zero.as_mut(),
+                    capture,
                 );
                 let mut w_sg = BitWriter::new();
                 let mut bd_sg = BitBreakdown::default();
                 let mut ent_sg = entropy_acc.as_deref().map(EvalAcc::empty_like);
-                encode_subchunk_lp_cascade_tail(
+                let cap_sg = encode_subchunk_lp_cascade_tail(
                     &mut w_sg,
                     vals,
                     eff_valid,
@@ -18619,6 +18699,7 @@ pub(crate) mod nd {
                     config,
                     &mut bd_sg,
                     ent_sg.as_mut(),
+                    capture,
                 );
                 if w_sg.bit_len() < w_zero.bit_len() {
                     writer.write_bit(true);
@@ -18628,6 +18709,7 @@ pub(crate) mod nd {
                         acc.add_assign(e);
                     }
                     copy_bitwriter(writer, w_sg);
+                    return cap_sg.map(|(ph, lc)| (true, ph, lc));
                 } else {
                     writer.write_bit(false);
                     bd.sc_mode_bits += 1;
@@ -18636,13 +18718,14 @@ pub(crate) mod nd {
                         acc.add_assign(e);
                     }
                     copy_bitwriter(writer, w_zero);
+                    return cap_zero.map(|(ph, lc)| (false, ph, lc));
                 }
-                return;
             }
             writer.write_bit(false);
             bd.sc_mode_bits += 1;
         }
 
+        let sgk = config.shadow_mode == ShadowMode::ShortGapKalman;
         encode_subchunk_lp_cascade_tail(
             writer,
             vals,
@@ -18654,7 +18737,9 @@ pub(crate) mod nd {
             config,
             bd,
             entropy_acc,
-        );
+            capture,
+        )
+        .map(|(ph, lc)| (sgk, ph, lc))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -18669,7 +18754,11 @@ pub(crate) mod nd {
         config: &EncodeConfig,
         bd: &mut BitBreakdown,
         mut entropy_acc: Option<&mut EvalAcc>,
-    ) {
+        capture: bool,
+    ) -> Option<(
+        Vec<crate::rev0_lossless_enc::Rev0PassHint>,
+        Vec<crate::layer_entropy::LayerEntropyChoice>,
+    )> {
         let m = eff_shape.len();
         let shift = config.coef_shift;
         let ma_order = config.kalman_ma.order();
@@ -19238,10 +19327,55 @@ pub(crate) mod nd {
         let allow_per_slice_k = !matches!(config.channel_mode, ChannelMode::Off);
         let k_delta_w = (k_hdr_bits + 1).max(2);
         let k_delta_param = 1.min(k_delta_w - 1);
+        let cap_pass_hints: Vec<crate::rev0_lossless_enc::Rev0PassHint> = if capture {
+            headers
+                .iter()
+                .map(|hdr| {
+                    let (use_channel, body_ar2, channel_refs) = match &hdr.body {
+                        BodyPass::Identity => (
+                            false,
+                            crate::predictor::Ar2Coefs { c1: 0, c2: 0 },
+                            Vec::new(),
+                        ),
+                        BodyPass::Homogeneous(c, _, _) => (
+                            false,
+                            crate::predictor::Ar2Coefs { c1: c.c1, c2: c.c2 },
+                            Vec::new(),
+                        ),
+                        BodyPass::Channel(gains) => (
+                            true,
+                            crate::predictor::Ar2Coefs { c1: 0, c2: 0 },
+                            gains.clone(),
+                        ),
+                    };
+                    let uc = hdr.undiff_coefs.unwrap_or_default();
+                    crate::rev0_lossless_enc::Rev0PassHint {
+                        use_delta: hdr.use_delta,
+                        use_channel,
+                        body_ar2,
+                        channel_refs,
+                        undiff_coefs: crate::predictor::Ar2Coefs {
+                            c1: uc.c1,
+                            c2: uc.c2,
+                        },
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut cap_layer_choices: Vec<crate::layer_entropy::LayerEntropyChoice> = if capture {
+            Vec::with_capacity(diff_layers.len())
+        } else {
+            Vec::new()
+        };
 
         for layer in &diff_layers {
             let any_valid = layer.valid.iter().any(|&v| v);
             if !any_valid {
+                if capture {
+                    cap_layer_choices.push(crate::layer_entropy::LayerEntropyChoice::AllZero);
+                }
                 continue;
             }
             let layer_b0 = writer.bit_len();
@@ -19279,6 +19413,9 @@ pub(crate) mod nd {
                     writer.write_bit(true);
                     writer.write_bit(true);
                     bd.k_hdr_bits += 2;
+                    if capture {
+                        cap_layer_choices.push(crate::layer_entropy::LayerEntropyChoice::AllZero);
+                    }
                     if let Some(ref mut acc) = entropy_acc {
                         acc.record_layer(
                             &layer.vals,
@@ -19313,6 +19450,14 @@ pub(crate) mod nd {
                         2u64 + mask_trial.bit_len() as u64 + k_hdr_bits as u64 + nz_body_bits;
                     sparse_bits_opt = Some(sparse_bits);
                     if sparse_bits < 1u64 + dense_bits {
+                        if capture {
+                            cap_layer_choices
+                                .push(crate::layer_entropy::LayerEntropyChoice::Sparse { k_nz });
+                            if entropy_acc.is_none() {
+                                writer.write_zero_bits(sparse_bits as usize);
+                                continue;
+                            }
+                        }
                         writer.write_bit(true);
                         writer.write_bit(false);
                         bd.k_hdr_bits += 2;
@@ -19532,6 +19677,22 @@ pub(crate) mod nd {
                 bd.k_hdr_bits += 1;
             }
 
+            if capture {
+                let sm = match slice_mode {
+                    SliceKMode::Single => crate::decoder::SliceKMode::Single,
+                    SliceKMode::LastAxis => crate::decoder::SliceKMode::LastAxis,
+                    SliceKMode::FirstAxis => crate::decoder::SliceKMode::FirstAxis,
+                };
+                cap_layer_choices.push(crate::layer_entropy::LayerEntropyChoice::Dense {
+                    use_rice,
+                    slice_mode: sm,
+                    ks: ks.clone(),
+                });
+                if entropy_acc.is_none() {
+                    writer.write_zero_bits(dense_bits as usize);
+                    continue;
+                }
+            }
             if can_last && can_first {
                 let code = match slice_mode {
                     SliceKMode::Single => 0u64,
@@ -19676,6 +19837,11 @@ pub(crate) mod nd {
                     sparse_bits_opt,
                 );
             }
+        }
+        if capture {
+            Some((cap_pass_hints, cap_layer_choices))
+        } else {
+            None
         }
     }
 
@@ -20908,8 +21074,56 @@ pub(crate) mod nd {
         reencode_exact: bool,
         valid_range: ResolvedValidRange,
         err_map: Option<ErrorMapSpec<'_>>,
-        mut entropy_acc: Option<&mut EvalAcc>,
+        entropy_acc: Option<&mut EvalAcc>,
     ) -> (Vec<u8>, SubchunkModeStat, bool, BitBreakdown) {
+        let (b, st, sm, bd, _) = encode_one_subchunk_inner(
+            raw_orig,
+            origin,
+            sc_shape,
+            full_shape,
+            full_strides,
+            plan,
+            dtype,
+            config,
+            chunk_key,
+            chunk_int_mult,
+            lossy_spec,
+            cat_dict,
+            reencode_exact,
+            valid_range,
+            err_map,
+            entropy_acc,
+            false,
+        );
+        (b, st, sm, bd)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_one_subchunk_inner(
+        raw_orig: &[u64],
+        origin: &[usize],
+        sc_shape: &[usize],
+        full_shape: &[usize],
+        full_strides: &[usize],
+        plan: &DimPlan,
+        dtype: Dtype,
+        config: &EncodeConfig,
+        chunk_key: Option<[u32; 4]>,
+        chunk_int_mult: Option<u64>,
+        lossy_spec: Option<&ChunkLossySpec>,
+        cat_dict: Option<&ChunkCategoricalDict>,
+        reencode_exact: bool,
+        valid_range: ResolvedValidRange,
+        err_map: Option<ErrorMapSpec<'_>>,
+        mut entropy_acc: Option<&mut EvalAcc>,
+        capture_hint: bool,
+    ) -> (
+        Vec<u8>,
+        SubchunkModeStat,
+        bool,
+        BitBreakdown,
+        Option<crate::rev0_lossless_enc::Rev0LosslessTileHint>,
+    ) {
         let lossy_enabled = lossy_spec.is_some();
         let chunk_has_nodata = !matches!(config.nodata, NodataValue::None);
         let sem_cat_dict = cat_dict.filter(|d| d.is_semantic_protected);
@@ -21026,7 +21240,13 @@ pub(crate) mod nd {
             None
         };
 
-        let emit_raw_fallback = |raw_o: &[u64]| -> (Vec<u8>, SubchunkModeStat, bool, BitBreakdown) {
+        let emit_raw_fallback = |raw_o: &[u64]| -> (
+            Vec<u8>,
+            SubchunkModeStat,
+            bool,
+            BitBreakdown,
+            Option<crate::rev0_lossless_enc::Rev0LosslessTileHint>,
+        ) {
             let mut rw = BitWriter::with_capacity_bytes(raw_bytes_cost);
             write_sc_mode(&mut rw, ScMode::Raw, chunk_has_nodata);
             let mut raw_bytes = vec![0u8; raw_payload_bytes];
@@ -21064,7 +21284,8 @@ pub(crate) mod nd {
             let bytes = rw.finish();
             let mut rbd = BitBreakdown::default();
             rbd.raw_bits = bytes.len() * 8;
-            (bytes, SubchunkModeStat::Raw, false, rbd)
+            let hint = capture_hint.then_some(crate::rev0_lossless_enc::Rev0LosslessTileHint::Raw);
+            (bytes, SubchunkModeStat::Raw, false, rbd, hint)
         };
 
         // 1. ALL_NODATA mode (`chunk_has_nodata` is guaranteed true whenever `num_valid == 0 && n > 0`).
@@ -21080,7 +21301,19 @@ pub(crate) mod nd {
             }
             if trial.byte_len() <= raw_bytes_cost {
                 bd.sc_mode_bits = trial.bit_len();
-                return (trial.finish(), SubchunkModeStat::AllNodata, false, bd);
+                let bytes = trial.finish();
+                let hint = if capture_hint {
+                    if nan_payloads_fast.is_empty() {
+                        Some(crate::rev0_lossless_enc::Rev0LosslessTileHint::AllNodata)
+                    } else {
+                        Some(crate::rev0_lossless_enc::Rev0LosslessTileHint::FallbackBytes(
+                            bytes.clone(),
+                        ))
+                    }
+                } else {
+                    None
+                };
+                return (bytes, SubchunkModeStat::AllNodata, false, bd, hint);
             }
         }
 
@@ -21154,7 +21387,19 @@ pub(crate) mod nd {
                 trial.write_bits(const_raw, dtype.bit_width());
                 bd.corner_bits += dtype.bit_width() as usize;
                 if trial.byte_len() <= raw_bytes_cost {
-                    return (trial.finish(), SubchunkModeStat::Constant, false, bd);
+                    let bytes = trial.finish();
+                    let hint = if capture_hint {
+                        if nan_payloads_fast.is_empty() {
+                            Some(crate::rev0_lossless_enc::Rev0LosslessTileHint::Constant)
+                        } else {
+                            Some(crate::rev0_lossless_enc::Rev0LosslessTileHint::FallbackBytes(
+                                bytes.clone(),
+                            ))
+                        }
+                    } else {
+                        None
+                    };
+                    return (bytes, SubchunkModeStat::Constant, false, bd, hint);
                 }
                 bd = BitBreakdown::default();
             }
@@ -21186,7 +21431,11 @@ pub(crate) mod nd {
             bd.mask_bits += pal_m_b;
             bd.float_meta_bits += pal_f_b;
             bd.corner_bits += pal_c_b;
-            return (pal_w.finish(), SubchunkModeStat::Palette, false, bd);
+            let bytes = pal_w.finish();
+            let hint = capture_hint.then(|| {
+                crate::rev0_lossless_enc::Rev0LosslessTileHint::FallbackBytes(bytes.clone())
+            });
+            return (bytes, SubchunkModeStat::Palette, false, bd, hint);
         }
 
         // 2c. On auto-discovered pure categorical chunks (`!is_semantic_protected`):
@@ -21217,7 +21466,11 @@ pub(crate) mod nd {
             bd.mask_bits += pal_m_b;
             bd.float_meta_bits += pal_f_b;
             bd.corner_bits += pal_c_b;
-            return (pal_w.finish(), SubchunkModeStat::Palette, false, bd);
+            let bytes = pal_w.finish();
+            let hint = capture_hint.then(|| {
+                crate::rev0_lossless_enc::Rev0LosslessTileHint::FallbackBytes(bytes.clone())
+            });
+            return (bytes, SubchunkModeStat::Palette, false, bd, hint);
         }
 
         // 3. Bounded-error Lossy Sub-Chunk Mode (`lossy_spec.is_some()`).
@@ -21258,6 +21511,7 @@ pub(crate) mod nd {
                     config,
                     &mut tmp_bd,
                     None,
+                    false,
                 );
             };
             let scalar_max_abs_err = match config.tolerance {
@@ -21297,7 +21551,7 @@ pub(crate) mod nd {
                 if lw.byte_len() <= raw_bytes_cost {
                     bd.sc_mode_bits = 1;
                     bd.residual_bits = lossy_body.bit_len();
-                    return (lw.finish(), SubchunkModeStat::LpLossy, false, bd);
+                    return (lw.finish(), SubchunkModeStat::LpLossy, false, bd, None);
                 } else {
                     let recon_orig = unpermute_slice_owned(recon_perm, sc_shape, &plan.perm);
                     return emit_raw_fallback(&recon_orig);
@@ -21362,7 +21616,7 @@ pub(crate) mod nd {
         let mut best_ent = entropy_acc.as_deref().map(EvalAcc::empty_like);
         let mut best_is_sign_mag =
             float_meta.is_some_and(|m| m.kind == FloatEncodingKind::SignSplitCenteredMag);
-        encode_subchunk_lp_body(
+        let mut best_hint = encode_subchunk_lp_body(
             &mut best_lp,
             vals,
             &valid,
@@ -21381,6 +21635,7 @@ pub(crate) mod nd {
             config,
             &mut best_bd,
             best_ent.as_mut(),
+            capture_hint,
         );
 
         if dtype.is_float()
@@ -21399,7 +21654,7 @@ pub(crate) mod nd {
             let mut tz_trial = BitWriter::with_capacity_bytes(best_lp.byte_len() + 32);
             let mut tz_bd = BitBreakdown::default();
             let mut tz_ent = entropy_acc.as_deref().map(EvalAcc::empty_like);
-            encode_subchunk_lp_body(
+            let tz_hint = encode_subchunk_lp_body(
                 &mut tz_trial,
                 tz_vals,
                 &valid,
@@ -21418,11 +21673,13 @@ pub(crate) mod nd {
                 config,
                 &mut tz_bd,
                 tz_ent.as_mut(),
+                capture_hint,
             );
             if tz_trial.bit_len() < best_lp.bit_len() {
                 best_lp = tz_trial;
                 best_bd = tz_bd;
                 best_ent = tz_ent;
+                best_hint = tz_hint;
             }
         }
 
@@ -21449,7 +21706,7 @@ pub(crate) mod nd {
             let mut sm_trial = BitWriter::with_capacity_bytes(best_lp.byte_len() + 32);
             let mut sm_bd = BitBreakdown::default();
             let mut sm_ent = entropy_acc.as_deref().map(EvalAcc::empty_like);
-            encode_subchunk_lp_body(
+            let sm_hint = encode_subchunk_lp_body(
                 &mut sm_trial,
                 sm_vals,
                 &valid,
@@ -21468,12 +21725,14 @@ pub(crate) mod nd {
                 config,
                 &mut sm_bd,
                 sm_ent.as_mut(),
+                capture_hint,
             );
             if sm_trial.bit_len() < best_lp.bit_len() {
                 best_lp = sm_trial;
                 best_bd = sm_bd;
                 best_ent = sm_ent;
                 best_is_sign_mag = true;
+                best_hint = sm_hint;
             }
         }
 
@@ -21519,7 +21778,7 @@ pub(crate) mod nd {
             let mut bg_trial = BitWriter::with_capacity_bytes(best_lp.byte_len() + 32);
             let mut bg_bd = BitBreakdown::default();
             let mut bg_ent = entropy_acc.as_deref().map(EvalAcc::empty_like);
-            encode_subchunk_lp_body(
+            let bg_hint = encode_subchunk_lp_body(
                 &mut bg_trial,
                 fg_vals,
                 &valid,
@@ -21538,6 +21797,7 @@ pub(crate) mod nd {
                 config,
                 &mut bg_bd,
                 bg_ent.as_mut(),
+                capture_hint,
             );
             if bg_trial.bit_len() < best_lp.bit_len() {
                 best_lp = bg_trial;
@@ -21545,6 +21805,7 @@ pub(crate) mod nd {
                 best_ent = bg_ent;
                 best_is_sign_mag =
                     fg_fmeta.is_some_and(|m| m.kind == FloatEncodingKind::SignSplitCenteredMag);
+                best_hint = bg_hint;
             }
 
             if dtype.is_float()
@@ -21563,7 +21824,7 @@ pub(crate) mod nd {
                 let mut bg_tz_trial = BitWriter::with_capacity_bytes(best_lp.byte_len() + 32);
                 let mut bg_tz_bd = BitBreakdown::default();
                 let mut bg_tz_ent = entropy_acc.as_deref().map(EvalAcc::empty_like);
-                encode_subchunk_lp_body(
+                let bg_tz_hint = encode_subchunk_lp_body(
                     &mut bg_tz_trial,
                     tz_vals,
                     &valid,
@@ -21582,12 +21843,14 @@ pub(crate) mod nd {
                     config,
                     &mut bg_tz_bd,
                     bg_tz_ent.as_mut(),
+                    capture_hint,
                 );
                 if bg_tz_trial.bit_len() < best_lp.bit_len() {
                     best_lp = bg_tz_trial;
                     best_bd = bg_tz_bd;
                     best_ent = bg_tz_ent;
                     best_is_sign_mag = false;
+                    best_hint = bg_tz_hint;
                 }
             }
 
@@ -21614,7 +21877,7 @@ pub(crate) mod nd {
                 let mut sm_bg_trial = BitWriter::with_capacity_bytes(best_lp.byte_len() + 32);
                 let mut sm_bg_bd = BitBreakdown::default();
                 let mut sm_bg_ent = entropy_acc.as_deref().map(EvalAcc::empty_like);
-                encode_subchunk_lp_body(
+                let sm_bg_hint = encode_subchunk_lp_body(
                     &mut sm_bg_trial,
                     sm_vals,
                     &valid,
@@ -21633,12 +21896,14 @@ pub(crate) mod nd {
                     config,
                     &mut sm_bg_bd,
                     sm_bg_ent.as_mut(),
+                    capture_hint,
                 );
                 if sm_bg_trial.bit_len() < best_lp.bit_len() {
                     best_lp = sm_bg_trial;
                     best_bd = sm_bg_bd;
                     best_ent = sm_bg_ent;
                     best_is_sign_mag = true;
+                    best_hint = sm_bg_hint;
                 }
             }
         }
@@ -21665,7 +21930,11 @@ pub(crate) mod nd {
                 bd.mask_bits += pal_m_b;
                 bd.float_meta_bits += pal_f_b;
                 bd.corner_bits += pal_c_b;
-                return (pal_w.finish(), SubchunkModeStat::Palette, false, bd);
+                let bytes = pal_w.finish();
+                let hint = capture_hint.then(|| {
+                    crate::rev0_lossless_enc::Rev0LosslessTileHint::FallbackBytes(bytes.clone())
+                });
+                return (bytes, SubchunkModeStat::Palette, false, bd, hint);
             }
         }
 
@@ -21680,7 +21949,25 @@ pub(crate) mod nd {
             writer.append_bitwriter(&best_lp);
             let out_bytes = writer.finish();
             if out_bytes.len() <= raw_bytes_cost {
-                return (out_bytes, SubchunkModeStat::LpLossless, best_is_sign_mag, bd);
+                let hint = if capture_hint {
+                    match best_hint {
+                        Some(h) => Some(crate::rev0_lossless_enc::Rev0LosslessTileHint::Lp(h)),
+                        None => Some(
+                            crate::rev0_lossless_enc::Rev0LosslessTileHint::FallbackBytes(
+                                out_bytes.clone(),
+                            ),
+                        ),
+                    }
+                } else {
+                    None
+                };
+                return (
+                    out_bytes,
+                    SubchunkModeStat::LpLossless,
+                    best_is_sign_mag,
+                    bd,
+                    hint,
+                );
             }
         }
 
@@ -22211,6 +22498,344 @@ pub(crate) mod nd {
     }
 
     /// Encode an arbitrary ND C-contiguous little-endian byte buffer into a self-describing `LPCodec2` chunk.
+    pub(crate) fn plan_lossless_chunk(
+        data: &[u8],
+        dtype: Dtype,
+        shape: &[usize],
+        config: &EncodeConfig,
+    ) -> Result<crate::rev0_lossless_enc::Rev0LosslessChunkPlanHint, LpcodecError> {
+        let dtype = dtype.canonicalize()?;
+        let norm_nodata = config.nodata.normalize_for_dtype(dtype);
+        let mut owned_cfg: Option<EncodeConfig> = None;
+        if norm_nodata != config.nodata {
+            let mut c = config.clone();
+            c.nodata = norm_nodata;
+            owned_cfg = Some(c);
+        }
+        let config = owned_cfg.as_ref().unwrap_or(config);
+        let num_elems = checked_num_elements(shape)?;
+        let ndim = shape.len();
+        let (cat_dict, is_pure_cat_chunk, cat_p_eq) = resolve_chunk_categorical_dict(
+            data,
+            dtype,
+            shape,
+            config.nodata,
+            &config.categorical_values,
+            config.preserve_signed_zero,
+            false,
+            config.palette_subchunk,
+            config.float_mode.is_bit_exact(),
+            config.num_threads,
+        )?;
+        let sem_cat_dict = cat_dict.as_ref().filter(|d| d.is_semantic_protected);
+        let resolved_valid_range = config.valid_range.resolve(dtype)?;
+        let mut sc_shape = match &config.subchunk_shape {
+            Some(s) => s.clone(),
+            None => match config.subchunk_policy {
+                SubchunkPolicy::Symmetric => {
+                    let mut capped = shape.to_vec();
+                    if let Some(max_sc) = &config.max_subchunk_shape {
+                        for d in 0..ndim {
+                            if max_sc[d] >= 1 {
+                                capped[d] = capped[d].min(max_sc[d]);
+                            }
+                        }
+                    }
+                    compute_subchunk_shape(&capped, config.subchunk_target_elems)
+                }
+                SubchunkPolicy::CorrelationAware => {
+                    if is_pure_cat_chunk && !cat_p_eq.is_empty() {
+                        compute_equality_subchunk_shape(
+                            shape,
+                            &cat_p_eq,
+                            config.subchunk_target_elems,
+                            config.max_subchunk_shape.as_deref(),
+                        )
+                    } else {
+                        compute_subchunk_shape_corr_aware_inner(
+                            data,
+                            dtype,
+                            shape,
+                            config.nodata,
+                            config.subchunk_target_elems,
+                            config.mag_corr_probe,
+                            config.max_subchunk_shape.as_deref(),
+                        )
+                    }
+                }
+            },
+        };
+        if let Some(max_sc) = &config.max_subchunk_shape
+            && config.subchunk_shape.is_none()
+        {
+            for d in 0..ndim {
+                if max_sc[d] >= 1 {
+                    sc_shape[d] = sc_shape[d].min(max_sc[d]);
+                }
+            }
+        }
+        let full_strides = if num_elems > 0 {
+            compute_strides(shape)
+        } else {
+            vec![0usize; ndim]
+        };
+        let grid = SubchunkGrid::new(shape, &sc_shape)?;
+        let num_tiles = grid.total_tiles();
+        let chosen_plan = if num_elems == 0 {
+            match &config.order_strategy {
+                OrderStrategy::Fixed(p) => {
+                    p.validate(ndim)?;
+                    p.clone()
+                }
+                _ => DimPlan::identity(ndim),
+            }
+        } else if is_pure_cat_chunk
+            && !cat_p_eq.is_empty()
+            && !matches!(config.order_strategy, OrderStrategy::Fixed(_))
+        {
+            DimPlan::from_perm(select_equality_axis_perm(shape, &cat_p_eq))?
+        } else {
+            let use_fast_corr = matches!(config.order_strategy, OrderStrategy::GreedyCorr)
+                || (matches!(config.order_strategy, OrderStrategy::GreedyForward)
+                    && config.effort == Effort::Fast);
+            if use_fast_corr {
+                let idxs = select_sample_tile_indices(num_tiles, config.order_sample_subchunks);
+                let mut samples = Vec::with_capacity(idxs.len());
+                for idx in idxs {
+                    let (origin, clipped) = grid.tile_at(idx);
+                    let raw =
+                        extract_subchunk_raw(data, dtype, shape, &full_strides, &origin, &clipped);
+                    let (vals, valid, _) =
+                        map_subchunk_for_order_probe(&raw, dtype, config.nodata, config.float_mode);
+                    if valid.iter().any(|&v| v) {
+                        samples.push((vals, valid, clipped));
+                    }
+                }
+                select_order_greedy_corr(&samples, ndim)
+            } else {
+                match &config.order_strategy {
+                    OrderStrategy::Fixed(p) => {
+                        p.validate(ndim)?;
+                        p.clone()
+                    }
+                    OrderStrategy::GreedyCorr => unreachable!(),
+                    OrderStrategy::GreedyForward => {
+                        let cap_samples = if config.effort == Effort::Best {
+                            config.order_sample_subchunks
+                        } else {
+                            config.order_sample_subchunks.min(4)
+                        };
+                        let idxs = select_sample_tile_indices(num_tiles, cap_samples);
+                        let mut raw_samples = Vec::with_capacity(idxs.len());
+                        let mut mapped_samples = Vec::with_capacity(idxs.len());
+                        for idx in idxs {
+                            let (origin, clipped) = grid.tile_at(idx);
+                            let raw = extract_subchunk_raw(
+                                data,
+                                dtype,
+                                shape,
+                                &full_strides,
+                                &origin,
+                                &clipped,
+                            );
+                            let (vals, valid, eff_w) = map_subchunk_for_order_probe(
+                                &raw,
+                                dtype,
+                                config.nodata,
+                                config.float_mode,
+                            );
+                            if valid.iter().any(|&v| v) {
+                                raw_samples.push((raw, clipped.clone()));
+                                mapped_samples.push((vals, valid, clipped, eff_w));
+                            }
+                        }
+                        let (plan, _) = select_order_greedy_forward(
+                            &raw_samples,
+                            &mapped_samples,
+                            ndim,
+                            dtype,
+                            config,
+                        );
+                        plan
+                    }
+                    OrderStrategy::Exhaustive => {
+                        let idxs =
+                            select_sample_tile_indices(num_tiles, config.order_sample_subchunks);
+                        let mut samples = Vec::with_capacity(idxs.len());
+                        for &idx in &idxs {
+                            let (origin, clipped) = grid.tile_at(idx);
+                            let raw = extract_subchunk_raw(
+                                data,
+                                dtype,
+                                shape,
+                                &full_strides,
+                                &origin,
+                                &clipped,
+                            );
+                            samples.push((raw, clipped));
+                        }
+                        let (plan, _) = select_order_exhaustive(&samples, ndim, dtype, config);
+                        plan
+                    }
+                }
+            }
+        };
+        let chunk_int_mult: Option<u64> = if !dtype.is_float()
+            && config.int_gcd_scale
+            && dtype.bit_width() >= 2
+            && num_elems >= 8
+        {
+            probe_chunk_int_mult(data, dtype, num_elems, config.nodata, sem_cat_dict)
+        } else {
+            None
+        };
+        let lab_ovr = LabResearchOverrides::from_config(config);
+        let hdr_stub = write_chunk_header_and_knot(
+            dtype,
+            shape,
+            &sc_shape,
+            &chosen_plan,
+            config.nodata,
+            lab_ovr,
+            false,
+            None,
+            None,
+            true,
+            ResolvedValidRange::default(),
+            chunk_int_mult,
+            cat_dict.as_ref(),
+            num_tiles,
+            DirWidth::U32,
+            0,
+        )?;
+        let (has_cat_dict, cat_symbols, cat_is_sem) = match cat_dict {
+            Some(cd) => (true, cd.symbols, cd.is_semantic_protected),
+            None => (false, Vec::new(), false),
+        };
+        Ok(crate::rev0_lossless_enc::Rev0LosslessChunkPlanHint {
+            hdr_stub,
+            sc_shape,
+            perm: chosen_plan.perm,
+            groups: chosen_plan.groups,
+            chunk_int_mult,
+            has_cat_dict,
+            cat_symbols,
+            cat_is_sem,
+            vr_min: resolved_valid_range.min_raw,
+            vr_max: resolved_valid_range.max_raw,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn choose_lossless_tile_hint(
+        raw_orig: &[u64],
+        origin: &[usize],
+        clipped: &[usize],
+        full_shape: &[usize],
+        full_strides: &[usize],
+        plan: &crate::rev0_lossless_enc::Rev0LosslessChunkPlanHint,
+        dtype: Dtype,
+        config: &EncodeConfig,
+    ) -> crate::rev0_lossless_enc::Rev0LosslessTileHint {
+        let dtype = dtype.canonicalize().unwrap_or(dtype);
+        let norm_nodata = config.nodata.normalize_for_dtype(dtype);
+        let mut owned_cfg: Option<EncodeConfig> = None;
+        if norm_nodata != config.nodata {
+            let mut c = config.clone();
+            c.nodata = norm_nodata;
+            owned_cfg = Some(c);
+        }
+        let config = owned_cfg.as_ref().unwrap_or(config);
+        let dplan = DimPlan {
+            perm: plan.perm.clone(),
+            groups: plan.groups.clone(),
+        };
+        let cdict = if plan.has_cat_dict {
+            ChunkCategoricalDict::from_ordered_symbols(
+                plan.cat_symbols.clone(),
+                dtype,
+                plan.cat_is_sem,
+            )
+            .ok()
+        } else {
+            None
+        };
+        let (bytes, _, _, _, hint_opt) = encode_one_subchunk_inner(
+            raw_orig,
+            origin,
+            clipped,
+            full_shape,
+            full_strides,
+            &dplan,
+            dtype,
+            config,
+            None,
+            plan.chunk_int_mult,
+            None,
+            cdict.as_ref(),
+            false,
+            ResolvedValidRange::default(),
+            None,
+            None,
+            true,
+        );
+        hint_opt.unwrap_or(crate::rev0_lossless_enc::Rev0LosslessTileHint::FallbackBytes(
+            bytes,
+        ))
+    }
+
+    pub(super) fn write_lossless_header(
+        dtype: Dtype,
+        shape: &[usize],
+        plan: &crate::rev0_lossless_enc::Rev0LosslessChunkPlanHint,
+        config: &EncodeConfig,
+        num_tiles: usize,
+        dir_width: DirWidth,
+        payload_bytes: usize,
+    ) -> Result<Vec<u8>, LpcodecError> {
+        let dtype = dtype.canonicalize()?;
+        let norm_nodata = config.nodata.normalize_for_dtype(dtype);
+        let mut owned_cfg: Option<EncodeConfig> = None;
+        if norm_nodata != config.nodata {
+            let mut c = config.clone();
+            c.nodata = norm_nodata;
+            owned_cfg = Some(c);
+        }
+        let config = owned_cfg.as_ref().unwrap_or(config);
+        let dplan = DimPlan {
+            perm: plan.perm.clone(),
+            groups: plan.groups.clone(),
+        };
+        let cdict = if plan.has_cat_dict {
+            Some(ChunkCategoricalDict::from_ordered_symbols(
+                plan.cat_symbols.clone(),
+                dtype,
+                plan.cat_is_sem,
+            )?)
+        } else {
+            None
+        };
+        let lab_ovr = LabResearchOverrides::from_config(config);
+        write_chunk_header_and_knot(
+            dtype,
+            shape,
+            &plan.sc_shape,
+            &dplan,
+            config.nodata,
+            lab_ovr,
+            false,
+            None,
+            None,
+            true,
+            ResolvedValidRange::default(),
+            plan.chunk_int_mult,
+            cdict.as_ref(),
+            num_tiles,
+            dir_width,
+            payload_bytes,
+        )
+    }
+
     pub(crate) fn encode_array(
         data: &[u8],
         dtype: Dtype,
@@ -32634,6 +33259,72 @@ pub(crate) mod bridge {
                 "unexpected encoder hint panic caught",
             )),
         }
+    }
+
+    pub(crate) fn plan_lossless_chunk_rev0_outside(
+        data: &[u8],
+        dtype: crate::dtype::Dtype,
+        shape: &[usize],
+        config: &crate::nd::EncodeConfig,
+    ) -> Result<crate::rev0_lossless_enc::Rev0LosslessChunkPlanHint, crate::error::LpcodecError> {
+        guard_hint(|| {
+            let cfg = conv_config(config, None);
+            super::nd::plan_lossless_chunk(data, conv_base_dtype(dtype), shape, &cfg)
+                .map_err(conv_err)
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn choose_lossless_tile_hint_outside(
+        raw_orig: &[u64],
+        origin: &[usize],
+        clipped: &[usize],
+        full_shape: &[usize],
+        full_strides: &[usize],
+        plan: &crate::rev0_lossless_enc::Rev0LosslessChunkPlanHint,
+        dtype: crate::dtype::Dtype,
+        config: &crate::nd::EncodeConfig,
+    ) -> crate::rev0_lossless_enc::Rev0LosslessTileHint {
+        let cfg = conv_config(config, None);
+        super::nd::choose_lossless_tile_hint(
+            raw_orig,
+            origin,
+            clipped,
+            full_shape,
+            full_strides,
+            plan,
+            conv_base_dtype(dtype),
+            &cfg,
+        )
+    }
+
+    pub(crate) fn write_lossless_header_rev0_outside(
+        dtype: crate::dtype::Dtype,
+        shape: &[usize],
+        plan: &crate::rev0_lossless_enc::Rev0LosslessChunkPlanHint,
+        config: &crate::nd::EncodeConfig,
+        num_tiles: usize,
+        dir_width: crate::rev0_prim::DirWidth,
+        payload_bytes: usize,
+    ) -> Result<Vec<u8>, crate::error::LpcodecError> {
+        guard_hint(|| {
+            let cfg = conv_config(config, None);
+            let dw = match dir_width {
+                crate::rev0_prim::DirWidth::U8 => super::nd::DirWidth::U8,
+                crate::rev0_prim::DirWidth::U16 => super::nd::DirWidth::U16,
+                crate::rev0_prim::DirWidth::U32 => super::nd::DirWidth::U32,
+            };
+            super::nd::write_lossless_header(
+                conv_base_dtype(dtype),
+                shape,
+                plan,
+                &cfg,
+                num_tiles,
+                dw,
+                payload_bytes,
+            )
+            .map_err(conv_err)
+        })
     }
 
     pub(crate) fn encode_chunk_rev0_outside(
