@@ -45,7 +45,7 @@ No verification tool proves everything about a physical software system. The two
 
 ## 2. Architecture of the Proofs
 
-Five design choices keep the ~50,000-line Verus proof modular, fast to check (~2m 48s for the entire crate), and independent of hardware floating-point quirks:
+Five design choices keep the ~135,000-line Verus proof (`~170,000` total lines in `crates/lpcodec/src/`, including `~35,000` lines of untrusted encoder heuristics in `rev0_enc_engine.rs`) modular, fast to check (`~3m 35s` for the entire crate), and independent of hardware floating-point quirks:
 
 1. **Decompressor-defined specification (`spec_decode_array` & `spec_decode_array_rev0` as sole format authority):**
    Rather than specifying both an encoder and a decoder and trying to prove two complex state machines inverse to each other, `"LPCodec2"` specifies **only decoding** as pure, total, integer-only mathematical functions over byte sequences (`Seq<u8>`), matching [docs/format_spec.md](./format_spec.md) bit-for-bit. The executable decoder is proved both *sound* (`Ok` implies `spec == Some`) and *complete* (`Err` implies `spec == None`), and the encoder proves that `spec_decode_array(encoded)` recovers the input (lossless) or satisfies the exact error and dither-integrity predicates (lossy), backed by a constructive `CHUNK_MODE_RAW` / `float_rel_dither_elem_exec` total fallback so encoding can never fail on valid inputs.
