@@ -14558,6 +14558,305 @@ pub open spec fn spec_decode_dir_tile_rev0(
     }
 }
 
+/// Fused Revision-0 sub-chunk decoder + unpermute + LE byte packer for standard `Dtype`s.
+/// Eliminates the intermediate `unpermute_tile_u64_rev0` (`128 KiB/tile`) allocation and copy
+/// pass on non-identity `dim_order` tiles while proving byte-exact equivalence to
+/// `u64_elems_to_le_bytes_spec(spec_decode_one_subchunk_rev0(...), bdt)`.
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(120))]
+pub(crate) fn decode_one_subchunk_packed_rev0(
+    sc_bytes: &[u8],
+    origin: &[usize],
+    clipped: &[usize],
+    full_strides: &[usize],
+    hdr: &Rev0TileHdr,
+    bdt: Dtype,
+) -> (res: Result<(Vec<u8>, usize, Ghost<Seq<u64>>), LpcodecError>)
+    requires
+        hdr.wf(),
+        hdr.dtype == Rev0Dtype::from_base_dtype_spec(bdt),
+        origin@.len() == hdr.ndim,
+        clipped@.len() == hdr.ndim,
+        full_strides@.len() == hdr.ndim,
+    ensures
+        match res {
+            Ok((packed, n_tile, raw_g)) => {
+                n_tile == raw_g@.len()
+                && raw_g@.len() as nat == shape_prod_spec(clipped@, clipped@.len() as int)
+                && raw_g@.len() <= (isize::MAX as usize) / 8
+                && (forall|k: int| 0 <= k < raw_g@.len() ==> (#[trigger] raw_g@[k] & hdr.dtype.width_mask_spec()) == raw_g@[k])
+                && packed@ == crate::tile_proof::u64_elems_to_le_bytes_spec(raw_g@, bdt)
+                && spec_decode_one_subchunk_rev0(
+                    sc_bytes@,
+                    origin@,
+                    clipped@,
+                    full_strides@,
+                    hdr.spec_view(),
+                ) == Some(raw_g@)
+            }
+            Err(_) => {
+                spec_decode_one_subchunk_rev0(
+                    sc_bytes@,
+                    origin@,
+                    clipped@,
+                    full_strides@,
+                    hdr.spec_view(),
+                ).is_none()
+            }
+        },
+{
+    proof { reveal(spec_decode_one_subchunk_rev0); }
+    let n = checked_shape_product_rev0(clipped)?;
+    if n > (isize::MAX as usize) / 8 {
+        return Err(LpcodecError::InvalidHeader("subchunk exceeds allocation limit"));
+    }
+    if sc_bytes.len() > (usize::MAX / 8) {
+        return Err(LpcodecError::InvalidHeader("subchunk exceeds bit-index limit"));
+    }
+    let dt = hdr.dtype;
+    let nodata = hdr.nodata;
+    let chunk_has_nd = !matches!(nodata, NodataValue::None);
+    let mut reader = BitReader::new(sc_bytes);
+    let sc_mode = read_sc_mode_rev0(&mut reader, chunk_has_nd)?;
+
+    if matches!(sc_mode, Rev0ScMode::Raw) {
+        let off = reader.align_to_byte_offset()?;
+        let raw_slice = &sc_bytes[off..];
+        proof {
+            assert(raw_slice@ =~= sc_bytes@.subrange(off as int, sc_bytes@.len() as int));
+            assert((n as nat) * (bdt.byte_width_spec() as nat) <= usize::MAX as nat) by (nonlinear_arith)
+                requires n <= (isize::MAX as usize) / 8, 1 <= bdt.byte_width_spec() <= 8;
+        }
+        let out = decode_raw_packed_slice_rev0(
+            raw_slice,
+            dt,
+            nodata,
+            &hdr.cat_dict,
+            hdr.valid_range,
+            n,
+        )?;
+        let packed = crate::tile_proof::pack_u64_to_le_bytes(out.as_slice(), bdt);
+        return Ok((packed, n, Ghost(out@)));
+    }
+
+    let eff_shape = hdr.plan.effective_shape_checked_wf(clipped)?;
+    if eff_shape.len() > 15 {
+        return Err(LpcodecError::InvalidHeader("effective shape exceeds 15D"));
+    }
+    let n_eff = checked_shape_product_rev0(eff_shape.as_slice())?;
+    if n_eff != n {
+        return Err(LpcodecError::InvalidHeader("effective shape product mismatch"));
+    }
+
+    let perm_slice = hdr.plan.perm();
+    let perm_raw: Vec<u64> = match sc_mode {
+        Rev0ScMode::AllNodata => decode_all_nodata_subchunk_rev0(&mut reader, n, dt, nodata)?,
+        Rev0ScMode::Palette => decode_palette_subchunk_rev0(
+            &mut reader,
+            n,
+            eff_shape.as_slice(),
+            dt,
+            nodata,
+            &hdr.cat_dict,
+        )?,
+        Rev0ScMode::Constant => decode_constant_subchunk_rev0(
+            &mut reader,
+            n,
+            eff_shape.as_slice(),
+            dt,
+            nodata,
+        )?,
+        Rev0ScMode::Lp => {
+            let is_lossy =
+                chunk_lp_uses_lossy_subchunk_rev0(&hdr.lossy_spec, dt, hdr.chunk_key);
+            if is_lossy {
+                let lspec = match &hdr.lossy_spec {
+                    Some(s) => s,
+                    None => return Err(LpcodecError::InvalidHeader("missing ChunkLossySpec")),
+                };
+                let r64_perm_opt: Option<Vec<u64>> = match hdr.chunk_key {
+                    Some(ck) => {
+                        let rv = fill_subchunk_global_r64_perm_rev0(
+                            ck,
+                            full_strides,
+                            origin,
+                            clipped,
+                            perm_slice,
+                            n,
+                        )?;
+                        Some(rv)
+                    }
+                    None => None,
+                };
+                decode_lossy_lp_subchunk_rev0(
+                    &mut reader,
+                    n,
+                    origin,
+                    clipped,
+                    perm_slice,
+                    eff_shape.as_slice(),
+                    dt,
+                    nodata,
+                    lspec,
+                    hdr.valid_range,
+                    hdr.allow_lossy_bg,
+                    &hdr.cat_dict,
+                    r64_perm_opt,
+                )?
+            } else {
+                decode_lossless_lp_subchunk_rev0(
+                    &mut reader,
+                    n,
+                    eff_shape.as_slice(),
+                    dt,
+                    nodata,
+                    &hdr.cat_dict,
+                    hdr.chunk_int_mult,
+                )?
+            }
+        }
+        Rev0ScMode::Raw => {
+            return Err(LpcodecError::InvalidHeader("unreachable raw mode"));
+        }
+    };
+
+    reader.finish_exact()?;
+    let perm_clamped: Vec<u64> = if hdr.valid_range.is_none() && matches!(sc_mode, Rev0ScMode::Lp) {
+        perm_raw
+    } else {
+        apply_post_clamp_vec_rev0(perm_raw.as_slice(), dt, nodata, &hdr.cat_dict, hdr.valid_range)
+    };
+    proof {
+        assert((n as nat) * (bdt.byte_width_spec() as nat) <= usize::MAX as nat) by (nonlinear_arith)
+            requires n <= (isize::MAX as usize) / 8, 1 <= bdt.byte_width_spec() <= 8;
+        if n > 0 {
+            crate::decoder::lemma_shape_prod_nonzero_all_pos_pub(clipped@, clipped@.len() as int);
+            crate::order::lemma_shape_prod_eq_suffix_prod(clipped@);
+        }
+    }
+    let packed = match crate::order::unpermute_and_pack_u64_checked(
+        perm_clamped.as_slice(),
+        clipped,
+        perm_slice,
+        bdt,
+    ) {
+        Ok(p) => p,
+        Err(e) => {
+            proof { assert(false); }
+            return Err(e);
+        }
+    };
+    let ghost out_orig = unpermute_tile_u64_rev0_spec(perm_raw@, clipped@, perm_slice@);
+    let ghost cd_view = match hdr.cat_dict {
+        Some(ref cd) => Some(cd.spec_view()),
+        None => None,
+    };
+    let ghost out_clamped = Seq::new(out_orig.len(), |i: int| {
+        elem_post_clamp_rev0_spec(dt, nodata, cd_view, hdr.valid_range, out_orig[i])
+    });
+    proof {
+        let wm = dt.width_mask_spec();
+        if n > 0 {
+            assert forall|k: int| 0 <= k < n implies
+                #[trigger] crate::order::unpermute_u64_spec(perm_clamped@, clipped@, perm_slice@)[k] == out_clamped[k]
+                && (out_clamped[k] & wm) == out_clamped[k]
+            by {
+                let p_idx = crate::order::lemma_perm_to_orig_surjective(clipped@, perm_slice@, k as nat);
+                assert(out_orig[k] == perm_raw@[p_idx as int]);
+                assert(crate::order::unpermute_u64_spec(perm_clamped@, clipped@, perm_slice@)[k] == perm_clamped@[p_idx as int]);
+                if hdr.valid_range.min_raw.is_none() && hdr.valid_range.max_raw.is_none() && matches!(sc_mode, Rev0ScMode::Lp) {
+                    assert((perm_raw@[p_idx as int] & wm) == perm_raw@[p_idx as int]);
+                    assert(elem_post_clamp_rev0_spec(dt, nodata, cd_view, hdr.valid_range, perm_raw@[p_idx as int]) == perm_raw@[p_idx as int]);
+                } else {
+                    assert(perm_clamped@[p_idx as int] == elem_post_clamp_rev0_spec(dt, nodata, cd_view, hdr.valid_range, perm_raw@[p_idx as int]));
+                }
+            };
+            assert(crate::order::unpermute_u64_spec(perm_clamped@, clipped@, perm_slice@) =~= out_clamped);
+        } else {
+            assert(crate::order::unpermute_u64_spec(perm_clamped@, clipped@, perm_slice@) =~= out_clamped);
+            crate::tile_proof::lemma_u64_elems_to_le_bytes_len(out_clamped, bdt);
+            assert(packed@ =~= crate::tile_proof::u64_elems_to_le_bytes_spec(out_clamped, bdt));
+        }
+        match spec_decode_one_subchunk_rev0(sc_bytes@, origin@, clipped@, full_strides@, hdr.spec_view()) {
+            Some(sp_out) => { assert(sp_out =~= out_clamped); }
+            None => { assert(false); }
+        }
+    }
+    Ok((packed, n, Ghost(out_clamped)))
+}
+
+pub(crate) fn decode_dir_tile_packed_rev0(
+    sc_bytes: &[u8],
+    origin: &[usize],
+    clipped: &[usize],
+    full_strides: &[usize],
+    hdr: &Rev0TileHdr,
+    bdt: Dtype,
+) -> (res: Result<(Vec<u8>, usize, Ghost<Seq<u64>>), LpcodecError>)
+    requires
+        hdr.wf(),
+        hdr.dtype == Rev0Dtype::from_base_dtype_spec(bdt),
+        origin@.len() == hdr.ndim,
+        clipped@.len() == hdr.ndim,
+        full_strides@.len() == hdr.ndim,
+    ensures
+        match res {
+            Ok((packed, n_tile, raw_g)) => {
+                n_tile == raw_g@.len()
+                && raw_g@.len() as nat == shape_prod_spec(clipped@, clipped@.len() as int)
+                && raw_g@.len() <= (isize::MAX as usize) / 8
+                && (forall|k: int| 0 <= k < raw_g@.len() ==> (#[trigger] raw_g@[k] & hdr.dtype.width_mask_spec()) == raw_g@[k])
+                && packed@ == crate::tile_proof::u64_elems_to_le_bytes_spec(raw_g@, bdt)
+                && spec_decode_dir_tile_rev0(
+                    sc_bytes@,
+                    origin@,
+                    clipped@,
+                    full_strides@,
+                    hdr.spec_view(),
+                ) == Some(raw_g@)
+            }
+            Err(_) => {
+                spec_decode_dir_tile_rev0(
+                    sc_bytes@,
+                    origin@,
+                    clipped@,
+                    full_strides@,
+                    hdr.spec_view(),
+                ).is_none()
+            }
+        },
+{
+    proof { reveal(spec_decode_dir_tile_rev0); }
+    if hdr.chunk_is_raw {
+        let n = checked_shape_product_rev0(clipped)?;
+        if n > (isize::MAX as usize) / 8 {
+            return Err(LpcodecError::InvalidHeader("raw tile exceeds allocation limit"));
+        }
+        let none_cd: Option<Rev0CategoricalDict> = None;
+        let vr_none = ResolvedValidRange {
+            min_raw: None,
+            max_raw: None,
+        };
+        proof {
+            assert(vr_none.wf(hdr.dtype));
+            assert((n as nat) * (bdt.byte_width_spec() as nat) <= usize::MAX as nat) by (nonlinear_arith)
+                requires n <= (isize::MAX as usize) / 8, 1 <= bdt.byte_width_spec() <= 8;
+        }
+        let out = decode_raw_packed_slice_rev0(
+            sc_bytes,
+            hdr.dtype,
+            NodataValue::None,
+            &none_cd,
+            vr_none,
+            n,
+        )?;
+        let packed = crate::tile_proof::pack_u64_to_le_bytes(out.as_slice(), bdt);
+        Ok((packed, n, Ghost(out@)))
+    } else {
+        decode_one_subchunk_packed_rev0(sc_bytes, origin, clipped, full_strides, hdr, bdt)
+    }
+}
+
 pub(crate) fn decode_dir_tile_rev0(
     sc_bytes: &[u8],
     origin: &[usize],

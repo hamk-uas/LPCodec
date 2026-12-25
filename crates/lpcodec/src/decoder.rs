@@ -1299,6 +1299,64 @@ pub(crate) fn decode_dir_tile_fast_exec(
     Ok(out)
 }
 
+/// Fused fast-path tile decoder + unpermute + LE byte packer for `decode_array_with_threads`.
+#[inline]
+pub(crate) fn decode_dir_tile_packed_fast_exec(
+    dir: &ChunkDirectory,
+    tid: usize,
+    origin: &[usize],
+    clipped: &[usize],
+    full_strides: &[usize],
+    sc_bytes: &[u8],
+) -> (res: Result<(Vec<u8>, usize, Ghost<Seq<u64>>), LpcodecError>)
+    requires
+        dir.wf_spec(),
+        dir.num_elems_spec() > 0,
+        tid < dir.sc_lens_spec().len(),
+        origin@ == crate::tile_proof::grid_tile_origin_spec(
+            dir.grid_dims_spec(), dir.clamped_sc_spec(), tid as nat,
+        ),
+        clipped@.len() == dir.shape_spec().len(),
+        full_strides@.len() == dir.shape_spec().len(),
+        forall|d: int| 0 <= d < dir.shape_spec().len() ==>
+            #[trigger] full_strides@[d] as nat == crate::order::shape_suffix_prod(dir.shape_spec(), d + 1),
+    ensures
+        match res {
+            Ok((packed, n_tile, raw_g)) => {
+                n_tile == raw_g@.len()
+                && raw_g@.len() as nat == shape_prod_spec(clipped@, clipped@.len() as int)
+                && raw_g@.len() <= (isize::MAX as usize) / 8
+                && (forall|k: int| 0 <= k < raw_g@.len() ==>
+                    (#[trigger] raw_g@[k] & dir.dtype_spec().width_mask_spec()) == raw_g@[k])
+                && packed@ == crate::tile_proof::u64_elems_to_le_bytes_spec(raw_g@, dir.dtype_spec())
+                && spec_decode_plan_tile(dir.to_spec(), tid, clipped@, sc_bytes@) == Some(raw_g@)
+            }
+            Err(_) => spec_decode_plan_tile(dir.to_spec(), tid, clipped@, sc_bytes@).is_none(),
+        },
+{
+    let _ = dir.sc_lens.len();
+    proof {
+        assert(full_strides@ =~= Seq::new(dir.shape_spec().len(), |d: int| {
+            crate::order::shape_suffix_prod(dir.shape_spec(), d + 1) as usize
+        }));
+    }
+    let (packed, n_tile, raw_g) = crate::rev0_subchunk::decode_dir_tile_packed_rev0(
+        sc_bytes,
+        origin,
+        clipped,
+        full_strides,
+        &dir.tile_hdr,
+        dir.dtype,
+    )?;
+    proof {
+        assert(sub(1u64 << 8u32, 1u64) == 0xFFu64) by (bit_vector);
+        assert(sub(1u64 << 16u32, 1u64) == 0xFFFFu64) by (bit_vector);
+        assert(sub(1u64 << 32u32, 1u64) == 0xFFFF_FFFFu64) by (bit_vector);
+        assert(dir.tile_hdr.dtype.width_mask_spec() == dir.dtype_spec().width_mask_spec());
+    }
+    Ok((packed, n_tile, raw_g))
+}
+
 /// Pure tile-level reader-side `out_dtype` conversion specification over `ChunkHeaderSpec`:
 /// preserves unclipped `i128` signed subtractive-dither foreground values (`int_dither_recon_wide_rev0`)
 /// when widening/converting integer chunks without `ValidRange`, and equals `spec_cast_tile_elems`
@@ -3455,7 +3513,7 @@ fn decode_subchunks_parallel(
                 proof {
                     assert(sc_slice@ =~= encoded@.subrange(b.off as int, sc_end as int));
                 }
-                let raw = decode_dir_tile_fast_exec(
+                let (packed, n_tile, raw_g) = decode_dir_tile_packed_fast_exec(
                     dir,
                     si_base + bi,
                     os,
@@ -3463,17 +3521,10 @@ fn decode_subchunks_parallel(
                     full_strides,
                     sc_slice,
                 )?;
-                let n_tile = raw.len();
                 proof {
                     crate::order::lemma_shape_prod_eq_suffix_prod(cs@);
-                    crate::order::lemma_suffix_prod_mono_pointwise(cs@, dir.shape@, 0);
-                    assert(n_tile <= dir.num_elems);
-                    assert((n_tile as nat) * (dtype_v.byte_width_spec() as nat) <= (dir.num_elems as nat) * (dtype_v.byte_width_spec() as nat))
-                        by (nonlinear_arith)
-                        requires n_tile <= dir.num_elems, dtype_v.byte_width_spec() >= 1;
                 }
-                let packed = crate::tile_proof::pack_u64_to_le_bytes(raw.as_slice(), dtype_v);
-                Ok((packed, n_tile, Ghost(raw@)))
+                Ok((packed, n_tile, raw_g))
             },
         );
 
@@ -3812,7 +3863,7 @@ fn decode_subchunks_parallel_direct_assemble(
             proof {
                 assert(sc_slice@ =~= encoded@.subrange(b.off as int, sc_end as int));
             }
-            let raw = decode_dir_tile_fast_exec(
+            let (packed, _n_tile, raw_g) = decode_dir_tile_packed_fast_exec(
                 dir,
                 bi,
                 os,
@@ -3820,17 +3871,10 @@ fn decode_subchunks_parallel_direct_assemble(
                 full_strides,
                 sc_slice,
             )?;
-            let n_tile = raw.len();
             proof {
                 crate::order::lemma_shape_prod_eq_suffix_prod(cs@);
-                crate::order::lemma_suffix_prod_mono_pointwise(cs@, dir.shape@, 0);
-                assert(n_tile <= dir.num_elems);
-                assert((n_tile as nat) * (dtype_v.byte_width_spec() as nat) <= (dir.num_elems as nat) * (dtype_v.byte_width_spec() as nat))
-                    by (nonlinear_arith)
-                    requires n_tile <= dir.num_elems, dtype_v.byte_width_spec() >= 1;
             }
-            let packed = crate::tile_proof::pack_u64_to_le_bytes(raw.as_slice(), dtype_v);
-            Ok((packed, Ghost(raw@)))
+            Ok((packed, raw_g))
         },
     );
 
@@ -4179,7 +4223,7 @@ pub fn decode_array_with_threads(
         }
         off += sc_len;
         si += 1;
-        let raw_orig = decode_dir_tile_fast_exec(
+        let (packed_tile, n_tile, Ghost(raw_orig_seq)) = decode_dir_tile_packed_fast_exec(
             &dir,
             pre_si,
             origin.as_slice(),
@@ -4194,23 +4238,25 @@ pub fn decode_array_with_threads(
                 dir.shape@, full_strides@, origin@, clipped@, dir.num_elems,
             );
         }
-        scatter_subchunk_raw(
+        crate::tile_proof::scatter_subchunk_bytes_verified(
             &mut out,
             dir.dtype,
             dir.shape.as_slice(),
             full_strides.as_slice(),
             origin.as_slice(),
             clipped.as_slice(),
-            raw_orig.as_slice(),
+            packed_tile.as_slice(),
+            n_tile,
             dir.num_elems,
+            Ghost(raw_orig_seq),
         )?;
         proof {
             lemma_out_matches_tiles_step(
-                prev_out, out@, tile_raws_acc, raw_orig@,
+                prev_out, out@, tile_raws_acc, raw_orig_seq,
                 dir.shape@, grid_seq, csc_seq, origin@, clipped@,
                 dir.dtype, dir.num_elems, pre_si as nat,
             );
-            tile_raws_acc = tile_raws_acc.push(raw_orig@);
+            tile_raws_acc = tile_raws_acc.push(raw_orig_seq);
         }
     }
 

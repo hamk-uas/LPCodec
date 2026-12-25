@@ -1122,7 +1122,7 @@ fn read_contiguous_row(
 }
 
 /// Dtype-specialized contiguous row writer: eliminates per-element `match dtype` and odometer overhead.
-fn write_contiguous_row(
+pub(crate) fn write_contiguous_row(
     dst: &mut Vec<u8>,
     dtype: Dtype,
     start_elem: usize,

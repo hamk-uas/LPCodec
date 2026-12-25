@@ -3376,6 +3376,598 @@ pub(crate) fn unpermute_u64_checked(
     Ok(dst)
 }
 
+/// Fused unpermute + little-endian byte packing (`src: &[u64]` in permuted tile order directly
+/// into `dst: Vec<u8>` in original tile order), eliminating the intermediate `Vec<u64>`
+/// allocation (`128 KiB/tile`) and extra copy pass on every non-identity `dim_order` tile.
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(120))]
+pub(crate) fn unpermute_and_pack_u64_checked(
+    src: &[u64],
+    orig_shape: &[usize],
+    perm: &[usize],
+    dtype: crate::dtype::Dtype,
+) -> (res: Result<Vec<u8>, LpcodecError>)
+    requires
+        is_valid_perm(perm@, orig_shape@.len()),
+        src@.len() * dtype.byte_width_spec() <= usize::MAX,
+    ensures
+        src@.len() == 0 ==> res.is_ok(),
+        (src@.len() as nat == shape_suffix_prod(orig_shape@, 0)
+            && (forall|d: int| 0 <= d < orig_shape@.len() ==> orig_shape@[d] >= 1)) ==> res.is_ok(),
+        match res {
+            Ok(dst) => {
+                dst@.len() == src@.len() * dtype.byte_width_spec()
+                && ((src@.len() as nat == shape_suffix_prod(orig_shape@, 0)
+                    && (forall|d: int| 0 <= d < orig_shape@.len() ==> orig_shape@[d] >= 1))
+                    ==> dst@ == crate::tile_proof::u64_elems_to_le_bytes_spec(
+                        unpermute_u64_spec(src@, orig_shape@, perm@),
+                        dtype,
+                    ))
+            }
+            Err(_) => true,
+        },
+{
+    let ndim = orig_shape.len();
+    let total = src.len();
+    let bw = dtype.byte_width();
+    let mut is_id = true;
+    let mut ii: usize = 0;
+    while ii < ndim && is_id
+        invariant
+            0 <= ii <= ndim,
+            perm@.len() == ndim,
+            is_id ==> forall|k: int| 0 <= k < ii ==> perm@[k] == k,
+        decreases ndim - ii,
+    {
+        if perm[ii] != ii {
+            is_id = false;
+        }
+        ii += 1;
+    }
+    if ndim <= 1 || is_id || total == 0 {
+        let packed = crate::tile_proof::pack_u64_to_le_bytes(src, dtype);
+        proof {
+            if total > 0 && total as nat == shape_suffix_prod(orig_shape@, 0)
+                && forall|d: int| 0 <= d < orig_shape@.len() ==> orig_shape@[d] >= 1
+            {
+                assert(forall|d: int| 0 <= d < ndim ==> perm@[d] == d) by {
+                    if ndim == 1 {
+                        assert(perm@[0] < 1);
+                    }
+                };
+                lemma_unpermute_identity_eq(src@, orig_shape@, perm@);
+            } else if total == 0 {
+                assert(unpermute_u64_spec(src@, orig_shape@, perm@) =~= src@);
+            }
+        }
+        return Ok(packed);
+    }
+
+    let orig_strides = match compute_strides_checked(orig_shape) {
+        Some(s) => s,
+        None => return Err(LpcodecError::InvalidHeader("stride overflow in unpermute_and_pack")),
+    };
+    let mut perm_shape: Vec<usize> = Vec::with_capacity(ndim);
+    let mut perm_dst_strides: Vec<usize> = Vec::with_capacity(ndim);
+    let mut d: usize = 0;
+    while d < ndim
+        invariant
+            0 <= d <= ndim,
+            is_valid_perm(perm@, ndim as nat),
+            orig_shape@.len() == ndim,
+            orig_strides@.len() == ndim,
+            forall|i: int| 0 <= i < ndim ==> orig_strides@[i] as nat == shape_suffix_prod(orig_shape@, i + 1),
+            perm_shape@.len() == d,
+            perm_dst_strides@.len() == d,
+            forall|i: int| 0 <= i < d ==> perm_shape@[i] == orig_shape@[perm@[i] as int],
+            forall|i: int| 0 <= i < d ==> perm_dst_strides@[i] as nat == shape_suffix_prod(orig_shape@, perm@[i] as int + 1),
+        decreases ndim - d,
+    {
+        let p = perm[d];
+        perm_shape.push(orig_shape[p]);
+        perm_dst_strides.push(orig_strides[p]);
+        d += 1;
+    }
+
+    let last = perm_shape[ndim - 1];
+    let inner_stride = perm_dst_strides[ndim - 1];
+    if last < 2 || total % last != 0 {
+        let raw_orig = unpermute_u64_checked(src, orig_shape, perm)?;
+        return Ok(crate::tile_proof::pack_u64_to_le_bytes(raw_orig.as_slice(), dtype));
+    }
+
+    let mut dst = crate::decoder::make_u8_zeros(total * bw);
+    let mut coord: Vec<usize> = Vec::with_capacity(ndim);
+    let mut ci: usize = 0;
+    while ci < ndim
+        invariant
+            0 <= ci <= ndim,
+            coord@.len() == ci,
+            forall|i: int| 0 <= i < ci ==> coord@[i] == 0usize,
+        decreases ndim - ci,
+    {
+        coord.push(0);
+        ci += 1;
+    }
+
+    let ghost pstrides_nat = Seq::new(ndim as nat, |i: int| perm_dst_strides@[i] as nat);
+    let ghost valid_prod = total as nat == shape_suffix_prod(orig_shape@, 0)
+        && forall|i: int| 0 <= i < ndim ==> orig_shape@[i] >= 1;
+    proof {
+        assert(perm_shape@ =~= perm_shape_spec(orig_shape@, perm@));
+        lemma_perm_shape_prod_eq(orig_shape@, perm@);
+        let zeros = Seq::new(ndim as nat, |_i: int| 0nat);
+        lemma_dot_from_zeros(ndim as nat, pstrides_nat, 0);
+        assert(Seq::new(ndim as nat, |i: int| coord@[i] as nat) =~= zeros);
+        if valid_prod {
+            assert forall|i: int| 0 <= i < ndim implies coord_at(0nat, perm_shape@, i) == 0nat by {
+                lemma_suffix_prod_pos(perm_shape@, i + 1);
+                assert(perm_shape@[i] >= 1);
+                assert(0nat / shape_suffix_prod(perm_shape@, i + 1) == 0nat);
+            };
+        }
+    }
+
+    let row_count = total / last;
+    proof {
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(total as int, last as int);
+        assert((row_count as nat) * (last as nat) == total as nat) by (nonlinear_arith)
+            requires total as int == (last as int) * (row_count as int) + ((total as int) % (last as int)),
+                     total % last == 0;
+    }
+    let mut dst_idx: usize = 0;
+    let mut r: usize = 0;
+    let mut row_base: usize = 0;
+    while r < row_count
+        invariant
+            0 <= r <= row_count,
+            (row_count as nat) * (last as nat) == total as nat,
+            row_base as nat == (r as nat) * (last as nat),
+            row_base <= total,
+            last >= 2,
+            ndim >= 2,
+            ndim == orig_shape@.len(),
+            is_valid_perm(perm@, orig_shape@.len()),
+            total == src@.len(),
+            bw == dtype.byte_width_spec(),
+            dst@.len() == total * bw,
+            coord@.len() == ndim,
+            coord@[ndim - 1] == 0usize,
+            perm_shape@.len() == ndim,
+            perm_dst_strides@.len() == ndim,
+            perm_shape@ =~= perm_shape_spec(orig_shape@, perm@),
+            last == perm_shape@[ndim - 1],
+            inner_stride == perm_dst_strides@[ndim - 1],
+            pstrides_nat =~= Seq::new(ndim as nat, |i: int| shape_suffix_prod(orig_shape@, perm@[i] as int + 1)),
+            forall|i: int| 0 <= i < ndim ==> perm_dst_strides@[i] as nat == pstrides_nat[i],
+            dst_idx as nat == dot_from(Seq::new(ndim as nat, |i: int| coord@[i] as nat), pstrides_nat, 0),
+            valid_prod == (total as nat == shape_suffix_prod(orig_shape@, 0)
+                && forall|d: int| 0 <= d < orig_shape@.len() ==> orig_shape@[d] >= 1),
+            valid_prod ==> (
+                total as nat == shape_suffix_prod(orig_shape@, 0)
+                && total as nat == shape_suffix_prod(perm_shape@, 0)
+                && (forall|i: int| 0 <= i < ndim ==> orig_shape@[i] >= 1)
+                && (r < row_count ==> forall|i: int| 0 <= i < ndim ==> coord@[i] < perm_shape@[i] && coord@[i] as nat == coord_at(row_base as nat, perm_shape@, i))
+                && (forall|j: int| 0 <= j < row_base ==>
+                    crate::dtype::le_bytes_to_u64_spec(dst@, dtype, (perm_to_orig_flat(orig_shape@, perm@, j as nat) as int) * (bw as int))
+                        == (src@[j] & dtype.width_mask_spec()))
+            ),
+        decreases row_count - r,
+    {
+        proof {
+            assert(((r + 1) as nat) * (last as nat) == (row_base as nat) + (last as nat)
+                && (row_base as nat) + (last as nat) <= (total as nat)
+                && ((r + 1 < row_count) <==> (row_base + last < total))) by (nonlinear_arith)
+                requires r < row_count, (row_count as nat) * (last as nat) == total as nat,
+                         row_base as nat == (r as nat) * (last as nat), last >= 2;
+        }
+        let ghost r_nat: nat = r as nat;
+        if inner_stride == 1 {
+            if dst_idx > total || last > total - dst_idx {
+                proof {
+                    if valid_prod {
+                        lemma_coord_at_row_col(perm_shape@, pstrides_nat, r_nat, (last - 1) as nat);
+                        assert(Seq::new(ndim as nat, |i: int| coord@[i] as nat)
+                            =~= Seq::new(ndim as nat, |i: int| coord_at(row_base as nat, perm_shape@, i)));
+                        assert(pstrides_nat[ndim - 1] == 1nat && ((last - 1) as nat) * 1nat == (last - 1) as nat);
+                        assert((dst_idx as nat) + ((last - 1) as nat) == perm_to_orig_flat(orig_shape@, perm@, (row_base + last - 1) as nat));
+                        lemma_perm_to_orig_bound(orig_shape@, perm@, (row_base + last - 1) as nat);
+                        assert(false);
+                    }
+                }
+                return Err(LpcodecError::InvalidHeader("unpermute_and_pack row out of bounds"));
+            }
+            proof {
+                assert(((dst_idx as nat) + (last as nat)) * (bw as nat) <= (total as nat) * (bw as nat)) by (nonlinear_arith)
+                    requires dst_idx + last <= total, bw >= 1;
+            }
+            let ghost pre_dst = dst@;
+            crate::tile_proof::write_contiguous_row(&mut dst, dtype, dst_idx, src, row_base, last);
+            proof {
+                if valid_prod {
+                    assert(Seq::new(ndim as nat, |i: int| coord@[i] as nat)
+                        =~= Seq::new(ndim as nat, |i: int| coord_at(row_base as nat, perm_shape@, i)));
+                    assert forall|j: int| 0 <= j < row_base + last implies
+                        crate::dtype::le_bytes_to_u64_spec(dst@, dtype, (perm_to_orig_flat(orig_shape@, perm@, j as nat) as int) * (bw as int))
+                            == (src@[j] & dtype.width_mask_spec())
+                    by {
+                        if j >= row_base {
+                            let col: nat = (j - row_base) as nat;
+                            lemma_coord_at_row_col(perm_shape@, pstrides_nat, r_nat, col);
+                            assert(pstrides_nat[ndim - 1] == 1nat && col * 1nat == col);
+                            assert((dst_idx as nat) + col == perm_to_orig_flat(orig_shape@, perm@, j as nat));
+                            let _ = src@[row_base + (col as int)];
+                        } else {
+                            let pj = perm_to_orig_flat(orig_shape@, perm@, j as nat);
+                            lemma_perm_to_orig_bound(orig_shape@, perm@, j as nat);
+                            if (dst_idx as nat) <= pj && pj < (dst_idx as nat) + (last as nat) {
+                                let col: nat = (pj - (dst_idx as nat)) as nat;
+                                lemma_coord_at_row_col(perm_shape@, pstrides_nat, r_nat, col);
+                                assert(pstrides_nat[ndim - 1] == 1nat && col * 1nat == col);
+                                assert(pj == perm_to_orig_flat(orig_shape@, perm@, (row_base + (col as usize)) as nat));
+                                lemma_perm_to_orig_injective(orig_shape@, perm@, j as nat, (row_base + (col as usize)) as nat);
+                                assert(false);
+                            }
+                            assert(((pj as int) * (bw as int) + (bw as int) <= (dst_idx as int) * (bw as int))
+                                || (((dst_idx + last) as int) * (bw as int) <= (pj as int) * (bw as int))) by (nonlinear_arith)
+                                requires pj < dst_idx as nat || pj >= (dst_idx as nat) + (last as nat), bw >= 1;
+                            assert forall|b: int| 0 <= b < bw as int implies
+                                #[trigger] dst@[(pj as int) * (bw as int) + b] == pre_dst[(pj as int) * (bw as int) + b]
+                            by {
+                                let idx_b = (pj as int) * (bw as int) + b;
+                                assert(0 <= idx_b < dst@.len()) by (nonlinear_arith)
+                                    requires idx_b == (pj as int) * (bw as int) + b, 0 <= pj < total as nat, 0 <= b < bw as int, dst@.len() == total * bw;
+                                assert(idx_b < (dst_idx as int) * (bw as int) || idx_b >= ((dst_idx + last) as int) * (bw as int));
+                            };
+                            match dtype {
+                                crate::dtype::Dtype::I8 | crate::dtype::Dtype::U8 => {
+                                    assert(dst@[(pj as int) * (bw as int) + 0] == pre_dst[(pj as int) * (bw as int) + 0]);
+                                }
+                                crate::dtype::Dtype::I16 | crate::dtype::Dtype::U16 | crate::dtype::Dtype::F16 | crate::dtype::Dtype::BF16 => {
+                                    assert(dst@[(pj as int) * (bw as int) + 0] == pre_dst[(pj as int) * (bw as int) + 0]
+                                        && dst@[(pj as int) * (bw as int) + 1] == pre_dst[(pj as int) * (bw as int) + 1]);
+                                }
+                                crate::dtype::Dtype::I32 | crate::dtype::Dtype::U32 | crate::dtype::Dtype::F32 => {
+                                    assert(dst@[(pj as int) * (bw as int) + 0] == pre_dst[(pj as int) * (bw as int) + 0]
+                                        && dst@[(pj as int) * (bw as int) + 1] == pre_dst[(pj as int) * (bw as int) + 1]
+                                        && dst@[(pj as int) * (bw as int) + 2] == pre_dst[(pj as int) * (bw as int) + 2]
+                                        && dst@[(pj as int) * (bw as int) + 3] == pre_dst[(pj as int) * (bw as int) + 3]);
+                                }
+                                crate::dtype::Dtype::I64 | crate::dtype::Dtype::U64 | crate::dtype::Dtype::F64 => {
+                                    assert(dst@[(pj as int) * (bw as int) + 0] == pre_dst[(pj as int) * (bw as int) + 0]
+                                        && dst@[(pj as int) * (bw as int) + 1] == pre_dst[(pj as int) * (bw as int) + 1]
+                                        && dst@[(pj as int) * (bw as int) + 2] == pre_dst[(pj as int) * (bw as int) + 2]
+                                        && dst@[(pj as int) * (bw as int) + 3] == pre_dst[(pj as int) * (bw as int) + 3]
+                                        && dst@[(pj as int) * (bw as int) + 4] == pre_dst[(pj as int) * (bw as int) + 4]
+                                        && dst@[(pj as int) * (bw as int) + 5] == pre_dst[(pj as int) * (bw as int) + 5]
+                                        && dst@[(pj as int) * (bw as int) + 6] == pre_dst[(pj as int) * (bw as int) + 6]
+                                        && dst@[(pj as int) * (bw as int) + 7] == pre_dst[(pj as int) * (bw as int) + 7]);
+                                }
+                            }
+                        }
+                    };
+                }
+            }
+        } else {
+            let span_m1: usize = match (last - 1).checked_mul(inner_stride) {
+                Some(v) => v,
+                None => {
+                    proof {
+                        if valid_prod {
+                            lemma_coord_at_row_col(perm_shape@, pstrides_nat, r_nat, (last - 1) as nat);
+                            assert(Seq::new(ndim as nat, |i: int| coord@[i] as nat)
+                                =~= Seq::new(ndim as nat, |i: int| coord_at(row_base as nat, perm_shape@, i)));
+                            assert((dst_idx as nat) + ((last - 1) as nat) * (inner_stride as nat)
+                                == perm_to_orig_flat(orig_shape@, perm@, (row_base + last - 1) as nat));
+                            lemma_perm_to_orig_bound(orig_shape@, perm@, (row_base + last - 1) as nat);
+                            assert(false);
+                        }
+                    }
+                    return Err(LpcodecError::InvalidHeader("unpermute_and_pack inner stride overflow"));
+                }
+            };
+            if dst_idx >= total || span_m1 >= total - dst_idx {
+                proof {
+                    if valid_prod {
+                        lemma_coord_at_row_col(perm_shape@, pstrides_nat, r_nat, (last - 1) as nat);
+                        assert(Seq::new(ndim as nat, |i: int| coord@[i] as nat)
+                            =~= Seq::new(ndim as nat, |i: int| coord_at(row_base as nat, perm_shape@, i)));
+                        assert((dst_idx as nat) + (span_m1 as nat)
+                            == perm_to_orig_flat(orig_shape@, perm@, (row_base + last - 1) as nat));
+                        lemma_perm_to_orig_bound(orig_shape@, perm@, (row_base + last - 1) as nat);
+                        assert(false);
+                    }
+                }
+                return Err(LpcodecError::InvalidHeader("unpermute_and_pack index out of bounds"));
+            }
+            let mut cur_d = dst_idx;
+            let mut col: usize = 0;
+            while col < last
+                invariant
+                    0 <= col <= last,
+                    last >= 2,
+                    row_base + last <= total,
+                    total == src@.len(),
+                    bw == dtype.byte_width_spec(),
+                    dst@.len() == total * bw,
+                    ndim == orig_shape@.len(),
+                    is_valid_perm(perm@, orig_shape@.len()),
+                    perm_shape@.len() == ndim,
+                    perm_shape@ =~= perm_shape_spec(orig_shape@, perm@),
+                    last == perm_shape@[ndim - 1],
+                    pstrides_nat =~= Seq::new(ndim as nat, |i: int| shape_suffix_prod(orig_shape@, perm@[i] as int + 1)),
+                    inner_stride as nat == pstrides_nat[ndim - 1],
+                    (dst_idx as nat) + ((last - 1) as nat) * (inner_stride as nat) < total as nat,
+                    coord@.len() == ndim,
+                    dst_idx as nat == dot_from(Seq::new(ndim as nat, |i: int| coord@[i] as nat), pstrides_nat, 0),
+                    col < last ==> cur_d as nat == (dst_idx as nat) + (col as nat) * (inner_stride as nat),
+                    r_nat * (last as nat) == row_base as nat,
+                    valid_prod == (total as nat == shape_suffix_prod(orig_shape@, 0)
+                        && forall|d: int| 0 <= d < orig_shape@.len() ==> orig_shape@[d] >= 1),
+                    valid_prod ==> (
+                        total as nat == shape_suffix_prod(orig_shape@, 0)
+                        && total as nat == shape_suffix_prod(perm_shape@, 0)
+                        && (forall|i: int| 0 <= i < ndim ==> orig_shape@[i] >= 1)
+                        && (forall|i: int| 0 <= i < ndim ==> coord@[i] < perm_shape@[i] && coord@[i] as nat == coord_at(row_base as nat, perm_shape@, i))
+                        && (forall|j: int| 0 <= j < row_base + col ==>
+                            crate::dtype::le_bytes_to_u64_spec(dst@, dtype, (perm_to_orig_flat(orig_shape@, perm@, j as nat) as int) * (bw as int))
+                                == (src@[j] & dtype.width_mask_spec()))
+                    ),
+                decreases last - col,
+            {
+                proof {
+                    assert((cur_d as nat) < total as nat) by (nonlinear_arith)
+                        requires col < last,
+                                 cur_d as nat == (dst_idx as nat) + (col as nat) * (inner_stride as nat),
+                                 (dst_idx as nat) + ((last - 1) as nat) * (inner_stride as nat) < total as nat;
+                    assert((cur_d as nat) * (bw as nat) + (bw as nat) <= (total as nat) * (bw as nat)) by (nonlinear_arith)
+                        requires (cur_d as nat) < total as nat, bw >= 1;
+                }
+                let ghost pre_dst = dst@;
+                crate::dtype::write_raw_element(&mut dst, dtype, cur_d, src[row_base + col]);
+                proof {
+                    if valid_prod {
+                        lemma_coord_at_row_col(perm_shape@, pstrides_nat, r_nat, col as nat);
+                        assert(Seq::new(ndim as nat, |i: int| coord@[i] as nat)
+                            =~= Seq::new(ndim as nat, |i: int| coord_at(row_base as nat, perm_shape@, i)));
+                        assert(cur_d as nat == perm_to_orig_flat(orig_shape@, perm@, (row_base + col) as nat));
+                        assert forall|j: int| 0 <= j < row_base + col implies
+                            crate::dtype::le_bytes_to_u64_spec(dst@, dtype, (perm_to_orig_flat(orig_shape@, perm@, j as nat) as int) * (bw as int))
+                                == (src@[j] & dtype.width_mask_spec())
+                        by {
+                            let pj = perm_to_orig_flat(orig_shape@, perm@, j as nat);
+                            if pj == cur_d as nat {
+                                lemma_perm_to_orig_injective(orig_shape@, perm@, j as nat, (row_base + col) as nat);
+                            }
+                            lemma_perm_to_orig_bound(orig_shape@, perm@, j as nat);
+                            assert(((pj as int) * (bw as int) + (bw as int) <= (cur_d as int) * (bw as int))
+                                || ((cur_d as int) * (bw as int) + (bw as int) <= (pj as int) * (bw as int))) by (nonlinear_arith)
+                                requires pj != cur_d as nat, bw >= 1;
+                            assert forall|b: int| 0 <= b < bw as int implies
+                                #[trigger] dst@[(pj as int) * (bw as int) + b] == pre_dst[(pj as int) * (bw as int) + b]
+                            by {
+                                let idx_b = (pj as int) * (bw as int) + b;
+                                assert(0 <= idx_b < dst@.len()) by (nonlinear_arith)
+                                    requires idx_b == (pj as int) * (bw as int) + b, 0 <= pj < total as nat, 0 <= b < bw as int, dst@.len() == total * bw;
+                                assert(idx_b < (cur_d as int) * (bw as int) || idx_b >= (cur_d as int) * (bw as int) + (bw as int));
+                            };
+                            assert(crate::dtype::le_bytes_to_u64_spec(dst@, dtype, (pj as int) * (bw as int))
+                                == crate::dtype::le_bytes_to_u64_spec(pre_dst, dtype, (pj as int) * (bw as int))) by {
+                                match dtype {
+                                    crate::dtype::Dtype::I8 | crate::dtype::Dtype::U8 => {
+                                        assert(dst@[(pj as int) * (bw as int) + 0] == pre_dst[(pj as int) * (bw as int) + 0]);
+                                    }
+                                    crate::dtype::Dtype::I16 | crate::dtype::Dtype::U16 | crate::dtype::Dtype::F16 | crate::dtype::Dtype::BF16 => {
+                                        assert(dst@[(pj as int) * (bw as int) + 0] == pre_dst[(pj as int) * (bw as int) + 0]
+                                            && dst@[(pj as int) * (bw as int) + 1] == pre_dst[(pj as int) * (bw as int) + 1]);
+                                    }
+                                    crate::dtype::Dtype::I32 | crate::dtype::Dtype::U32 | crate::dtype::Dtype::F32 => {
+                                        assert(dst@[(pj as int) * (bw as int) + 0] == pre_dst[(pj as int) * (bw as int) + 0]
+                                            && dst@[(pj as int) * (bw as int) + 1] == pre_dst[(pj as int) * (bw as int) + 1]
+                                            && dst@[(pj as int) * (bw as int) + 2] == pre_dst[(pj as int) * (bw as int) + 2]
+                                            && dst@[(pj as int) * (bw as int) + 3] == pre_dst[(pj as int) * (bw as int) + 3]);
+                                    }
+                                    crate::dtype::Dtype::I64 | crate::dtype::Dtype::U64 | crate::dtype::Dtype::F64 => {
+                                        assert(dst@[(pj as int) * (bw as int) + 0] == pre_dst[(pj as int) * (bw as int) + 0]
+                                            && dst@[(pj as int) * (bw as int) + 1] == pre_dst[(pj as int) * (bw as int) + 1]
+                                            && dst@[(pj as int) * (bw as int) + 2] == pre_dst[(pj as int) * (bw as int) + 2]
+                                            && dst@[(pj as int) * (bw as int) + 3] == pre_dst[(pj as int) * (bw as int) + 3]
+                                            && dst@[(pj as int) * (bw as int) + 4] == pre_dst[(pj as int) * (bw as int) + 4]
+                                            && dst@[(pj as int) * (bw as int) + 5] == pre_dst[(pj as int) * (bw as int) + 5]
+                                            && dst@[(pj as int) * (bw as int) + 6] == pre_dst[(pj as int) * (bw as int) + 6]
+                                            && dst@[(pj as int) * (bw as int) + 7] == pre_dst[(pj as int) * (bw as int) + 7]);
+                                    }
+                                }
+                            };
+                        };
+                    }
+                }
+                if col + 1 < last {
+                    proof {
+                        assert(((col + 1) as nat) * (inner_stride as nat)
+                            == (col as nat) * (inner_stride as nat) + (inner_stride as nat)
+                            && (cur_d as nat) + (inner_stride as nat) < total as nat) by (nonlinear_arith)
+                            requires col + 1 < last,
+                                     cur_d as nat == (dst_idx as nat) + (col as nat) * (inner_stride as nat),
+                                     (dst_idx as nat) + ((last - 1) as nat) * (inner_stride as nat) < total as nat;
+                    }
+                    cur_d += inner_stride;
+                }
+                col += 1;
+            }
+        }
+
+        if row_base + last < total {
+            let ghost orig_coord = Seq::new(ndim as nat, |i: int| coord@[i] as nat);
+            let mut k: usize = ndim - 1;
+            let mut broke = false;
+            while k > 0 && !broke
+                invariant
+                    0 <= k <= ndim - 1,
+                    ndim >= 2,
+                    ndim == orig_shape@.len(),
+                    total == src@.len(),
+                    is_valid_perm(perm@, orig_shape@.len()),
+                    coord@.len() == ndim,
+                    coord@[ndim - 1] == 0usize,
+                    orig_coord.len() == ndim,
+                    orig_coord[ndim - 1] == 0nat,
+                    perm_shape@.len() == ndim,
+                    perm_dst_strides@.len() == ndim,
+                    pstrides_nat.len() == ndim,
+                    perm_shape@ =~= perm_shape_spec(orig_shape@, perm@),
+                    last == perm_shape@[ndim - 1],
+                    pstrides_nat =~= Seq::new(ndim as nat, |i: int| shape_suffix_prod(orig_shape@, perm@[i] as int + 1)),
+                    row_base as nat == r_nat * (last as nat),
+                    (r_nat + 1) * (last as nat) == (row_base + last) as nat,
+                    row_base + last < total,
+                    forall|i: int| 0 <= i < ndim ==> perm_dst_strides@[i] as nat == pstrides_nat[i],
+                    dst_idx as nat == dot_from(Seq::new(ndim as nat, |i: int| coord@[i] as nat), pstrides_nat, 0),
+                    valid_prod == (total as nat == shape_suffix_prod(orig_shape@, 0)
+                        && forall|d: int| 0 <= d < orig_shape@.len() ==> orig_shape@[d] >= 1),
+                    valid_prod ==> (
+                        total as nat == shape_suffix_prod(orig_shape@, 0)
+                        && total as nat == shape_suffix_prod(perm_shape@, 0)
+                        && (forall|i: int| 0 <= i < ndim ==> orig_shape@[i] >= 1)
+                        && (forall|i: int| 0 <= i < ndim ==> perm_shape@[i] >= 1 && orig_coord[i] < perm_shape@[i] && orig_coord[i] == coord_at(row_base as nat, perm_shape@, i))
+                    ),
+                    !broke ==> (
+                        (forall|i: int| 0 <= i < k ==> coord@[i] as nat == orig_coord[i])
+                        && (forall|i: int| k <= i < ndim ==> coord@[i] == 0usize)
+                        && (valid_prod ==> (
+                            forall|i: int| k <= i < ndim - 1 ==> orig_coord[i] == perm_shape@[i] - 1
+                        ))
+                    ),
+                    broke ==> (valid_prod ==> (
+                        forall|i: int| 0 <= i < ndim ==> coord@[i] < perm_shape@[i] && coord@[i] as nat == coord_at((row_base + last) as nat, perm_shape@, i)
+                    )),
+                decreases k,
+            {
+                k -= 1;
+                if perm_shape[k] > 0 && coord[k] < perm_shape[k] - 1 {
+                    let old_c = coord[k];
+                    let step = perm_dst_strides[k];
+                    let ghost c_before = Seq::new(ndim as nat, |i: int| coord@[i] as nat);
+                    if dst_idx > usize::MAX - step {
+                        proof {
+                            if valid_prod {
+                                let c_after = c_before.update(k as int, (old_c + 1) as nat);
+                                lemma_dot_from_update(c_before, pstrides_nat, 0, k as int, (old_c + 1) as nat);
+                                assert(((old_c + 1) as nat) * pstrides_nat[k as int]
+                                    == (old_c as nat) * pstrides_nat[k as int] + pstrides_nat[k as int]) by (nonlinear_arith);
+                                assert(orig_coord[k as int] == old_c as nat);
+                                lemma_odometer_next_row(orig_coord, perm_shape@, pstrides_nat, r_nat, k as int);
+                                let expected_c = Seq::new(ndim as nat, |d: int|
+                                    if d < k as int { orig_coord[d] } else if d == k as int { orig_coord[k as int] + 1 } else { 0nat });
+                                assert(c_after =~= expected_c);
+                                assert(c_after =~= Seq::new(ndim as nat, |d: int| coord_at((row_base + last) as nat, perm_shape@, d)));
+                                assert((dst_idx as nat) + (step as nat) == perm_to_orig_flat(orig_shape@, perm@, (row_base + last) as nat));
+                                lemma_perm_to_orig_bound(orig_shape@, perm@, (row_base + last) as nat);
+                                assert(false);
+                            }
+                        }
+                        return Err(LpcodecError::InvalidHeader("unpermute_and_pack offset overflow"));
+                    }
+                    coord.set(k, old_c + 1);
+                    dst_idx += step;
+                    broke = true;
+                    proof {
+                        let c_after = Seq::new(ndim as nat, |i: int| coord@[i] as nat);
+                        assert(c_after =~= c_before.update(k as int, (old_c + 1) as nat));
+                        lemma_dot_from_update(c_before, pstrides_nat, 0, k as int, (old_c + 1) as nat);
+                        assert(((old_c + 1) as nat) * pstrides_nat[k as int]
+                            == (old_c as nat) * pstrides_nat[k as int] + pstrides_nat[k as int]) by (nonlinear_arith);
+                        if valid_prod {
+                            assert(orig_coord[k as int] == old_c as nat);
+                            lemma_odometer_next_row(orig_coord, perm_shape@, pstrides_nat, r_nat, k as int);
+                            let expected_c = Seq::new(ndim as nat, |d: int|
+                                if d < k as int { orig_coord[d] } else if d == k as int { orig_coord[k as int] + 1 } else { 0nat });
+                            assert(c_after =~= expected_c);
+                            assert forall|i: int| 0 <= i < ndim implies coord@[i] < perm_shape@[i] && coord@[i] as nat == coord_at((row_base + last) as nat, perm_shape@, i) by {
+                                assert(coord@[i] as nat == expected_c[i]);
+                            };
+                        }
+                    }
+                } else {
+                    let old_c = coord[k];
+                    let step = perm_dst_strides[k];
+                    let ghost c_before = Seq::new(ndim as nat, |i: int| coord@[i] as nat);
+                    let back = if step == 0 || old_c == 0 {
+                        0usize
+                    } else if old_c > usize::MAX / step {
+                        proof {
+                            lemma_dot_from_term_le(c_before, pstrides_nat, 0, k as int);
+                            assert(c_before[k as int] == old_c as nat);
+                            assert(pstrides_nat[k as int] == step as nat);
+                            assert((old_c as nat) * (step as nat) > usize::MAX as nat) by (nonlinear_arith)
+                                requires step > 0, old_c > usize::MAX / step;
+                            assert(false);
+                        }
+                        return Err(LpcodecError::InvalidHeader("unpermute_and_pack rollback overflow"));
+                    } else {
+                        proof {
+                            assert(old_c * step <= usize::MAX) by (nonlinear_arith)
+                                requires step > 0, old_c <= usize::MAX / step;
+                        }
+                        old_c * step
+                    };
+                    if back > dst_idx {
+                        proof {
+                            lemma_dot_from_term_le(c_before, pstrides_nat, 0, k as int);
+                            assert(c_before[k as int] == old_c as nat);
+                            assert(pstrides_nat[k as int] == step as nat);
+                            assert(back as nat == (old_c as nat) * (step as nat)) by (nonlinear_arith)
+                                requires (step == 0 || old_c == 0) ==> back == 0,
+                                         (step > 0 && old_c > 0) ==> back == old_c * step;
+                            assert(false);
+                        }
+                        return Err(LpcodecError::InvalidHeader("unpermute_and_pack offset underflow"));
+                    }
+                    dst_idx -= back;
+                    coord.set(k, 0);
+                    proof {
+                        let c_after = Seq::new(ndim as nat, |i: int| coord@[i] as nat);
+                        assert(c_after =~= c_before.update(k as int, 0nat));
+                        lemma_dot_from_update(c_before, pstrides_nat, 0, k as int, 0nat);
+                        assert(back as nat == (old_c as nat) * pstrides_nat[k as int]) by (nonlinear_arith)
+                            requires (step == 0 || old_c == 0) ==> back == 0,
+                                     (step > 0 && old_c > 0) ==> back == old_c * step,
+                                     pstrides_nat[k as int] == step as nat;
+                    }
+                }
+            }
+            proof {
+                if !broke && valid_prod {
+                    let end_coord = orig_coord.update(ndim - 1, (last - 1) as nat);
+                    lemma_coord_at_row_col(perm_shape@, pstrides_nat, r_nat, (last - 1) as nat);
+                    assert(end_coord =~= Seq::new(ndim as nat, |i: int| coord_at((row_base + last - 1) as nat, perm_shape@, i)));
+                    lemma_odometer_tail_max(end_coord, perm_shape@, 0);
+                    lemma_mixed_radix_reconstruct((row_base + last - 1) as nat, perm_shape@, 0);
+                    vstd::arithmetic::div_mod::lemma_small_mod((row_base + last - 1) as nat, total as nat);
+                    assert(false);
+                }
+            }
+        }
+        row_base += last;
+        r += 1;
+    }
+    proof {
+        if valid_prod {
+            let unp = unpermute_u64_spec(src@, orig_shape@, perm@);
+            assert forall|i: nat| i < unp.len() implies
+                #[trigger] crate::dtype::le_bytes_to_u64_spec(dst@, dtype, (i as int) * (bw as int))
+                    == (unp[i as int] & dtype.width_mask_spec())
+            by {
+                let j = lemma_perm_to_orig_surjective(orig_shape@, perm@, i);
+                assert(perm_to_orig_flat(orig_shape@, perm@, j) == i);
+                assert(unp[i as int] == src@[j as int]);
+            };
+            crate::tile_proof::lemma_bytes_eq_u64_elems_pack(dst@, unp, dtype);
+        }
+    }
+    Ok(dst)
+}
+
 /// **COROLLARY**: `unpermute(permute(src, orig_shape, perm), orig_shape, perm) =~= src`!
 pub proof fn lemma_unpermute_permute_roundtrip(
     src: Seq<u64>,

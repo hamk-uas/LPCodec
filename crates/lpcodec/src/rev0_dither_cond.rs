@@ -8216,7 +8216,7 @@ pub open spec fn reconstruct_dither_nonpipe_rev0_spec(
 #[cfg_attr(verus_only, verifier::spinoff_prover)]
 #[cfg_attr(verus_only, verifier::rlimit(120))]
 fn reconstruct_dither_nonpipe_uniform_row_exec(
-    res_vec: &[i64],
+    res_vec: Vec<i64>,
     u_q8_perm: &[i64],
     fg_valid: &[bool],
     eff_shape: &[usize],
@@ -8283,7 +8283,9 @@ fn reconstruct_dither_nonpipe_uniform_row_exec(
         assert((outer_m as nat) * (row_len as nat) <= usize::MAX as nat) by (nonlinear_arith)
             requires outer_m < 15, row_len <= n, n <= usize::MAX / 32;
     }
-    let mut q_vals = make_zero_i64_vec_dither(n);
+    let ghost orig_res = res_vec@;
+    let mut q_vals = res_vec;
+    let ghost mut ghost_q: Seq<i64> = Seq::new(n as nat, |_k: int| 0i64);
     let mut wf = DitherWavefront::new(eff_shape, strides, preds, n, m);
     let mut flat_stages: Ghost<Seq<i64>> = Ghost(Seq::new((n as nat) * (m as nat), |_i: int| 0i64));
     let mut coord = make_zero_usize_vec_dither(m);
@@ -8357,13 +8359,17 @@ fn reconstruct_dither_nonpipe_uniform_row_exec(
             forall|a: int| 0 <= a < m ==> 1 <= (#[trigger] strides@[a] as nat) <= (n as nat) + 1,
             forall|k: int| 0 <= k < m ==> -15 <= #[trigger] a1s@[k] <= 16,
             forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
+            orig_res == res_vec@,
+            ghost_q.len() == n,
+            forall|k: int| 0 <= k < row_base ==> q_vals@[k] == ghost_q[k],
+            forall|k: int| row_base <= k < n ==> q_vals@[k] == orig_res[k],
             reconstruct_dither_nonpipe_rev0_spec(
-                res_vec@, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                orig_res, u_q8_perm@, fg_valid@, eff_shape@, strides@,
                 Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
             ) == reconstruct_dither_nonpipe_loop_spec(
-                res_vec@, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                orig_res, u_q8_perm@, fg_valid@, eff_shape@, strides@,
                 Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
-                row_base as nat, n, m, coord@, flat_stages@, q_vals@,
+                row_base as nat, n, m, coord@, flat_stages@, ghost_q,
             ),
         decreases n - row_base,
     {
@@ -8414,6 +8420,10 @@ fn reconstruct_dither_nonpipe_uniform_row_exec(
                 strides@[outer_m as int] == 1,
                 dc.wf(eff_shape@),
                 res_vec@.len() == n,
+                orig_res == res_vec@,
+                ghost_q.len() == n,
+                forall|k: int| 0 <= k < row_base + c ==> q_vals@[k] == ghost_q[k],
+                forall|k: int| row_base + c <= k < n ==> q_vals@[k] == orig_res[k],
                 fg_valid@ == all_true,
                 all_true == Seq::new(n as nat, |_k: int| true),
                 strides@.len() == m,
@@ -8482,22 +8492,22 @@ fn reconstruct_dither_nonpipe_uniform_row_exec(
                     ) == (sp_c, #[trigger] row_outer_sum@[cc])
                 }),
                 c < row_len ==> reconstruct_dither_nonpipe_rev0_spec(
-                    res_vec@, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    orig_res, u_q8_perm@, fg_valid@, eff_shape@, strides@,
                     Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
                 ) == reconstruct_dither_nonpipe_loop_spec(
-                    res_vec@, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    orig_res, u_q8_perm@, fg_valid@, eff_shape@, strides@,
                     Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
-                    (row_base + c) as nat, n, m, coord@.update(outer_m as int, c), flat_stages@, q_vals@,
+                    (row_base + c) as nat, n, m, coord@.update(outer_m as int, c), flat_stages@, ghost_q,
                 ),
                 c == row_len ==> reconstruct_dither_nonpipe_rev0_spec(
-                    res_vec@, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    orig_res, u_q8_perm@, fg_valid@, eff_shape@, strides@,
                     Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
                 ) == reconstruct_dither_nonpipe_loop_spec(
-                    res_vec@, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    orig_res, u_q8_perm@, fg_valid@, eff_shape@, strides@,
                     Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
                     (row_base + row_len) as nat, n, m,
                     advance_dither_coord_spec(eff_shape@, coord@.update(outer_m as int, (row_len - 1) as usize), m),
-                    flat_stages@, q_vals@,
+                    flat_stages@, ghost_q,
                 ),
             decreases row_len - c,
         {
@@ -8552,8 +8562,9 @@ fn reconstruct_dither_nonpipe_uniform_row_exec(
                     eff_shape@, strides@, preds@, a1s@, coord_c, all_true, flat_stages@, idx, n, m,
                 ) == (sp_full, y_hat_q8));
             }
-            let qi = wrapping_add_i64_exec(q_hat, res_vec[idx]);
+            let qi = wrapping_add_i64_exec(q_hat, q_vals[idx]);
             q_vals.set(idx, qi);
+            proof { ghost_q = ghost_q.update(idx as int, qi); }
             let cur_r = sat_sub_i64(sat_mul_256_i64(qi), u_q8_i);
             row_cur_r.set(c, cur_r);
             let last_in = eval_last_in_row_exec(
@@ -8638,14 +8649,17 @@ fn reconstruct_dither_nonpipe_uniform_row_exec(
         }
         row_base += row_len;
     }
-    proof { reveal_with_fuel(reconstruct_dither_nonpipe_loop_spec, 1); }
+    proof {
+        reveal_with_fuel(reconstruct_dither_nonpipe_loop_spec, 1);
+        assert(q_vals@ =~= ghost_q);
+    }
     q_vals
 }
 
 #[cfg_attr(verus_only, verifier::spinoff_prover)]
 #[cfg_attr(verus_only, verifier::rlimit(80))]
 fn reconstruct_dither_nonpipe_rev0_exec<'a>(
-    res_vec: &[i64],
+    res_vec: Vec<i64>,
     u_q8_perm: &[i64],
     fg_valid: &[bool],
     eff_shape: &[usize],
@@ -8708,7 +8722,9 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
             res_vec, u_q8_perm, fg_valid, eff_shape, strides, dc, preds, a1s,
         );
     }
-    let mut q_vals = make_zero_i64_vec_dither(n);
+    let ghost orig_res = res_vec@;
+    let mut q_vals = res_vec;
+    let ghost mut ghost_q: Seq<i64> = Seq::new(n as nat, |_k: int| 0i64);
     let mut wf = DitherWavefront::new(eff_shape, strides, preds, n, m);
     let mut flat_stages: Ghost<Seq<i64>> = Ghost(Seq::new((n as nat) * (m as nat), |_i: int| 0i64));
     let mut coord = make_zero_usize_vec_dither(m);
@@ -8726,6 +8742,11 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
             scale.wf(n as nat),
             dc.wf(eff_shape@),
             res_vec@.len() == n,
+            orig_res == res_vec@,
+            ghost_q.len() == n,
+            forall|k: int| 0 <= k < idx ==> q_vals@[k] == ghost_q[k],
+            forall|k: int| idx <= k < n ==> ghost_q[k] == 0i64,
+            forall|k: int| idx <= k < n ==> q_vals@[k] == orig_res[k],
             fg_valid@.len() == n,
             strides@.len() == m,
             preds@.len() == m,
@@ -8740,7 +8761,7 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
             forall|k: int| 0 <= k < m ==> -15 <= #[trigger] a1s@[k] <= 16,
             forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
             reconstruct_dither_nonpipe_rev0_spec(
-                res_vec@,
+                orig_res,
                 u_q8_perm@,
                 fg_valid@,
                 eff_shape@,
@@ -8750,7 +8771,7 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
                 preds@,
                 a1s@,
             ) == reconstruct_dither_nonpipe_loop_spec(
-                res_vec@,
+                orig_res,
                 u_q8_perm@,
                 fg_valid@,
                 eff_shape@,
@@ -8764,7 +8785,7 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
                 m,
                 coord@,
                 flat_stages@,
-                q_vals@,
+                ghost_q,
             ),
         decreases n - idx,
     {
@@ -8796,8 +8817,9 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
             }
             let (q_hat, _, _) =
                 eval_scale_predict_q_rev0(scale, idx, n, y_hat_q8, u_q8_perm[idx], elem_dc);
-            let qi = wrapping_add_i64_exec(q_hat, res_vec[idx]);
+            let qi = wrapping_add_i64_exec(q_hat, q_vals[idx]);
             q_vals.set(idx, qi);
+            proof { ghost_q = ghost_q.update(idx as int, qi); }
             let cur_r = eval_scale_recon_y_q8_rev0(scale, idx, n, qi, u_q8_perm[idx], elem_dc);
             flat_stages = wf.update_stages(
                 eff_shape,
@@ -8814,12 +8836,16 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
                 flat_stages,
             );
         } else {
+            q_vals.set(idx, 0i64);
             wf.advance_pos_only(eff_shape, strides, preds, fg_valid, idx, n, m, flat_stages);
         }
         advance_dither_coord_exec(eff_shape, &mut coord, m);
         idx += 1;
     }
-    proof { reveal(reconstruct_dither_nonpipe_loop_spec); }
+    proof {
+        reveal(reconstruct_dither_nonpipe_loop_spec);
+        assert(q_vals@ =~= ghost_q);
+    }
     q_vals
 }
 
@@ -9146,7 +9172,7 @@ pub(crate) fn decode_dither_cond_rev0<'a>(
             strides,
         )?;
         reconstruct_dither_nonpipe_rev0_exec(
-            &res_vec, u_q8_perm, fg_valid, eff_shape, strides, scale, &dc, &preds, &a1s,
+            res_vec, u_q8_perm, fg_valid, eff_shape, strides, scale, &dc, &preds, &a1s,
         )
     };
     let is_uniform_scale = match scale {
