@@ -22,7 +22,7 @@ This document compares the retired first-generation evaluation format **`LPCodec
 | **Undithered `nodata` / category collisions** | Step-shrinking heuristics / dead-zone passthrough | Unified verified **1-unit foreground nudge** (`finalize_lossy_fg_elem_rev0`) preserving full step size and strict error bounds |
 | **Reader-side `out_dtype` conversion** | Basic narrowing | Unclipped `i128` integer-dither widening + bidirectional `nodata` non-collision + deterministic per-tile `RoundingMode::Stochastic` |
 | **Embedded microcontroller encoder** | Workstation/server only | Standalone `#![no_std]` Rust + single-header C99 **`LPCodec-Micro`** (`1..=32`-bit sensors, `12,685 B` full / `4,946 B` minimal `RV32IMAC` `.text`, zero heap / zero FPU) + zero-transcode gateway `mux_subchunk_frames` |
-| **Formal verification (`Verus`)** | Earlier decoder/encoder subset | **Full-crate deductive verification (`4,505 verified, 0 errors`)**: constructive single-pass lossless encoder (`rev0_lossless_enc.rs`), parallel 16K-block lossy witness checkers, `143` zero-precondition public entry points, `19` independent `theorem_audit` sentinels, `0` `unsafe`/`assume`/`admit`, `0` decoder `external_body` |
+| **Formal verification (`Verus`)** | Earlier decoder/encoder subset | **Full-crate deductive verification (`4,591 verified, 0 errors`)**: constructive single-pass lossless encoder (`rev0_lossless_enc.rs`), parallel 16K-block lossy witness checkers, `143` zero-precondition public entry points, `19` independent `theorem_audit` sentinels, `0` `unsafe`/`assume`/`admit`, `0` decoder `external_body` |
 
 ---
 
@@ -59,7 +59,7 @@ All ratios are size-normalized worldwide scientific archive storage compression 
 | Configuration | Scalar `GLOBAL-VOL` | 1-Thread Enc / Dec | 18-Thread Enc / Dec | Notes |
 | :--- | ---: | ---: | ---: | :--- |
 | `LPCodec1 v0.5.0` (retired, native Rust) | `2.33×` | `42.2 / 181.7 MB/s` | `271.1 / 1050.7 MB/s` | Narrower search (no `ChannelRef`, `Rice+Esc16`, `ChunkCategoricalDict`, `IntMult`, or `SmoothKnot`) |
-| `LPCodec2 v2.0.3` (`Effort::Fast`, Python) | `2.44×` | `32.2 / 162.7 MB/s` | `214.3 / 833.6 MB/s` | Constructively verified lossless encoder (`4,505` Verus items) |
+| `LPCodec2 v2.0.3` (`Effort::Fast`, Python) | `2.44×` | `32.2 / 162.7 MB/s` | `214.3 / 833.6 MB/s` | Constructively verified lossless encoder (`4,591` Verus items) |
 | `LPCodec2 v2.0.3` (`Effort::Default`, Python) | **`2.45×`** | `24.3 / 159.1 MB/s` | `164.6 / 850.5 MB/s` | Full multi-mode lossless search + constructive Verus proofs |
 | `LPCodec2 v2.0.3` (`Effort::Default`, native Rust) | **`2.45×`** | — | `168.2 / 889.9 MB/s` | Native Rust without NumPy array allocation |
 
