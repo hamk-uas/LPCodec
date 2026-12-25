@@ -15,33 +15,45 @@ Reproducible head-to-head evaluation of formally verified **`LPCodec2`** (`crate
   - **`SPERR 0.8`** (`imagecodecs.sperr_encode`, NCAR 2D/3D biorthogonal wavelet + SPECK pointwise error bound `mode='pwe'`),
   - **`SZ3 3.4.0`** (cubic-spline / Lorenzo prediction + uniform quantization + Huffman + Zstd), **`SZ2 2.1.6.2`**, **`ZFP 1.0.1`** ($4^d$ orthogonal block transform), and **`MGARD 1.7.0`** ($L^2$-projected multigrid hierarchical finite-element decomposition).
 
-Host specifications: `Intel(R) Core(TM) Ultra 5 125H (18 logical CPUs, x86_64) | Ubuntu 26.04.1 LTS (kernel 7.0.0-43-generic) | 61 GiB RAM` (`OMP_NUM_THREADS=1` and `nthreads=1` for all single-threaded columns). Raw measurements are saved in [earthcompress_and_hpc_codecs.json](./earthcompress_and_hpc_codecs.json) and [error_bounded_codecs.json](./error_bounded_codecs.json) and reproduced by [scripts/exp_earthcompress_and_hpc_codecs.py](../../scripts/exp_earthcompress_and_hpc_codecs.py), [scripts/augment_dev_falcons_and_preproc.py](../../scripts/augment_dev_falcons_and_preproc.py), and [scripts/render_global_vol_summary.py](../../scripts/render_global_vol_summary.py).
-
-![Scalar lossless worldwide archive-volume-weighted compression ratio (GLOBAL-VOL)](../images/global_vol_summary_a_lossless-dark.png)
-
-![All 77 arrays across calibrated error tiers (13-stratum GLOBAL-VOL)](../images/global_vol_summary_b_tiers-dark.png)
-
-![Breakdown across all 13 worldwide scientific archive strata](../images/global_vol_summary_c_strata-dark.png)
-
-![Lossless compression speed vs. archive-weighted ratio (73 scalar arrays)](../images/speed_pareto_a_lossless_encode-dark.png)
-
-![Lossless decompression speed vs. archive-weighted ratio (73 scalar arrays)](../images/speed_pareto_b_lossless_decode-dark.png)
-
-![Calibrated ±0.25σ error-bounded compression speed vs. archive-weighted ratio](../images/speed_pareto_c_lossy_encode-dark.png)
-
-![Calibrated ±0.25σ error-bounded decompression speed vs. archive-weighted ratio](../images/speed_pareto_d_lossy_decode-dark.png)
-
-![Real scientific datasets: absolute and pointwise relative compression ratios](../images/error_bounded_vs_competitors_a_datasets-dark.png)
-
-![Rate-distortion curve on held-out ERA5 10m wind](../images/error_bounded_vs_competitors_b_rd-dark.png)
-
-![Normalized error spectrum and block-seam harmonics](../images/error_bounded_vs_competitors_c_psd-dark.png)
-
-![Regional and temporal averaging convergence vs. 1/sqrt(M)](../images/error_bounded_vs_competitors_d_averaging-dark.png)
+Host specifications: `Intel(R) Core(TM) Ultra 5 125H (18 logical CPUs, x86_64) | Ubuntu 26.04.1 LTS (kernel 7.0.0-43-generic) | 61 GiB RAM` (`OMP_NUM_THREADS=1` and `nthreads=1` for all single-threaded `1T` columns; `MT` / `18T` denotes 18-thread execution). Raw measurements are saved in [earthcompress_and_hpc_codecs.json](./earthcompress_and_hpc_codecs.json) and [error_bounded_codecs.json](./error_bounded_codecs.json) and reproduced by [scripts/exp_earthcompress_and_hpc_codecs.py](../../scripts/exp_earthcompress_and_hpc_codecs.py), [scripts/augment_dev_falcons_and_preproc.py](../../scripts/augment_dev_falcons_and_preproc.py), and [scripts/render_global_vol_summary.py](../../scripts/render_global_vol_summary.py).
 
 ---
 
-## 1. Lossless Mode Across All 73 Scalar Arrays (`598.0 MB`, 13-Stratum `GLOBAL-VOL`)
+## 1. Worldwide Archive-Volume-Weighted Compression (`GLOBAL-VOL`) & Speed Pareto
+
+### 1.1 Archive-Volume-Weighted Storage Ratios Across Lossless & Calibrated Error Tiers
+
+![Scalar lossless worldwide archive-volume-weighted compression ratio (GLOBAL-VOL)](../images/global_vol_summary_a_lossless-dark.png)
+
+*Figure 1(a): Lossless `GLOBAL-VOL` storage compression across the 73 scalar arrays (`Effort::Default` on `LPCodec2`, default presets on external codecs). Fractions such as `(60/73)` denote supported array subsets; the vertical tick `\|` (and parenthetical ratio) shows lossless compression after raw-sensor calibration and timestamp hygiene on 8 datasets.*
+
+![All 77 arrays across calibrated error tiers (13-stratum GLOBAL-VOL)](../images/global_vol_summary_b_tiers-dark.png)
+
+*Figure 1(b): `LPCodec2` (`Effort::Default`) across all 77 arrays comparing exact **Lossless** (`0` error) alongside four calibrated error-bounded lossy tiers (dithered `DitherMode::Auto` vs. undithered `DitherMode::None`). At **`±0.25σ`**, **`±0.50σ`**, and **`±1.00σ`**, every continuous array enforces strict per-sample error $`|\hat{x}_i - x_i| \le c\,\sigma_i`$ relative to its instrument/calibrated standard error $`\sigma_i`$ (`+1.04%`, `+4.08%`, `+15.47%` RMS white noise, while the 10 discrete/categorical/segmentation/clock arrays stay **strictly lossless**); **`VQ Crossover`** sets $`e_{\max,i} = \max(2\sigma_i,\; 1.5\,\sigma_{\text{innov}}\cdot\sigma_i/\sigma_{\text{med}})`$ (`~1 bit/value`, median `+112%` noise).*
+
+![Breakdown across all 13 worldwide scientific archive strata](../images/global_vol_summary_c_strata-dark.png)
+
+*Figure 1(c): Within-stratum storage compression across all 13 worldwide scientific archive strata (ordered by percentage share of global regular-array storage, logarithmic horizontal axis), comparing exact **Lossless** against subtractively dithered **`±0.25σ`**, **`±1.00σ`**, and **`VQ Crossover`** (`Effort::Default`; discrete/categorical arrays kept lossless).*
+
+### 1.2 Single-Threaded (`1 Thread`) & Multi-Threaded (`18 Threads`) Throughput vs. Ratio
+
+![Lossless compression speed vs. archive-weighted ratio (73 scalar arrays)](../images/speed_pareto_a_lossless_encode-dark.png)
+
+*Figure 2(a): Exact lossless compression speed (`MB/s`, log scale) vs. `GLOBAL-VOL` ratio across the 73 scalar arrays (`1 thread` = solid markers; `18 threads` = hollow markers and dashed `LPCodec2` curve across `Effort::Best`, `Default`, `Fast`).*
+
+![Lossless decompression speed vs. archive-weighted ratio (73 scalar arrays)](../images/speed_pareto_b_lossless_decode-dark.png)
+
+*Figure 2(b): Exact lossless decompression speed (`MB/s`, log scale) vs. `GLOBAL-VOL` ratio across the 73 scalar arrays (`1 thread` and `18 threads`).*
+
+![Calibrated ±0.25σ error-bounded compression speed vs. archive-weighted ratio](../images/speed_pareto_c_lossy_encode-dark.png)
+
+*Figure 2(c): Calibrated **`±0.25σ`** error-bounded compression speed vs. `GLOBAL-VOL` ratio across the 69 additive-tolerance and exact-discrete scalar arrays (strict per-sample bound $`|\hat{x}_i - x_i| \le 0.25\,\sigma_i`$, `+1.04%` RMS noise inflation; 10 discrete arrays kept lossless; external codecs run on `1 thread`).*
+
+![Calibrated ±0.25σ error-bounded decompression speed vs. archive-weighted ratio](../images/speed_pareto_d_lossy_decode-dark.png)
+
+*Figure 2(d): Calibrated **`±0.25σ`** error-bounded decompression speed vs. `GLOBAL-VOL` ratio under the same per-sample $`|\hat{x}_i - x_i| \le 0.25\,\sigma_i`$ setting (`1 thread` and `18 threads`).*
+
+### 1.3 Lossless Mode Table Across All 73 Scalar Arrays (`598.0 MB`, 13-Stratum `GLOBAL-VOL`)
 
 Because several competitor codecs restrict dimensionality (e.g., `GeoZL` requires `>= 2D`, `LERC` requires `2D/3D`, `ZFP` requires `1D–4D`) or data types (e.g., `Pcodec` excludes `8`-bit types, `JPEG-LS` supports `2D/3D` `uint8`/`uint16`), every row below reports **both** the codec's 13-stratum worldwide scientific archive storage compression (`GLOBAL-VOL`) on its eligible arrays **and** `LPCodec2`'s `GLOBAL-VOL` compression on **that exact same subset**:
 
@@ -69,7 +81,7 @@ Because several competitor codecs restrict dimensionality (e.g., `GeoZL` require
 
 *(\*Weighted corpus ratio on all 73 scalar arrays; `LPCodecD` beats every universal and domain-specialized lossless baseline on its own supported subset while remaining 100% integer-decoded and Verus-verified.)*
 
-### 1.1 Where Dictionary (`OpenZL`) & Multi-Bin (`Pcodec`) Codecs Lead Losslessly — and Holistic Archive Design
+### 1.4 Where Dictionary (`OpenZL`) & Multi-Bin (`Pcodec`) Codecs Lead Losslessly — and Holistic Archive Design
 
 Across all 77 datasets (`73` scalar + `4` complex), `LPCodecD` is #1 or within `< 8%` of the best lossless codec on **70 arrays** (including 12th-order linear-predictive `FLAC-8` on the 5 acoustic waveforms, and `argo_socean_temp_2d` at `5.26` vs. `Pcodec` `5.99` and `OpenZL` `5.03` bits/element via `±1 ULP` `DecimalScale` detection). The **only 7 datasets** where `OpenZL` or `Pcodec` leads losslessly by `>= 10%` share a clear upstream structural cause—discrete low-bit-depth readings expanded onto irregular grids that inject empty binary gap bits between rungs:
 

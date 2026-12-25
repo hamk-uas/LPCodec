@@ -10,19 +10,21 @@ tmp/heldout_venv/bin/python scripts/exp_heteroscedastic_seams_and_v2.py
 tmp/heldout_venv/bin/python scripts/plot_error_bounded_and_seams.py
 ```
 
-![Smooth field tile quantization-RMS steps across sub-chunk borders](../images/heteroscedastic_seams_and_v2_a_smooth-dark.png)
-
-![Noisy sensor total error profile showing physical noise masking tile steps](../images/heteroscedastic_seams_and_v2_b_noisy-dark.png)
-
-![Real observatory uncertainty maps with decode-blind smooth-knot tolerances](../images/heteroscedastic_seams_and_v2_c_observatory-dark.png)
-
 ---
 
 ## 1. Do Per-(Sub-)Chunk Allowed Error Settings Create Seams in `LPCodec1`?
 
-When a single scalar tolerance (`Tolerance::Absolute` or `Tolerance::Relative`) is used across a chunk, `LPCodec1` has **zero predictor seams** (the N-D cascade is lossless on quantized integers $q$) and **zero quantizer seams** (`scale_bits` is purely a function of `(dtype, max_error)`, `SC_TAG_DITHERED` still subtracts dither on constant-$`q`$ tiles, and `preserve_zero_in_lossy` is chunk-wide; [subtractive_dithering.md §6](./subtractive_dithering.md)).
+When a single scalar tolerance (`Tolerance::Absolute` or `Tolerance::Relative`) is used across a chunk, `LPCodec1` has **zero predictor seams** (the N-D cascade is lossless on quantized integers $q$) and **zero quantizer seams** (`scale_bits` is purely a function of `(dtype, max_error)`, `SC_TAG_DITHERED` still subtracts dither on constant-$`q`$ tiles, and `preserve_zero_in_lossy` is chunk-wide; [design.md §4](../design.md)).
 
 When the **allowed error itself varies across sub-chunks** (`Δ_A != Δ_B` across adjacent tiles $A, B$, as in `encode_array_heteroscedastic` / `encode_array_noise_sigma_map` where $\Delta_{\text{tile}} \propto \min_{i \in \text{tile}} \sigma_i$), two distinct orders of boundary effects arise:
+
+![Smooth field tile quantization-RMS steps across sub-chunk borders](../images/heteroscedastic_seams_and_v2_a_smooth-dark.png)
+
+*Figure 1(a): Synthetic noiseless smooth $`512 \times 512`$ `float32` field compressed with $`128 \times 128`$ sub-chunks across a smooth $`16\times`$ horizontal uncertainty ramp $`\sigma(x)`$ (`step_over_sigma = 1.0`, enforcing per-pixel $`|\hat{x}_i - x_i| \le 0.5\sigma(x)`$). Per-subchunk minimum-$`\sigma`$ steps (`LP1`) create rectangular quantization-RMS steps at tile borders (`x = 128, 256, 384`), whereas `LPCodec2`'s continuous $`C^0`$ `SmoothKnot` step map (`LP2`) tracks $`\sigma(x)`$ smoothly without seams.*
+
+![Noisy sensor total error profile showing physical noise masking tile steps](../images/heteroscedastic_seams_and_v2_b_noisy-dark.png)
+
+*Figure 1(b): Same $`512 \times 512`$ ramp when physical Gaussian instrument noise $`\eta_i \sim \mathcal{N}(0, \sigma_i^2)`$ is already present in the input and `step_over_sigma = 1.0` ($`|\hat{x}_i - x_i| \le 0.5\sigma_i`$, `+4.1%` total RMS noise): physical noise dominates total pixel RMS, while `LPCodec2` `SmoothKnot` still eliminates the residual sub-chunk quantization step and shrinks compressed bytes.*
 
 | Regime (`512×512` `f32`, `128×128` tiles, smooth `16×` $\sigma(x)$ ramp) | Ratio | Seam `BGER` | Quantization RMS Jump (`x=256`) | Total Physical+Quant RMS Jump | Lag-1 `AC1` | Zero-Grad Terracing |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -71,6 +73,10 @@ L_K = \min_{\substack{i \text{ valid} \\ \phi_K(i) > 0}} s_{\text{ceil}}(i), \qq
 - **Simultaneous Variance-Seam Elimination & Variance-Stabilized Prediction:** Because $\hat{L}(i)$ is **$C^0$ piecewise-multilinear** across shared grid vertices (cutting quantization RMS boundary steps from `2.013×` down to `1.034×`), per-element `Threefry-4x32-12` subtractive dither $U_i = u_i \Delta(\hat{L}(i))$ yields mutually independent zero-mean errors whose variance tracks $\sigma_i^2$ smoothly without rectangular tile boundaries. Predicting $\hat{x}_i^{\text{pred}}$ causally in physical units and projecting $\hat{q}_i = \mathrm{round}((\hat{x}_i^{\text{pred}} + U_i)/\Delta_i)$ produces **homoscedastic** $\mathcal{O}(1)$ integer innovations $w_i = q_i - \hat{q}_i$ coded directly by `Subexp(k) / Rice(k)+Esc16`.
 
 ### 2.3 Validation Across 5 Real Observatory Datasets (`step_over_sigma = 1.0`, $|e_i| \le 0.5\sigma_i$)
+
+![Real observatory uncertainty maps with decode-blind smooth-knot tolerances](../images/heteroscedastic_seams_and_v2_c_observatory-dark.png)
+
+*Figure 2: Compression ratios across five real observatory datasets carrying per-pixel standard-error maps $`\sigma_i`$, all enforcing the identical per-pixel bound $`|\hat{x}_i - x_i| \le 0.5\sigma_i`$ (`step_over_sigma = 1.0`, subtractively dithered) with zero auxiliary $`\sigma_i`$ input required at decode time: conservative chunk-global `Flat-Min` ($`\min_i \sigma_i`$), `LP1` per-subchunk minimum $`\sigma_i`$, greedy `ZeroSideband` tube clamping, and `LPCodec2` `SmoothKnot`.*
 
 | Observatory Dataset + Auxiliary $\sigma_i$ | $\sigma_{\max}/\sigma_{\min}$ ($p_{99}/\min$) | `Flat-Min` SubDith | `LP1-Subchunk` SubDith | `LP2-ZeroSideband` Tube | **`LP2` Smooth-Knot SubDith** (`vs Flat` / `vs LP1-SC`) | Knot Sideband |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |

@@ -304,6 +304,17 @@ def _draw_ec_panel_b(ax2: plt.Axes, ec_summary: dict[str, Any], *, standalone: b
         fontsize=10.3 if standalone else 9.3,
     )
     ax2.legend(loc="upper right", fontsize=8.2 if standalone else 6.8, framealpha=0.92)
+    if standalone:
+        ax2.text(
+            0.0,
+            -0.25,
+            "Matched near-lossless setting: per-corpus physical tolerance |x̂_i − x_i| ≤ τ (TOLERANCE.md) plus exact missing-data\n"
+            "(sentinel) and physical zero (0 → 0) preservation. Red (k/n) badges indicate corpora without promise violations.",
+            transform=ax2.transAxes,
+            va="top",
+            fontsize=7.3,
+            color="#475569",
+        )
     return v_dis
 
 
@@ -411,23 +422,34 @@ def _draw_ne_panel_a(ax1: plt.Axes, part_b: dict[str, Any], *, standalone: bool 
     ax1.grid(True, axis="y", which="both", ls="--", lw=0.55, alpha=0.36, color="#94a3b8")
     ax1.spines["top"].set_visible(False)
     ax1.spines["right"].set_visible(False)
-    ax1.bar(x - 1.5 * w, r_ll, width=w, color="#64748b", label="Lossless")
-    ax1.bar(x - 0.5 * w, r_025, width=w, color="#3b82f6", label="±0.25σ (dithered)")
-    ax1.bar(x + 0.5 * w, r_050, width=w, color="#10b981", label="±0.50σ (dithered)")
-    ax1.bar(x + 1.5 * w, r_100, width=w, color="#0b6e4f", label="±1.00σ (dithered)")
+    ax1.bar(x - 1.5 * w, r_ll, width=w, color="#64748b", label="Lossless (0 error)")
+    ax1.bar(x - 0.5 * w, r_025, width=w, color="#3b82f6", label="±0.25σ dithered (|x̂−x|≤0.25σ)")
+    ax1.bar(x + 0.5 * w, r_050, width=w, color="#10b981", label="±0.50σ dithered (|x̂−x|≤0.50σ)")
+    ax1.bar(x + 1.5 * w, r_100, width=w, color="#0b6e4f", label="±1.00σ dithered (|x̂−x|≤1.00σ)")
     ax1.set_yscale("log")
     ax1.set_ylim(0.85, 240.0)
     ax1.set_xticks(x)
     ax1.set_xticklabels(short_names, rotation=32, ha="right", fontsize=8.4 if standalone else 7.6)
     ax1.set_ylabel("Compression Ratio (log scale — up is better)", fontsize=9.3 if standalone else 8.7)
     ax1.set_title(
-        "Unseen Non-Earth Datasets: Compression Across Instrument-Noise Tiers (0 Violations)"
+        "Unseen Non-Earth Datasets: LPCodec2 Across Instrument-Noise Tiers (0 Violations)"
         if standalone
         else "(a) Per-Dataset Compression Across Instrument-Noise Tiers (0 Bound Violations)",
         fontweight="bold",
-        fontsize=10.3 if standalone else 9.8,
+        fontsize=10.2 if standalone else 9.8,
     )
-    ax1.legend(loc="upper left", ncol=2, framealpha=0.92, fontsize=8.4 if standalone else 7.3)
+    ax1.legend(loc="upper left", ncol=2, framealpha=0.92, fontsize=8.2 if standalone else 7.3)
+    if standalone:
+        ax1.text(
+            0.0,
+            -0.29,
+            "Settings (Effort::Default, DitherMode::Auto): per-sample |x̂_i − x_i| ≤ c·σ_i from archive σ-maps (4 datasets) or statistical\n"
+            "noise estimators (10 datasets); discrete cortical parcellation (brain_schaefer400) remains strictly lossless across all tiers.",
+            transform=ax1.transAxes,
+            va="top",
+            fontsize=7.3,
+            color="#475569",
+        )
 
 
 def _draw_ne_panel_b(ax2: plt.Axes, part_b: dict[str, Any], combined_13: dict[str, Any], *, standalone: bool = False) -> None:
@@ -442,10 +464,10 @@ def _draw_ne_panel_b(ax2: plt.Axes, part_b: dict[str, Any], combined_13: dict[st
         ("Blosc-BitShf\nLossless", agg_ll["blosc_zstd3_bitshf"]["non_earth_vol_cr"], "#64748b"),
         ("OpenZL-Gen\nLossless", agg_ll["openzl_generic"]["non_earth_vol_cr"] if agg_ll["openzl_generic"].get("complete") else 0.0, "#7c3aed"),
         ("LPCodec2\nLossless", agg_ll["lpcodec2"]["non_earth_vol_cr"], "#2563eb"),
-        ("LPCodec2\n±0.25σ", agg_tr["0.25sigma"]["non_earth_vol_cr"], "#0284c7"),
-        ("LPCodec2\n±0.50σ", agg_tr["0.50sigma"]["non_earth_vol_cr"], "#10b981"),
-        ("LPCodec2\n±1.00σ", agg_tr["1.00sigma"]["non_earth_vol_cr"], "#0b6e4f"),
-        ("LPCodec2\nVQ-Xovr", agg_tr["vq_xovr"]["non_earth_vol_cr"], "#d97706"),
+        ("LPCodec2\n±0.25σ (+1% noise)", agg_tr["0.25sigma"]["non_earth_vol_cr"], "#0284c7"),
+        ("LPCodec2\n±0.50σ (+4% noise)", agg_tr["0.50sigma"]["non_earth_vol_cr"], "#10b981"),
+        ("LPCodec2\n±1.00σ (+15% noise)", agg_tr["1.00sigma"]["non_earth_vol_cr"], "#0b6e4f"),
+        ("LPCodec2\nVQ Crossover (~1 b/val)", agg_tr["vq_xovr"]["non_earth_vol_cr"], "#d97706"),
     ]
     bars = [b for b in bars if b[1] > 0]
     xb = np.arange(len(bars))
@@ -454,7 +476,7 @@ def _draw_ne_panel_b(ax2: plt.Axes, part_b: dict[str, Any], combined_13: dict[st
     for xi, val in enumerate(vb):
         ax2.text(xi, val + max(vb) * 0.02, f"{val:.2f}×", ha="center", fontsize=8.4 if standalone else 7.2, fontweight="bold" if xi >= 3 else "normal", color="#0f172a")
     ax2.set_xticks(xb)
-    ax2.set_xticklabels([b[0] for b in bars], rotation=22, ha="right", fontsize=8.6 if standalone else 7.6)
+    ax2.set_xticklabels([b[0] for b in bars], rotation=24, ha="right", fontsize=8.2 if standalone else 7.2)
     ax2.set_ylim(0, max(vb) * 1.18)
     ax2.set_ylabel("8-Stratum Non-Earth Volume-Weighted CR (× — up is better)", fontsize=9.3 if standalone else 8.7)
     c_lpc = combined_13["lpcodec"]["global_vol_cr"]
@@ -464,8 +486,19 @@ def _draw_ne_panel_b(ax2: plt.Axes, part_b: dict[str, Any], combined_13: dict[st
         if standalone
         else f"(b) Non-Earth Volume CR (13-Stratum 600-Array Lossless: {c_lpc:.2f}× vs Zstd {c_zst:.2f}×)",
         fontweight="bold",
-        fontsize=10.2 if standalone else 9.1,
+        fontsize=10.1 if standalone else 9.1,
     )
+    if standalone:
+        ax2.text(
+            0.0,
+            -0.28,
+            "Lossy settings: subtractively dithered LPCodec2 (Effort::Default) with strict per-sample bound |x̂_i − x_i| ≤ c·σ_i relative to\n"
+            "instrument/estimated standard error σ_i (+1.0%, +4.1%, +15.5% RMS noise; discrete parcellation kept lossless); VQ Crossover ≈ 1 bit/value.",
+            transform=ax2.transAxes,
+            va="top",
+            fontsize=7.3,
+            color="#475569",
+        )
 
 
 def render_nonearth_figure(part_b: dict[str, Any], combined_13: dict[str, Any]) -> None:
@@ -539,21 +572,6 @@ def write_markdown(full_json: dict[str, Any]) -> None:
         "",
         f"*Single-pass, zero-tuning evaluation of frozen **`LPCodec2` (`v2.0.0`, wire header `b\"LPCodec2\"`, Zarr v3 / Python codec `\"lpcodec\"`)** locked at freeze commit [`{FREEZE_COMMIT[:10]}`](https://github.com/hamk-uas/LPCodec/commit/{FREEZE_COMMIT}), following the pre-registered protocol in [`heldout_v2_protocol.md`](./heldout_v2_protocol.md). Raw per-corpus and per-dataset measurements are archived in [`heldout_v2_results.json`](./heldout_v2_results.json).*",
         "",
-        picture_markdown(
-            "../images/heldout_v2_earthcompress_a_lossless-dark.png",
-            "External earth-compress/benchmark lossless compression across 14 mission-disjoint and all 27 corpora",
-        ),
-        "",
-        picture_markdown(
-            "../images/heldout_v2_earthcompress_b_near_lossless-dark.png",
-            "External earth-compress/benchmark near-lossless matched-budget compression and promise compliance",
-        ),
-        "",
-        picture_markdown(
-            "../images/heldout_v2_earthcompress_c_autocorr-dark.png",
-            "External earth-compress/benchmark spatial error autocorrelation vs. compression ratio",
-        ),
-        "",
         "---",
         "",
         "## 1. Plain-Language Purpose & Two-Part Unseen Benchmark Design",
@@ -576,6 +594,13 @@ def write_markdown(full_json: dict[str, Any]) -> None:
         "### 2.1 Lossless Compression Summary",
         "",
         "Following `earth-compress/benchmark` Section 8, each corpus's compression ratio is total uncompressed bytes divided by total compressed bytes across all samples in that corpus. Across corpora, we report the **equal-corpus compression ratio** $(\\frac{1}{N}\\sum_{c=1}^N r_c^{-1})^{-1}$ (weighting each corpus equally regardless of tile dimensions) alongside the **Earth-stratum volume-weighted compression ratio** (`EARTH-VOL`, $(\\sum_s W_s \\bar{c}_s / \\sum_s W_s)^{-1}$ across the 5 Earth/embedding strata):",
+        "",
+        picture_markdown(
+            "../images/heldout_v2_earthcompress_a_lossless-dark.png",
+            "External earth-compress/benchmark lossless compression across 14 mission-disjoint and all 27 corpora",
+        ),
+        "",
+        "*Figure 1: Exact bit-for-bit lossless compression across `earth-compress/benchmark`. Solid bars average equally across the 14 strictly mission-disjoint corpora (`275` samples from sensors absent during `LPCodec2` development); hatched bars average across all 27 corpora (`585` samples; `GeoZL-MED` covers `26/27` because 1D arrays are unsupported).*",
         "",
         "| Codec Configuration | `14` Mission-Disjoint (`275` samples) Equal-Corpus CR | All `27` Corpora (`585` samples) Equal-Corpus CR | All `27` Corpora `EARTH-VOL` CR | Promise Violations |",
         "| :--- | :---: | :---: | :---: | :---: |",
@@ -611,7 +636,21 @@ def write_markdown(full_json: dict[str, Any]) -> None:
         "",
         "### 2.2 Near-Lossless (`|x̂ − x| ≤ τ`) & Statistical Error Integrity (`matched` Budget)",
         "",
-        "In `earth-compress/benchmark`, a **near-lossless** codec promises four machine-checked properties on every sample: (1) **deterministic encoding/decoding**, (2) **strict pointwise error** $|x_i - \\hat{x}_i| \\le \\tau$ in physical units on every valid value, (3) **missing-data (`sentinel`) preservation** with zero false missing pixels created, and (4) **exact physical zero preservation** (`x = 0` stays `0`, critical for zero-rainfall and calm-wind masks). In addition, `earthcompress` measures **`error_lag1`**—the correlation between errors on neighboring pixels (`0.00` = ideal independent white noise):",
+        "In `earth-compress/benchmark`, each budgeted corpus specifies a `matched` physical tolerance $\\tau$ in `TOLERANCE.md` (for example, half the instrument's radiometric noise or retrieval precision), and a **near-lossless** codec promises four machine-checked properties on every sample: (1) **deterministic encoding/decoding**, (2) **strict pointwise error** $|x_i - \\hat{x}_i| \\le \\tau$ in physical units on every valid value, (3) **missing-data (`sentinel`) preservation** with zero false missing pixels created, and (4) **exact physical zero preservation** (`x = 0` stays `0`, critical for zero-rainfall and calm-wind masks; enabled in `LPCodec2` via `preserve_zero_in_lossy=True`). In addition, `earthcompress` measures **`error_lag1`**—the correlation between errors on neighboring pixels (`0.00` = ideal independent white noise):",
+        "",
+        picture_markdown(
+            "../images/heldout_v2_earthcompress_b_near_lossless-dark.png",
+            "External earth-compress/benchmark near-lossless matched-budget compression and promise compliance",
+        ),
+        "",
+        "*Figure 2: Near-lossless compression under `earth-compress/benchmark`'s `matched` per-corpus physical error budget ($|\\hat{x}_i - x_i| \\le \\tau$, `preserve_zero_in_lossy=True`, and exact `sentinel` preservation). Red `(k/18)` badges mark codecs that violated a `zero`, `sentinel`, or integer `bound` promise on `18 - k` corpora.*",
+        "",
+        picture_markdown(
+            "../images/heldout_v2_earthcompress_c_autocorr-dark.png",
+            "External earth-compress/benchmark spatial error autocorrelation vs. compression ratio",
+        ),
+        "",
+        "*Figure 3: Trade-off between `matched`-budget compression ratio (vertical, higher is better) and neighbor-to-neighbor error autocorrelation $|\\text{lag-1}|$ (horizontal, closer to `0` means spatially independent white error so regional averages shrink as $1/\\sqrt{M}$) across the 10 mission-disjoint budgeted corpora (`*` = broke `sentinel` or `zero` promises).*",
         "",
         "| Near-Lossless Configuration (`matched` tier) | Disjoint Clean Corpora | Disjoint Equal-Corpus CR | All Matched Clean Corpora | All Matched Equal-Corpus CR | Mean Spatial `\\|error_lag1\\|` |",
         "| :--- | :---: | :---: | :---: | :---: | :---: |",
@@ -674,15 +713,21 @@ def write_markdown(full_json: dict[str, Any]) -> None:
         "",
         "## 3. Part B Results: `15` Unseen Non-Earth Scientific Datasets (`256.6 MB`)",
         "",
+        "On the 15 unseen non-Earth datasets, each continuous array is evaluated both **losslessly** and across four subtractively dithered (`DitherMode::Auto`, `Effort::Default`) error-bounded tiers calibrated to its measurement standard error $\\sigma_i$ (official archive $\\sigma$-maps on 4 datasets and statistical noise estimates on 10 datasets, while the discrete 3D brain atlas `holdout_brain_schaefer400_3d` stays strictly lossless at every tier): **`±0.25σ`** ($|\\hat{x}_i - x_i| \\le 0.25\\sigma_i$, `+1.04%` RMS noise), **`±0.50σ`** ($\\le 0.50\\sigma_i$, `+4.08%` noise), **`±1.00σ`** ($\\le 1.00\\sigma_i$, `+15.47%` noise), and **`VQ Crossover`** (`VQ-Xovr`, $e_{\\max,i} = \\max(2\\sigma_i,\\; 1.5\\,\\sigma_{\\text{innov}}\\cdot\\sigma_i/\\sigma_{\\text{med}}) \\approx 1\\text{ bit/value}$):",
+        "",
         picture_markdown(
             "../images/heldout_v2_nonearth_a_datasets-dark.png",
             "Unseen non-Earth per-dataset compression across instrument-noise tiers",
         ),
         "",
+        "*Figure 4: Per-dataset `LPCodec2` compression ratios across all 15 unseen non-Earth datasets comparing exact lossless (`0` error) against subtractively dithered `±0.25σ`, `±0.50σ`, and `±1.00σ` per-sample error bounds (`brain_schaefer400` is discrete cortical labels and stays lossless at all tiers).*",
+        "",
         picture_markdown(
             "../images/heldout_v2_nonearth_b_volume_cr-dark.png",
             "Unseen non-Earth 8-stratum volume-weighted compression and 13-stratum 600-array lossless GLOBAL-VOL",
         ),
+        "",
+        "*Figure 5: Archive-volume-weighted storage compression across the 8 non-Earth scientific strata (`38.5%` of worldwide regular-array volume), comparing lossless codecs (`Falcons 1.1`, `Zstd-3`, `Blosc-BitShf`, `LPCodec2`) alongside subtractively dithered `LPCodec2` at `±0.25σ` (`+1.0%` RMS noise), `±0.50σ` (`+4.1%`), `±1.00σ` (`+15.5%`), and `VQ Crossover` (`~1 bit/value`).*",
         "",
         "### 3.1 Per-Dataset Compression & Error-Integrity Results",
         "",

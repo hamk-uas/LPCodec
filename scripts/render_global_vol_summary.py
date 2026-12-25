@@ -118,26 +118,29 @@ def _draw_panel_a(
     ax1.set_xlim(0, max(max(vals_a), max((b[3] or 0.0) for b in ll_bars)) * 1.34)
     ax1.set_xlabel("Archive-Volume-Weighted Lossless Ratio (× — right is better)", fontsize=9.2 if standalone else 8.5)
     ax1.set_title(
-        "Scalar Lossless Volume-Weighted Ratio  [ | = w/ pre-proc (CR) ]"
+        "Scalar Lossless Archive-Weighted Ratio (73 Arrays)"
         if standalone
-        else "(a) Scalar Lossless Volume-Weighted Ratio  [ | = w/ pre-proc (CR) ]",
+        else "(a) Scalar Lossless Archive-Weighted Ratio (73 Arrays)",
         fontweight="bold",
         fontsize=10.6 if standalone else 8.8,
         pad=8 if standalone else 6,
     )
     note_txt = (
-        f"*Subset-restricted codecs: LPCodec2 achieves {gz_m:.2f}× on GeoZL's 60 arrays,\n"
-        f"{pco_m:.2f}× on Pcodec's 65, and {flc_m:.2f}× on Falcons's 72."
+        "Vertical tick | (and parenthetical ratio) shows lossless raw-sensor/clock pre-processing on 8 datasets.\n"
+        f"*Subset-restricted codecs: LPCodec2 achieves {gz_m:.2f}× on GeoZL's 60 arrays, {pco_m:.2f}× on Pcodec's 65, and {flc_m:.2f}× on Falcons's 72."
         if standalone
-        else f"*Subset-restricted codecs: LPCodec2 achieves {gz_m:.2f}× on GeoZL's 60 arrays, {pco_m:.2f}× on Pcodec's 65, and {flc_m:.2f}× on Falcons's 72."
+        else (
+            "Vertical tick | (parenthetical) = after lossless raw-sensor/clock pre-processing on 8 datasets.\n"
+            f"*Subset-restricted: LPCodec2 achieves {gz_m:.2f}× on GeoZL's 60, {pco_m:.2f}× on Pcodec's 65, and {flc_m:.2f}× on Falcons's 72."
+        )
     )
     ax1.text(
         0.0,
-        -0.17 if standalone else -0.22,
+        -0.16 if standalone else -0.24,
         note_txt,
         transform=ax1.transAxes,
-        va="top" if standalone else "baseline",
-        fontsize=7.7 if standalone else 6.6,
+        va="top",
+        fontsize=7.5 if standalone else 6.4,
         color="#475569",
     )
 
@@ -158,7 +161,7 @@ def _draw_panel_b(
         "±0.25σ\n(+1% noise)",
         "±0.50σ\n(+4% noise)",
         "±1.00σ\n(+15% noise)",
-        "VQ-Xovr (≥±2σ,\nmed +112% noise)",
+        "VQ Crossover\n(~1 b/val, ≥±2σ)" if not standalone else "VQ Crossover (~1 b/val,\n≥±2σ, med +112% noise)",
     ]
     xt = np.arange(len(tier_lbls))
     wb = 0.34
@@ -170,7 +173,7 @@ def _draw_panel_b(
         if xi >= 1:
             ax2.text(xi + wb / 2 + 0.02, gv_undith[xi] + 0.34, f"{gv_undith[xi]:.2f}×", ha="center", fontsize=7.6 if standalone else 6.2, color="#047857")
     ax2.set_xticks(xt)
-    ax2.set_xticklabels(tier_lbls, fontsize=8.6 if standalone else 7.1)
+    ax2.set_xticklabels(tier_lbls, fontsize=8.4 if standalone else 7.0)
     ax2.set_ylim(0, max(gv_undith) * 1.19)
     ax2.set_ylabel("13-Stratum Volume-Weighted Ratio (× — up is better)", fontsize=9.2 if standalone else 8.5)
     ax2.set_title(
@@ -182,6 +185,17 @@ def _draw_panel_b(
         pad=8 if standalone else 6,
     )
     ax2.legend(loc="upper left", fontsize=8.4 if standalone else 7.0, framealpha=0.92)
+    if standalone:
+        ax2.text(
+            0.0,
+            -0.17,
+            "Lossy settings (Effort::Default): ±c·σ bounds per-sample error |x̂_i − x_i| ≤ c·σ_i relative to calibrated standard error σ_i\n"
+            "(10 discrete/categorical/clock arrays stay strictly lossless); VQ Crossover sets e_max,i = max(2σ_i, 1.5 σ_innov·σ_i/σ_med).",
+            transform=ax2.transAxes,
+            va="top",
+            fontsize=7.4,
+            color="#475569",
+        )
 
 
 def _draw_panel_c(
@@ -203,9 +217,9 @@ def _draw_panel_c(
     c_vq = [r["dith_crs"][4] for r in strata_rows]
 
     ax3.barh(ys - 1.5 * hs, c_ll, height=hs * 0.94, color="#64748b", label=f"Lossless (0% added noise — {gv_dith[0]:.2f}× weighted global)")
-    ax3.barh(ys - 0.5 * hs, c_025, height=hs * 0.94, color="#2563eb", label=f"±0.25σ dithered (+1.0% RMS noise — {gv_dith[1]:.2f}× weighted global)")
-    ax3.barh(ys + 0.5 * hs, c_100, height=hs * 0.94, color="#10b981", label=f"±1.00σ dithered (+15.5% RMS noise — {gv_dith[3]:.2f}× weighted global)")
-    ax3.barh(ys + 1.5 * hs, c_vq, height=hs * 0.94, color="#d97706", label=f"VQ-Xovr dithered (≥±2σ, med +112% noise — {gv_dith[4]:.2f}× weighted global)")
+    ax3.barh(ys - 0.5 * hs, c_025, height=hs * 0.94, color="#2563eb", label=f"±0.25σ dithered (|x̂−x|≤0.25σ, +1.0% noise — {gv_dith[1]:.2f}× global)")
+    ax3.barh(ys + 0.5 * hs, c_100, height=hs * 1.0 * 0.94, color="#10b981", label=f"±1.00σ dithered (|x̂−x|≤1.00σ, +15.5% noise — {gv_dith[3]:.2f}× global)")
+    ax3.barh(ys + 1.5 * hs, c_vq, height=hs * 0.94, color="#d97706", label=f"VQ crossover dithered (~1 b/val, ≥±2σ, med +112% noise — {gv_dith[4]:.2f}× global)")
     ax3.set_xscale("log")
     ax3.set_yticks(ys)
     ax3.set_yticklabels([r["label"] for r in strata_rows], fontsize=8.6 if standalone else 7.6)

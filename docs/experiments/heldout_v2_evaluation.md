@@ -2,12 +2,6 @@
 
 *Single-pass, zero-tuning evaluation of frozen **`LPCodec2` (`v2.0.0`, wire header `b"LPCodec2"`, Zarr v3 / Python codec `"lpcodec"`)** locked at freeze commit [`540fafa4e3`](https://github.com/hamk-uas/LPCodec/commit/540fafa4e344d91b843710a5c4384a9d92645dee), following the pre-registered protocol in [`heldout_v2_protocol.md`](./heldout_v2_protocol.md). Raw per-corpus and per-dataset measurements are archived in [`heldout_v2_results.json`](./heldout_v2_results.json).*
 
-![External earth-compress/benchmark lossless compression across 14 mission-disjoint and all 27 corpora](../images/heldout_v2_earthcompress_a_lossless-dark.png)
-
-![External earth-compress/benchmark near-lossless matched-budget compression and promise compliance](../images/heldout_v2_earthcompress_b_near_lossless-dark.png)
-
-![External earth-compress/benchmark spatial error autocorrelation vs. compression ratio](../images/heldout_v2_earthcompress_c_autocorr-dark.png)
-
 ---
 
 ## 1. Plain-Language Purpose & Two-Part Unseen Benchmark Design
@@ -31,6 +25,10 @@ Together, Parts A and B cover **100% of all 13 global scientific archive volume 
 
 Following `earth-compress/benchmark` Section 8, each corpus's compression ratio is total uncompressed bytes divided by total compressed bytes across all samples in that corpus. Across corpora, we report the **equal-corpus compression ratio** $(\frac{1}{N}\sum_{c=1}^N r_c^{-1})^{-1}$ (weighting each corpus equally regardless of tile dimensions) alongside the **Earth-stratum volume-weighted compression ratio** (`EARTH-VOL`, $(\sum_s W_s \bar{c}_s / \sum_s W_s)^{-1}$ across the 5 Earth/embedding strata):
 
+![External earth-compress/benchmark lossless compression across 14 mission-disjoint and all 27 corpora](../images/heldout_v2_earthcompress_a_lossless-dark.png)
+
+*Figure 1: Exact bit-for-bit lossless compression across `earth-compress/benchmark`. Solid bars average equally across the 14 strictly mission-disjoint corpora (`275` samples from sensors absent during `LPCodec2` development); hatched bars average across all 27 corpora (`585` samples; `GeoZL-MED` covers `26/27` because 1D arrays are unsupported).*
+
 | Codec Configuration | `14` Mission-Disjoint (`275` samples) Equal-Corpus CR | All `27` Corpora (`585` samples) Equal-Corpus CR | All `27` Corpora `EARTH-VOL` CR | Promise Violations |
 | :--- | :---: | :---: | :---: | :---: |
 | **`lpcodec` (`LPCodec2` Default)** | **`2.458×`** | **`2.423×`** | `2.330×` | `0` |
@@ -50,7 +48,15 @@ Following `earth-compress/benchmark` Section 8, each corpus's compression ratio 
 
 ### 2.2 Near-Lossless (`|x̂ − x| ≤ τ`) & Statistical Error Integrity (`matched` Budget)
 
-In `earth-compress/benchmark`, a **near-lossless** codec promises four machine-checked properties on every sample: (1) **deterministic encoding/decoding**, (2) **strict pointwise error** $|x_i - \hat{x}_i| \le \tau$ in physical units on every valid value, (3) **missing-data (`sentinel`) preservation** with zero false missing pixels created, and (4) **exact physical zero preservation** (`x = 0` stays `0`, critical for zero-rainfall and calm-wind masks). In addition, `earthcompress` measures **`error_lag1`**—the correlation between errors on neighboring pixels (`0.00` = ideal independent white noise):
+In `earth-compress/benchmark`, each budgeted corpus specifies a `matched` physical tolerance $\tau$ in `TOLERANCE.md` (for example, half the instrument's radiometric noise or retrieval precision), and a **near-lossless** codec promises four machine-checked properties on every sample: (1) **deterministic encoding/decoding**, (2) **strict pointwise error** $|x_i - \hat{x}_i| \le \tau$ in physical units on every valid value, (3) **missing-data (`sentinel`) preservation** with zero false missing pixels created, and (4) **exact physical zero preservation** (`x = 0` stays `0`, critical for zero-rainfall and calm-wind masks; enabled in `LPCodec2` via `preserve_zero_in_lossy=True`). In addition, `earthcompress` measures **`error_lag1`**—the correlation between errors on neighboring pixels (`0.00` = ideal independent white noise):
+
+![External earth-compress/benchmark near-lossless matched-budget compression and promise compliance](../images/heldout_v2_earthcompress_b_near_lossless-dark.png)
+
+*Figure 2: Near-lossless compression under `earth-compress/benchmark`'s `matched` per-corpus physical error budget ($|\hat{x}_i - x_i| \le \tau$, `preserve_zero_in_lossy=True`, and exact `sentinel` preservation). Red `(k/18)` badges mark codecs that violated a `zero`, `sentinel`, or integer `bound` promise on `18 - k` corpora.*
+
+![External earth-compress/benchmark spatial error autocorrelation vs. compression ratio](../images/heldout_v2_earthcompress_c_autocorr-dark.png)
+
+*Figure 3: Trade-off between `matched`-budget compression ratio (vertical, higher is better) and neighbor-to-neighbor error autocorrelation $|\text{lag-1}|$ (horizontal, closer to `0` means spatially independent white error so regional averages shrink as $1/\sqrt{M}$) across the 10 mission-disjoint budgeted corpora (`*` = broke `sentinel` or `zero` promises).*
 
 | Near-Lossless Configuration (`matched` tier) | Disjoint Clean Corpora | Disjoint Equal-Corpus CR | All Matched Clean Corpora | All Matched Equal-Corpus CR | Mean Spatial `\|error_lag1\|` |
 | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -107,9 +113,15 @@ In `earth-compress/benchmark`, a **near-lossless** codec promises four machine-c
 
 ## 3. Part B Results: `15` Unseen Non-Earth Scientific Datasets (`256.6 MB`)
 
+On the 15 unseen non-Earth datasets, each continuous array is evaluated both **losslessly** and across four subtractively dithered (`DitherMode::Auto`, `Effort::Default`) error-bounded tiers calibrated to its measurement standard error $\sigma_i$ (official archive $\sigma$-maps on 4 datasets and statistical noise estimates on 10 datasets, while the discrete 3D brain atlas `holdout_brain_schaefer400_3d` stays strictly lossless at every tier): **`±0.25σ`** ($|\hat{x}_i - x_i| \le 0.25\sigma_i$, `+1.04%` RMS noise), **`±0.50σ`** ($\le 0.50\sigma_i$, `+4.08%` noise), **`±1.00σ`** ($\le 1.00\sigma_i$, `+15.47%` noise), and **`VQ Crossover`** (`VQ-Xovr`, $e_{\max,i} = \max(2\sigma_i,\; 1.5\,\sigma_{\text{innov}}\cdot\sigma_i/\sigma_{\text{med}}) \approx 1\text{ bit/value}$):
+
 ![Unseen non-Earth per-dataset compression across instrument-noise tiers](../images/heldout_v2_nonearth_a_datasets-dark.png)
 
+*Figure 4: Per-dataset `LPCodec2` compression ratios across all 15 unseen non-Earth datasets comparing exact lossless (`0` error) against subtractively dithered `±0.25σ`, `±0.50σ`, and `±1.00σ` per-sample error bounds (`brain_schaefer400` is discrete cortical labels and stays lossless at all tiers).*
+
 ![Unseen non-Earth 8-stratum volume-weighted compression and 13-stratum 600-array lossless GLOBAL-VOL](../images/heldout_v2_nonearth_b_volume_cr-dark.png)
+
+*Figure 5: Archive-volume-weighted storage compression across the 8 non-Earth scientific strata (`38.5%` of worldwide regular-array volume), comparing lossless codecs (`Falcons 1.1`, `Zstd-3`, `Blosc-BitShf`, `LPCodec2`) alongside subtractively dithered `LPCodec2` at `±0.25σ` (`+1.0%` RMS noise), `±0.50σ` (`+4.1%`), `±1.00σ` (`+15.5%`), and `VQ Crossover` (`~1 bit/value`).*
 
 ### 3.1 Per-Dataset Compression & Error-Integrity Results
 

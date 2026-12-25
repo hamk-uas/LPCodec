@@ -109,14 +109,14 @@ def _draw_lossless_panel(
         ax.scatter([d[spd_k]], [d["gvol_cr"]], color=fc, edgecolors=col, marker=mk, s=58 if standalone else 50, linewidths=1.1, zorder=6)
 
     if spd_k == "enc_mb_s":
-        ax.annotate("LPCodec2 (1T)\nBest / Def / Fast", xy=(lp_ll_1t[1]["enc_mb_s"], lp_ll_1t[1]["gvol_cr"]), xytext=(10.5, 2.54), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
-        ax.annotate("LPCodec2 (18T)\nBest / Def / Fast", xy=(lp_ll_mt[2]["enc_mb_s"], lp_ll_mt[2]["gvol_cr"]), xytext=(86.0, 2.55), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
+        ax.annotate("LPCodec2 (1 thread)\nBest / Default / Fast", xy=(lp_ll_1t[1]["enc_mb_s"], lp_ll_1t[1]["gvol_cr"]), xytext=(10.2, 2.54), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
+        ax.annotate("LPCodec2 (18 threads)\nBest / Default / Fast", xy=(lp_ll_mt[2]["enc_mb_s"], lp_ll_mt[2]["gvol_cr"]), xytext=(82.0, 2.55), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
         ax.text(ext_ll["openzl-generic-1t"]["enc_mb_s"] * 1.08, ext_ll["openzl-generic-1t"]["gvol_cr"] + 0.015, "OpenZL-Gen", fontsize=fs_lbl, color="#b45309")
         ax.text(ext_ll["geozl-med-entropy-1t"]["enc_mb_s"] * 1.06, ext_ll["geozl-med-entropy-1t"]["gvol_cr"] + 0.02, "GeoZL-MED* (60)", fontsize=fs_lbl, color="#1d4ed8")
         ax.text(ext_ll["geozl-planar-pivco-1t"]["enc_mb_s"] * 1.07, ext_ll["geozl-planar-pivco-1t"]["gvol_cr"] + 0.005, "GeoZL-Planar* (60)", fontsize=fs_sm, color="#2563eb")
         ax.text(ext_ll["pcodec-8-1t"]["enc_mb_s"] * 0.92, ext_ll["pcodec-8-1t"]["gvol_cr"] + 0.04, "Pcodec-8* (65)", fontsize=fs_lbl, ha="right", color="#6d28d9")
-        ax.text(ext_ll["blosc-byteshf-1t"]["enc_mb_s"] * 0.92, ext_ll["blosc-byteshf-1t"]["gvol_cr"] - 0.005, "ByteShf+Zstd (1T, 18T)", fontsize=fs_sm, ha="right", color="#334155")
-        ax.text(ext_ll["blosc-bitshf-mt"]["enc_mb_s"] * 1.05, ext_ll["blosc-bitshf-mt"]["gvol_cr"] - 0.02, "Blosc+BitShf (1T, 18T)", fontsize=fs_sm, color="#475569")
+        ax.text(ext_ll["blosc-byteshf-1t"]["enc_mb_s"] * 0.92, ext_ll["blosc-byteshf-1t"]["gvol_cr"] - 0.005, "ByteShf+Zstd (1 & 18 threads)", fontsize=fs_sm, ha="right", color="#334155")
+        ax.text(ext_ll["blosc-bitshf-mt"]["enc_mb_s"] * 1.05, ext_ll["blosc-bitshf-mt"]["gvol_cr"] - 0.02, "Blosc+BitShf (1 & 18 threads)", fontsize=fs_sm, color="#475569")
         ax.text(ext_ll["zstd-3-1t"]["enc_mb_s"] * 1.06, ext_ll["zstd-3-1t"]["gvol_cr"] - 0.045, "Zstd-3", fontsize=fs_sm, color="#64748b")
         ax.text(ext_ll["falcons-1t"]["enc_mb_s"] * 1.07, ext_ll["falcons-1t"]["gvol_cr"] - 0.06, "Falcons 1.1* (72)", fontsize=fs_sm, color="#047857")
         ax.text(ext_ll["lerc-1t"]["enc_mb_s"] * 0.92, ext_ll["lerc-1t"]["gvol_cr"] - 0.06, "LERC* (42)", fontsize=fs_sm, ha="right", color="#92400e")
@@ -133,14 +133,14 @@ def _draw_lossless_panel(
         ll_1t_hi = round(max(p["dec_mb_s"] for p in lp_ll_1t))
         ll_mt_lo = round(min(p["dec_mb_s"] for p in lp_ll_mt))
         ll_mt_hi = round(max(p["dec_mb_s"] for p in lp_ll_mt))
-        ax.annotate(f"LPCodec2 (1T)\n~{ll_1t_lo}–{ll_1t_hi} MB/s", xy=(lp_ll_1t[1]["dec_mb_s"], lp_ll_1t[1]["gvol_cr"]), xytext=(86.0, 2.55), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
-        ax.annotate(f"LPCodec2 (18T)\n~{ll_mt_lo}–{ll_mt_hi} MB/s", xy=(lp_ll_mt[1]["dec_mb_s"], lp_ll_mt[1]["gvol_cr"]), xytext=(430.0, 2.55), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
+        ax.annotate(f"LPCodec2 (1 thread)\n~{ll_1t_lo}–{ll_1t_hi} MB/s", xy=(lp_ll_1t[1]["dec_mb_s"], lp_ll_1t[1]["gvol_cr"]), xytext=(84.0, 2.55), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
+        ax.annotate(f"LPCodec2 (18 threads)\n~{ll_mt_lo}–{ll_mt_hi} MB/s", xy=(lp_ll_mt[1]["dec_mb_s"], lp_ll_mt[1]["gvol_cr"]), xytext=(410.0, 2.55), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
         ax.text(ext_ll["openzl-generic-1t"]["dec_mb_s"] * 0.93, ext_ll["openzl-generic-1t"]["gvol_cr"] + 0.025, "OpenZL-Gen", fontsize=fs_lbl, ha="right", color="#b45309")
         ax.text(ext_ll["geozl-med-entropy-1t"]["dec_mb_s"] * 0.92, ext_ll["geozl-med-entropy-1t"]["gvol_cr"] + 0.02, "GeoZL-MED* (60)", fontsize=fs_lbl, ha="right", color="#1d4ed8")
         ax.text(ext_ll["geozl-planar-pivco-1t"]["dec_mb_s"] * 1.05, ext_ll["geozl-planar-pivco-1t"]["gvol_cr"] + 0.015, "GeoZL-Planar* (60)", fontsize=fs_sm, color="#2563eb")
         ax.text(ext_ll["pcodec-8-1t"]["dec_mb_s"] * 1.05, ext_ll["pcodec-8-1t"]["gvol_cr"] + 0.03, "Pcodec-8* (65)", fontsize=fs_lbl, color="#6d28d9")
-        ax.text(ext_ll["blosc-byteshf-mt"]["dec_mb_s"] * 0.96, ext_ll["blosc-byteshf-mt"]["gvol_cr"] + 0.03, "ByteShf+Zstd (18T)", fontsize=fs_sm, ha="right", color="#334155")
-        ax.text(ext_ll["blosc-bitshf-mt"]["dec_mb_s"] * 0.96, ext_ll["blosc-bitshf-mt"]["gvol_cr"] - 0.055, "Blosc+BitShf (18T)", fontsize=fs_sm, ha="right", color="#475569")
+        ax.text(ext_ll["blosc-byteshf-mt"]["dec_mb_s"] * 0.96, ext_ll["blosc-byteshf-mt"]["gvol_cr"] + 0.03, "ByteShf+Zstd (18 threads)", fontsize=fs_sm, ha="right", color="#334155")
+        ax.text(ext_ll["blosc-bitshf-mt"]["dec_mb_s"] * 0.96, ext_ll["blosc-bitshf-mt"]["gvol_cr"] - 0.055, "Blosc+BitShf (18 threads)", fontsize=fs_sm, ha="right", color="#475569")
         ax.text(ext_ll["zstd-3-1t"]["dec_mb_s"] * 1.05, ext_ll["zstd-3-1t"]["gvol_cr"] - 0.04, "Zstd-3", fontsize=fs_sm, color="#64748b")
         ax.text(ext_ll["falcons-mt"]["dec_mb_s"] * 1.06, ext_ll["falcons-mt"]["gvol_cr"] - 0.05, "Falcons 1.1* (72)", fontsize=fs_sm, color="#047857")
         ax.text(ext_ll["lerc-1t"]["dec_mb_s"] * 0.92, ext_ll["lerc-1t"]["gvol_cr"] - 0.04, "LERC* (42)", fontsize=fs_sm, ha="right", color="#92400e")
@@ -153,8 +153,8 @@ def _draw_lossless_panel(
             standalone=standalone,
         )
     ll_handles = [
-        Line2D([0], [0], color="#0b6e4f", ls="-", lw=1.6 if standalone else 1.4, marker="o", ms=6.2 if standalone else 5.5, markerfacecolor="#0b6e4f", markeredgecolor="#ffffff", markeredgewidth=0.7, label="LPCodec2 (1T)"),
-        Line2D([0], [0], color="#0b6e4f", ls="--", lw=1.6 if standalone else 1.4, marker="D", ms=5.8 if standalone else 5.2, markerfacecolor="#10b981", markeredgecolor="#0b6e4f", markeredgewidth=0.9, label="LPCodec2 (18T)"),
+        Line2D([0], [0], color="#0b6e4f", ls="-", lw=1.6 if standalone else 1.4, marker="o", ms=6.2 if standalone else 5.5, markerfacecolor="#0b6e4f", markeredgecolor="#ffffff", markeredgewidth=0.7, label="LPCodec2 (1 thread)"),
+        Line2D([0], [0], color="#0b6e4f", ls="--", lw=1.6 if standalone else 1.4, marker="D", ms=5.8 if standalone else 5.2, markerfacecolor="#10b981", markeredgecolor="#0b6e4f", markeredgewidth=0.9, label="LPCodec2 (18 threads)"),
     ]
     ax.legend(handles=ll_handles, loc="upper right", fontsize=8.0 if standalone else 6.9, framealpha=0.92)
 
@@ -191,8 +191,8 @@ def _draw_lossy_panel(
         ax.scatter([d[spd_k]], [d["gvol_cr"]], color=col, edgecolors="#ffffff", marker=mk, s=66 if standalone else 58, linewidths=0.6, zorder=6)
 
     if spd_k == "enc_mb_s":
-        ax.annotate("LPCodec2 (1T)\nBest / Def / Fast", xy=(dith_1t[1]["enc_mb_s"], dith_1t[1]["gvol_cr"]), xytext=(4.3, 7.62), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
-        ax.annotate("LPCodec2 (18T)\nBest / Def / Fast", xy=(dith_mt[1]["enc_mb_s"], dith_mt[1]["gvol_cr"]), xytext=(26.0, 7.62), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
+        ax.annotate("LPCodec2 (1 thread)\nBest / Default / Fast", xy=(dith_1t[1]["enc_mb_s"], dith_1t[1]["gvol_cr"]), xytext=(4.1, 7.60), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
+        ax.annotate("LPCodec2 (18 threads)\nBest / Default / Fast", xy=(dith_mt[1]["enc_mb_s"], dith_mt[1]["gvol_cr"]), xytext=(25.0, 7.60), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
         ax.text(ext_025["geozl-med-linear-1t"]["enc_mb_s"] * 1.07, ext_025["geozl-med-linear-1t"]["gvol_cr"] + 0.12, "GeoZL-MED-Lin* (56)", fontsize=fs_lbl, color="#1d4ed8")
         ax.text(ext_025["geozl-planar-linear-1t"]["enc_mb_s"] * 1.07, ext_025["geozl-planar-linear-1t"]["gvol_cr"] - 0.15, "GeoZL-Planar-Lin* (56)", fontsize=fs_sm, color="#2563eb")
         ax.text(ext_025["lerc-1t"]["enc_mb_s"] * 0.90, ext_025["lerc-1t"]["gvol_cr"] + 0.12, "LERC* (35)", fontsize=fs_sm, ha="right", color="#92400e")
@@ -212,8 +212,8 @@ def _draw_lossy_panel(
     else:
         bd_mt_lo = round(min(p["dec_mb_s"] for p in dith_mt + und_mt))
         bd_mt_hi = round(max(p["dec_mb_s"] for p in dith_mt + und_mt))
-        ax.annotate("LPCodec2 (1T)", xy=(dith_1t[1]["dec_mb_s"], dith_1t[1]["gvol_cr"]), xytext=(32.0, 7.60), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
-        ax.annotate(f"LPCodec2 (18T)\n{bd_mt_lo}–{bd_mt_hi} MB/s", xy=(dith_mt[1]["dec_mb_s"], dith_mt[1]["gvol_cr"]), xytext=(190.0, 7.58), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
+        ax.annotate("LPCodec2 (1 thread)", xy=(dith_1t[1]["dec_mb_s"], dith_1t[1]["gvol_cr"]), xytext=(30.0, 7.60), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
+        ax.annotate(f"LPCodec2 (18 threads)\n{bd_mt_lo}–{bd_mt_hi} MB/s", xy=(dith_mt[1]["dec_mb_s"], dith_mt[1]["gvol_cr"]), xytext=(180.0, 7.58), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
         ax.text(ext_025["geozl-med-linear-1t"]["dec_mb_s"] * 1.06, ext_025["geozl-med-linear-1t"]["gvol_cr"] + 0.12, "GeoZL-MED-Lin* (56)", fontsize=fs_lbl, color="#1d4ed8")
         ax.text(ext_025["geozl-planar-linear-1t"]["dec_mb_s"] * 0.95, ext_025["geozl-planar-linear-1t"]["gvol_cr"] + 0.20, "GeoZL-Planar-Lin* (56)", fontsize=fs_sm, ha="center", color="#2563eb")
         ax.text(ext_025["lerc-1t"]["dec_mb_s"] * 0.93, ext_025["lerc-1t"]["gvol_cr"] - 0.08, "LERC* (35)", fontsize=fs_sm, ha="right", color="#92400e")
@@ -231,12 +231,12 @@ def _draw_lossy_panel(
             standalone=standalone,
         )
     lossy_handles = [
-        Line2D([0], [0], color="#0b6e4f", ls="-", lw=1.7 if standalone else 1.5, marker="o", ms=6.2 if standalone else 5.5, markerfacecolor="#0b6e4f", markeredgecolor="#ffffff", markeredgewidth=0.7, label="LPCodec2 dithered (1T)"),
-        Line2D([0], [0], color="#0b6e4f", ls="--", lw=1.7 if standalone else 1.5, marker="D", ms=5.8 if standalone else 5.2, markerfacecolor="#10b981", markeredgecolor="#0b6e4f", markeredgewidth=0.9, label="LPCodec2 dithered (18T)"),
-        Line2D([0], [0], color="#0284c7", ls=":", lw=1.5 if standalone else 1.3, marker="o", ms=5.8 if standalone else 5.2, markerfacecolor="#ffffff", markeredgecolor="#0284c7", markeredgewidth=1.1, label="LPCodec2 undithered (1T)"),
-        Line2D([0], [0], color="#0284c7", ls="-.", lw=1.5 if standalone else 1.3, marker="D", ms=5.5 if standalone else 4.9, markerfacecolor="#e0f2fe", markeredgecolor="#0284c7", markeredgewidth=1.1, label="LPCodec2 undithered (18T)"),
+        Line2D([0], [0], color="#0b6e4f", ls="-", lw=1.7 if standalone else 1.5, marker="o", ms=6.2 if standalone else 5.5, markerfacecolor="#0b6e4f", markeredgecolor="#ffffff", markeredgewidth=0.7, label="LPCodec2 dithered (1 thread)"),
+        Line2D([0], [0], color="#0b6e4f", ls="--", lw=1.7 if standalone else 1.5, marker="D", ms=5.8 if standalone else 5.2, markerfacecolor="#10b981", markeredgecolor="#0b6e4f", markeredgewidth=0.9, label="LPCodec2 dithered (18 threads)"),
+        Line2D([0], [0], color="#0284c7", ls=":", lw=1.5 if standalone else 1.3, marker="o", ms=5.8 if standalone else 5.2, markerfacecolor="#ffffff", markeredgecolor="#0284c7", markeredgewidth=1.1, label="LPCodec2 undithered (1 thread)"),
+        Line2D([0], [0], color="#0284c7", ls="-.", lw=1.5 if standalone else 1.3, marker="D", ms=5.5 if standalone else 4.9, markerfacecolor="#e0f2fe", markeredgecolor="#0284c7", markeredgewidth=1.1, label="LPCodec2 undithered (18 threads)"),
     ]
-    ax.legend(handles=lossy_handles, loc="upper right", fontsize=8.0 if standalone else 6.9, framealpha=0.92)
+    ax.legend(handles=lossy_handles, loc="upper right", fontsize=7.8 if standalone else 6.8, framealpha=0.92)
 
 
 def main() -> None:
@@ -291,9 +291,9 @@ def main() -> None:
 
     # Combined 2x2 figure for paper PDF & full PNG/SVGs
     fig, axes = plt.subplots(2, 2, figsize=(15.0, 9.4), dpi=180)
-    fig.subplots_adjust(left=0.058, right=0.986, top=0.905, bottom=0.075, wspace=0.19, hspace=0.30)
+    fig.subplots_adjust(left=0.058, right=0.986, top=0.905, bottom=0.082, wspace=0.19, hspace=0.30)
     fig.suptitle(
-        "Development-Corpus Compression & Decompression Throughput vs. Archive-Weighted Ratio (Intel Core Ultra 5 125H, 1T & 18T)",
+        "Development-Corpus Throughput vs. Archive-Weighted Ratio (Intel Core Ultra 5 125H, 1 Thread & 18 Threads)",
         fontsize=11.3,
         fontweight="bold",
         y=0.968,
@@ -304,9 +304,10 @@ def main() -> None:
     _draw_lossy_panel(axes[1, 1], "dec_mb_s", dith_1t, dith_mt, und_1t, und_mt, ext_025, b025_specs)
 
     fig.text(
-        0.5, 0.012,
+        0.5, 0.008,
+        "Filled markers = 1 CPU thread (single-threaded); hollow markers / dashed LPCodec2 = 18 CPU threads. Bottom lossy setting: strict per-sample |x̂_i − x_i| ≤ 0.25σ_i (+1.04% RMS noise; 10 discrete arrays lossless).\n"
         "*Numbers in parentheses denote supported subset size out of 73 scalar (top) or 69 additive/exact scalar (bottom) arrays; LPCodec2 covers 100% of arrays and leads on every matched subset.",
-        ha="center", fontsize=7.0, color="#475569",
+        ha="center", fontsize=6.9, color="#475569",
     )
 
     OUT_PDF.parent.mkdir(parents=True, exist_ok=True)
@@ -316,12 +317,12 @@ def main() -> None:
 
     # Standalone split panels for zoom-free Markdown reading (light + dark PNGs & SVGs)
     ll_note = (
-        "*Numbers in parentheses denote supported subset size out of 73 scalar arrays;\n"
-        "LPCodec2 covers 100% of arrays and leads on every matched subset."
+        "Filled markers = 1 CPU thread (single-threaded); hollow markers & dashed LPCodec2 curve = 18 CPU threads.\n"
+        "*Numbers in parentheses give eligible subset size out of 73 scalar arrays (LPCodec2 covers all 73 and leads on every matched subset)."
     )
     lossy_note = (
-        "*Numbers in parentheses denote supported subset size out of 69 additive/exact scalar arrays;\n"
-        "LPCodec2 covers 100% of arrays and leads on every matched subset."
+        "Lossy setting: strict per-sample |x̂_i − x_i| ≤ 0.25σ_i relative to calibrated standard error σ_i (+1.04% RMS noise; 10 discrete arrays lossless).\n"
+        "*Parentheses give eligible subset size out of 69 additive/exact scalar arrays (external codecs run on 1 CPU thread)."
     )
     for stem, fn, spd_k, note in [
         ("speed_pareto_a_lossless_encode.png", _draw_lossless_panel, "enc_mb_s", ll_note),

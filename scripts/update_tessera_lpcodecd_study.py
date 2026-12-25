@@ -580,12 +580,12 @@ def _draw_overview_b(ax_b: plt.Axes, data: dict[str, Any], wi: dict, ca: dict, m
     ax_b.plot(
         [p["land_bytes_per_px"] for p in wi_dith_curve],
         [p["recall_k128"] for p in wi_dith_curve],
-        "-o", color="#1d4ed8", lw=2.2, ms=5.8 if standalone else 5.4, label="LPCodec2 (dithered, single f32) — WI",
+        "-o", color="#1d4ed8", lw=2.2, ms=5.8 if standalone else 5.4, label="LPCodec2 (dithered f32, |e|≤0.015..2.0σ_obs) — WI",
     )
     ax_b.plot(
         [p["land_bytes_per_px"] for p in ca_dith_curve],
         [p["recall_k128"] for p in ca_dith_curve],
-        "--o", color="#0284c7", lw=1.6, ms=5.2 if standalone else 4.8, mfc="white", mew=1.3, label="LPCodec2 (dithered, single f32) — CA",
+        "--o", color="#0284c7", lw=1.6, ms=5.2 if standalone else 4.8, mfc="white", mew=1.3, label="LPCodec2 (dithered f32, |e|≤0.015..2.0σ_obs) — CA",
     )
     lp1_wi_m = data["wi_driftless"]["methods"]
     lp1_wi_al = data["wi_driftless"]["key_aliases"]
@@ -594,15 +594,15 @@ def _draw_overview_b(ax_b: plt.Axes, data: dict[str, Any], wi: dict, ca: dict, m
     ax_b.plot(
         [p["land_bytes_per_px"] for p in lp1_pts],
         [p["prefixes"]["K128"]["recall_at_10"] for p in lp1_pts],
-        ":s", color="#64748b", lw=1.35, ms=4.5 if standalone else 4.2, label="LPCodec1 v0.5.0 (historical) — WI",
+        ":s", color="#64748b", lw=1.35, ms=4.5 if standalone else 4.2, label="LPCodec1 v0.5.0 (dithered, |e|≤0.015..1.5σ_obs) — WI",
     )
 
     for mkey, lbl, col, mk in [
-        ("LPD-Matryoshka-Graded", "LPCodec2 Matryoshka-Graded (WI)", "#059669", "P"),
-        ("TESSERA-Int8+Scale-LPCodecD", "Int8+Scale + LPCodec2 lossless (WI)", "#7c3aed", "D"),
-        ("dClimate-ADR031-v2-Zstd1", "dClimate ADR-031 v2 (int8+scale, Zstd1)", "#d97706", "^"),
-        ("dClimate-v1.1-Int8+Scale", "dClimate v1.1 (int8+scale, Zstd3)", "#b45309", "v"),
-        ("PreCast-BF16+B2Shf", "bfloat16 + Blosc2-Shuffle", "#dc2626", "X"),
+        ("LPD-Matryoshka-Graded", "LPCodec2 Matryoshka-Graded (|e_b|=0.32..0.85σ_obs, WI)", "#059669", "P"),
+        ("TESSERA-Int8+Scale-LPCodecD", "Pre-quant int8+scale + LPCodec2 lossless (RMSE 0.009, WI)", "#7c3aed", "D"),
+        ("dClimate-ADR031-v2-Zstd1", "dClimate ADR-031 v2 (int8+scale + Zstd1, RMSE 0.009)", "#d97706", "^"),
+        ("dClimate-v1.1-Int8+Scale", "dClimate v1.1 (int8+scale + Zstd3, RMSE 0.009)", "#b45309", "v"),
+        ("PreCast-BF16+B2Shf", "Pre-cast bfloat16 + Blosc2 lossless (RMSE 0.0016)", "#dc2626", "X"),
     ]:
         src = m_wi[mkey] if mkey in m_wi else lp1_wi_m[mkey]
         ax_b.plot(
@@ -612,7 +612,7 @@ def _draw_overview_b(ax_b: plt.Axes, data: dict[str, Any], wi: dict, ca: dict, m
         )
     ax_b.set_xlim(16, 175)
     ax_b.set_ylim(0.55, 1.015)
-    ax_b.set_xlabel("Storage bytes / valid land pixel (512 B = raw float32)", fontsize=9.4 if standalone else 8.5)
+    ax_b.set_xlabel("Storage bytes / valid land pixel (512 B = raw float32; 395 B = float32 LPCodec2 lossless)", fontsize=9.1 if standalone else 8.5)
     ax_b.set_ylabel("Non-local cosine similarity search Recall@10 (K=128)", fontsize=9.4 if standalone else 8.5)
     ax_b.set_title(
         "TESSERA v2 Archive Size vs. Similarity-Search Fidelity"
@@ -621,7 +621,7 @@ def _draw_overview_b(ax_b: plt.Axes, data: dict[str, Any], wi: dict, ca: dict, m
         fontweight="bold",
         fontsize=10.6 if standalone else 9.5,
     )
-    ax_b.legend(loc="lower right", fontsize=8.0 if standalone else 6.8, framealpha=0.92)
+    ax_b.legend(loc="lower right", fontsize=7.3 if standalone else 6.5, framealpha=0.92)
 
 
 def _draw_overview_c(ax_c: plt.Axes, data: dict[str, Any], m_wi: dict, *, standalone: bool = False) -> None:
@@ -630,13 +630,13 @@ def _draw_overview_c(ax_c: plt.Axes, data: dict[str, Any], m_wi: dict, *, standa
     ax_c.spines["top"].set_visible(False)
     ax_c.spines["right"].set_visible(False)
     io_items = [
-        ("dClimate v1.1\n(band-last Zstd3)", lp1_wi_m["dClimate-v1.1-Int8+Scale"]["k16_1yr_bytes"] / 1000.0, lp1_wi_m["dClimate-v1.1-Int8+Scale"]["roi64_k32_bytes"] / 1000.0),
-        ("dClimate ADR-031 v2\n(sharded int8+scale)", lp1_wi_m["dClimate-ADR031-v2-Zstd1"]["k16_1yr_bytes"] / 1000.0, lp1_wi_m["dClimate-ADR031-v2-Zstd1"]["roi64_k32_bytes"] / 1000.0),
-        ("bfloat16 + Blosc2\n(single array)", lp1_wi_m["PreCast-BF16+B2Shf"]["k16_1yr_bytes"] / 1000.0, lp1_wi_m["PreCast-BF16+B2Shf"]["roi64_k32_bytes"] / 1000.0),
-        ("Int8+Scale +\nLPCodec2 lossless", m_wi["TESSERA-Int8+Scale-LPCodecD"]["k16_1yr_bytes"] / 1000.0, m_wi["TESSERA-Int8+Scale-LPCodecD"]["roi64_k32_bytes"] / 1000.0),
-        ("LPCodec2 0.5σ\n(single float32)", m_wi["LPD-0.5sig-SubDith"]["k16_1yr_bytes"] / 1000.0, m_wi["LPD-0.5sig-SubDith"]["roi64_k32_bytes"] / 1000.0),
-        ("LPCodec2 1.0σ\n(single float32)", m_wi["LPD-1.0sig-SubDith"]["k16_1yr_bytes"] / 1000.0, m_wi["LPD-1.0sig-SubDith"]["roi64_k32_bytes"] / 1000.0),
-        ("Tessera-VQ p=512\n(0.95 B/px tile)", lp1_wi_m["Tessera-VQ-RVQ-p512"]["k16_1yr_bytes"] / 1000.0, lp1_wi_m["Tessera-VQ-RVQ-p512"]["roi64_k32_bytes"] / 1000.0),
+        ("dClimate v1.1 (Zstd3)\n[int8+scale, RMSE 0.009]", lp1_wi_m["dClimate-v1.1-Int8+Scale"]["k16_1yr_bytes"] / 1000.0, lp1_wi_m["dClimate-v1.1-Int8+Scale"]["roi64_k32_bytes"] / 1000.0),
+        ("dClimate ADR-031 v2\n[int8+scale, RMSE 0.009]", lp1_wi_m["dClimate-ADR031-v2-Zstd1"]["k16_1yr_bytes"] / 1000.0, lp1_wi_m["dClimate-ADR031-v2-Zstd1"]["roi64_k32_bytes"] / 1000.0),
+        ("Pre-cast bfloat16 + Blosc2\n[lossless on bf16, RMSE 0.0016]", lp1_wi_m["PreCast-BF16+B2Shf"]["k16_1yr_bytes"] / 1000.0, lp1_wi_m["PreCast-BF16+B2Shf"]["roi64_k32_bytes"] / 1000.0),
+        ("Int8+Scale + LPCodec2\n[lossless on int8, RMSE 0.009]", m_wi["TESSERA-Int8+Scale-LPCodecD"]["k16_1yr_bytes"] / 1000.0, m_wi["TESSERA-Int8+Scale-LPCodecD"]["roi64_k32_bytes"] / 1000.0),
+        ("LPCodec2 ±0.5σ_obs dithered\n[single f32, RMSE 0.028]", m_wi["LPD-0.5sig-SubDith"]["k16_1yr_bytes"] / 1000.0, m_wi["LPD-0.5sig-SubDith"]["roi64_k32_bytes"] / 1000.0),
+        ("LPCodec2 ±1.0σ_obs dithered\n[single f32, RMSE 0.056]", m_wi["LPD-1.0sig-SubDith"]["k16_1yr_bytes"] / 1000.0, m_wi["LPD-1.0sig-SubDith"]["roi64_k32_bytes"] / 1000.0),
+        ("Tessera-VQ p=512 (0.95 B/px)\n[2-stage VQ, RMSE 0.140]", lp1_wi_m["Tessera-VQ-RVQ-p512"]["k16_1yr_bytes"] / 1000.0, lp1_wi_m["Tessera-VQ-RVQ-p512"]["roi64_k32_bytes"] / 1000.0),
     ]
     yp = np.arange(len(io_items))
     h_bar = 0.36
