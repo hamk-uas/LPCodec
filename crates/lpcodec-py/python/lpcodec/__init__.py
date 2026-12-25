@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-__version__ = "2.0.3"
+__version__ = "2.0.4"
 
 from ._lpcodec import (
     LPCODEC_V3_NAME,

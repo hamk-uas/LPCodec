@@ -1,12 +1,12 @@
-# Comparing `LPCodec1` (`v0.5.0`) and `LPCodec2` (`v2.0.3`) & Migration Guide
+# Comparing `LPCodec1` (`v0.5.0`) and `LPCodec2` (`v2.0.4`) & Migration Guide
 
-This document compares the retired first-generation evaluation format **`LPCodec1`** (`b"LPCodec1"`, final release [`v0.5.0`](https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.5.0), commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) in Olli Niemitalo's original repository) against the frozen, deductively verified second-generation format **`LPCodec2`** (`b"LPCodec2"`, `v2.0.3` on `main`), and provides cross-generation migration instructions.
+This document compares the retired first-generation evaluation format **`LPCodec1`** (`b"LPCodec1"`, final release [`v0.5.0`](https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.5.0), commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) in Olli Niemitalo's original repository) against the frozen, deductively verified second-generation format **`LPCodec2`** (`b"LPCodec2"`, `v2.0.4` on `main`), and provides cross-generation migration instructions.
 
 ---
 
 ## 1. Architecture & Feature Comparison
 
-| Dimension | `LPCodec1` (`v0.5.0`, retired) | `LPCodec2` (`v2.0.3`, frozen Revision-0) |
+| Dimension | `LPCodec1` (`v0.5.0`, retired) | `LPCodec2` (`v2.0.4`, frozen Revision-0) |
 | :--- | :--- | :--- |
 | **Wire format & compatibility** | `b"LPCodec1"` (evaluation-only, retired on `main`) | `b"LPCodec2"`, permanent Revision-0 reader backward compatibility + 1-bit `has_ext` forward-extendability gate |
 | **Supported integer bit depths** | Standard `8`–`64`-bit (`i8`–`u64`) | Standard `i8`–`u64` **plus** arbitrary `1`–`63`-bit LSB-packed integers (`IntBits(W)` / `UintBits(W)`, e.g. `int4`, `uint12`, `int24`) |
@@ -59,9 +59,9 @@ All ratios are size-normalized worldwide scientific archive storage compression 
 | Configuration | Scalar `GLOBAL-VOL` | 1-Thread Enc / Dec | 18-Thread Enc / Dec | Notes |
 | :--- | ---: | ---: | ---: | :--- |
 | `LPCodec1 v0.5.0` (retired, native Rust) | `2.33×` | `42.2 / 181.7 MB/s` | `271.1 / 1050.7 MB/s` | Narrower search (no `ChannelRef`, `Rice+Esc16`, `ChunkCategoricalDict`, `IntMult`, or `SmoothKnot`) |
-| `LPCodec2 v2.0.3` (`Effort::Fast`, Python) | `2.44×` | `32.2 / 162.7 MB/s` | `214.3 / 833.6 MB/s` | Constructively verified lossless encoder (`4,591` Verus items) |
-| `LPCodec2 v2.0.3` (`Effort::Default`, Python) | **`2.45×`** | `24.3 / 159.1 MB/s` | `164.6 / 850.5 MB/s` | Full multi-mode lossless search + constructive Verus proofs |
-| `LPCodec2 v2.0.3` (`Effort::Default`, native Rust) | **`2.45×`** | — | `168.2 / 889.9 MB/s` | Native Rust without NumPy array allocation |
+| `LPCodec2 v2.0.4` (`Effort::Fast`, Python) | `2.44×` | `32.2 / 162.7 MB/s` | `214.3 / 833.6 MB/s` | Constructively verified lossless encoder (`4,591` Verus items) |
+| `LPCodec2 v2.0.4` (`Effort::Default`, Python) | **`2.45×`** | `24.3 / 159.1 MB/s` | `164.6 / 850.5 MB/s` | Full multi-mode lossless search + constructive Verus proofs |
+| `LPCodec2 v2.0.4` (`Effort::Default`, native Rust) | **`2.45×`** | — | `168.2 / 889.9 MB/s` | Native Rust without NumPy array allocation |
 
 ---
 
@@ -77,7 +77,7 @@ To inspect or transcode `.lpc` files and Zarr v2/v3 stores (unsharded or `shardi
 # Inspect existing format magic / Zarr codec metadata
 python3 scripts/transcode_archive.py --inspect store.zarr
 
-# Transcode an LPCodec1 (v0.5.0) Zarr store to frozen LPCodec2 (v2.0.3)
+# Transcode an LPCodec1 (v0.5.0) Zarr store to frozen LPCodec2 (v2.0.4)
 python3 scripts/transcode_archive.py old.zarr -o new.zarr --old-version 0.5.0
 ```
 
@@ -89,7 +89,7 @@ For single-binary Rust pipelines that link both `lpcodec 0.5.0` and `lpcodec 2.0
 
 ### 3.3 CLI Pipe (Standalone Binaries)
 
-With separate `lpcodec-old` (`v0.5.0`) and `lpcodec` (`v2.0.3`) binaries:
+With separate `lpcodec-old` (`v0.5.0`) and `lpcodec` (`v2.0.4`) binaries:
 
 ```sh
 lpcodec-old decode in.lpc -o - --format npy | lpcodec encode - -o out.lpc
