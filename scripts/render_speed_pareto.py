@@ -80,7 +80,6 @@ def _draw_lossless_panel(
     spd_k: str,
     lp_ll_1t: list[dict],
     lp_ll_mt: list[dict],
-    lp1_pts: dict,
     ext_ll: dict,
     ll_ext_specs: list[tuple],
     *,
@@ -104,9 +103,6 @@ def _draw_lossless_panel(
         ax.scatter([p1[spd_k]], [p1["gvol_cr"]], color="#0b6e4f", marker="o", s=sz, edgecolors="#ffffff", linewidths=0.7, zorder=8)
         ax.scatter([pm[spd_k]], [pm["gvol_cr"]], color="#10b981", marker="D", s=sz, edgecolors="#0b6e4f", linewidths=0.9, zorder=8)
 
-    ax.scatter([lp1_pts["1t"][spd_k]], [2.33], color="#cbd5e1", marker="o", s=46 if standalone else 40, edgecolors="#94a3b8", linewidths=0.7, zorder=4)
-    ax.scatter([lp1_pts["mt"][spd_k]], [2.33], color="#e2e8f0", marker="D", s=46 if standalone else 40, edgecolors="#94a3b8", linewidths=0.7, zorder=4)
-
     for _lbl, k, col, mk, th_kind, _all73 in ll_ext_specs:
         d = ext_ll[k]
         fc = col if th_kind == "1t" else "#ffffff"
@@ -115,8 +111,6 @@ def _draw_lossless_panel(
     if spd_k == "enc_mb_s":
         ax.annotate("LPCodec2 (1T)\nBest / Def / Fast", xy=(lp_ll_1t[1]["enc_mb_s"], lp_ll_1t[1]["gvol_cr"]), xytext=(10.5, 2.54), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
         ax.annotate("LPCodec2 (18T)\nBest / Def / Fast", xy=(lp_ll_mt[2]["enc_mb_s"], lp_ll_mt[2]["gvol_cr"]), xytext=(86.0, 2.55), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
-        ax.text(lp1_pts["1t"]["enc_mb_s"] * 1.07, 2.31, "LPCodec1 (1T)", fontsize=fs_sm, color="#94a3b8")
-        ax.text(lp1_pts["mt"]["enc_mb_s"] * 1.06, 2.31, "LPCodec1 (18T)", fontsize=fs_sm, color="#94a3b8")
         ax.text(ext_ll["openzl-generic-1t"]["enc_mb_s"] * 1.08, ext_ll["openzl-generic-1t"]["gvol_cr"] + 0.015, "OpenZL-Gen", fontsize=fs_lbl, color="#b45309")
         ax.text(ext_ll["geozl-med-entropy-1t"]["enc_mb_s"] * 1.06, ext_ll["geozl-med-entropy-1t"]["gvol_cr"] + 0.02, "GeoZL-MED* (60)", fontsize=fs_lbl, color="#1d4ed8")
         ax.text(ext_ll["geozl-planar-pivco-1t"]["enc_mb_s"] * 1.07, ext_ll["geozl-planar-pivco-1t"]["gvol_cr"] + 0.005, "GeoZL-Planar* (60)", fontsize=fs_sm, color="#2563eb")
@@ -141,8 +135,6 @@ def _draw_lossless_panel(
         ll_mt_hi = round(max(p["dec_mb_s"] for p in lp_ll_mt))
         ax.annotate(f"LPCodec2 (1T)\n~{ll_1t_lo}–{ll_1t_hi} MB/s", xy=(lp_ll_1t[1]["dec_mb_s"], lp_ll_1t[1]["gvol_cr"]), xytext=(86.0, 2.55), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
         ax.annotate(f"LPCodec2 (18T)\n~{ll_mt_lo}–{ll_mt_hi} MB/s", xy=(lp_ll_mt[1]["dec_mb_s"], lp_ll_mt[1]["gvol_cr"]), xytext=(430.0, 2.55), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
-        ax.text(lp1_pts["1t"]["dec_mb_s"] * 1.06, 2.31, "LPCodec1 (1T)", fontsize=fs_sm, color="#94a3b8")
-        ax.text(lp1_pts["mt"]["dec_mb_s"] * 1.05, 2.31, "LPCodec1 (18T)", fontsize=fs_sm, color="#94a3b8")
         ax.text(ext_ll["openzl-generic-1t"]["dec_mb_s"] * 0.93, ext_ll["openzl-generic-1t"]["gvol_cr"] + 0.025, "OpenZL-Gen", fontsize=fs_lbl, ha="right", color="#b45309")
         ax.text(ext_ll["geozl-med-entropy-1t"]["dec_mb_s"] * 0.92, ext_ll["geozl-med-entropy-1t"]["gvol_cr"] + 0.02, "GeoZL-MED* (60)", fontsize=fs_lbl, ha="right", color="#1d4ed8")
         ax.text(ext_ll["geozl-planar-pivco-1t"]["dec_mb_s"] * 1.05, ext_ll["geozl-planar-pivco-1t"]["gvol_cr"] + 0.015, "GeoZL-Planar* (60)", fontsize=fs_sm, color="#2563eb")
@@ -266,7 +258,6 @@ def main() -> None:
 
     lp_ll_1t = [lp73["lossless"][f"{e}-1t"] for e in ("fast", "default", "best")]
     lp_ll_mt = [lp73["lossless"][f"{e}-mt"] for e in ("fast", "default", "best")]
-    lp1_pts = {"1t": {"enc_mb_s": 42.2, "dec_mb_s": 181.7, "gvol_cr": 2.33}, "mt": {"enc_mb_s": 271.1, "dec_mb_s": 1050.7, "gvol_cr": 2.33}}
     ll_ext_specs = [
         ("OpenZL-Gen", "openzl-generic-1t", "#d97706", "s", "1t", True),
         ("GeoZL-MED* (60)", "geozl-med-entropy-1t", "#2563eb", "^", "1t", False),
@@ -307,8 +298,8 @@ def main() -> None:
         fontweight="bold",
         y=0.968,
     )
-    _draw_lossless_panel(axes[0, 0], "enc_mb_s", lp_ll_1t, lp_ll_mt, lp1_pts, ext_ll, ll_ext_specs)
-    _draw_lossless_panel(axes[0, 1], "dec_mb_s", lp_ll_1t, lp_ll_mt, lp1_pts, ext_ll, ll_ext_specs)
+    _draw_lossless_panel(axes[0, 0], "enc_mb_s", lp_ll_1t, lp_ll_mt, ext_ll, ll_ext_specs)
+    _draw_lossless_panel(axes[0, 1], "dec_mb_s", lp_ll_1t, lp_ll_mt, ext_ll, ll_ext_specs)
     _draw_lossy_panel(axes[1, 0], "enc_mb_s", dith_1t, dith_mt, und_1t, und_mt, ext_025, b025_specs)
     _draw_lossy_panel(axes[1, 1], "dec_mb_s", dith_1t, dith_mt, und_1t, und_mt, ext_025, b025_specs)
 
@@ -340,7 +331,7 @@ def main() -> None:
     ]:
         f_part, ax_part = plt.subplots(figsize=(8.8, 5.4), dpi=180)
         if fn is _draw_lossless_panel:
-            _draw_lossless_panel(ax_part, spd_k, lp_ll_1t, lp_ll_mt, lp1_pts, ext_ll, ll_ext_specs, standalone=True)
+            _draw_lossless_panel(ax_part, spd_k, lp_ll_1t, lp_ll_mt, ext_ll, ll_ext_specs, standalone=True)
         else:
             _draw_lossy_panel(ax_part, spd_k, dith_1t, dith_mt, und_1t, und_mt, ext_025, b025_specs, standalone=True)
         ax_part.text(0.0, -0.16, note, transform=ax_part.transAxes, va="top", fontsize=7.6, color="#475569")

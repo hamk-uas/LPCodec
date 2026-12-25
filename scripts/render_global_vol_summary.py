@@ -144,7 +144,6 @@ def _draw_panel_a(
 
 def _draw_panel_b(
     ax2: plt.Axes,
-    gv_lp1: list[float],
     gv_dith: list[float],
     gv_undith: list[float],
     *,
@@ -162,17 +161,14 @@ def _draw_panel_b(
         "VQ-Xovr (≥±2σ,\nmed +112% noise)",
     ]
     xt = np.arange(len(tier_lbls))
-    wb = 0.26
+    wb = 0.34
     ax2.axvline(3.5, color="#94a3b8", ls="--", lw=0.85, alpha=0.72, zorder=2)
-    ax2.bar(xt - wb, gv_lp1, width=wb, color="#cbd5e1", edgecolor="#94a3b8", linewidth=0.5, alpha=0.72, label="LPCodec1 v0.5.0 (retired, dithered)")
-    ax2.bar(xt, gv_dith, width=wb, color="#0b6e4f", label="LPCodec2 v2.0.0 (dithered)")
-    ax2.bar(xt + wb, gv_undith, width=wb, color="#10b981", alpha=0.82, label="LPCodec2 v2.0.0 (undithered)")
+    ax2.bar(xt - wb / 2, gv_dith, width=wb, color="#0b6e4f", label="LPCodec2 (dithered)")
+    ax2.bar(xt + wb / 2, gv_undith, width=wb, color="#10b981", alpha=0.82, label="LPCodec2 (undithered)")
     for xi in range(len(tier_lbls)):
-        ax2.text(xi, gv_dith[xi] + 0.42, f"{gv_dith[xi]:.2f}×", ha="center", fontsize=8.3 if standalone else 6.9, fontweight="bold", color="#0f172a")
-        if xi > 0:
-            ax2.text(xi - wb - 0.02, gv_lp1[xi] + 0.30, f"{gv_lp1[xi]:.1f}×", ha="center", fontsize=7.4 if standalone else 6.0, color="#94a3b8")
+        ax2.text(xi - wb / 2, gv_dith[xi] + 0.42, f"{gv_dith[xi]:.2f}×", ha="center", fontsize=8.3 if standalone else 6.9, fontweight="bold", color="#0f172a")
         if xi >= 1:
-            ax2.text(xi + wb + 0.03, gv_undith[xi] + 0.34, f"{gv_undith[xi]:.1f}×", ha="center", fontsize=7.5 if standalone else 6.1, color="#047857")
+            ax2.text(xi + wb / 2 + 0.02, gv_undith[xi] + 0.34, f"{gv_undith[xi]:.2f}×", ha="center", fontsize=7.6 if standalone else 6.2, color="#047857")
     ax2.set_xticks(xt)
     ax2.set_xticklabels(tier_lbls, fontsize=8.6 if standalone else 7.1)
     ax2.set_ylim(0, max(gv_undith) * 1.19)
@@ -185,9 +181,7 @@ def _draw_panel_b(
         fontsize=10.6 if standalone else 8.8,
         pad=8 if standalone else 6,
     )
-    leg2 = ax2.legend(loc="upper left", fontsize=8.4 if standalone else 7.0, framealpha=0.92)
-    if leg2.get_texts():
-        leg2.get_texts()[0].set_color("#64748b")
+    ax2.legend(loc="upper left", fontsize=8.4 if standalone else 7.0, framealpha=0.92)
 
 
 def _draw_panel_c(
@@ -343,7 +337,6 @@ def main() -> None:
     flc_m = float(ls_sum["falcons-1t"]["lpcodecd_matched_gvol_cr"])
     gv_dith = tol_doc["global_vol_storage_lpcodecd_ratios"]
     gv_undith = tol_doc["global_vol_storage_lpcodecd_undith_ratios"]
-    gv_lp1 = tol_doc["global_vol_storage_lpcodec1_ratios"]
     strata_rows = compute_per_stratum_ratios(rd_doc)
 
     # Combined 3-panel figure for the paper PDF & full PNG/SVGs
@@ -357,7 +350,7 @@ def main() -> None:
         y=0.974,
     )
     _draw_panel_a(fig.add_subplot(gs_top[0, 0]), ll_bars, gz_m, pco_m, flc_m)
-    _draw_panel_b(fig.add_subplot(gs_top[0, 1]), gv_lp1, gv_dith, gv_undith)
+    _draw_panel_b(fig.add_subplot(gs_top[0, 1]), gv_dith, gv_undith)
     _draw_panel_c(fig.add_subplot(gs_bot[0, 0]), strata_rows, gv_dith)
 
     OUT_PDF.parent.mkdir(parents=True, exist_ok=True)
@@ -372,7 +365,7 @@ def main() -> None:
     plt.close(fig_a)
 
     fig_b, ax_b = plt.subplots(figsize=(8.8, 4.9), dpi=180)
-    _draw_panel_b(ax_b, gv_lp1, gv_dith, gv_undith, standalone=True)
+    _draw_panel_b(ax_b, gv_dith, gv_undith, standalone=True)
     save_light_and_dark_png(fig_b, OUT_PNG.with_name("global_vol_summary_b_tiers.png"))
     plt.close(fig_b)
 
