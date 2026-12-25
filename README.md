@@ -304,7 +304,7 @@ Because `LPCodec2` (`b"LPCodec2"`) is defined strictly by its verified decoder s
 - Evolved from the lossless mode of Olli Niemitalo's [MLAC](https://github.com/OlliNiemitalo/mlac) audio codec.
 - Variable-length subexponential bit coding builds on P. G. Howard and J. S. Vitter, *Proc. IS&T/SPIE Vol. 2186* (1994).
 - Reproducible counter-based random offsets use `Threefry-4x32-12` (J. K. Salmon et al., *SC '11*, 2011).
-- Commits until 7899d18 (16 December 2026) inclusive are in the public domain (CC0 1.0 Universal) and were produced by Olli Niemitalo on free time and personal AI expense (~2400 USD). Commits thereafter are owned by HAMK Häme University of Applied Sciences.
+- Commits until [`7899d18`](https://github.com/hamk-uas/LPCodec/commit/7899d1896f76e55d5bdb7c23ee98ffd7d097c108) (16 December 2026) inclusive are in the public domain (CC0 1.0 Universal) and were produced by Olli Niemitalo on free time and personal AI expense (~2400 USD). Commits thereafter are owned by HAMK Häme University of Applied Sciences.
 - Dataset sources and third-party data licenses are credited in [docs/sample_datasets.md](docs/sample_datasets.md).
 - Licensed under the **Apache License, Version 2.0** ([LICENSE](LICENSE)).
 
