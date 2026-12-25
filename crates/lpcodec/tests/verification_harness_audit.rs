@@ -945,7 +945,7 @@ fn tcb_and_verification_loophole_audit() {
         ("rev0_encode.rs", "reencode_rev0_hint"),
         ("rev0_encode.rs", "mux_subchunk_frames_hint"),
         ("rev0_encode.rs", "encode_subchunk_frame_rev0_hint"),
-        ("rev0_encode.rs", "dither_witness_block_hint"),
+        ("rev0_encode.rs", "dither_witness_tile_hint"),
         ("rev0_lossless_enc.rs", "plan_lossless_chunk_rev0_hint"),
         ("rev0_lossless_enc.rs", "choose_lossless_tile_hint"),
         ("rev0_lossless_enc.rs", "write_lossless_header_rev0_hint"),

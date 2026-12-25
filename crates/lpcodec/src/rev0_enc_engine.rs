@@ -22017,7 +22017,7 @@ pub(crate) mod nd {
         let raw_payload_bytes = dtype
             .packed_byte_len(raw_orig.len())
             .unwrap_or_else(|| raw_orig.len().saturating_mul(dtype.byte_width()));
-        let mut writer = BitWriter::with_capacity_bytes(raw_payload_bytes + 32);
+        let writer = BitWriter::new();
         let mut bd = BitBreakdown::default();
         let n = raw_orig.len();
         let eff_shape = plan.effective_shape(sc_shape);
@@ -22498,7 +22498,7 @@ pub(crate) mod nd {
 
         // 4. Lossless LP mode (plus AdaptiveSignMag, >50% dominant_bg, sub-50% zero bg, and Palette).
         let lp_prefix_bits = 1usize;
-        let mut best_lp = BitWriter::with_capacity_bytes(raw_payload_bytes + 32);
+        let mut best_lp = BitWriter::with_capacity_bytes(256);
         let mut best_bd = BitBreakdown::default();
         let mut best_ent = entropy_acc.as_deref().map(EvalAcc::empty_like);
         let mut best_is_sign_mag =
@@ -22827,14 +22827,15 @@ pub(crate) mod nd {
 
         let lp_bits = lp_prefix_bits + best_lp.bit_len();
         if lp_bits <= raw_bits_cost {
-            write_sc_mode(&mut writer, ScMode::Lp, chunk_has_nodata);
+            let mut lp_writer = BitWriter::with_capacity_bytes(lp_bits.div_ceil(8));
+            write_sc_mode(&mut lp_writer, ScMode::Lp, chunk_has_nodata);
             bd.sc_mode_bits += lp_prefix_bits;
             bd.add_assign(&best_bd);
             if let (Some(acc), Some(ref ent)) = (entropy_acc.as_deref_mut(), best_ent) {
                 acc.add_assign(ent);
             }
-            writer.append_bitwriter(&best_lp);
-            let out_bytes = writer.finish();
+            lp_writer.append_bitwriter(&best_lp);
+            let out_bytes = lp_writer.finish();
             if out_bytes.len() <= raw_bytes_cost {
                 let hint = if capture_hint {
                     match best_hint {
@@ -24152,7 +24153,30 @@ pub(crate) mod nd {
         config: &EncodeConfig,
         err_map: Option<ErrorMapSpec<'_>>,
         forced_lossy_spec: Option<(Option<ChunkLossySpec>, bool, Option<[u32; 4]>)>,
+        entropy_acc: Option<&mut EvalAcc>,
+    ) -> Result<(Vec<u8>, EncodeStats), LpcodecError> {
+        encode_array_inner_budgeted(
+            data,
+            dtype,
+            shape,
+            config,
+            err_map,
+            forced_lossy_spec,
+            entropy_acc,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_array_inner_budgeted(
+        data: &[u8],
+        dtype: Dtype,
+        shape: &[usize],
+        config: &EncodeConfig,
+        err_map: Option<ErrorMapSpec<'_>>,
+        forced_lossy_spec: Option<(Option<ChunkLossySpec>, bool, Option<[u32; 4]>)>,
         mut entropy_acc: Option<&mut EvalAcc>,
+        max_payload_bytes: Option<usize>,
     ) -> Result<(Vec<u8>, EncodeStats), LpcodecError> {
         let dtype = dtype.canonicalize()?;
         let norm_nodata = config.nodata.normalize_for_dtype(dtype);
@@ -24576,20 +24600,25 @@ pub(crate) mod nd {
         };
 
         // Encode all sub-chunks independently (sequentially or deterministically across worker threads).
-        let encoded_tiles: Vec<(Vec<u8>, SubchunkModeStat, bool, BitBreakdown)> = if num_elems == 0 {
+        let mut encoded_tiles: Vec<(Vec<u8>, SubchunkModeStat, bool, BitBreakdown)> = if num_elems == 0 {
             Vec::new()
         } else if config.num_threads <= 1 || num_tiles <= 1 || entropy_acc.is_some() {
             let mut out_tiles = Vec::with_capacity(num_tiles);
+            let mut acc_bytes: usize = 0;
             for ti in 0..num_tiles {
                 if can_reuse_cache
                     && let Some(cached) = cached_by_ti[ti].take()
                 {
+                    acc_bytes = acc_bytes.saturating_add(cached.0.len());
+                    if max_payload_bytes.is_some_and(|cap| acc_bytes >= cap) {
+                        return Err(LpcodecError::InvalidConfig("budget exceeded"));
+                    }
                     out_tiles.push(cached);
                     continue;
                 }
                 let (origin, clipped) = grid.tile_at(ti);
                 let raw = extract_subchunk_raw(data, dtype, shape, &full_strides, &origin, &clipped);
-                out_tiles.push(encode_one_subchunk(
+                let tile_res = encode_one_subchunk(
                     &raw,
                     &origin,
                     &clipped,
@@ -24606,10 +24635,26 @@ pub(crate) mod nd {
                     active_valid_range,
                     err_map,
                     entropy_acc.as_deref_mut(),
-                ));
+                );
+                acc_bytes = acc_bytes.saturating_add(tile_res.0.len());
+                if max_payload_bytes.is_some_and(|cap| acc_bytes >= cap) {
+                    return Err(LpcodecError::InvalidConfig("budget exceeded"));
+                }
+                out_tiles.push(tile_res);
             }
             out_tiles
         } else {
+            let cached_bytes: usize = if can_reuse_cache {
+                cached_by_ti
+                    .iter()
+                    .filter_map(|o| o.as_ref().map(|r| r.0.len()))
+                    .sum()
+            } else {
+                0
+            };
+            if max_payload_bytes.is_some_and(|cap| cached_bytes >= cap) {
+                return Err(LpcodecError::InvalidConfig("budget exceeded"));
+            }
             let todo_tis: Vec<usize> = if can_reuse_cache {
                 (0..num_tiles).filter(|&ti| cached_by_ti[ti].is_none()).collect()
             } else {
@@ -24621,6 +24666,7 @@ pub(crate) mod nd {
             } else {
                 let n_workers = config.num_threads.min(n_todo).min(256);
                 let next = std::sync::atomic::AtomicUsize::new(0);
+                let acc_bytes = std::sync::atomic::AtomicUsize::new(cached_bytes);
                 let mut todo_slots: Vec<Option<EncodedTileResult>> = (0..n_todo).map(|_| None).collect();
                 let parts: Vec<Vec<(usize, EncodedTileResult)>> = std::thread::scope(|s| {
                     let mut handles = Vec::with_capacity(n_workers);
@@ -24632,9 +24678,15 @@ pub(crate) mod nd {
                         let cdict_ref = cat_dict.as_ref();
                         let tis_ref = &todo_tis;
                         let next_ref = &next;
+                        let acc_ref = &acc_bytes;
                         if let Ok(h) = std::thread::Builder::new().spawn_scoped(s, move || {
                             let mut part = Vec::new();
                             loop {
+                                if let Some(cap) = max_payload_bytes
+                                    && acc_ref.load(std::sync::atomic::Ordering::Relaxed) >= cap
+                                {
+                                    break;
+                                }
                                 let j = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                 if j >= n_todo {
                                     break;
@@ -24649,27 +24701,34 @@ pub(crate) mod nd {
                                     &origin,
                                     &clipped,
                                 );
-                                part.push((
-                                    j,
-                                    encode_one_subchunk(
-                                        &raw,
-                                        &origin,
-                                        &clipped,
-                                        shape,
-                                        strides_ref,
-                                        plan_ref,
-                                        dtype,
-                                        config,
-                                        chunk_key,
-                                        chunk_int_mult,
-                                        lspec_ref,
-                                        cdict_ref,
-                                        reencode_exact,
-                                        active_valid_range,
-                                        err_map,
-                                        None,
-                                    ),
-                                ));
+                                let res = encode_one_subchunk(
+                                    &raw,
+                                    &origin,
+                                    &clipped,
+                                    shape,
+                                    strides_ref,
+                                    plan_ref,
+                                    dtype,
+                                    config,
+                                    chunk_key,
+                                    chunk_int_mult,
+                                    lspec_ref,
+                                    cdict_ref,
+                                    reencode_exact,
+                                    active_valid_range,
+                                    err_map,
+                                    None,
+                                );
+                                if let Some(cap) = max_payload_bytes {
+                                    let prev = acc_ref.fetch_add(
+                                        res.0.len(),
+                                        std::sync::atomic::Ordering::Relaxed,
+                                    );
+                                    if prev.saturating_add(res.0.len()) >= cap {
+                                        break;
+                                    }
+                                }
+                                part.push((j, res));
                             }
                             part
                         }) {
@@ -24684,6 +24743,11 @@ pub(crate) mod nd {
                     }
                     collected
                 });
+                if max_payload_bytes
+                    .is_some_and(|cap| acc_bytes.load(std::sync::atomic::Ordering::Relaxed) >= cap)
+                {
+                    return Err(LpcodecError::InvalidConfig("budget exceeded"));
+                }
                 for part in parts {
                     for (j, res) in part {
                         todo_slots[j] = Some(res);
@@ -24770,8 +24834,9 @@ pub(crate) mod nd {
             dir_width,
             encoded_tiles.iter().map(|(b, _, _, _)| b.len()),
         );
-        for (b, _, _, _) in &encoded_tiles {
+        for (b, _, _, _) in &mut encoded_tiles {
             out_bytes.extend_from_slice(b);
+            *b = Vec::new();
         }
 
         let is_active_rel_dith =
@@ -24809,9 +24874,16 @@ pub(crate) mod nd {
                 ll_cfg.dither_mode = DitherMode::None;
                 None
             };
-            if let Ok((ll_bytes, mut ll_stats)) =
-                encode_array_inner(data, dtype, shape, &ll_cfg, None, forced_ll_env, None)
-                && ll_bytes.len() < out_bytes.len()
+            if let Ok((ll_bytes, mut ll_stats)) = encode_array_inner_budgeted(
+                data,
+                dtype,
+                shape,
+                &ll_cfg,
+                None,
+                forced_ll_env,
+                None,
+                Some(out_bytes.len()),
+            ) && ll_bytes.len() < out_bytes.len()
             {
                 if ll_stats.dither_chunk_key.is_none() {
                     ll_stats.dither_chunk_key = requested_dither_key;
@@ -25139,7 +25211,7 @@ pub(crate) mod nd {
         let ndim = shape.len();
         let lossy_enabled = lossy_envelope || lossy_spec.is_some();
         let lossy_is_exact = lossy_enabled && lossy_spec.is_none();
-        let mut hdr = BitWriter::with_capacity_bytes(32 + extra_cap_bytes);
+        let mut hdr = BitWriter::with_capacity_bytes(128 + extra_cap_bytes);
         if let Some(ovr) = lab_ovr {
             hdr.write_aligned_bytes(&LAB_ABLATION_MAGIC);
             hdr.write_aligned_bytes(&ovr.to_bytes());
@@ -34633,6 +34705,228 @@ pub(crate) mod bridge {
                 }
                 if needs_coord {
                     advance_coord(shape, &mut coord, ndim);
+                }
+            }
+            out
+        }))
+        .unwrap_or_else(|_| vec![default_w; len])
+    }
+
+    /// Tile-scoped dither witness generator matching `dither_witness_block_outside`, operating
+    /// directly on one decoded tile's `raw_tile: &[u64]` and `(row_len, row_g_starts)` without
+    /// requiring a full-chunk `dec: &[u8]` buffer.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn dither_witness_tile_outside(
+        dir: &crate::decoder::ChunkDirectory,
+        dtype: crate::dtype::Dtype,
+        data: &[u8],
+        raw_tile: &[u64],
+        row_len: usize,
+        row_g_starts: &[usize],
+        chunk_key: [u32; 4],
+    ) -> Vec<crate::rev0_encode::DitherElemWitness> {
+        let default_w = crate::rev0_encode::DitherElemWitness {
+            int_step: 3,
+            q: 0,
+            sbits: 0,
+            b_bits: 1,
+            is_compand: false,
+            compand: crate::dither::CompandDitherParams {
+                scale_sub_bits: 0,
+                b_bits: 1,
+                drop_b: 0,
+                q_knee: 1,
+                x_knee_raw: 0,
+            },
+            rel_wire: 0,
+        };
+        let len = raw_tile.len();
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut out = vec![default_w; len];
+            let Some(ref lspec) = dir.tile_hdr.lossy_spec else {
+                return out;
+            };
+            let bw = dtype.byte_width();
+            let wm = dtype.width_mask();
+            let ldt = conv_base_dtype(dtype);
+            let lnd = conv_nodata(dir.nodata());
+            let shape = dir.shape();
+            let ndim = shape.len().min(15);
+
+            let mut rbuf = [0u64; 16];
+            let mut rbase = usize::MAX;
+
+            let needs_coord = matches!(
+                lspec,
+                crate::rev0_step_map::Rev0LossySpec::ExactSlicesInt { .. }
+                    | crate::rev0_step_map::Rev0LossySpec::ExactSlicesFloat { .. }
+                    | crate::rev0_step_map::Rev0LossySpec::SmoothKnotInt { .. }
+                    | crate::rev0_step_map::Rev0LossySpec::SmoothKnotFloat { .. }
+            );
+            let mut knot_modes = [LabAxisKnotMode::Broadcast; 15];
+            let mut k_strides = [1usize; 15];
+            match lspec {
+                crate::rev0_step_map::Rev0LossySpec::SmoothKnotInt { axis_modes, knot_shape, .. }
+                | crate::rev0_step_map::Rev0LossySpec::SmoothKnotFloat { axis_modes, knot_shape, .. } => {
+                    for d in 0..ndim.min(axis_modes.len()) {
+                        knot_modes[d] = conv_knot_mode(axis_modes[d]);
+                    }
+                    if ndim >= 2 {
+                        for d in (0..ndim - 1).rev() {
+                            k_strides[d] = k_strides[d + 1]
+                                .saturating_mul(knot_shape.get(d + 1).copied().unwrap_or(1));
+                        }
+                    }
+                }
+                _ => {}
+            }
+
+            if let crate::rev0_step_map::Rev0LossySpec::IntUniform { step } = lspec {
+                let st = *step;
+                let inv40 = super::dither::inv40_for_step(st);
+                let mid = super::dither::int_unsigned_mid(ldt, st);
+                for (r, &g_start) in row_g_starts.iter().enumerate() {
+                    let k_base = r * row_len;
+                    for j in 0..row_len {
+                        let k = k_base + j;
+                        let global_idx = g_start + j;
+                        if k >= len || (global_idx + 1) * bw > data.len() {
+                            break;
+                        }
+                        let raw = read_le_word(data, bw, global_idx);
+                        let recon = raw_tile[k] & wm;
+                        if recon != raw {
+                            let blk_base = global_idx & !15usize;
+                            let lane = global_idx & 15usize;
+                            let r64 = if blk_base <= usize::MAX - 16 {
+                                if rbase != blk_base {
+                                    rbuf = super::dither::dither_u64_x16(chunk_key, blk_base as u64);
+                                    rbase = blk_base;
+                                }
+                                rbuf[lane]
+                            } else {
+                                super::dither::dither_u64_at(chunk_key, global_idx as u64)
+                            };
+                            let u = super::dither::dither_int_mulhi64(r64, st);
+                            let q1 = super::dither::quantize_int_odd_step_fast(ldt, recon, st, u, inv40, mid);
+                            let mut w = default_w;
+                            w.int_step = st;
+                            if super::dither::int_dither_recon(ldt, q1, st, u) == recon {
+                                w.q = q1;
+                            } else {
+                                let q0 = super::dither::quantize_int_odd_step_fast(ldt, raw, st, u, inv40, mid);
+                                for cand_q in [q0, q1.saturating_sub(1), q1.saturating_add(1), q0.saturating_sub(1), q0.saturating_add(1)] {
+                                    if super::dither::int_dither_recon(ldt, cand_q, st, u) == recon {
+                                        w.q = cand_q;
+                                        break;
+                                    }
+                                }
+                            }
+                            out[k] = w;
+                        }
+                    }
+                }
+                return out;
+            }
+
+            if let crate::rev0_step_map::Rev0LossySpec::ExactSlicesInt { axis, steps } = lspec {
+                let ax = (*axis).min(ndim.saturating_sub(1));
+                let inv40s: Vec<u64> = steps.iter().map(|&s| super::dither::inv40_for_step(s)).collect();
+                let mids: Vec<i64> = steps.iter().map(|&s| super::dither::int_unsigned_mid(ldt, s)).collect();
+                for (r, &g_start) in row_g_starts.iter().enumerate() {
+                    let k_base = r * row_len;
+                    let mut coord = global_idx_to_coord(shape, g_start);
+                    for j in 0..row_len {
+                        let k = k_base + j;
+                        let global_idx = g_start + j;
+                        if k >= len || (global_idx + 1) * bw > data.len() {
+                            break;
+                        }
+                        let raw = read_le_word(data, bw, global_idx);
+                        let recon = raw_tile[k] & wm;
+                        if recon != raw {
+                            let blk_base = global_idx & !15usize;
+                            let lane = global_idx & 15usize;
+                            let r64 = if blk_base <= usize::MAX - 16 {
+                                if rbase != blk_base {
+                                    rbuf = super::dither::dither_u64_x16(chunk_key, blk_base as u64);
+                                    rbase = blk_base;
+                                }
+                                rbuf[lane]
+                            } else {
+                                super::dither::dither_u64_at(chunk_key, global_idx as u64)
+                            };
+                            let c_ax = coord[ax];
+                            let st = steps.get(c_ax).copied().unwrap_or(3);
+                            let inv40 = inv40s.get(c_ax).copied().unwrap_or(0);
+                            let mid = mids.get(c_ax).copied().unwrap_or(0);
+                            let u = super::dither::dither_int_mulhi64(r64, st);
+                            let q1 = super::dither::quantize_int_odd_step_fast(ldt, recon, st, u, inv40, mid);
+                            let mut w = default_w;
+                            w.int_step = st;
+                            if super::dither::int_dither_recon(ldt, q1, st, u) == recon {
+                                w.q = q1;
+                            } else {
+                                let q0 = super::dither::quantize_int_odd_step_fast(ldt, raw, st, u, inv40, mid);
+                                for cand_q in [q0, q1.saturating_sub(1), q1.saturating_add(1), q0.saturating_sub(1), q0.saturating_add(1)] {
+                                    if super::dither::int_dither_recon(ldt, cand_q, st, u) == recon {
+                                        w.q = cand_q;
+                                        break;
+                                    }
+                                }
+                            }
+                            out[k] = w;
+                        }
+                        if j + 1 < row_len {
+                            advance_coord(shape, &mut coord, ndim);
+                        }
+                    }
+                }
+                return out;
+            }
+
+            for (r, &g_start) in row_g_starts.iter().enumerate() {
+                let k_base = r * row_len;
+                let mut coord = if needs_coord {
+                    global_idx_to_coord(shape, g_start)
+                } else {
+                    [0usize; 15]
+                };
+                for j in 0..row_len {
+                    let k = k_base + j;
+                    let global_idx = g_start + j;
+                    if k >= len || (global_idx + 1) * bw > data.len() {
+                        break;
+                    }
+                    let raw = read_le_word(data, bw, global_idx);
+                    let recon = raw_tile[k] & wm;
+                    if recon != raw {
+                        let blk_base = global_idx & !15usize;
+                        let lane = global_idx & 15usize;
+                        let r64 = if blk_base <= usize::MAX - 16 {
+                            if rbase != blk_base {
+                                rbuf = super::dither::dither_u64_x16(chunk_key, blk_base as u64);
+                                rbase = blk_base;
+                            }
+                            rbuf[lane]
+                        } else {
+                            super::dither::dither_u64_at(chunk_key, global_idx as u64)
+                        };
+                        out[k] = dither_witness_for_elem_fast(
+                            lspec,
+                            ldt,
+                            lnd,
+                            raw,
+                            recon,
+                            r64,
+                            &coord[..ndim],
+                            &knot_modes[..ndim],
+                            &k_strides[..ndim],
+                        );
+                    }
+                    if needs_coord && j + 1 < row_len {
+                        advance_coord(shape, &mut coord, ndim);
+                    }
                 }
             }
             out

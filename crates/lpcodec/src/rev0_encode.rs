@@ -2,12 +2,15 @@
 //! constructive `CHUNK_MODE_RAW` / dither fallback proofs (`0` `unsafe`, `0` `assume`, `0` `admit`).
 
 use crate::decoder::{
-    ChunkDirectory, decode_array_with_threads, parse_chunk_directory,
+    ChunkDirectory, DecodeTileMeta, SubchunkGrid, clip_slice, decode_array_with_threads,
+    decode_dir_tile_fast_exec, make_tile_coord15, orig_slice, parse_chunk_directory, reverse_vec,
 };
 #[cfg(verus_only)]
 use crate::decoder::{
     decode_all_subchunks_spec, global_elem_from_tiles_spec, global_elems_seq_spec,
-    grid_tile_count_spec, lemma_spec_decode_array_max_elems_monotone, parse_chunk_header_spec,
+    grid_tile_count_spec, lemma_decode_all_subchunks_at, lemma_parsed_header_nonempty_props,
+    lemma_prefix_sum_monotone_pub, lemma_spec_decode_array_max_elems_monotone,
+    lemma_spec_decode_plan_tile_len, parse_chunk_header_spec, seq_usize_prefix_sum,
     spec_decode_array, spec_decode_plan_tile,
 };
 use crate::dither::{
@@ -143,17 +146,23 @@ fn encode_subchunk_frame_rev0_hint(
 }
 
 #[cfg_attr(verus_only, verifier::external_body)]
-fn dither_witness_block_hint(
+fn dither_witness_tile_hint(
     dir: &ChunkDirectory,
     dtype: Dtype,
     data: &[u8],
-    dec: &[u8],
+    raw_tile: &[u64],
+    row_len: usize,
+    row_g_starts: &[usize],
     chunk_key: [u32; 4],
-    start: usize,
-    end: usize,
 ) -> Vec<DitherElemWitness> {
-    crate::rev0_enc_engine::bridge::dither_witness_block_outside(
-        dir, dtype, data, dec, chunk_key, start, end,
+    crate::rev0_enc_engine::bridge::dither_witness_tile_outside(
+        dir,
+        dtype,
+        data,
+        raw_tile,
+        row_len,
+        row_g_starts,
+        chunk_key,
     )
 }
 
@@ -1109,6 +1118,1284 @@ fn check_cand_common(
     Some((dir, dec.data))
 }
 
+/// Validate a candidate chunk's directory header and expansion cap without allocating a
+/// full-chunk decoded buffer. Paired with `validate_cand_tiles_strip_mined` for zero-full-copy
+/// lossy translation validation.
+fn parse_and_check_cand_dir(
+    cand_enc: &[u8],
+    cand_stats: &mut EncodeStats,
+    dtype: Dtype,
+    shape: &[usize],
+    num_elems: usize,
+    strict_lossless_cap: bool,
+) -> (res: Option<ChunkDirectory>)
+    requires
+        shape@.len() <= 15,
+        num_elems as nat == shape_prod_spec(shape@, shape@.len() as int),
+        (num_elems as nat) * (dtype.byte_width_spec() as nat) <= (usize::MAX / 16) as nat,
+    ensures
+        match res {
+            Some(dir) => {
+                let data_len: nat = (num_elems as nat) * (dtype.byte_width_spec() as nat);
+                (strict_lossless_cap ==> cand_enc@.len() <= 11 + 7 * shape@.len() + data_len)
+                && cand_enc@.len() <= 153 + 5 * (final(cand_stats).num_subchunks as nat) + data_len
+                && (final(cand_stats).num_subchunks == 1 ==> cand_enc@.len() <= 154 + data_len)
+                && (final(cand_stats).num_subchunks == 0 ==> cand_enc@.len() <= 153)
+                && (num_elems == 0 ==> final(cand_stats).num_subchunks == 0)
+                && (num_elems > 0 ==> (
+                    1 <= final(cand_stats).num_subchunks
+                    && final(cand_stats).num_subchunks <= num_elems
+                ))
+                && final(cand_stats).dither_chunk_key == old(cand_stats).dither_chunk_key
+                && dir.wf_spec()
+                && dir.dtype == dtype
+                && dir.shape@ == shape@
+                && dir.num_elems == num_elems
+                && parse_chunk_header_spec(cand_enc@, num_elems) == Some(dir.to_spec())
+            }
+            None => true,
+        },
+{
+    let ndim = shape.len();
+    let bw = dtype.byte_width();
+    proof {
+        assert((num_elems as nat) * (bw as nat) <= (usize::MAX / 16) as nat);
+    }
+    let data_len = num_elems * bw;
+    let dir = match parse_chunk_directory(cand_enc, num_elems) {
+        Ok(d) => d,
+        Err(_) => return None,
+    };
+    if !dir.dtype().eq_dtype(dtype) || !usize_slices_eq_enc(dir.shape(), shape) {
+        return None;
+    }
+    let n_sc = dir.sc_lens().len();
+    if num_elems == 0 {
+        if n_sc != 0 || cand_enc.len() > 11 + 7 * ndim {
+            return None;
+        }
+        proof {
+            assert(11 + 7 * ndim <= 116) by (nonlinear_arith) requires ndim <= 15;
+        }
+    } else {
+        if n_sc < 1 || n_sc > num_elems {
+            return None;
+        }
+        if strict_lossless_cap {
+            if cand_enc.len() > (11 + 7 * ndim) + data_len {
+                return None;
+            }
+            proof {
+                assert(11 + 7 * ndim <= 116) by (nonlinear_arith) requires ndim <= 15;
+            }
+        } else {
+            if n_sc == 1 {
+                if cand_enc.len() > 154 + data_len {
+                    return None;
+                }
+            } else {
+                let cap5 = match n_sc.checked_mul(5) {
+                    Some(v) => v,
+                    None => return None,
+                };
+                let cap_tot = match (153usize + cap5).checked_add(data_len) {
+                    Some(v) => v,
+                    None => return None,
+                };
+                if cand_enc.len() > cap_tot {
+                    return None;
+                }
+            }
+        }
+    }
+    cand_stats.num_subchunks = n_sc;
+    cand_stats.subchunk_shape = clone_usize_slice_enc(dir.sc_shape());
+    cand_stats.chunk_raw_bypass = dir.is_chunk_raw();
+    Some(dir)
+}
+
+enum LossyTileMode<'a> {
+    Relative {
+        keepbits: u32,
+        keep_signed_zero: bool,
+        keep_eff_sz: bool,
+        exp_keep_sz: bool,
+        pure_rel_mode: bool,
+        unclamped: bool,
+    },
+    IntAbs {
+        step: u64,
+    },
+    FloatAbs {
+        clean_bits: u64,
+        keep_sz: bool,
+        exp_uns_sz: bool,
+        exp_keep_sz: bool,
+    },
+    FloatAbsAndRel {
+        clean_bits: u64,
+        keepbits: u32,
+        keep_sz: bool,
+        keep_eff_sz: bool,
+        exp_uns_sz: bool,
+        exp_keep_sz: bool,
+    },
+    Hetero {
+        shape: &'a [usize],
+        map_f64_le: &'a [u8],
+        map_shape: &'a [usize],
+        map_elems: usize,
+        padded_vec: &'a [usize],
+        full_strides: &'a [usize],
+        padded_strides: &'a [usize],
+        policy: InvalidMapEntryPolicy,
+        keep_sz: bool,
+        exp_uns_sz: bool,
+        exp_keep_sz: bool,
+    },
+}
+
+struct LossyTileCheck<'a> {
+    dir: &'a ChunkDirectory,
+    data: &'a [u8],
+    dtype: Dtype,
+    nd: NodataValue,
+    num_elems: usize,
+    vr_val: crate::rev0_prim::ValidRange,
+    cats_slice: &'a [u64],
+    pres_zero: bool,
+    need_dith: bool,
+    lossy_wire_active: bool,
+    ck_opt: Option<[u32; 4]>,
+    mode: LossyTileMode<'a>,
+}
+
+impl<'a> LossyTileCheck<'a> {
+    spec fn wf(&self) -> bool {
+        self.dir.wf_spec()
+        && self.dir.dtype == self.dtype
+        && self.dir.num_elems == self.num_elems
+        && self.data@.len() == (self.num_elems as nat) * (self.dtype.byte_width_spec() as nat)
+        && (self.need_dith ==> self.ck_opt.is_some())
+        && match self.mode {
+            LossyTileMode::Relative { keepbits, keep_signed_zero, keep_eff_sz, pure_rel_mode, unclamped, .. } => {
+                self.dtype.is_float_spec()
+                && (self.need_dith ==> (keep_eff_sz == keep_signed_zero && self.cats_slice@.len() == 0))
+                && pure_rel_mode == (
+                    unclamped
+                    && keepbits <= 50u32
+                    && add(keepbits, 2u32) <= crate::quant::float_mant_bits_spec(self.dtype)
+                    && matches!(self.nd, NodataValue::None | NodataValue::FloatNaN)
+                )
+            }
+            LossyTileMode::IntAbs { step } => {
+                !self.dtype.is_float_spec()
+                && 1u64 <= step && step <= self.dtype.width_mask_spec()
+            }
+            LossyTileMode::FloatAbs { clean_bits, .. } => {
+                self.dtype.is_float_spec()
+                && float_is_finite_spec(Dtype::F64, clean_bits)
+                && !float_sign_bit_spec(Dtype::F64, clean_bits)
+            }
+            LossyTileMode::FloatAbsAndRel { clean_bits, .. } => {
+                self.dtype.is_float_spec()
+                && float_is_finite_spec(Dtype::F64, clean_bits)
+                && !float_sign_bit_spec(Dtype::F64, clean_bits)
+            }
+            LossyTileMode::Hetero { shape, map_f64_le, map_shape, map_elems, padded_vec, full_strides, padded_strides, .. } => {
+                let ndim = shape@.len();
+                ndim <= 15
+                && map_f64_le@.len() == (map_elems as nat) * 8
+                && (map_elems as nat) == crate::order::shape_suffix_prod(padded_vec@, 0)
+                && padded_vec@ == crate::tile_proof::padded_map_shape_spec(map_shape@, ndim as nat)
+                && crate::tile_proof::broadcast_shape_compatible_spec(map_shape@, shape@)
+                && (forall|d: int| 0 <= d < ndim ==> #[trigger] shape@[d] >= 1)
+                && (self.num_elems as nat) == crate::order::shape_suffix_prod(shape@, 0)
+                && full_strides@.len() == ndim
+                && padded_strides@.len() == ndim
+                && (forall|d: int| 0 <= d < ndim ==>
+                    #[trigger] full_strides@[d] as nat == crate::order::shape_suffix_prod(shape@, d + 1))
+                && (forall|d: int| 0 <= d < ndim ==>
+                    #[trigger] padded_strides@[d] as nat == crate::order::shape_suffix_prod(padded_vec@, d + 1))
+            }
+        }
+    }
+
+    spec fn elem_ok(&self, g: int, r1: u64) -> bool {
+        let bw = self.dtype.byte_width_spec() as int;
+        let r0 = le_bytes_to_u64_spec(self.data@, self.dtype, g * bw);
+        match self.mode {
+            LossyTileMode::Relative { keepbits, keep_signed_zero, keep_eff_sz, exp_keep_sz, pure_rel_mode, .. } => {
+                float_rel_elem_ok(
+                    self.dtype,
+                    self.nd,
+                    if self.nd.is_nodata_raw_spec(self.dtype, r0)
+                        || crate::quant::seq_contains_u64_spec(self.cats_slice@, r0)
+                        || keep_eff_sz
+                        || self.nd.is_nodata_raw_spec(self.dtype, 0u64)
+                        || crate::quant::seq_contains_u64_spec(self.cats_slice@, 0u64)
+                    {
+                        r0
+                    } else {
+                        canonicalize_float_zero_raw_spec(self.dtype, r0)
+                    },
+                    r1,
+                    keepbits,
+                )
+                && cat_and_valid_range_elem_ok(
+                    self.dtype, self.nd, self.vr_val, self.cats_slice@, r0, r1,
+                )
+                && zero_and_sign_elem_ok(
+                    self.dtype, self.nd, self.vr_val, self.cats_slice@, self.pres_zero, !keep_signed_zero, exp_keep_sz, r0, r1,
+                )
+                && (self.need_dith ==> ({
+                    let ck = self.ck_opt.unwrap();
+                    float_rel_elem_dither_or_exact_spec(
+                        self.dtype, self.nd, r0, r1, keepbits, keep_signed_zero, ck, g as nat,
+                    )
+                    && (pure_rel_mode ==> (
+                        r1 == float_rel_dither_pure_elem_spec(
+                            self.dtype, self.nd, r0, keepbits, keep_signed_zero,
+                            dither_u64_at_spec(ck, g as nat),
+                        )
+                        && ((!self.nd.is_nodata_raw_spec(self.dtype, r0)
+                            && 2u64 <= crate::quant::float_exp_spec(self.dtype, r0)
+                            && add(crate::quant::float_exp_spec(self.dtype, r0), 1u64) < crate::quant::float_exp_mask_spec(self.dtype))
+                            ==> float_rel_elem_dither_active_spec(
+                                self.dtype, self.nd, r1, keepbits, ck, g as nat,
+                            ))
+                    ))
+                }))
+            }
+            LossyTileMode::IntAbs { step } => {
+                int_abs_elem_ok(self.dtype, self.nd, r0, r1, step)
+                && cat_and_valid_range_elem_ok(
+                    self.dtype, self.nd, self.vr_val, self.cats_slice@, r0, r1,
+                )
+                && ((self.pres_zero
+                    && !self.nd.is_nodata_raw_spec(self.dtype, r0)
+                    && r0 == 0u64) ==> r1 == 0u64)
+                && (self.need_dith ==> int_elem_dither_or_exact_spec(
+                    self.dtype, r0, r1, self.ck_opt.unwrap(), g as nat,
+                ))
+            }
+            LossyTileMode::FloatAbs { clean_bits, keep_sz, exp_uns_sz, exp_keep_sz } => {
+                float_abs_elem_ok(self.dtype, self.nd, r0, r1, clean_bits)
+                && cat_and_valid_range_elem_ok(
+                    self.dtype, self.nd, self.vr_val, self.cats_slice@, r0, r1,
+                )
+                && zero_and_sign_elem_ok(
+                    self.dtype, self.nd, self.vr_val, self.cats_slice@, self.pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
+                )
+                && (self.need_dith ==> float_abs_elem_dither_or_exact_spec(
+                    self.dtype, r0, r1, keep_sz, self.ck_opt.unwrap(), g as nat,
+                ))
+            }
+            LossyTileMode::FloatAbsAndRel { clean_bits, keepbits, keep_sz, keep_eff_sz, exp_uns_sz, exp_keep_sz } => {
+                (float_abs_elem_ok(self.dtype, self.nd, r0, r1, clean_bits)
+                    || float_rel_elem_ok(
+                        self.dtype,
+                        self.nd,
+                        crate::quant::canonicalize_float_zero_safe_spec(
+                            self.dtype, self.nd, self.cats_slice@, keep_eff_sz, r0,
+                        ),
+                        r1,
+                        keepbits,
+                    ))
+                && cat_and_valid_range_elem_ok(
+                    self.dtype, self.nd, self.vr_val, self.cats_slice@, r0, r1,
+                )
+                && zero_and_sign_elem_ok(
+                    self.dtype, self.nd, self.vr_val, self.cats_slice@, self.pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
+                )
+                && (self.need_dith ==> float_abs_elem_dither_or_exact_spec(
+                    self.dtype, r0, r1, keep_sz, self.ck_opt.unwrap(), g as nat,
+                ))
+            }
+            LossyTileMode::Hetero { shape, map_f64_le, map_shape, policy, keep_sz, exp_uns_sz, exp_keep_sz, .. } => {
+                let bi_idx = crate::tile_proof::broadcast_flat_idx_spec(
+                    map_shape@, shape@, g as nat,
+                ) as int;
+                let eb = le_bytes_to_u64_spec(map_f64_le@, Dtype::F64, bi_idx * 8);
+                hetero_abs_elem_with_policy_ok(self.dtype, self.nd, r0, r1, eb, policy)
+                && cat_and_valid_range_elem_ok(
+                    self.dtype, self.nd, self.vr_val, self.cats_slice@, r0, r1,
+                )
+                && zero_and_sign_elem_ok(
+                    self.dtype, self.nd, self.vr_val, self.cats_slice@, self.pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
+                )
+                && ((!self.dtype.is_float_spec()
+                    && self.pres_zero
+                    && !self.nd.is_nodata_raw_spec(self.dtype, r0)
+                    && r0 == 0u64) ==> r1 == 0u64)
+                && (self.need_dith ==> (
+                    if self.dtype.is_float_spec() {
+                        float_abs_elem_dither_or_exact_spec(
+                            self.dtype, r0, r1, keep_sz, self.ck_opt.unwrap(), g as nat,
+                        )
+                    } else {
+                        int_elem_dither_or_exact_spec(
+                            self.dtype, r0, r1, self.ck_opt.unwrap(), g as nat,
+                        )
+                    }
+                ))
+            }
+        }
+    }
+
+    #[cfg_attr(verus_only, verifier::spinoff_prover)]
+    #[cfg_attr(verus_only, verifier::rlimit(80))]
+    fn check_one_elem(
+        &self,
+        g: usize,
+        k: usize,
+        r1: u64,
+        wits: &[DitherElemWitness],
+        dstream: &mut DitherStream16,
+    ) -> (ok: bool)
+        requires
+            self.wf(),
+            g < self.num_elems,
+            (r1 & self.dtype.width_mask_spec()) == r1,
+            self.need_dith ==> (old(dstream).key_spec() == self.ck_opt.unwrap() && old(dstream).wf(self.ck_opt.unwrap())),
+        ensures
+            self.need_dith ==> (final(dstream).key_spec() == self.ck_opt.unwrap() && final(dstream).wf(self.ck_opt.unwrap())),
+            ok ==> self.elem_ok(g as int, r1),
+    {
+        let dtype = self.dtype;
+        let nd = self.nd;
+        let bw = dtype.byte_width();
+        proof {
+            lemma_elem_byte_end(g as int, self.num_elems as int, bw as int);
+        }
+        let r0 = read_raw_element(self.data, dtype, g);
+        match self.mode {
+            LossyTileMode::Relative { keepbits, keep_signed_zero, keep_eff_sz, exp_keep_sz, pure_rel_mode, .. } => {
+                let r_eff = if nd.is_nodata_raw(dtype, r0)
+                    || crate::quant::slice_contains_u64_exec(self.cats_slice, r0)
+                    || keep_eff_sz
+                    || nd.is_nodata_raw(dtype, 0)
+                    || crate::quant::slice_contains_u64_exec(self.cats_slice, 0)
+                {
+                    r0
+                } else {
+                    canonicalize_float_zero_raw(dtype, r0)
+                };
+                if !float_rel_elem_check_exec(dtype, nd, r_eff, r1, keepbits)
+                    || !cat_and_valid_range_elem_check_exec(
+                        dtype, nd, self.vr_val, self.cats_slice, r0, r1,
+                    )
+                    || !zero_and_sign_elem_check_exec(
+                        dtype, nd, self.vr_val, self.cats_slice, self.pres_zero, !keep_signed_zero, exp_keep_sz, r0, r1,
+                    )
+                {
+                    return false;
+                }
+                if self.need_dith {
+                    proof { assert(!crate::quant::seq_contains_u64_spec(self.cats_slice@, r0)); }
+                    let ck = self.ck_opt.unwrap();
+                    if !self.lossy_wire_active && r1 != r_eff {
+                        return false;
+                    } else if pure_rel_mode {
+                        let expected_r1 = float_rel_dither_elem_exec(
+                            dtype, nd, r0, keepbits, keep_signed_zero, ck, g,
+                        );
+                        if r1 != expected_r1 {
+                            return false;
+                        }
+                    } else {
+                        if k >= wits.len() {
+                            return false;
+                        }
+                        let w = wits[k];
+                        let r64 = dstream.get(g);
+                        if !check_float_rel_dither_or_exact_r64_exec(
+                            dtype, nd, r0, r1, keepbits, keep_signed_zero, w.rel_wire, r64, ck, g,
+                        ) {
+                            return false;
+                        }
+                    }
+                }
+                true
+            }
+            LossyTileMode::IntAbs { step } => {
+                let zero_ok = !self.pres_zero
+                    || nd.is_nodata_raw(dtype, r0)
+                    || r0 != 0
+                    || r1 == 0;
+                if !zero_ok
+                    || !int_abs_elem_check_exec(dtype, nd, r0, r1, step)
+                    || !cat_and_valid_range_elem_check_exec(
+                        dtype, nd, self.vr_val, self.cats_slice, r0, r1,
+                    )
+                {
+                    return false;
+                }
+                if self.need_dith {
+                    let ck = self.ck_opt.unwrap();
+                    if !self.lossy_wire_active {
+                        if r1 != r0 {
+                            return false;
+                        }
+                    } else {
+                        if k >= wits.len() {
+                            return false;
+                        }
+                        let w = wits[k];
+                        let r64 = dstream.get(g);
+                        if !check_int_dither_or_exact_r64_exec(dtype, r0, r1, w.int_step, w.q, r64, ck, g) {
+                            return false;
+                        }
+                    }
+                }
+                true
+            }
+            LossyTileMode::FloatAbs { clean_bits, keep_sz, exp_uns_sz, exp_keep_sz } => {
+                if !float_abs_elem_check_exec(dtype, nd, r0, r1, clean_bits)
+                    || !cat_and_valid_range_elem_check_exec(
+                        dtype, nd, self.vr_val, self.cats_slice, r0, r1,
+                    )
+                    || !zero_and_sign_elem_check_exec(
+                        dtype, nd, self.vr_val, self.cats_slice, self.pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
+                    )
+                {
+                    return false;
+                }
+                if self.need_dith {
+                    let ck = self.ck_opt.unwrap();
+                    if !self.lossy_wire_active {
+                        let cz = canonicalize_float_zero_raw(dtype, r0);
+                        let exact_ok = r1 == r0 || (!keep_sz && cz == 0 && r1 == 0);
+                        proof {
+                            if !keep_sz && cz == 0u64 && !float_is_zero_spec(dtype, r0) {
+                                assert(r0 == 0u64);
+                                match dtype {
+                                    Dtype::F16 => { assert(((0u64 >> 10u32) & 0x1Fu64) == 0u64 && (0u64 & 0x3FFu64) == 0u64) by (bit_vector); }
+                                    Dtype::BF16 => { assert(((0u64 >> 7u32) & 0xFFu64) == 0u64 && (0u64 & 0x7Fu64) == 0u64) by (bit_vector); }
+                                    Dtype::F32 => { assert(((0u64 >> 23u32) & 0xFFu64) == 0u64 && (0u64 & 0x7F_FFFFu64) == 0u64) by (bit_vector); }
+                                    _ => { assert(((0u64 >> 52u32) & 0x7FFu64) == 0u64 && (0u64 & 0x000F_FFFF_FFFF_FFFFu64) == 0u64) by (bit_vector); }
+                                }
+                                assert(float_is_zero_spec(dtype, r0));
+                            }
+                        }
+                        if !exact_ok {
+                            return false;
+                        }
+                    } else {
+                        if k >= wits.len() {
+                            return false;
+                        }
+                        let w = wits[k];
+                        let r64 = dstream.get(g);
+                        let dith_ok = if w.is_compand {
+                            check_compand_dither_or_exact_r64_exec(
+                                dtype, r0, r1, keep_sz, w.compand, w.q, r64, ck, g,
+                            )
+                        } else {
+                            check_float_abs_dither_or_exact_r64_exec(
+                                dtype, r0, r1, keep_sz, w.sbits, w.b_bits, w.q, r64, ck, g,
+                            )
+                        };
+                        if !dith_ok {
+                            return false;
+                        }
+                    }
+                }
+                true
+            }
+            LossyTileMode::FloatAbsAndRel { clean_bits, keepbits, keep_sz, keep_eff_sz, exp_uns_sz, exp_keep_sz } => {
+                let r_eff = if nd.is_nodata_raw(dtype, r0)
+                    || crate::quant::slice_contains_u64_exec(self.cats_slice, r0)
+                    || keep_eff_sz
+                    || nd.is_nodata_raw(dtype, 0)
+                    || crate::quant::slice_contains_u64_exec(self.cats_slice, 0)
+                {
+                    r0
+                } else {
+                    canonicalize_float_zero_raw(dtype, r0)
+                };
+                let bound_ok = float_abs_elem_check_exec(dtype, nd, r0, r1, clean_bits)
+                    || float_rel_elem_check_exec(dtype, nd, r_eff, r1, keepbits);
+                if !bound_ok
+                    || !cat_and_valid_range_elem_check_exec(
+                        dtype, nd, self.vr_val, self.cats_slice, r0, r1,
+                    )
+                    || !zero_and_sign_elem_check_exec(
+                        dtype, nd, self.vr_val, self.cats_slice, self.pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
+                    )
+                {
+                    return false;
+                }
+                if self.need_dith {
+                    let ck = self.ck_opt.unwrap();
+                    if !self.lossy_wire_active {
+                        let cz = canonicalize_float_zero_raw(dtype, r0);
+                        let exact_ok = r1 == r0 || (!keep_sz && cz == 0 && r1 == 0);
+                        proof {
+                            if !keep_sz && cz == 0u64 && !float_is_zero_spec(dtype, r0) {
+                                assert(r0 == 0u64);
+                                match dtype {
+                                    Dtype::F16 => { assert(((0u64 >> 10u32) & 0x1Fu64) == 0u64 && (0u64 & 0x3FFu64) == 0u64) by (bit_vector); }
+                                    Dtype::BF16 => { assert(((0u64 >> 7u32) & 0xFFu64) == 0u64 && (0u64 & 0x7Fu64) == 0u64) by (bit_vector); }
+                                    Dtype::F32 => { assert(((0u64 >> 23u32) & 0xFFu64) == 0u64 && (0u64 & 0x7F_FFFFu64) == 0u64) by (bit_vector); }
+                                    _ => { assert(((0u64 >> 52u32) & 0x7FFu64) == 0u64 && (0u64 & 0x000F_FFFF_FFFF_FFFFu64) == 0u64) by (bit_vector); }
+                                }
+                                assert(float_is_zero_spec(dtype, r0));
+                            }
+                        }
+                        if !exact_ok {
+                            return false;
+                        }
+                    } else {
+                        if k >= wits.len() {
+                            return false;
+                        }
+                        let w = wits[k];
+                        let r64 = dstream.get(g);
+                        let dith_ok = if w.is_compand {
+                            check_compand_dither_or_exact_r64_exec(
+                                dtype, r0, r1, keep_sz, w.compand, w.q, r64, ck, g,
+                            )
+                        } else {
+                            check_float_abs_dither_or_exact_r64_exec(
+                                dtype, r0, r1, keep_sz, w.sbits, w.b_bits, w.q, r64, ck, g,
+                            )
+                        };
+                        if !dith_ok {
+                            return false;
+                        }
+                    }
+                }
+                true
+            }
+            LossyTileMode::Hetero { shape, map_f64_le, map_shape, map_elems, full_strides, padded_strides, policy, keep_sz, exp_uns_sz, exp_keep_sz, .. } => {
+                let bi = compute_broadcast_flat_idx_exec(
+                    map_shape,
+                    shape,
+                    full_strides,
+                    padded_strides,
+                    g,
+                );
+                proof {
+                    lemma_elem_byte_end(bi as int, map_elems as int, 8);
+                }
+                let eb = read_raw_element(map_f64_le, Dtype::F64, bi);
+                let zero_ok = dtype.is_float()
+                    || !self.pres_zero
+                    || nd.is_nodata_raw(dtype, r0)
+                    || r0 != 0
+                    || r1 == 0;
+                if !zero_ok
+                    || !hetero_abs_elem_check_exec(dtype, nd, r0, r1, eb, policy)
+                    || !cat_and_valid_range_elem_check_exec(
+                        dtype, nd, self.vr_val, self.cats_slice, r0, r1,
+                    )
+                    || !zero_and_sign_elem_check_exec(
+                        dtype, nd, self.vr_val, self.cats_slice, self.pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
+                    )
+                {
+                    return false;
+                }
+                if self.need_dith {
+                    let ck = self.ck_opt.unwrap();
+                    if !self.lossy_wire_active {
+                        if dtype.is_float() {
+                            let cz = canonicalize_float_zero_raw(dtype, r0);
+                            let exact_ok = r1 == r0 || (!keep_sz && cz == 0 && r1 == 0);
+                            proof {
+                                if !keep_sz && cz == 0u64 && !float_is_zero_spec(dtype, r0) {
+                                    assert(r0 == 0u64);
+                                    match dtype {
+                                        Dtype::F16 => { assert(((0u64 >> 10u32) & 0x1Fu64) == 0u64 && (0u64 & 0x3FFu64) == 0u64) by (bit_vector); }
+                                        Dtype::BF16 => { assert(((0u64 >> 7u32) & 0xFFu64) == 0u64 && (0u64 & 0x7Fu64) == 0u64) by (bit_vector); }
+                                        Dtype::F32 => { assert(((0u64 >> 23u32) & 0xFFu64) == 0u64 && (0u64 & 0x7F_FFFFu64) == 0u64) by (bit_vector); }
+                                        _ => { assert(((0u64 >> 52u32) & 0x7FFu64) == 0u64 && (0u64 & 0x000F_FFFF_FFFF_FFFFu64) == 0u64) by (bit_vector); }
+                                    }
+                                    assert(float_is_zero_spec(dtype, r0));
+                                }
+                            }
+                            if !exact_ok {
+                                return false;
+                            }
+                        } else if r1 != r0 {
+                            return false;
+                        }
+                    } else {
+                        if k >= wits.len() {
+                            return false;
+                        }
+                        let w = wits[k];
+                        let r64 = dstream.get(g);
+                        let dith_ok = if dtype.is_float() {
+                            if w.is_compand {
+                                check_compand_dither_or_exact_r64_exec(
+                                    dtype, r0, r1, keep_sz, w.compand, w.q, r64, ck, g,
+                                )
+                            } else {
+                                check_float_abs_dither_or_exact_r64_exec(
+                                    dtype, r0, r1, keep_sz, w.sbits, w.b_bits, w.q, r64, ck, g,
+                                )
+                            }
+                        } else {
+                            check_int_dither_or_exact_r64_exec(dtype, r0, r1, w.int_step, w.q, r64, ck, g)
+                        };
+                        if !dith_ok {
+                            return false;
+                        }
+                    }
+                }
+                true
+            }
+        }
+    }
+
+    #[cfg_attr(verus_only, verifier::spinoff_prover)]
+    #[cfg_attr(verus_only, verifier::rlimit(80))]
+    fn check_tile(
+        &self,
+        raw: &[u64],
+        row_len: usize,
+        row_g_starts: &[usize],
+    ) -> (ok: bool)
+        requires
+            self.wf(),
+            row_len >= 1,
+            (row_g_starts@.len() as nat) * (row_len as nat) == raw@.len(),
+            forall|r: int| #![trigger row_g_starts@[r]] 0 <= r < row_g_starts@.len() ==>
+                (row_g_starts@[r] as nat) + (row_len as nat) <= (self.num_elems as nat),
+        ensures
+            ok ==> (forall|k: int| 0 <= k < raw@.len() ==>
+                self.elem_ok(
+                    (row_g_starts@[k / (row_len as int)] as int) + (k % (row_len as int)),
+                    #[trigger] raw@[k] & self.dtype.width_mask_spec(),
+                )),
+    {
+        let need_wits = self.need_dith && self.lossy_wire_active && match self.mode {
+            LossyTileMode::Relative { pure_rel_mode, .. } => !pure_rel_mode,
+            _ => true,
+        };
+        let wits: Vec<DitherElemWitness> = if need_wits {
+            dither_witness_tile_hint(
+                self.dir,
+                self.dtype,
+                self.data,
+                raw,
+                row_len,
+                row_g_starts,
+                self.ck_opt.unwrap(),
+            )
+        } else {
+            Vec::new()
+        };
+        let mut dstream = if self.need_dith {
+            DitherStream16::new(self.ck_opt.unwrap())
+        } else {
+            DitherStream16::new([0u32; 4])
+        };
+        let wm = self.dtype.width_mask();
+        let n_rows = row_g_starts.len();
+        let raw_len = raw.len();
+        let mut r: usize = 0;
+        let mut k_base: usize = 0;
+        while r < n_rows
+            invariant
+                0 <= r <= n_rows,
+                self.wf(),
+                wm == self.dtype.width_mask_spec(),
+                n_rows == row_g_starts@.len(),
+                raw_len == raw@.len(),
+                row_len >= 1,
+                (n_rows as nat) * (row_len as nat) == raw@.len(),
+                k_base as nat == (r as nat) * (row_len as nat),
+                k_base <= raw_len,
+                forall|rr: int| #![trigger row_g_starts@[rr]] 0 <= rr < n_rows ==>
+                    (row_g_starts@[rr] as nat) + (row_len as nat) <= (self.num_elems as nat),
+                self.need_dith ==> (dstream.key_spec() == self.ck_opt.unwrap() && dstream.wf(self.ck_opt.unwrap())),
+                forall|k: int| 0 <= k < k_base as int ==>
+                    self.elem_ok(
+                        (row_g_starts@[k / (row_len as int)] as int) + (k % (row_len as int)),
+                        #[trigger] raw@[k] & wm,
+                    ),
+            decreases n_rows - r,
+        {
+            let g_start = row_g_starts[r];
+            proof {
+                assert(((r + 1) as nat) * (row_len as nat) == (k_base as nat) + (row_len as nat)
+                    && (k_base as nat) + (row_len as nat) <= (raw_len as nat)) by (nonlinear_arith)
+                    requires r < n_rows, (n_rows as nat) * (row_len as nat) == (raw_len as nat),
+                             k_base as nat == (r as nat) * (row_len as nat), row_len >= 1;
+            }
+            let mut j: usize = 0;
+            while j < row_len
+                invariant
+                    0 <= j <= row_len,
+                    0 <= r < n_rows,
+                    self.wf(),
+                    wm == self.dtype.width_mask_spec(),
+                    n_rows == row_g_starts@.len(),
+                    raw_len == raw@.len(),
+                    row_len >= 1,
+                    k_base as nat == (r as nat) * (row_len as nat),
+                    (k_base as nat) + (row_len as nat) <= (raw_len as nat),
+                    g_start == row_g_starts@[r as int],
+                    (g_start as nat) + (row_len as nat) <= (self.num_elems as nat),
+                    self.need_dith ==> (dstream.key_spec() == self.ck_opt.unwrap() && dstream.wf(self.ck_opt.unwrap())),
+                    forall|k: int| 0 <= k < (k_base as int) + (j as int) ==>
+                        self.elem_ok(
+                            (row_g_starts@[k / (row_len as int)] as int) + (k % (row_len as int)),
+                            #[trigger] raw@[k] & wm,
+                        ),
+                decreases row_len - j,
+            {
+                let g = g_start + j;
+                let k = k_base + j;
+                let rv = raw[k];
+                let r1 = rv & wm;
+                proof {
+                    assert(k as int == (row_len as int) * (r as int) + (j as int)) by (nonlinear_arith)
+                        requires k_base as nat == (r as nat) * (row_len as nat), k == k_base + j;
+                    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                        k as int, row_len as int, r as int, j as int,
+                    );
+                    assert((k as int) / (row_len as int) == r as int && (k as int) % (row_len as int) == j as int);
+                    assert(((rv & wm) & wm) == (rv & wm)) by (bit_vector);
+                }
+                if !self.check_one_elem(g, k, r1, wits.as_slice(), &mut dstream) {
+                    return false;
+                }
+                j += 1;
+            }
+            k_base += row_len;
+            r += 1;
+        }
+        true
+    }
+}
+
+/// Strip-mined parallel tile decoder + per-element translation validator.
+///
+/// Decodes each tile into a transient L2-resident `Vec<u64>`, validates every element against
+/// `checker.elem_ok` (row-batched via `compute_tile_row_starts_verified`), and drops the tile
+/// buffer immediately — never allocating a full-chunk `dec.data` or `packed_tiles` buffer!
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(120))]
+fn validate_cand_tiles_strip_mined(
+    cand_enc: &[u8],
+    checker: &LossyTileCheck<'_>,
+    num_threads: usize,
+) -> (res: Option<Ghost<Seq<u8>>>)
+    requires
+        checker.wf(),
+        (checker.num_elems as nat) * (checker.dtype.byte_width_spec() as nat) <= (usize::MAX / 16) as nat,
+        parse_chunk_header_spec(cand_enc@, checker.num_elems) == Some(checker.dir.to_spec()),
+    ensures
+        match res {
+            Some(dec_bytes_g) => {
+                let dec_bytes = dec_bytes_g@;
+                let bw = checker.dtype.byte_width_spec() as int;
+                dec_bytes.len() == (checker.num_elems as nat) * (checker.dtype.byte_width_spec() as nat)
+                && spec_decode_array(cand_enc@, checker.num_elems) == Some((checker.dtype, checker.dir.shape@, dec_bytes))
+                && (forall|max_elems: usize|
+                    #![trigger spec_decode_array(cand_enc@, max_elems)]
+                    max_elems >= checker.num_elems ==>
+                        spec_decode_array(cand_enc@, max_elems) == Some((checker.dtype, checker.dir.shape@, dec_bytes)))
+                && (forall|g: int| #![trigger le_bytes_to_u64_spec(dec_bytes, checker.dtype, g * bw)]
+                    0 <= g < checker.num_elems as int ==>
+                        checker.elem_ok(g, le_bytes_to_u64_spec(dec_bytes, checker.dtype, g * bw)))
+            }
+            None => true,
+        },
+{
+    let dir = checker.dir;
+    let num_elems = checker.num_elems;
+    let dtype = dir.dtype;
+    let bw = dtype.byte_width();
+    if num_elems == 0 {
+        let dec = match decode_array_with_threads(cand_enc, num_elems, num_threads) {
+            Ok(a) => a,
+            Err(_) => return None,
+        };
+        if !dec.dtype.eq_dtype(dtype)
+            || !usize_slices_eq_enc(dec.shape.as_slice(), dir.shape.as_slice())
+            || dec.data.len() != 0
+        {
+            return None;
+        }
+        proof {
+            assert forall|max_elems: usize|
+                #![trigger spec_decode_array(cand_enc@, max_elems)]
+                max_elems >= num_elems
+            implies spec_decode_array(cand_enc@, max_elems) == Some((dtype, dir.shape@, dec.data@))
+            by {
+                lemma_spec_decode_array_max_elems_monotone(cand_enc@, num_elems, max_elems);
+            };
+        }
+        return Some(Ghost(dec.data@));
+    }
+    if dir.is_chunk_raw() {
+        let dec = match decode_array_with_threads(cand_enc, num_elems, num_threads) {
+            Ok(a) => a,
+            Err(_) => return None,
+        };
+        if !dec.dtype.eq_dtype(dtype)
+            || !usize_slices_eq_enc(dec.shape.as_slice(), dir.shape.as_slice())
+            || dec.data.len() != num_elems * bw
+        {
+            return None;
+        }
+        let mut start: usize = 0;
+        while start < num_elems
+            invariant
+                0 <= start <= num_elems,
+                checker.wf(),
+                dir == checker.dir,
+                num_elems == checker.num_elems,
+                dtype == checker.dtype,
+                bw == dtype.byte_width_spec(),
+                dec.data@.len() == (num_elems as nat) * (bw as nat),
+                forall|g: int| #![trigger le_bytes_to_u64_spec(dec.data@, dtype, g * (bw as int))]
+                    0 <= g < start as int ==>
+                        checker.elem_ok(g, le_bytes_to_u64_spec(dec.data@, dtype, g * (bw as int))),
+            decreases num_elems - start,
+        {
+            let rem = num_elems - start;
+            let blk_len = if rem < WITNESS_BLOCK_ELEMS { rem } else { WITNESS_BLOCK_ELEMS };
+            let mut raw_blk: Vec<u64> = Vec::with_capacity(blk_len);
+            let mut j: usize = 0;
+            while j < blk_len
+                invariant
+                    0 <= j <= blk_len,
+                    start + blk_len <= num_elems,
+                    bw == dtype.byte_width_spec(),
+                    dec.data@.len() == (num_elems as nat) * (bw as nat),
+                    raw_blk@.len() == j,
+                    forall|q: int| 0 <= q < j ==> (
+                        #[trigger] raw_blk@[q] == le_bytes_to_u64_spec(dec.data@, dtype, ((start as int) + q) * (bw as int))
+                        && (raw_blk@[q] & dtype.width_mask_spec()) == raw_blk@[q]
+                    ),
+                decreases blk_len - j,
+            {
+                let g = start + j;
+                proof {
+                    assert((g as nat) * (bw as nat) + (bw as nat) <= (num_elems as nat) * (bw as nat))
+                        by (nonlinear_arith)
+                        requires g < num_elems, bw >= 1;
+                }
+                raw_blk.push(read_raw_element(dec.data.as_slice(), dtype, g));
+                j += 1;
+            }
+            let mut gs: Vec<usize> = Vec::with_capacity(1);
+            gs.push(start);
+            proof {
+                assert(gs@.len() == 1);
+                assert(blk_len >= 1);
+                assert(1nat * (blk_len as nat) == (blk_len as nat));
+                assert((gs@.len() as nat) * (blk_len as nat) == raw_blk@.len());
+                assert(forall|r: int| #![trigger gs@[r]] 0 <= r < gs@.len() ==>
+                    (gs@[r] as nat) + (blk_len as nat) <= (num_elems as nat));
+            }
+            if !checker.check_tile(raw_blk.as_slice(), blk_len, gs.as_slice()) {
+                return None;
+            }
+            proof {
+                let wm = dtype.width_mask_spec();
+                assert forall|g: int| #![trigger le_bytes_to_u64_spec(dec.data@, dtype, g * (bw as int))]
+                    start as int <= g < (start + blk_len) as int
+                implies checker.elem_ok(g, le_bytes_to_u64_spec(dec.data@, dtype, g * (bw as int))) by {
+                    let q = g - (start as int);
+                    let _ = gs@[0];
+                    let v = raw_blk@[q];
+                    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(q, blk_len as int, 0, q);
+                    assert(q / (blk_len as int) == 0 && q % (blk_len as int) == q);
+                    assert((v & wm) == v);
+                };
+            }
+            start += blk_len;
+        }
+        proof {
+            assert forall|max_elems: usize|
+                #![trigger spec_decode_array(cand_enc@, max_elems)]
+                max_elems >= num_elems
+            implies spec_decode_array(cand_enc@, max_elems) == Some((dtype, dir.shape@, dec.data@))
+            by {
+                lemma_spec_decode_array_max_elems_monotone(cand_enc@, num_elems, max_elems);
+            };
+        }
+        return Some(Ghost(dec.data@));
+    }
+
+    let ghost hdr = dir.to_spec();
+    let enc_len = cand_enc.len();
+    proof {
+        reveal(spec_decode_array);
+        lemma_parsed_header_nonempty_props(cand_enc@, num_elems, hdr);
+        crate::order::lemma_shape_prod_eq_suffix_prod(dir.shape@);
+    }
+    let full_strides = match crate::order::compute_strides_checked(dir.shape.as_slice()) {
+        Some(s) => s,
+        None => return None,
+    };
+    let mut grid = match SubchunkGrid::new(dir.shape.as_slice(), dir.sc_shape.as_slice()) {
+        Ok(g) => g,
+        Err(_) => return None,
+    };
+    let ghost grid_seq = crate::tile_proof::grid_dims_spec(hdr.shape, hdr.sc_shape);
+    let ghost csc_seq = crate::tile_proof::clamped_sc_spec(hdr.shape, hdr.sc_shape);
+    let ndim = dir.shape.len();
+    let num_tiles = grid.total_tiles;
+    if num_tiles != dir.sc_lens.len() || num_tiles == 0 {
+        return None;
+    }
+
+    let mut origin: Vec<usize> = Vec::with_capacity(ndim);
+    let mut clipped: Vec<usize> = Vec::with_capacity(ndim);
+    let mut oi: usize = 0;
+    while oi < ndim
+        invariant
+            0 <= oi <= ndim,
+            origin@.len() == oi,
+            clipped@.len() == oi,
+        decreases ndim - oi,
+    {
+        origin.push(0);
+        clipped.push(0);
+        oi += 1;
+    }
+    let mut tile_meta: Vec<DecodeTileMeta> = Vec::with_capacity(num_tiles);
+    let mut off_m: usize = dir.data_offset;
+    let mut mi: usize = 0;
+    while mi < num_tiles
+        invariant
+            0 <= mi <= num_tiles,
+            ndim == dir.shape@.len(),
+            ndim <= 15,
+            dir.wf_spec(),
+            num_tiles == dir.sc_lens@.len(),
+            grid.wf(),
+            grid.full_shape@ == dir.shape@,
+            grid.grid@ == grid_seq,
+            grid.sc_shape@ == csc_seq,
+            grid.total_tiles == num_tiles,
+            grid.emitted == mi,
+            origin@.len() == ndim,
+            clipped@.len() == ndim,
+            tile_meta@.len() == mi,
+            off_m as nat == (dir.data_offset as nat) + seq_usize_prefix_sum(dir.sc_lens@, mi as int),
+            (dir.data_offset as nat) + seq_usize_prefix_sum(dir.sc_lens@, dir.sc_lens@.len() as int) <= enc_len,
+            forall|b: int| #![trigger tile_meta@[b]] 0 <= b < mi ==> (
+                tile_meta@[b].tc.orig_seq(ndim) == crate::tile_proof::grid_tile_origin_spec(grid_seq, csc_seq, b as nat)
+                && tile_meta@[b].tc.clip_seq(ndim) == crate::tile_proof::grid_tile_clipped_spec(dir.shape@, grid_seq, csc_seq, b as nat)
+                && (forall|d: int| 0 <= d < ndim ==> #[trigger] tile_meta@[b].tc.clip_seq(ndim)[d] >= 1
+                    && (tile_meta@[b].tc.orig_seq(ndim)[d] as nat) + (tile_meta@[b].tc.clip_seq(ndim)[d] as nat) <= (dir.shape@[d] as nat))
+                && tile_meta@[b].off as nat == (dir.data_offset as nat) + seq_usize_prefix_sum(dir.sc_lens@, b)
+                && tile_meta@[b].len == dir.sc_lens@[b]
+                && (tile_meta@[b].off as nat) + (tile_meta@[b].len as nat) <= enc_len
+            ),
+        decreases num_tiles - mi,
+    {
+        let has_next = grid.next_tile(&mut origin, &mut clipped);
+        if !has_next {
+            return None;
+        }
+        proof {
+            lemma_prefix_sum_monotone_pub(dir.sc_lens@, (mi + 1) as int, dir.sc_lens@.len() as int);
+            assert(seq_usize_prefix_sum(dir.sc_lens@, (mi + 1) as int)
+                == seq_usize_prefix_sum(dir.sc_lens@, mi as int) + (dir.sc_lens@[mi as int] as nat));
+        }
+        let sc_len = dir.sc_lens[mi];
+        let tc = make_tile_coord15(origin.as_slice(), clipped.as_slice());
+        tile_meta.push(DecodeTileMeta { tc, off: off_m, len: sc_len });
+        off_m += sc_len;
+        mi += 1;
+    }
+
+    let tm_ref = tile_meta.as_slice();
+    let full_strides_ref = full_strides.as_slice();
+    let eff_threads = crate::par::effective_threads(num_threads, num_elems);
+    let run_one_tile = |bi: usize| -> (r: Option<(bool, Ghost<Seq<u64>>)>)
+        requires
+            bi < num_tiles,
+        ensures
+            match r {
+                Some((ok, raw_g)) => {
+                    raw_g@.len()
+                        == crate::order::shape_suffix_prod(tm_ref@[bi as int].tc.clip_seq(ndim), 0)
+                    && spec_decode_plan_tile(
+                        dir.to_spec(),
+                        bi,
+                        tm_ref@[bi as int].tc.clip_seq(ndim),
+                        cand_enc@.subrange(
+                            tm_ref@[bi as int].off as int,
+                            (tm_ref@[bi as int].off + tm_ref@[bi as int].len) as int,
+                        ),
+                    ) == Some(raw_g@)
+                    && (ok ==> forall|k: int| 0 <= k < raw_g@.len() ==>
+                        checker.elem_ok(
+                            crate::tile_proof::tile_global_idx(
+                                dir.shape@,
+                                tm_ref@[bi as int].tc.orig_seq(ndim),
+                                tm_ref@[bi as int].tc.clip_seq(ndim),
+                                k as nat,
+                            ) as int,
+                            raw_g@[k] & dtype.width_mask_spec(),
+                        ))
+                }
+                None => true,
+            },
+    {
+        let b = &tm_ref[bi];
+        let sc_end = b.off + b.len;
+        let sc_slice = &cand_enc[b.off..sc_end];
+        let os = orig_slice(&b.tc, ndim);
+        let cs = clip_slice(&b.tc, ndim);
+        proof {
+            assert(sc_slice@ =~= cand_enc@.subrange(b.off as int, sc_end as int));
+            reveal(crate::tile_proof::tile_valid_spec);
+        }
+        let raw = match decode_dir_tile_fast_exec(dir, bi, os, cs, full_strides_ref, sc_slice) {
+            Ok(v) => v,
+            Err(_) => return None,
+        };
+        let (row_len, row_g_starts) = match crate::tile_proof::compute_tile_row_starts_verified(
+            dir.shape.as_slice(),
+            full_strides_ref,
+            os,
+            cs,
+            num_elems,
+        ) {
+            Ok(v) => v,
+            Err(_) => return None,
+        };
+        proof {
+            crate::order::lemma_shape_prod_eq_suffix_prod(cs@);
+        }
+        let ok = checker.check_tile(raw.as_slice(), row_len, row_g_starts.as_slice());
+        proof {
+            if ok {
+                assert forall|k: int| 0 <= k < raw@.len() implies
+                    checker.elem_ok(
+                        crate::tile_proof::tile_global_idx(dir.shape@, os@, cs@, k as nat) as int,
+                        raw@[k] & dtype.width_mask_spec(),
+                    )
+                by {
+                    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(k, row_len as int);
+                    let rr: int = k / (row_len as int);
+                    let jj: int = k % (row_len as int);
+                    assert(0 <= rr && rr < row_g_starts@.len() && 0 <= jj < row_len && rr * (row_len as int) + jj == k) by (nonlinear_arith)
+                        requires
+                            0 <= k < raw@.len(),
+                            (row_g_starts@.len() as int) * (row_len as int) == raw@.len(),
+                            row_len >= 1,
+                            k == (row_len as int) * rr + jj,
+                            0 <= jj < (row_len as int);
+                    let _ = row_g_starts@[rr];
+                    let _ = raw@[k];
+                    let _ = crate::tile_proof::tile_global_idx(dir.shape@, os@, cs@, (rr * (row_len as int) + jj) as nat);
+                };
+            }
+        }
+        Some((ok, Ghost(raw@)))
+    };
+
+    let par_slots = crate::par::run(num_tiles, eff_threads, &run_one_tile);
+    let mut rev_slots = reverse_vec(par_slots);
+    let ghost mut tile_raws_acc: Seq<Seq<u64>> = Seq::empty();
+    let mut si: usize = 0;
+    while si < num_tiles
+        invariant
+            0 <= si <= num_tiles,
+            ndim == dir.shape@.len(),
+            ndim <= 15,
+            dir.wf_spec(),
+            hdr == dir.to_spec(),
+            enc_len == cand_enc@.len(),
+            num_tiles == dir.sc_lens@.len(),
+            rev_slots@.len() == num_tiles - si,
+            tile_meta@.len() == num_tiles,
+            tile_raws_acc.len() == si,
+            forall|b: int| #![trigger tile_meta@[b]] 0 <= b < num_tiles ==> (
+                tile_meta@[b].tc.orig_seq(ndim) == crate::tile_proof::grid_tile_origin_spec(grid_seq, csc_seq, b as nat)
+                && tile_meta@[b].tc.clip_seq(ndim) == crate::tile_proof::grid_tile_clipped_spec(dir.shape@, grid_seq, csc_seq, b as nat)
+                && (forall|d: int| 0 <= d < ndim ==> #[trigger] tile_meta@[b].tc.clip_seq(ndim)[d] >= 1
+                    && (tile_meta@[b].tc.orig_seq(ndim)[d] as nat) + (tile_meta@[b].tc.clip_seq(ndim)[d] as nat) <= (dir.shape@[d] as nat))
+                && tile_meta@[b].off as nat == (dir.data_offset as nat) + seq_usize_prefix_sum(dir.sc_lens@, b)
+                && tile_meta@[b].len == dir.sc_lens@[b]
+                && (tile_meta@[b].off as nat) + (tile_meta@[b].len as nat) <= enc_len
+            ),
+            forall|j: int| #![trigger rev_slots@[j]] 0 <= j < rev_slots@.len() ==> ({
+                let b_idx: int = num_tiles as int - 1 - j;
+                match rev_slots@[j] {
+                    Some(Some((ok, raw_g))) => {
+                        raw_g@.len()
+                            == crate::order::shape_suffix_prod(tile_meta@[b_idx].tc.clip_seq(ndim), 0)
+                        && spec_decode_plan_tile(
+                            hdr,
+                            b_idx as usize,
+                            tile_meta@[b_idx].tc.clip_seq(ndim),
+                            cand_enc@.subrange(
+                                tile_meta@[b_idx].off as int,
+                                (tile_meta@[b_idx].off + tile_meta@[b_idx].len) as int,
+                            ),
+                        ) == Some(raw_g@)
+                        && (ok ==> forall|k: int| 0 <= k < raw_g@.len() ==>
+                            checker.elem_ok(
+                                crate::tile_proof::tile_global_idx(
+                                    dir.shape@,
+                                    tile_meta@[b_idx].tc.orig_seq(ndim),
+                                    tile_meta@[b_idx].tc.clip_seq(ndim),
+                                    k as nat,
+                                ) as int,
+                                raw_g@[k] & dtype.width_mask_spec(),
+                            ))
+                    }
+                    _ => true,
+                }
+            }),
+            forall|t: int| #![trigger tile_raws_acc[t]] 0 <= t < si ==> (
+                tile_raws_acc[t].len()
+                    == crate::order::shape_suffix_prod(
+                        crate::tile_proof::grid_tile_clipped_spec(dir.shape@, grid_seq, csc_seq, t as nat),
+                        0,
+                    )
+                && (forall|k: int| 0 <= k < tile_raws_acc[t].len() ==>
+                    checker.elem_ok(
+                        crate::tile_proof::tile_global_idx(
+                            dir.shape@,
+                            crate::tile_proof::grid_tile_origin_spec(grid_seq, csc_seq, t as nat),
+                            crate::tile_proof::grid_tile_clipped_spec(dir.shape@, grid_seq, csc_seq, t as nat),
+                            k as nat,
+                        ) as int,
+                        tile_raws_acc[t][k] & dtype.width_mask_spec(),
+                    ))
+            ),
+            decode_all_subchunks_spec(
+                cand_enc@, hdr, grid_seq, csc_seq, Seq::empty(), 0,
+            ) == decode_all_subchunks_spec(
+                cand_enc@, hdr, grid_seq, csc_seq, tile_raws_acc, si as int,
+            ),
+            forall|bi: usize| bi < num_tiles ==> #[trigger] run_one_tile.requires((bi,)),
+            forall|bi: usize, r: Option<(bool, Ghost<Seq<u64>>)>|
+                bi < num_tiles && #[trigger] run_one_tile.ensures((bi,), r) ==> match r {
+                    Some((ok, raw_g)) => {
+                        raw_g@.len()
+                            == crate::order::shape_suffix_prod(tile_meta@[bi as int].tc.clip_seq(ndim), 0)
+                        && spec_decode_plan_tile(
+                            hdr,
+                            bi,
+                            tile_meta@[bi as int].tc.clip_seq(ndim),
+                            cand_enc@.subrange(
+                                tile_meta@[bi as int].off as int,
+                                (tile_meta@[bi as int].off + tile_meta@[bi as int].len) as int,
+                            ),
+                        ) == Some(raw_g@)
+                        && (ok ==> forall|k: int| 0 <= k < raw_g@.len() ==>
+                            checker.elem_ok(
+                                crate::tile_proof::tile_global_idx(
+                                    dir.shape@,
+                                    tile_meta@[bi as int].tc.orig_seq(ndim),
+                                    tile_meta@[bi as int].tc.clip_seq(ndim),
+                                    k as nat,
+                                ) as int,
+                                raw_g@[k] & dtype.width_mask_spec(),
+                            ))
+                    }
+                    None => true,
+                },
+        decreases num_tiles - si,
+    {
+        proof {
+            reveal(decode_all_subchunks_spec);
+            assert(num_tiles as int - 1 - (rev_slots@.len() - 1) == si as int);
+        }
+        let slot = rev_slots.pop().unwrap();
+        let (ok, Ghost(raw_seq)) = match slot {
+            Some(Some(pair)) => pair,
+            Some(None) => return None,
+            None => match run_one_tile(si) {
+                Some(pair) => pair,
+                None => return None,
+            },
+        };
+        if !ok {
+            return None;
+        }
+        proof {
+            let b_si = tile_meta@[si as int];
+            let sl_start: int = (hdr.data_offset as int) + (seq_usize_prefix_sum(hdr.sc_lens, si as int) as int);
+            assert(b_si.off as int == sl_start);
+            assert(b_si.len == hdr.sc_lens[si as int]);
+            let sl_si = cand_enc@.subrange(sl_start, sl_start + (hdr.sc_lens[si as int] as int));
+            assert(cand_enc@.subrange(b_si.off as int, (b_si.off + b_si.len) as int) =~= sl_si);
+            let clip_si = crate::tile_proof::grid_tile_clipped_spec(hdr.shape, grid_seq, csc_seq, si as nat);
+            assert(b_si.tc.clip_seq(ndim) == clip_si);
+            assert(spec_decode_plan_tile(hdr, si, clip_si, sl_si) == Some(raw_seq));
+            let pre_tr = tile_raws_acc;
+            tile_raws_acc = tile_raws_acc.push(raw_seq);
+            assert(decode_all_subchunks_spec(cand_enc@, hdr, grid_seq, csc_seq, pre_tr, si as int)
+                == decode_all_subchunks_spec(cand_enc@, hdr, grid_seq, csc_seq, tile_raws_acc, (si + 1) as int));
+        }
+        si += 1;
+    }
+
+    let ghost elems = global_elems_seq_spec(tile_raws_acc, hdr.shape, grid_seq, csc_seq, num_elems);
+    let ghost dec_bytes = crate::tile_proof::u64_elems_to_le_bytes_spec(elems, dtype);
+    proof {
+        reveal(spec_decode_array);
+        reveal(decode_all_subchunks_spec);
+        assert(decode_all_subchunks_spec(
+            cand_enc@, hdr, grid_seq, csc_seq, Seq::empty(), 0,
+        ) == Some(tile_raws_acc));
+        assert(spec_decode_array(cand_enc@, num_elems) == Some((dtype, dir.shape@, dec_bytes)));
+        assert forall|max_elems: usize|
+            #![trigger spec_decode_array(cand_enc@, max_elems)]
+            max_elems >= num_elems
+        implies spec_decode_array(cand_enc@, max_elems) == Some((dtype, dir.shape@, dec_bytes))
+        by {
+            lemma_spec_decode_array_max_elems_monotone(cand_enc@, num_elems, max_elems);
+        };
+        crate::tile_proof::lemma_u64_elems_to_le_bytes_len(elems, dtype);
+        assert forall|d: int| #![trigger hdr.shape[d]] 0 <= d < hdr.shape.len() implies (
+            hdr.shape[d] >= 1
+            && 1 <= csc_seq[d] <= hdr.shape[d]
+            && grid_seq[d] >= 1
+            && grid_seq[d] as nat == ((hdr.shape[d] - 1) as nat) / (csc_seq[d] as nat) + 1
+            && grid_seq[d] as nat == crate::tile_proof::nat_div((hdr.shape[d] - 1) as nat, csc_seq[d] as nat) + 1
+            && ((grid_seq[d] - 1) as nat) * (csc_seq[d] as nat) < (hdr.shape[d] as nat)
+        ) by {
+            reveal(crate::tile_proof::nat_div);
+            let _ = dir.shape_spec()[d];
+            let fm1: nat = (hdr.shape[d] - 1) as nat;
+            let sdn: nat = csc_seq[d] as nat;
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(fm1 as int, sdn as int);
+            let q: nat = fm1 / sdn;
+            assert(q * sdn <= fm1 && fm1 < hdr.shape[d] as nat) by (nonlinear_arith)
+                requires
+                    fm1 as int == (sdn as int) * (q as int) + ((fm1 % sdn) as int),
+                    0 <= (fm1 % sdn) < sdn,
+                    fm1 == (hdr.shape[d] - 1) as nat,
+                    hdr.shape[d] >= 1,
+                    sdn >= 1;
+        };
+        assert forall|g: int| #![trigger le_bytes_to_u64_spec(dec_bytes, dtype, g * (bw as int))]
+            0 <= g < num_elems as int
+        implies checker.elem_ok(g, le_bytes_to_u64_spec(dec_bytes, dtype, g * (bw as int))) by {
+            reveal(global_elem_from_tiles_spec);
+            crate::tile_proof::lemma_u64_elems_to_le_bytes_at(elems, dtype, g as nat);
+            crate::tile_proof::lemma_elem_tile_id_bound(hdr.shape, grid_seq, csc_seq, g as nat);
+            let tid = crate::tile_proof::elem_tile_id_spec(hdr.shape, grid_seq, csc_seq, g as nat);
+            let orig_c = crate::tile_proof::grid_tile_origin_spec(grid_seq, csc_seq, tid);
+            let clip_c = crate::tile_proof::grid_tile_clipped_spec(hdr.shape, grid_seq, csc_seq, tid);
+            let k = crate::tile_proof::tile_local_idx_spec(hdr.shape, orig_c, clip_c, g as nat);
+            crate::tile_proof::lemma_elem_in_tile_iff_id_eq(hdr.shape, grid_seq, csc_seq, g as nat, tid);
+            crate::tile_proof::lemma_tile_local_global_bijection(hdr.shape, orig_c, clip_c, g as nat);
+            let _ = tile_raws_acc[tid as int];
+            assert(elems[g] == tile_raws_acc[tid as int][k as int]);
+            assert(crate::tile_proof::tile_global_idx(hdr.shape, orig_c, clip_c, k) == g as nat);
+        };
+    }
+    Some(Ghost(dec_bytes))
+}
+
 // =========================================================================
 // 4. Verified Per-Mode Chunk Encoders (`Lossless`, `Relative`, `Absolute`, `Hetero`)
 // =========================================================================
@@ -1800,13 +3087,12 @@ pub(crate) fn encode_array_relative_rev0(
 
     match encode_chunk_rev0_hint(data, rdt, shape, config, subchunk_dither) {
         Ok((cand_enc, mut cand_stats)) => {
-            if let Some((dir, dec_bytes)) = check_cand_common(
+            if let Some(dir) = parse_and_check_cand_dir(
                 cand_enc.as_slice(),
                 &mut cand_stats,
                 dtype,
                 shape,
                 num_elems,
-                config.num_threads,
                 false,
             ) {
                 let need_rel_dith = unclamped
@@ -1838,290 +3124,41 @@ pub(crate) fn encode_array_relative_rev0(
                         && keepbits <= 50
                         && keepbits + 2 <= m_bits
                         && matches!(nd, NodataValue::None | NodataValue::FloatNaN);
-                    let n_blocks = witness_block_count(num_elems);
-                    let eff_threads = crate::par::effective_threads(config.num_threads, num_elems);
-                    let dec_slice = dec_bytes.as_slice();
-                    let dir_ref = &dir;
-                    let ck_opt = cand_stats.dither_chunk_key;
-                    let vr_val = config.valid_range;
-                    let cats_slice = config.categorical_values.as_slice();
-                    let pres_zero = config.preserve_zero_in_lossy;
                     let exp_keep_sz = keep_signed_zero && matches!(config.preserve_signed_zero, Some(true));
                     let lossy_wire_active = !dir.is_chunk_raw() && dir.tile_hdr.lossy_spec.is_some();
-                    let check_rel_range = |start: usize, end: usize| -> (ok: bool)
-                        requires
-                            start <= end <= num_elems,
-                            dtype.is_float_spec(),
-                            bw == dtype.byte_width_spec(),
-                            data@.len() == (num_elems as nat) * (bw as nat),
-                            dec_slice@.len() == data@.len(),
-                            need_rel_dith ==> (ck_opt.is_some() && keep_eff_sz == keep_signed_zero && cats_slice@.len() == 0),
-                            pure_rel_mode == (
-                                unclamped
-                                && keepbits <= 50u32
-                                && add(keepbits, 2u32) <= crate::quant::float_mant_bits_spec(dtype)
-                                && matches!(nd, NodataValue::None | NodataValue::FloatNaN)
-                            ),
-                        ensures
-                            ok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
-                                start as int <= k < end as int ==> ({
-                                    let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                                    let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                                    float_rel_elem_ok(
-                                        dtype,
-                                        nd,
-                                        if nd.is_nodata_raw_spec(dtype, r0)
-                                            || crate::quant::seq_contains_u64_spec(cats_slice@, r0)
-                                            || keep_eff_sz
-                                            || nd.is_nodata_raw_spec(dtype, 0u64)
-                                            || crate::quant::seq_contains_u64_spec(cats_slice@, 0u64)
-                                        {
-                                            r0
-                                        } else {
-                                            canonicalize_float_zero_raw_spec(dtype, r0)
-                                        },
-                                        r1,
-                                        keepbits,
-                                    )
-                                    && cat_and_valid_range_elem_ok(
-                                        dtype, nd, vr_val, cats_slice@, r0, r1,
-                                    )
-                                    && zero_and_sign_elem_ok(
-                                        dtype, nd, vr_val, cats_slice@, pres_zero, !keep_signed_zero, exp_keep_sz, r0, r1,
-                                    )
-                                    && (need_rel_dith ==> ({
-                                        let ck = ck_opt.unwrap();
-                                        float_rel_elem_dither_or_exact_spec(
-                                            dtype, nd, r0, r1, keepbits, keep_signed_zero, ck, k as nat,
-                                        )
-                                        && (pure_rel_mode ==> (
-                                            r1 == float_rel_dither_pure_elem_spec(
-                                                dtype, nd, r0, keepbits, keep_signed_zero,
-                                                dither_u64_at_spec(ck, k as nat),
-                                            )
-                                            && ((!nd.is_nodata_raw_spec(dtype, r0)
-                                                && 2u64 <= crate::quant::float_exp_spec(dtype, r0)
-                                                && add(crate::quant::float_exp_spec(dtype, r0), 1u64) < crate::quant::float_exp_mask_spec(dtype))
-                                                ==> float_rel_elem_dither_active_spec(
-                                                    dtype, nd, r1, keepbits, ck, k as nat,
-                                                ))
-                                        ))
-                                    }))
-                                })),
-                    {
-                        let wits: Vec<DitherElemWitness> = if need_rel_dith && lossy_wire_active && !pure_rel_mode {
-                            dither_witness_block_hint(dir_ref, dtype, data, dec_slice, ck_opt.unwrap(), start, end)
-                        } else {
-                            Vec::new()
-                        };
-                        let mut dstream = if need_rel_dith {
-                            DitherStream16::new(ck_opt.unwrap())
-                        } else {
-                            DitherStream16::new([0u32; 4])
-                        };
-                        let mut rok = true;
-                        let mut i: usize = start;
-                        while i < end && rok
-                            invariant
-                                start <= i <= end <= num_elems,
-                                dtype.is_float_spec(),
-                                bw == dtype.byte_width_spec(),
-                                data@.len() == (num_elems as nat) * (bw as nat),
-                                dec_slice@.len() == data@.len(),
-                                need_rel_dith ==> (ck_opt.is_some() && dstream.key_spec() == ck_opt.unwrap() && dstream.wf(ck_opt.unwrap()) && keep_eff_sz == keep_signed_zero && cats_slice@.len() == 0),
-                                pure_rel_mode == (
-                                    unclamped
-                                    && keepbits <= 50u32
-                                    && add(keepbits, 2u32) <= crate::quant::float_mant_bits_spec(dtype)
-                                    && matches!(nd, NodataValue::None | NodataValue::FloatNaN)
-                                ),
-                                rok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
-                                    start as int <= k < i as int ==> ({
-                                        let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                                        let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                                        float_rel_elem_ok(
-                                            dtype,
-                                            nd,
-                                            if nd.is_nodata_raw_spec(dtype, r0)
-                                                || crate::quant::seq_contains_u64_spec(cats_slice@, r0)
-                                                || keep_eff_sz
-                                                || nd.is_nodata_raw_spec(dtype, 0u64)
-                                                || crate::quant::seq_contains_u64_spec(cats_slice@, 0u64)
-                                            {
-                                                r0
-                                            } else {
-                                                canonicalize_float_zero_raw_spec(dtype, r0)
-                                            },
-                                            r1,
-                                            keepbits,
-                                        )
-                                        && cat_and_valid_range_elem_ok(
-                                            dtype, nd, vr_val, cats_slice@, r0, r1,
-                                        )
-                                        && zero_and_sign_elem_ok(
-                                            dtype, nd, vr_val, cats_slice@, pres_zero, !keep_signed_zero, exp_keep_sz, r0, r1,
-                                        )
-                                        && (need_rel_dith ==> ({
-                                            let ck = ck_opt.unwrap();
-                                            float_rel_elem_dither_or_exact_spec(
-                                                dtype, nd, r0, r1, keepbits, keep_signed_zero, ck, k as nat,
-                                            )
-                                            && (pure_rel_mode ==> (
-                                                r1 == float_rel_dither_pure_elem_spec(
-                                                    dtype, nd, r0, keepbits, keep_signed_zero,
-                                                    dither_u64_at_spec(ck, k as nat),
-                                                )
-                                                && ((!nd.is_nodata_raw_spec(dtype, r0)
-                                                    && 2u64 <= crate::quant::float_exp_spec(dtype, r0)
-                                                    && add(crate::quant::float_exp_spec(dtype, r0), 1u64) < crate::quant::float_exp_mask_spec(dtype))
-                                                    ==> float_rel_elem_dither_active_spec(
-                                                        dtype, nd, r1, keepbits, ck, k as nat,
-                                                    ))
-                                            ))
-                                        }))
-                                    })),
-                            decreases if rok { 1int } else { 0int }, end - i,
-                        {
-                            proof {
-                                lemma_elem_byte_end(i as int, num_elems as int, bw as int);
-                            }
-                            let r0 = read_raw_element(data, dtype, i);
-                            let r1 = read_raw_element(dec_slice, dtype, i);
-                            let r_eff = if nd.is_nodata_raw(dtype, r0)
-                                || crate::quant::slice_contains_u64_exec(cats_slice, r0)
-                                || keep_eff_sz
-                                || nd.is_nodata_raw(dtype, 0)
-                                || crate::quant::slice_contains_u64_exec(cats_slice, 0)
-                            {
-                                r0
-                            } else {
-                                canonicalize_float_zero_raw(dtype, r0)
-                            };
-                            if !float_rel_elem_check_exec(dtype, nd, r_eff, r1, keepbits)
-                                || !cat_and_valid_range_elem_check_exec(
-                                    dtype, nd, vr_val, cats_slice, r0, r1,
-                                )
-                                || !zero_and_sign_elem_check_exec(
-                                    dtype, nd, vr_val, cats_slice, pres_zero, !keep_signed_zero, exp_keep_sz, r0, r1,
-                                )
-                            {
-                                rok = false;
-                            } else if need_rel_dith {
-                                proof {
-                                    assert(!crate::quant::seq_contains_u64_spec(cats_slice@, r0));
-                                }
-                                let ck = ck_opt.unwrap();
-                                if !lossy_wire_active && r1 != r_eff {
-                                    rok = false;
-                                } else if pure_rel_mode {
-                                    let expected_r1 = float_rel_dither_elem_exec(
-                                        dtype, nd, r0, keepbits, keep_signed_zero, ck, i,
-                                    );
-                                    if r1 != expected_r1 {
-                                        rok = false;
-                                    }
-                                } else {
-                                    let wi = i - start;
-                                    if wi >= wits.len() {
-                                        rok = false;
-                                    } else {
-                                        let w = wits[wi];
-                                        let r64 = dstream.get(i);
-                                        if !check_float_rel_dither_or_exact_r64_exec(
-                                            dtype, nd, r0, r1, keepbits, keep_signed_zero, w.rel_wire, r64, ck, i,
-                                        ) {
-                                            rok = false;
-                                        }
-                                    }
-                                }
-                            }
-                            if rok {
-                                i += 1;
-                            }
-                        }
-                        rok
-                    };
-                    let ghost rel_pred = |k: int| -> bool {
-                        let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                        let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                        float_rel_elem_ok(
-                            dtype,
-                            nd,
-                            if nd.is_nodata_raw_spec(dtype, r0)
-                                || crate::quant::seq_contains_u64_spec(cats_slice@, r0)
-                                || keep_eff_sz
-                                || nd.is_nodata_raw_spec(dtype, 0u64)
-                                || crate::quant::seq_contains_u64_spec(cats_slice@, 0u64)
-                            {
-                                r0
-                            } else {
-                                canonicalize_float_zero_raw_spec(dtype, r0)
-                            },
-                            r1,
+                    let checker = LossyTileCheck {
+                        dir: &dir,
+                        data,
+                        dtype,
+                        nd,
+                        num_elems,
+                        vr_val: config.valid_range,
+                        cats_slice: config.categorical_values.as_slice(),
+                        pres_zero: config.preserve_zero_in_lossy,
+                        need_dith: need_rel_dith,
+                        lossy_wire_active,
+                        ck_opt: cand_stats.dither_chunk_key,
+                        mode: LossyTileMode::Relative {
                             keepbits,
-                        )
-                        && cat_and_valid_range_elem_ok(
-                            dtype, nd, vr_val, cats_slice@, r0, r1,
-                        )
-                        && zero_and_sign_elem_ok(
-                            dtype, nd, vr_val, cats_slice@, pres_zero, !keep_signed_zero, exp_keep_sz, r0, r1,
-                        )
-                        && (need_rel_dith ==> ({
-                            let ck = ck_opt.unwrap();
-                            float_rel_elem_dither_or_exact_spec(
-                                dtype, nd, r0, r1, keepbits, keep_signed_zero, ck, k as nat,
-                            )
-                            && (pure_rel_mode ==> (
-                                r1 == float_rel_dither_pure_elem_spec(
-                                    dtype, nd, r0, keepbits, keep_signed_zero,
-                                    dither_u64_at_spec(ck, k as nat),
-                                )
-                                && ((!nd.is_nodata_raw_spec(dtype, r0)
-                                    && 2u64 <= crate::quant::float_exp_spec(dtype, r0)
-                                    && add(crate::quant::float_exp_spec(dtype, r0), 1u64) < crate::quant::float_exp_mask_spec(dtype))
-                                    ==> float_rel_elem_dither_active_spec(
-                                        dtype, nd, r1, keepbits, ck, k as nat,
-                                    ))
-                            ))
-                        }))
+                            keep_signed_zero,
+                            keep_eff_sz,
+                            exp_keep_sz,
+                            pure_rel_mode,
+                            unclamped,
+                        },
                     };
-                    let block_fn = |bi: usize| -> (ok: bool)
-                        requires
-                            bi < n_blocks,
-                        ensures
-                            ok ==> ({
-                                let s_nat: nat = (bi as nat) * (WITNESS_BLOCK_ELEMS as nat);
-                                let e_nat: nat = if ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat) <= (num_elems as nat) {
-                                    ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat)
-                                } else {
-                                    num_elems as nat
-                                };
-                                forall|k: int| (s_nat as int) <= k < (e_nat as int) ==> #[trigger] rel_pred(k)
-                            }),
-                    {
-                        let (start, end) = witness_block_bounds(bi, n_blocks, num_elems);
-                        let rok = check_rel_range(start, end);
+                    if let Some(dec_bytes_g) = validate_cand_tiles_strip_mined(
+                        cand_enc.as_slice(),
+                        &checker,
+                        config.num_threads,
+                    ) {
                         proof {
-                            if rok {
-                                assert forall|k: int| start as int <= k < end as int implies #[trigger] rel_pred(k) by {
-                                    let _ = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                                };
-                            }
-                        }
-                        rok
-                    };
-                    let all_ok = verify_blocks_parallel(num_elems, n_blocks, eff_threads, Ghost(rel_pred), &block_fn);
-                    proof {
-                        if all_ok {
-                            assert(dec_slice@ == dec_bytes@);
-                            assert forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int))]
+                            let dec_bytes = dec_bytes_g@;
+                            assert(spec_decode_array(cand_enc@, num_elems) == Some((dtype, shape@, dec_bytes)));
+                            assert forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes, dtype, k * (bw as int))]
                                 0 <= k < num_elems as int
-                            implies rel_pred(k) by {
-                                assert(rel_pred(k));
-                            };
+                            implies checker.elem_ok(k, le_bytes_to_u64_spec(dec_bytes, dtype, k * (bw as int))) by {};
                         }
-                    }
-                    if all_ok {
                         if let Some(sd) = subchunk_dither {
                             if sd.len() != cand_stats.num_subchunks {
                                 return Err(LpcodecError::InvalidConfig(
@@ -2582,13 +3619,12 @@ pub(crate) fn encode_array_int_abs_rev0(
 
     match encode_chunk_rev0_hint(data, rdt, shape, config, subchunk_dither) {
         Ok((cand_enc, mut cand_stats)) => {
-            if let Some((dir, dec_bytes)) = check_cand_common(
+            if let Some(dir) = parse_and_check_cand_dir(
                 cand_enc.as_slice(),
                 &mut cand_stats,
                 dtype,
                 shape,
                 num_elems,
-                config.num_threads,
                 false,
             ) {
                 let need_abs_dith = config.valid_range.is_none()
@@ -2619,170 +3655,32 @@ pub(crate) fn encode_array_int_abs_rev0(
                     }
                 };
                 if dither_key_ok {
-                    let n_blocks = witness_block_count(num_elems);
-                    let eff_threads = crate::par::effective_threads(config.num_threads, num_elems);
-                    let dec_slice = dec_bytes.as_slice();
-                    let dir_ref = &dir;
-                    let ck_opt = cand_stats.dither_chunk_key;
-                    let pres_zero = config.preserve_zero_in_lossy;
-                    let vr_val = config.valid_range;
-                    let cats_slice = config.categorical_values.as_slice();
-                    let check_int_range = |start: usize, end: usize| -> (ok: bool)
-                        requires
-                            start <= end <= num_elems,
-                            !dtype.is_float_spec(),
-                            1u64 <= step && step <= dtype.width_mask_spec(),
-                            bw == dtype.byte_width_spec(),
-                            data@.len() == (num_elems as nat) * (bw as nat),
-                            dec_slice@.len() == data@.len(),
-                            need_abs_dith ==> ck_opt.is_some(),
-                        ensures
-                            ok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
-                                start as int <= k < end as int ==> ({
-                                    let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                                    let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                                    int_abs_elem_ok(dtype, nd, r0, r1, step)
-                                    && cat_and_valid_range_elem_ok(
-                                        dtype, nd, vr_val, cats_slice@, r0, r1,
-                                    )
-                                    && ((pres_zero
-                                        && !nd.is_nodata_raw_spec(dtype, r0)
-                                        && r0 == 0u64) ==> r1 == 0u64)
-                                    && (need_abs_dith ==> int_elem_dither_or_exact_spec(
-                                        dtype, r0, r1, ck_opt.unwrap(), k as nat,
-                                    ))
-                                })),
-                    {
-                        let wits: Vec<DitherElemWitness> = if need_abs_dith && lossy_wire_active {
-                            dither_witness_block_hint(dir_ref, dtype, data, dec_slice, ck_opt.unwrap(), start, end)
-                        } else {
-                            Vec::new()
-                        };
-                        let mut dstream = if need_abs_dith {
-                            DitherStream16::new(ck_opt.unwrap())
-                        } else {
-                            DitherStream16::new([0u32; 4])
-                        };
-                        let mut rok = true;
-                        let mut i: usize = start;
-                        while i < end && rok
-                            invariant
-                                start <= i <= end <= num_elems,
-                                !dtype.is_float_spec(),
-                                1u64 <= step && step <= dtype.width_mask_spec(),
-                                bw == dtype.byte_width_spec(),
-                                data@.len() == (num_elems as nat) * (bw as nat),
-                                dec_slice@.len() == data@.len(),
-                                need_abs_dith ==> (ck_opt.is_some() && dstream.key_spec() == ck_opt.unwrap() && dstream.wf(ck_opt.unwrap())),
-                                rok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
-                                    start as int <= k < i as int ==> ({
-                                        let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                                        let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                                        int_abs_elem_ok(dtype, nd, r0, r1, step)
-                                        && cat_and_valid_range_elem_ok(
-                                            dtype, nd, vr_val, cats_slice@, r0, r1,
-                                        )
-                                        && ((pres_zero
-                                            && !nd.is_nodata_raw_spec(dtype, r0)
-                                            && r0 == 0u64) ==> r1 == 0u64)
-                                        && (need_abs_dith ==> int_elem_dither_or_exact_spec(
-                                            dtype, r0, r1, ck_opt.unwrap(), k as nat,
-                                        ))
-                                    })),
-                            decreases if rok { 1int } else { 0int }, end - i,
-                        {
-                            proof {
-                                lemma_elem_byte_end(i as int, num_elems as int, bw as int);
-                            }
-                            let r0 = read_raw_element(data, dtype, i);
-                            let r1 = read_raw_element(dec_slice, dtype, i);
-                            let zero_ok = !pres_zero
-                                || nd.is_nodata_raw(dtype, r0)
-                                || r0 != 0
-                                || r1 == 0;
-                            if !zero_ok
-                                || !int_abs_elem_check_exec(dtype, nd, r0, r1, step)
-                                || !cat_and_valid_range_elem_check_exec(
-                                    dtype, nd, vr_val, cats_slice, r0, r1,
-                                )
-                            {
-                                rok = false;
-                            } else if need_abs_dith {
-                                let ck = ck_opt.unwrap();
-                                if !lossy_wire_active {
-                                    if r1 != r0 {
-                                        rok = false;
-                                    }
-                                } else {
-                                    let wi = i - start;
-                                    if wi >= wits.len() {
-                                        rok = false;
-                                    } else {
-                                        let w = wits[wi];
-                                        let r64 = dstream.get(i);
-                                        if !check_int_dither_or_exact_r64_exec(dtype, r0, r1, w.int_step, w.q, r64, ck, i) {
-                                            rok = false;
-                                        }
-                                    }
-                                }
-                            }
-                            if rok {
-                                i += 1;
-                            }
-                        }
-                        rok
+                    let checker = LossyTileCheck {
+                        dir: &dir,
+                        data,
+                        dtype,
+                        nd,
+                        num_elems,
+                        vr_val: config.valid_range,
+                        cats_slice: config.categorical_values.as_slice(),
+                        pres_zero: config.preserve_zero_in_lossy,
+                        need_dith: need_abs_dith,
+                        lossy_wire_active,
+                        ck_opt: cand_stats.dither_chunk_key,
+                        mode: LossyTileMode::IntAbs { step },
                     };
-                    let ghost int_pred = |k: int| -> bool {
-                        let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                        let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                        int_abs_elem_ok(dtype, nd, r0, r1, step)
-                        && cat_and_valid_range_elem_ok(
-                            dtype, nd, vr_val, cats_slice@, r0, r1,
-                        )
-                        && ((pres_zero
-                            && !nd.is_nodata_raw_spec(dtype, r0)
-                            && r0 == 0u64) ==> r1 == 0u64)
-                        && (need_abs_dith ==> int_elem_dither_or_exact_spec(
-                            dtype, r0, r1, ck_opt.unwrap(), k as nat,
-                        ))
-                    };
-                    let block_fn = |bi: usize| -> (ok: bool)
-                        requires
-                            bi < n_blocks,
-                        ensures
-                            ok ==> ({
-                                let s_nat: nat = (bi as nat) * (WITNESS_BLOCK_ELEMS as nat);
-                                let e_nat: nat = if ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat) <= (num_elems as nat) {
-                                    ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat)
-                                } else {
-                                    num_elems as nat
-                                };
-                                forall|k: int| (s_nat as int) <= k < (e_nat as int) ==> #[trigger] int_pred(k)
-                            }),
-                    {
-                        let (start, end) = witness_block_bounds(bi, n_blocks, num_elems);
-                        let rok = check_int_range(start, end);
+                    if let Some(dec_bytes_g) = validate_cand_tiles_strip_mined(
+                        cand_enc.as_slice(),
+                        &checker,
+                        config.num_threads,
+                    ) {
                         proof {
-                            if rok {
-                                assert forall|k: int| start as int <= k < end as int implies #[trigger] int_pred(k) by {
-                                    let _ = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                                };
-                            }
-                        }
-                        rok
-                    };
-                    let all_ok = verify_blocks_parallel(num_elems, n_blocks, eff_threads, Ghost(int_pred), &block_fn);
-                    proof {
-                        if all_ok {
-                            assert(dec_slice@ == dec_bytes@);
-                            assert forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int))]
+                            let dec_bytes = dec_bytes_g@;
+                            assert(spec_decode_array(cand_enc@, num_elems) == Some((dtype, shape@, dec_bytes)));
+                            assert forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes, dtype, k * (bw as int))]
                                 0 <= k < num_elems as int
-                            implies int_pred(k) by {
-                                assert(int_pred(k));
-                            };
+                            implies checker.elem_ok(k, le_bytes_to_u64_spec(dec_bytes, dtype, k * (bw as int))) by {};
                         }
-                    }
-                    if all_ok {
                         if let Some(sd) = subchunk_dither {
                             if sd.len() != cand_stats.num_subchunks {
                                 return Err(LpcodecError::InvalidConfig(
@@ -2947,13 +3845,12 @@ pub(crate) fn encode_array_float_abs_rev0(
 
     match encode_chunk_rev0_hint(data, rdt, shape, config, subchunk_dither) {
         Ok((cand_enc, mut cand_stats)) => {
-            if let Some((dir, dec_bytes)) = check_cand_common(
+            if let Some(dir) = parse_and_check_cand_dir(
                 cand_enc.as_slice(),
                 &mut cand_stats,
                 dtype,
                 shape,
                 num_elems,
-                config.num_threads,
                 false,
             ) {
                 let need_abs_dith = config.valid_range.is_none()
@@ -2984,193 +3881,37 @@ pub(crate) fn encode_array_float_abs_rev0(
                     }
                 };
                 if dither_key_ok {
-                    let n_blocks = witness_block_count(num_elems);
-                    let eff_threads = crate::par::effective_threads(config.num_threads, num_elems);
-                    let dec_slice = dec_bytes.as_slice();
-                    let dir_ref = &dir;
-                    let ck_opt = cand_stats.dither_chunk_key;
-                    let vr_val = config.valid_range;
-                    let cats_slice = config.categorical_values.as_slice();
-                    let check_flt_range = |start: usize, end: usize| -> (ok: bool)
-                        requires
-                            start <= end <= num_elems,
-                            dtype.is_float_spec(),
-                            float_is_finite_spec(Dtype::F64, clean_bits),
-                            !float_sign_bit_spec(Dtype::F64, clean_bits),
-                            bw == dtype.byte_width_spec(),
-                            data@.len() == (num_elems as nat) * (bw as nat),
-                            dec_slice@.len() == data@.len(),
-                            need_abs_dith ==> ck_opt.is_some(),
-                        ensures
-                            ok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
-                                start as int <= k < end as int ==> ({
-                                    let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                                    let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                                    float_abs_elem_ok(dtype, nd, r0, r1, clean_bits)
-                                    && cat_and_valid_range_elem_ok(
-                                        dtype, nd, vr_val, cats_slice@, r0, r1,
-                                    )
-                                    && zero_and_sign_elem_ok(
-                                        dtype, nd, vr_val, cats_slice@, pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
-                                    )
-                                    && (need_abs_dith ==> float_abs_elem_dither_or_exact_spec(
-                                        dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
-                                    ))
-                                })),
-                    {
-                        let wits: Vec<DitherElemWitness> = if need_abs_dith && lossy_wire_active {
-                            dither_witness_block_hint(dir_ref, dtype, data, dec_slice, ck_opt.unwrap(), start, end)
-                        } else {
-                            Vec::new()
-                        };
-                        let mut dstream = if need_abs_dith {
-                            DitherStream16::new(ck_opt.unwrap())
-                        } else {
-                            DitherStream16::new([0u32; 4])
-                        };
-                        let mut rok = true;
-                        let mut i: usize = start;
-                        while i < end && rok
-                            invariant
-                                start <= i <= end <= num_elems,
-                                dtype.is_float_spec(),
-                                float_is_finite_spec(Dtype::F64, clean_bits),
-                                !float_sign_bit_spec(Dtype::F64, clean_bits),
-                                bw == dtype.byte_width_spec(),
-                                data@.len() == (num_elems as nat) * (bw as nat),
-                                dec_slice@.len() == data@.len(),
-                                need_abs_dith ==> (ck_opt.is_some() && dstream.key_spec() == ck_opt.unwrap() && dstream.wf(ck_opt.unwrap())),
-                                rok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
-                                    start as int <= k < i as int ==> ({
-                                        let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                                        let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                                        float_abs_elem_ok(dtype, nd, r0, r1, clean_bits)
-                                        && cat_and_valid_range_elem_ok(
-                                            dtype, nd, vr_val, cats_slice@, r0, r1,
-                                        )
-                                        && zero_and_sign_elem_ok(
-                                            dtype, nd, vr_val, cats_slice@, pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
-                                        )
-                                        && (need_abs_dith ==> float_abs_elem_dither_or_exact_spec(
-                                            dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
-                                        ))
-                                    })),
-                            decreases if rok { 1int } else { 0int }, end - i,
-                        {
-                            proof {
-                                lemma_elem_byte_end(i as int, num_elems as int, bw as int);
-                            }
-                            let r0 = read_raw_element(data, dtype, i);
-                            let r1 = read_raw_element(dec_slice, dtype, i);
-                            if !float_abs_elem_check_exec(dtype, nd, r0, r1, clean_bits)
-                                || !cat_and_valid_range_elem_check_exec(
-                                    dtype, nd, vr_val, cats_slice, r0, r1,
-                                )
-                                || !zero_and_sign_elem_check_exec(
-                                    dtype, nd, vr_val, cats_slice, pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
-                                )
-                            {
-                                rok = false;
-                            } else if need_abs_dith {
-                                let ck = ck_opt.unwrap();
-                                if !lossy_wire_active {
-                                    let cz = canonicalize_float_zero_raw(dtype, r0);
-                                    let exact_ok = r1 == r0
-                                        || (!keep_sz && cz == 0 && r1 == 0);
-                                    proof {
-                                        if !keep_sz && cz == 0u64 && !float_is_zero_spec(dtype, r0) {
-                                            assert(r0 == 0u64);
-                                            match dtype {
-                                                Dtype::F16 => { assert(((0u64 >> 10u32) & 0x1Fu64) == 0u64 && (0u64 & 0x3FFu64) == 0u64) by (bit_vector); }
-                                                Dtype::BF16 => { assert(((0u64 >> 7u32) & 0xFFu64) == 0u64 && (0u64 & 0x7Fu64) == 0u64) by (bit_vector); }
-                                                Dtype::F32 => { assert(((0u64 >> 23u32) & 0xFFu64) == 0u64 && (0u64 & 0x7F_FFFFu64) == 0u64) by (bit_vector); }
-                                                _ => { assert(((0u64 >> 52u32) & 0x7FFu64) == 0u64 && (0u64 & 0x000F_FFFF_FFFF_FFFFu64) == 0u64) by (bit_vector); }
-                                            }
-                                            assert(float_is_zero_spec(dtype, r0));
-                                        }
-                                    }
-                                    if !exact_ok {
-                                        rok = false;
-                                    }
-                                } else {
-                                    let wi = i - start;
-                                    if wi >= wits.len() {
-                                        rok = false;
-                                    } else {
-                                        let w = wits[wi];
-                                        let r64 = dstream.get(i);
-                                        let dith_ok = if w.is_compand {
-                                            check_compand_dither_or_exact_r64_exec(
-                                                dtype, r0, r1, keep_sz, w.compand, w.q, r64, ck, i,
-                                            )
-                                        } else {
-                                            check_float_abs_dither_or_exact_r64_exec(
-                                                dtype, r0, r1, keep_sz, w.sbits, w.b_bits, w.q, r64, ck, i,
-                                            )
-                                        };
-                                        if !dith_ok {
-                                            rok = false;
-                                        }
-                                    }
-                                }
-                            }
-                            if rok {
-                                i += 1;
-                            }
-                        }
-                        rok
+                    let checker = LossyTileCheck {
+                        dir: &dir,
+                        data,
+                        dtype,
+                        nd,
+                        num_elems,
+                        vr_val: config.valid_range,
+                        cats_slice: config.categorical_values.as_slice(),
+                        pres_zero,
+                        need_dith: need_abs_dith,
+                        lossy_wire_active,
+                        ck_opt: cand_stats.dither_chunk_key,
+                        mode: LossyTileMode::FloatAbs {
+                            clean_bits,
+                            keep_sz,
+                            exp_uns_sz,
+                            exp_keep_sz,
+                        },
                     };
-                    let ghost flt_pred = |k: int| -> bool {
-                        let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                        let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                        float_abs_elem_ok(dtype, nd, r0, r1, clean_bits)
-                        && cat_and_valid_range_elem_ok(
-                            dtype, nd, vr_val, cats_slice@, r0, r1,
-                        )
-                        && zero_and_sign_elem_ok(
-                            dtype, nd, vr_val, cats_slice@, pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
-                        )
-                        && (need_abs_dith ==> float_abs_elem_dither_or_exact_spec(
-                            dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
-                        ))
-                    };
-                    let block_fn = |bi: usize| -> (ok: bool)
-                        requires
-                            bi < n_blocks,
-                        ensures
-                            ok ==> ({
-                                let s_nat: nat = (bi as nat) * (WITNESS_BLOCK_ELEMS as nat);
-                                let e_nat: nat = if ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat) <= (num_elems as nat) {
-                                    ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat)
-                                } else {
-                                    num_elems as nat
-                                };
-                                forall|k: int| (s_nat as int) <= k < (e_nat as int) ==> #[trigger] flt_pred(k)
-                            }),
-                    {
-                        let (start, end) = witness_block_bounds(bi, n_blocks, num_elems);
-                        let rok = check_flt_range(start, end);
+                    if let Some(dec_bytes_g) = validate_cand_tiles_strip_mined(
+                        cand_enc.as_slice(),
+                        &checker,
+                        config.num_threads,
+                    ) {
                         proof {
-                            if rok {
-                                assert forall|k: int| start as int <= k < end as int implies #[trigger] flt_pred(k) by {
-                                    let _ = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                                };
-                            }
-                        }
-                        rok
-                    };
-                    let all_ok = verify_blocks_parallel(num_elems, n_blocks, eff_threads, Ghost(flt_pred), &block_fn);
-                    proof {
-                        if all_ok {
-                            assert(dec_slice@ == dec_bytes@);
-                            assert forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int))]
+                            let dec_bytes = dec_bytes_g@;
+                            assert(spec_decode_array(cand_enc@, num_elems) == Some((dtype, shape@, dec_bytes)));
+                            assert forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes, dtype, k * (bw as int))]
                                 0 <= k < num_elems as int
-                            implies flt_pred(k) by {
-                                assert(flt_pred(k));
-                            };
+                            implies checker.elem_ok(k, le_bytes_to_u64_spec(dec_bytes, dtype, k * (bw as int))) by {};
                         }
-                    }
-                    if all_ok {
                         if let Some(sd) = subchunk_dither {
                             if sd.len() != cand_stats.num_subchunks {
                                 return Err(LpcodecError::InvalidConfig(
@@ -3416,13 +4157,12 @@ pub(crate) fn encode_array_float_abs_and_rel_rev0(
 
     match encode_chunk_rev0_hint(data, rdt, shape, config, subchunk_dither) {
         Ok((cand_enc, mut cand_stats)) => {
-            if let Some((dir, dec_bytes)) = check_cand_common(
+            if let Some(dir) = parse_and_check_cand_dir(
                 cand_enc.as_slice(),
                 &mut cand_stats,
                 dtype,
                 shape,
                 num_elems,
-                config.num_threads,
                 false,
             ) {
                 let need_abs_dith = config.valid_range.is_none()
@@ -3453,231 +4193,39 @@ pub(crate) fn encode_array_float_abs_and_rel_rev0(
                     }
                 };
                 if dither_key_ok {
-                    let n_blocks = witness_block_count(num_elems);
-                    let eff_threads = crate::par::effective_threads(config.num_threads, num_elems);
-                    let dec_slice = dec_bytes.as_slice();
-                    let dir_ref = &dir;
-                    let ck_opt = cand_stats.dither_chunk_key;
-                    let vr_val = config.valid_range;
-                    let cats_slice = config.categorical_values.as_slice();
-                    let check_ar_range = |start: usize, end: usize| -> (ok: bool)
-                        requires
-                            start <= end <= num_elems,
-                            dtype.is_float_spec(),
-                            float_is_finite_spec(Dtype::F64, clean_bits),
-                            !float_sign_bit_spec(Dtype::F64, clean_bits),
-                            bw == dtype.byte_width_spec(),
-                            data@.len() == (num_elems as nat) * (bw as nat),
-                            dec_slice@.len() == data@.len(),
-                            need_abs_dith ==> ck_opt.is_some(),
-                        ensures
-                            ok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
-                                start as int <= k < end as int ==> ({
-                                    let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                                    let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                                    (float_abs_elem_ok(dtype, nd, r0, r1, clean_bits)
-                                        || float_rel_elem_ok(
-                                            dtype,
-                                            nd,
-                                            crate::quant::canonicalize_float_zero_safe_spec(
-                                                dtype, nd, cats_slice@, keep_eff_sz, r0,
-                                            ),
-                                            r1,
-                                            keepbits,
-                                        ))
-                                    && cat_and_valid_range_elem_ok(
-                                        dtype, nd, vr_val, cats_slice@, r0, r1,
-                                    )
-                                    && zero_and_sign_elem_ok(
-                                        dtype, nd, vr_val, cats_slice@, pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
-                                    )
-                                    && (need_abs_dith ==> float_abs_elem_dither_or_exact_spec(
-                                        dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
-                                    ))
-                                })),
-                    {
-                        let wits: Vec<DitherElemWitness> = if need_abs_dith && lossy_wire_active {
-                            dither_witness_block_hint(dir_ref, dtype, data, dec_slice, ck_opt.unwrap(), start, end)
-                        } else {
-                            Vec::new()
-                        };
-                        let mut dstream = if need_abs_dith {
-                            DitherStream16::new(ck_opt.unwrap())
-                        } else {
-                            DitherStream16::new([0u32; 4])
-                        };
-                        let mut rok = true;
-                        let mut i: usize = start;
-                        while i < end && rok
-                            invariant
-                                start <= i <= end <= num_elems,
-                                dtype.is_float_spec(),
-                                float_is_finite_spec(Dtype::F64, clean_bits),
-                                !float_sign_bit_spec(Dtype::F64, clean_bits),
-                                bw == dtype.byte_width_spec(),
-                                data@.len() == (num_elems as nat) * (bw as nat),
-                                dec_slice@.len() == data@.len(),
-                                need_abs_dith ==> (ck_opt.is_some() && dstream.key_spec() == ck_opt.unwrap() && dstream.wf(ck_opt.unwrap())),
-                                rok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
-                                    start as int <= k < i as int ==> ({
-                                        let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                                        let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                                        (float_abs_elem_ok(dtype, nd, r0, r1, clean_bits)
-                                            || float_rel_elem_ok(
-                                                dtype,
-                                                nd,
-                                                crate::quant::canonicalize_float_zero_safe_spec(
-                                                    dtype, nd, cats_slice@, keep_eff_sz, r0,
-                                                ),
-                                                r1,
-                                                keepbits,
-                                            ))
-                                        && cat_and_valid_range_elem_ok(
-                                            dtype, nd, vr_val, cats_slice@, r0, r1,
-                                        )
-                                        && zero_and_sign_elem_ok(
-                                            dtype, nd, vr_val, cats_slice@, pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
-                                        )
-                                        && (need_abs_dith ==> float_abs_elem_dither_or_exact_spec(
-                                            dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
-                                        ))
-                                    })),
-                            decreases if rok { 1int } else { 0int }, end - i,
-                        {
-                            proof {
-                                lemma_elem_byte_end(i as int, num_elems as int, bw as int);
-                            }
-                            let r0 = read_raw_element(data, dtype, i);
-                            let r1 = read_raw_element(dec_slice, dtype, i);
-                            let r_eff = if nd.is_nodata_raw(dtype, r0)
-                                || crate::quant::slice_contains_u64_exec(cats_slice, r0)
-                                || keep_eff_sz
-                                || nd.is_nodata_raw(dtype, 0)
-                                || crate::quant::slice_contains_u64_exec(cats_slice, 0)
-                            {
-                                r0
-                            } else {
-                                canonicalize_float_zero_raw(dtype, r0)
-                            };
-                            let bound_ok = float_abs_elem_check_exec(dtype, nd, r0, r1, clean_bits)
-                                || float_rel_elem_check_exec(dtype, nd, r_eff, r1, keepbits);
-                            if !bound_ok
-                                || !cat_and_valid_range_elem_check_exec(
-                                    dtype, nd, vr_val, cats_slice, r0, r1,
-                                )
-                                || !zero_and_sign_elem_check_exec(
-                                    dtype, nd, vr_val, cats_slice, pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
-                                )
-                            {
-                                rok = false;
-                            } else if need_abs_dith {
-                                let ck = ck_opt.unwrap();
-                                if !lossy_wire_active {
-                                    let cz = canonicalize_float_zero_raw(dtype, r0);
-                                    let exact_ok = r1 == r0 || (!keep_sz && cz == 0 && r1 == 0);
-                                    proof {
-                                        if !keep_sz && cz == 0u64 && !float_is_zero_spec(dtype, r0) {
-                                            assert(r0 == 0u64);
-                                            match dtype {
-                                                Dtype::F16 => { assert(((0u64 >> 10u32) & 0x1Fu64) == 0u64 && (0u64 & 0x3FFu64) == 0u64) by (bit_vector); }
-                                                Dtype::BF16 => { assert(((0u64 >> 7u32) & 0xFFu64) == 0u64 && (0u64 & 0x7Fu64) == 0u64) by (bit_vector); }
-                                                Dtype::F32 => { assert(((0u64 >> 23u32) & 0xFFu64) == 0u64 && (0u64 & 0x7F_FFFFu64) == 0u64) by (bit_vector); }
-                                                _ => { assert(((0u64 >> 52u32) & 0x7FFu64) == 0u64 && (0u64 & 0x000F_FFFF_FFFF_FFFFu64) == 0u64) by (bit_vector); }
-                                            }
-                                            assert(float_is_zero_spec(dtype, r0));
-                                        }
-                                    }
-                                    if !exact_ok {
-                                        rok = false;
-                                    }
-                                } else {
-                                    let wi = i - start;
-                                    if wi >= wits.len() {
-                                        rok = false;
-                                    } else {
-                                        let w = wits[wi];
-                                        let r64 = dstream.get(i);
-                                        let dith_ok = if w.is_compand {
-                                            check_compand_dither_or_exact_r64_exec(
-                                                dtype, r0, r1, keep_sz, w.compand, w.q, r64, ck, i,
-                                            )
-                                        } else {
-                                            check_float_abs_dither_or_exact_r64_exec(
-                                                dtype, r0, r1, keep_sz, w.sbits, w.b_bits, w.q, r64, ck, i,
-                                            )
-                                        };
-                                        if !dith_ok {
-                                            rok = false;
-                                        }
-                                    }
-                                }
-                            }
-                            if rok {
-                                i += 1;
-                            }
-                        }
-                        rok
+                    let checker = LossyTileCheck {
+                        dir: &dir,
+                        data,
+                        dtype,
+                        nd,
+                        num_elems,
+                        vr_val: config.valid_range,
+                        cats_slice: config.categorical_values.as_slice(),
+                        pres_zero,
+                        need_dith: need_abs_dith,
+                        lossy_wire_active,
+                        ck_opt: cand_stats.dither_chunk_key,
+                        mode: LossyTileMode::FloatAbsAndRel {
+                            clean_bits,
+                            keepbits,
+                            keep_sz,
+                            keep_eff_sz,
+                            exp_uns_sz,
+                            exp_keep_sz,
+                        },
                     };
-                    let ghost ar_pred = |k: int| -> bool {
-                        let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                        let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                        (float_abs_elem_ok(dtype, nd, r0, r1, clean_bits)
-                            || float_rel_elem_ok(
-                                dtype,
-                                nd,
-                                crate::quant::canonicalize_float_zero_safe_spec(
-                                    dtype, nd, cats_slice@, keep_eff_sz, r0,
-                                ),
-                                r1,
-                                keepbits,
-                            ))
-                        && cat_and_valid_range_elem_ok(
-                            dtype, nd, vr_val, cats_slice@, r0, r1,
-                        )
-                        && zero_and_sign_elem_ok(
-                            dtype, nd, vr_val, cats_slice@, pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
-                        )
-                        && (need_abs_dith ==> float_abs_elem_dither_or_exact_spec(
-                            dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
-                        ))
-                    };
-                    let block_fn = |bi: usize| -> (ok: bool)
-                        requires
-                            bi < n_blocks,
-                        ensures
-                            ok ==> ({
-                                let s_nat: nat = (bi as nat) * (WITNESS_BLOCK_ELEMS as nat);
-                                let e_nat: nat = if ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat) <= (num_elems as nat) {
-                                    ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat)
-                                } else {
-                                    num_elems as nat
-                                };
-                                forall|k: int| (s_nat as int) <= k < (e_nat as int) ==> #[trigger] ar_pred(k)
-                            }),
-                    {
-                        let (start, end) = witness_block_bounds(bi, n_blocks, num_elems);
-                        let rok = check_ar_range(start, end);
+                    if let Some(dec_bytes_g) = validate_cand_tiles_strip_mined(
+                        cand_enc.as_slice(),
+                        &checker,
+                        config.num_threads,
+                    ) {
                         proof {
-                            if rok {
-                                assert forall|k: int| start as int <= k < end as int implies #[trigger] ar_pred(k) by {
-                                    let _ = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                                };
-                            }
-                        }
-                        rok
-                    };
-                    let all_ok = verify_blocks_parallel(num_elems, n_blocks, eff_threads, Ghost(ar_pred), &block_fn);
-                    proof {
-                        if all_ok {
-                            assert(dec_slice@ == dec_bytes@);
-                            assert forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int))]
+                            let dec_bytes = dec_bytes_g@;
+                            assert(spec_decode_array(cand_enc@, num_elems) == Some((dtype, shape@, dec_bytes)));
+                            assert forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes, dtype, k * (bw as int))]
                                 0 <= k < num_elems as int
-                            implies ar_pred(k) by {
-                                assert(ar_pred(k));
-                            };
+                            implies checker.elem_ok(k, le_bytes_to_u64_spec(dec_bytes, dtype, k * (bw as int))) by {};
                         }
-                    }
-                    if all_ok {
                         if let Some(sd) = subchunk_dither {
                             if sd.len() != cand_stats.num_subchunks {
                                 return Err(LpcodecError::InvalidConfig(
@@ -4274,13 +4822,12 @@ pub(crate) fn encode_array_hetero_rev0(
 
     match encode_hetero_rev0_hint(data, dtype, shape, config, map_f64_le, map_shape, policy) {
         Ok((cand_enc, mut cand_stats)) => {
-            if let Some((dir, dec_bytes)) = check_cand_common(
+            if let Some(dir) = parse_and_check_cand_dir(
                 cand_enc.as_slice(),
                 &mut cand_stats,
                 dtype,
                 shape,
                 num_elems,
-                config.num_threads,
                 false,
             ) {
                 let need_abs_dith = config.valid_range.is_none()
@@ -4309,293 +4856,44 @@ pub(crate) fn encode_array_hetero_rev0(
                     }
                 };
                 if dither_key_ok {
-                    let n_blocks = witness_block_count(num_elems);
-                    let eff_threads = crate::par::effective_threads(config.num_threads, num_elems);
-                    let dec_slice = dec_bytes.as_slice();
-                    let full_strides_slice = full_strides.as_slice();
-                    let padded_strides_slice = padded_strides.as_slice();
-                    let dir_ref = &dir;
-                    let ck_opt = cand_stats.dither_chunk_key;
-                    let pres_zero = config.preserve_zero_in_lossy;
-                    let exp_uns_sz = matches!(eff_psz, Some(false));
-                    let exp_keep_sz = matches!(eff_psz, Some(true));
-                    let vr_val = config.valid_range;
-                    let cats_slice = config.categorical_values.as_slice();
-                    let check_het_range = |start: usize, end: usize| -> (ok: bool)
-                        requires
-                            start <= end <= num_elems,
-                            ndim == shape@.len(),
-                            ndim <= 15,
-                            bw == dtype.byte_width_spec(),
-                            data@.len() == (num_elems as nat) * (bw as nat),
-                            dec_slice@.len() == data@.len(),
-                            map_f64_le@.len() == (map_elems as nat) * 8,
-                            (map_elems as nat) == crate::order::shape_suffix_prod(padded_vec@, 0),
-                            padded_vec@ == crate::tile_proof::padded_map_shape_spec(map_shape@, ndim as nat),
-                            crate::tile_proof::broadcast_shape_compatible_spec(map_shape@, shape@),
-                            forall|d: int| 0 <= d < ndim ==> #[trigger] shape@[d] >= 1,
-                            num_elems as nat == crate::order::shape_suffix_prod(shape@, 0),
-                            full_strides_slice@.len() == ndim,
-                            padded_strides_slice@.len() == ndim,
-                            forall|d: int| 0 <= d < ndim ==>
-                                #[trigger] full_strides_slice@[d] as nat == crate::order::shape_suffix_prod(shape@, d + 1),
-                            forall|d: int| 0 <= d < ndim ==>
-                                #[trigger] padded_strides_slice@[d] as nat == crate::order::shape_suffix_prod(padded_vec@, d + 1),
-                            need_abs_dith ==> ck_opt.is_some(),
-                        ensures
-                            ok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
-                                start as int <= k < end as int ==> ({
-                                    let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                                    let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                                    let bi = crate::tile_proof::broadcast_flat_idx_spec(
-                                        map_shape@, shape@, k as nat,
-                                    ) as int;
-                                    let eb = le_bytes_to_u64_spec(map_f64_le@, Dtype::F64, bi * 8);
-                                    hetero_abs_elem_with_policy_ok(dtype, nd, r0, r1, eb, policy)
-                                    && cat_and_valid_range_elem_ok(
-                                        dtype, nd, vr_val, cats_slice@, r0, r1,
-                                    )
-                                    && zero_and_sign_elem_ok(
-                                        dtype, nd, vr_val, cats_slice@, pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
-                                    )
-                                    && ((!dtype.is_float_spec()
-                                        && pres_zero
-                                        && !nd.is_nodata_raw_spec(dtype, r0)
-                                        && r0 == 0u64) ==> r1 == 0u64)
-                                    && (need_abs_dith ==> (
-                                        if dtype.is_float_spec() {
-                                            float_abs_elem_dither_or_exact_spec(
-                                                dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
-                                            )
-                                        } else {
-                                            int_elem_dither_or_exact_spec(
-                                                dtype, r0, r1, ck_opt.unwrap(), k as nat,
-                                            )
-                                        }
-                                    ))
-                                })),
-                    {
-                        let wits: Vec<DitherElemWitness> = if need_abs_dith && lossy_wire_active {
-                            dither_witness_block_hint(dir_ref, dtype, data, dec_slice, ck_opt.unwrap(), start, end)
-                        } else {
-                            Vec::new()
-                        };
-                        let mut dstream = if need_abs_dith {
-                            DitherStream16::new(ck_opt.unwrap())
-                        } else {
-                            DitherStream16::new([0u32; 4])
-                        };
-                        let mut rok = true;
-                        let mut i: usize = start;
-                        while i < end && rok
-                            invariant
-                                start <= i <= end <= num_elems,
-                                ndim == shape@.len(),
-                                ndim <= 15,
-                                bw == dtype.byte_width_spec(),
-                                data@.len() == (num_elems as nat) * (bw as nat),
-                                dec_slice@.len() == data@.len(),
-                                map_f64_le@.len() == (map_elems as nat) * 8,
-                                (map_elems as nat) == crate::order::shape_suffix_prod(padded_vec@, 0),
-                                padded_vec@ == crate::tile_proof::padded_map_shape_spec(map_shape@, ndim as nat),
-                                crate::tile_proof::broadcast_shape_compatible_spec(map_shape@, shape@),
-                                forall|d: int| 0 <= d < ndim ==> #[trigger] shape@[d] >= 1,
-                                num_elems as nat == crate::order::shape_suffix_prod(shape@, 0),
-                                full_strides_slice@.len() == ndim,
-                                padded_strides_slice@.len() == ndim,
-                                forall|d: int| 0 <= d < ndim ==>
-                                    #[trigger] full_strides_slice@[d] as nat == crate::order::shape_suffix_prod(shape@, d + 1),
-                                forall|d: int| 0 <= d < ndim ==>
-                                    #[trigger] padded_strides_slice@[d] as nat == crate::order::shape_suffix_prod(padded_vec@, d + 1),
-                                need_abs_dith ==> (ck_opt.is_some() && dstream.key_spec() == ck_opt.unwrap() && dstream.wf(ck_opt.unwrap())),
-                                rok ==> (forall|k: int| #![trigger le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int))]
-                                    start as int <= k < i as int ==> ({
-                                        let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                                        let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                                        let bi = crate::tile_proof::broadcast_flat_idx_spec(
-                                            map_shape@, shape@, k as nat,
-                                        ) as int;
-                                        let eb = le_bytes_to_u64_spec(map_f64_le@, Dtype::F64, bi * 8);
-                                        hetero_abs_elem_with_policy_ok(dtype, nd, r0, r1, eb, policy)
-                                        && cat_and_valid_range_elem_ok(
-                                            dtype, nd, vr_val, cats_slice@, r0, r1,
-                                        )
-                                        && zero_and_sign_elem_ok(
-                                            dtype, nd, vr_val, cats_slice@, pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
-                                        )
-                                        && ((!dtype.is_float_spec()
-                                            && pres_zero
-                                            && !nd.is_nodata_raw_spec(dtype, r0)
-                                            && r0 == 0u64) ==> r1 == 0u64)
-                                        && (need_abs_dith ==> (
-                                            if dtype.is_float_spec() {
-                                                float_abs_elem_dither_or_exact_spec(
-                                                    dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
-                                                )
-                                            } else {
-                                                int_elem_dither_or_exact_spec(
-                                                    dtype, r0, r1, ck_opt.unwrap(), k as nat,
-                                                )
-                                            }
-                                        ))
-                                    })),
-                            decreases if rok { 1int } else { 0int }, end - i,
-                        {
-                            proof {
-                                lemma_elem_byte_end(i as int, num_elems as int, bw as int);
-                            }
-                            let r0 = read_raw_element(data, dtype, i);
-                            let r1 = read_raw_element(dec_slice, dtype, i);
-                            let bi = compute_broadcast_flat_idx_exec(
-                                map_shape,
-                                shape,
-                                full_strides_slice,
-                                padded_strides_slice,
-                                i,
-                            );
-                            proof {
-                                lemma_elem_byte_end(bi as int, map_elems as int, 8);
-                            }
-                            let eb = read_raw_element(map_f64_le, Dtype::F64, bi);
-                            let zero_ok = dtype.is_float()
-                                || !pres_zero
-                                || nd.is_nodata_raw(dtype, r0)
-                                || r0 != 0
-                                || r1 == 0;
-                            if !zero_ok
-                                || !hetero_abs_elem_check_exec(dtype, nd, r0, r1, eb, policy)
-                                || !cat_and_valid_range_elem_check_exec(
-                                    dtype, nd, vr_val, cats_slice, r0, r1,
-                                )
-                                || !zero_and_sign_elem_check_exec(
-                                    dtype, nd, vr_val, cats_slice, pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
-                                )
-                            {
-                                rok = false;
-                            } else if need_abs_dith {
-                                let ck = ck_opt.unwrap();
-                                if !lossy_wire_active {
-                                    if dtype.is_float() {
-                                        let cz = canonicalize_float_zero_raw(dtype, r0);
-                                        let exact_ok = r1 == r0
-                                            || (!keep_sz && cz == 0 && r1 == 0);
-                                        proof {
-                                            if !keep_sz && cz == 0u64 && !float_is_zero_spec(dtype, r0) {
-                                                assert(r0 == 0u64);
-                                                match dtype {
-                                                    Dtype::F16 => { assert(((0u64 >> 10u32) & 0x1Fu64) == 0u64 && (0u64 & 0x3FFu64) == 0u64) by (bit_vector); }
-                                                    Dtype::BF16 => { assert(((0u64 >> 7u32) & 0xFFu64) == 0u64 && (0u64 & 0x7Fu64) == 0u64) by (bit_vector); }
-                                                    Dtype::F32 => { assert(((0u64 >> 23u32) & 0xFFu64) == 0u64 && (0u64 & 0x7F_FFFFu64) == 0u64) by (bit_vector); }
-                                                    _ => { assert(((0u64 >> 52u32) & 0x7FFu64) == 0u64 && (0u64 & 0x000F_FFFF_FFFF_FFFFu64) == 0u64) by (bit_vector); }
-                                                }
-                                                assert(float_is_zero_spec(dtype, r0));
-                                            }
-                                        }
-                                        if !exact_ok {
-                                            rok = false;
-                                        }
-                                    } else if r1 != r0 {
-                                        rok = false;
-                                    }
-                                } else {
-                                    let wi = i - start;
-                                    if wi >= wits.len() {
-                                        rok = false;
-                                    } else {
-                                        let w = wits[wi];
-                                        let r64 = dstream.get(i);
-                                        let dith_ok = if dtype.is_float() {
-                                            if w.is_compand {
-                                                check_compand_dither_or_exact_r64_exec(
-                                                    dtype, r0, r1, keep_sz, w.compand, w.q, r64, ck, i,
-                                                )
-                                            } else {
-                                                check_float_abs_dither_or_exact_r64_exec(
-                                                    dtype, r0, r1, keep_sz, w.sbits, w.b_bits, w.q, r64, ck, i,
-                                                )
-                                            }
-                                        } else {
-                                            check_int_dither_or_exact_r64_exec(dtype, r0, r1, w.int_step, w.q, r64, ck, i)
-                                        };
-                                        if !dith_ok {
-                                            rok = false;
-                                        }
-                                    }
-                                }
-                            }
-                            if rok {
-                                i += 1;
-                            }
-                        }
-                        rok
+                    let checker = LossyTileCheck {
+                        dir: &dir,
+                        data,
+                        dtype,
+                        nd,
+                        num_elems,
+                        vr_val: config.valid_range,
+                        cats_slice: config.categorical_values.as_slice(),
+                        pres_zero: config.preserve_zero_in_lossy,
+                        need_dith: need_abs_dith,
+                        lossy_wire_active,
+                        ck_opt: cand_stats.dither_chunk_key,
+                        mode: LossyTileMode::Hetero {
+                            shape,
+                            map_f64_le,
+                            map_shape,
+                            map_elems,
+                            padded_vec: padded_vec.as_slice(),
+                            full_strides: full_strides.as_slice(),
+                            padded_strides: padded_strides.as_slice(),
+                            policy,
+                            keep_sz,
+                            exp_uns_sz: matches!(eff_psz, Some(false)),
+                            exp_keep_sz: matches!(eff_psz, Some(true)),
+                        },
                     };
-                    let ghost het_pred = |k: int| -> bool {
-                        let r0 = le_bytes_to_u64_spec(data@, dtype, k * (bw as int));
-                        let r1 = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                        let bi_idx = crate::tile_proof::broadcast_flat_idx_spec(
-                            map_shape@, shape@, k as nat,
-                        ) as int;
-                        let eb = le_bytes_to_u64_spec(map_f64_le@, Dtype::F64, bi_idx * 8);
-                        hetero_abs_elem_with_policy_ok(dtype, nd, r0, r1, eb, policy)
-                        && cat_and_valid_range_elem_ok(
-                            dtype, nd, vr_val, cats_slice@, r0, r1,
-                        )
-                        && zero_and_sign_elem_ok(
-                            dtype, nd, vr_val, cats_slice@, pres_zero, exp_uns_sz, exp_keep_sz, r0, r1,
-                        )
-                        && ((!dtype.is_float_spec()
-                            && pres_zero
-                            && !nd.is_nodata_raw_spec(dtype, r0)
-                            && r0 == 0u64) ==> r1 == 0u64)
-                        && (need_abs_dith ==> (
-                            if dtype.is_float_spec() {
-                                float_abs_elem_dither_or_exact_spec(
-                                    dtype, r0, r1, keep_sz, ck_opt.unwrap(), k as nat,
-                                )
-                            } else {
-                                int_elem_dither_or_exact_spec(
-                                    dtype, r0, r1, ck_opt.unwrap(), k as nat,
-                                )
-                            }
-                        ))
-                    };
-                    let block_fn = |bi: usize| -> (ok: bool)
-                        requires
-                            bi < n_blocks,
-                        ensures
-                            ok ==> ({
-                                let s_nat: nat = (bi as nat) * (WITNESS_BLOCK_ELEMS as nat);
-                                let e_nat: nat = if ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat) <= (num_elems as nat) {
-                                    ((bi as nat) + 1) * (WITNESS_BLOCK_ELEMS as nat)
-                                } else {
-                                    num_elems as nat
-                                };
-                                forall|k: int| (s_nat as int) <= k < (e_nat as int) ==> #[trigger] het_pred(k)
-                            }),
-                    {
-                        let (start, end) = witness_block_bounds(bi, n_blocks, num_elems);
-                        let rok = check_het_range(start, end);
+                    if let Some(dec_bytes_g) = validate_cand_tiles_strip_mined(
+                        cand_enc.as_slice(),
+                        &checker,
+                        config.num_threads,
+                    ) {
                         proof {
-                            if rok {
-                                assert forall|k: int| start as int <= k < end as int implies #[trigger] het_pred(k) by {
-                                    let _ = le_bytes_to_u64_spec(dec_slice@, dtype, k * (bw as int));
-                                };
-                            }
-                        }
-                        rok
-                    };
-                    let all_ok = verify_blocks_parallel(num_elems, n_blocks, eff_threads, Ghost(het_pred), &block_fn);
-                    proof {
-                        if all_ok {
-                            assert(dec_slice@ == dec_bytes@);
-                            assert forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes@, dtype, k * (bw as int))]
+                            let dec_bytes = dec_bytes_g@;
+                            assert(spec_decode_array(cand_enc@, num_elems) == Some((dtype, shape@, dec_bytes)));
+                            assert forall|k: int| #![trigger le_bytes_to_u64_spec(dec_bytes, dtype, k * (bw as int))]
                                 0 <= k < num_elems as int
-                            implies het_pred(k) by {
-                                assert(het_pred(k));
-                            };
+                            implies checker.elem_ok(k, le_bytes_to_u64_spec(dec_bytes, dtype, k * (bw as int))) by {};
                         }
-                    }
-                    if all_ok {
                         return Ok((cand_enc, cand_stats));
                     }
                 }

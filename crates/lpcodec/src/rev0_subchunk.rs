@@ -5002,7 +5002,7 @@ fn assemble_lossless_float_out_exec(
     cat_overlay: Option<&[Option<u64>]>,
     valid: &[bool],
     bg_or_nd: u64,
-    fg_raw: &[u64],
+    fg_raw: Vec<u64>,
     default_nd: u64,
     wm: u64,
     n: usize,
@@ -5061,6 +5061,8 @@ fn assemble_lossless_float_out_exec(
             }
         },
 {
+    let ghost orig_fg: Seq<u64> = fg_raw@;
+    let mut buf: Vec<u64> = fg_raw;
     let ghost co_seq: Seq<Option<u64>> = match cat_overlay {
         Some(co) => co@,
         None => Seq::new(n as nat, |_k: int| None::<u64>),
@@ -5072,7 +5074,7 @@ fn assemble_lossless_float_out_exec(
         co_seq,
         valid@,
         bg_or_nd,
-        fg_raw@,
+        orig_fg,
         default_nd,
         wm,
         0,
@@ -5080,8 +5082,7 @@ fn assemble_lossless_float_out_exec(
         n,
         Seq::empty(),
     );
-    let mut out: Vec<u64> = Vec::with_capacity(n);
-    proof { assert(out@ =~= Seq::empty()); }
+    proof { assert(buf@.subrange(0, 0) =~= Seq::empty()); }
     let mut nan_i: usize = 0;
     let mut i: usize = 0;
     while i < n
@@ -5094,9 +5095,11 @@ fn assemble_lossless_float_out_exec(
                 None => co_seq == Seq::new(n as nat, |_k: int| None::<u64>),
             },
             valid@.len() == n,
-            fg_raw@.len() == n,
-            out@.len() == i,
-            forall|k: int| 0 <= k < i ==> (#[trigger] out@[k] & wm) == out@[k],
+            orig_fg == fg_raw@,
+            orig_fg.len() == n,
+            buf@.len() == n,
+            forall|k: int| i <= k < n ==> buf@[k] == orig_fg[k],
+            forall|k: int| 0 <= k < i ==> (#[trigger] buf@[k] & wm) == buf@[k],
             init_a
                 == assemble_lossless_float_loop_spec(
                     nodata_valid@,
@@ -5105,13 +5108,13 @@ fn assemble_lossless_float_out_exec(
                     co_seq,
                     valid@,
                     bg_or_nd,
-                    fg_raw@,
+                    orig_fg,
                     default_nd,
                     wm,
                     i as nat,
                     nan_i,
                     n,
-                    out@,
+                    buf@.subrange(0, i as int),
                 ),
             init_a
                 == assemble_lossless_float_loop_spec(
@@ -5121,7 +5124,7 @@ fn assemble_lossless_float_out_exec(
                     co_seq,
                     valid@,
                     bg_or_nd,
-                    fg_raw@,
+                    orig_fg,
                     default_nd,
                     wm,
                     0,
@@ -5131,7 +5134,7 @@ fn assemble_lossless_float_out_exec(
                 ),
         decreases n - i,
     {
-        let ghost pre_o = out@;
+        let ghost pre_o = buf@.subrange(0, i as int);
         let ghost pre_ni = nan_i;
         let v_raw: u64 = if !nodata_valid[i] {
             if is_float_nan_noncanon {
@@ -5139,7 +5142,7 @@ fn assemble_lossless_float_out_exec(
                     proof {
                         assert(assemble_lossless_float_loop_spec(
                             nodata_valid@, is_float_nan_noncanon, nan_payloads@, co_seq,
-                            valid@, bg_or_nd, fg_raw@, default_nd, wm, i as nat, pre_ni, n, pre_o,
+                            valid@, bg_or_nd, orig_fg, default_nd, wm, i as nat, pre_ni, n, pre_o,
                         ).is_none()) by { reveal(assemble_lossless_float_loop_spec); };
                     }
                     return Err(LpcodecError::TruncatedInput);
@@ -5161,32 +5164,34 @@ fn assemble_lossless_float_out_exec(
                     if !valid[i] {
                         bg_or_nd & wm
                     } else {
-                        fg_raw[i] & wm
+                        buf[i] & wm
                     }
                 }
             }
         };
         proof { assert((v_raw & wm) == v_raw) by (bit_vector) requires exists|x: u64| v_raw == (x & wm); }
-        out.push(v_raw);
+        buf.set(i, v_raw);
         proof {
-            assert(out@ =~= pre_o.push(v_raw));
+            assert(buf@.subrange(0, (i + 1) as int) =~= pre_o.push(v_raw));
             assert(assemble_lossless_float_loop_spec(
                 nodata_valid@, is_float_nan_noncanon, nan_payloads@, co_seq,
-                valid@, bg_or_nd, fg_raw@, default_nd, wm, i as nat, pre_ni, n, pre_o,
+                valid@, bg_or_nd, orig_fg, default_nd, wm, i as nat, pre_ni, n, pre_o,
             ) == assemble_lossless_float_loop_spec(
                 nodata_valid@, is_float_nan_noncanon, nan_payloads@, co_seq,
-                valid@, bg_or_nd, fg_raw@, default_nd, wm, (i + 1) as nat, nan_i, n, out@,
+                valid@, bg_or_nd, orig_fg, default_nd, wm, (i + 1) as nat, nan_i, n,
+                buf@.subrange(0, (i + 1) as int),
             )) by { reveal(assemble_lossless_float_loop_spec); };
         }
         i += 1;
     }
     proof {
+        assert(buf@.subrange(0, n as int) =~= buf@);
         assert(assemble_lossless_float_loop_spec(
             nodata_valid@, is_float_nan_noncanon, nan_payloads@, co_seq,
-            valid@, bg_or_nd, fg_raw@, default_nd, wm, n as nat, nan_i, n, out@,
-        ) == Some(out@)) by { reveal(assemble_lossless_float_loop_spec); };
+            valid@, bg_or_nd, orig_fg, default_nd, wm, n as nat, nan_i, n, buf@,
+        ) == Some(buf@)) by { reveal(assemble_lossless_float_loop_spec); };
     }
-    Ok(out)
+    Ok(buf)
 }
 
 fn assemble_lossless_int_out_exec(
@@ -6213,8 +6218,8 @@ pub(crate) fn decode_lossless_lp_subchunk_rev0(
     )?;
 
     if let Some((base, mult, _)) = gcd_meta {
-        recon_vals = invert_int_gcd_scale_rev0(
-            recon_vals.as_slice(),
+        invert_int_gcd_scale_rev0(
+            &mut recon_vals,
             valid.as_slice(),
             base,
             mult,
@@ -6255,7 +6260,7 @@ pub(crate) fn decode_lossless_lp_subchunk_rev0(
             cat_overlay_slice,
             valid.as_slice(),
             bg_or_nd,
-            fg_raw.as_slice(),
+            fg_raw,
             default_nd,
             wm,
             n,
@@ -6911,27 +6916,65 @@ pub struct Rev0LossyMasksSpec {
 }
 
 struct Rev0LossyMasks {
-    nodata_valid: Vec<bool>,
+    n: usize,
+    nodata_valid: Option<Vec<bool>>,
     all_canon: bool,
     nan_payloads: Vec<u64>,
-    cat_overlay: Vec<Option<u64>>,
+    cat_overlay: Option<Vec<Option<u64>>>,
     bg_raw: Option<u64>,
-    fg_non_bg: Vec<bool>,
-    outlier_mask: Vec<bool>,
+    fg_non_bg: Option<Vec<bool>>,
+    outlier_mask: Option<Vec<bool>>,
     pt_words: Vec<u64>,
     fg_valid: Vec<bool>,
 }
 
 impl Rev0LossyMasks {
+    spec fn nodata_valid_spec(&self) -> Seq<bool> {
+        match self.nodata_valid {
+            Some(v) => v@,
+            None => Seq::new(self.n as nat, |_k: int| true),
+        }
+    }
+
+    spec fn cat_overlay_spec(&self) -> Seq<Option<u64>> {
+        match self.cat_overlay {
+            Some(v) => v@,
+            None => Seq::new(self.n as nat, |_k: int| None::<u64>),
+        }
+    }
+
+    spec fn fg_non_bg_spec(&self) -> Seq<bool> {
+        match self.fg_non_bg {
+            Some(v) => v@,
+            None => self.nodata_valid_spec(),
+        }
+    }
+
+    spec fn outlier_mask_spec(&self) -> Seq<bool> {
+        match self.outlier_mask {
+            Some(v) => v@,
+            None => Seq::new(self.n as nat, |_k: int| false),
+        }
+    }
+
+    spec fn wf(&self, n: usize) -> bool {
+        self.n == n
+        && self.fg_valid@.len() == n
+        && (match self.nodata_valid { Some(v) => v@.len() == n, None => true })
+        && (match self.cat_overlay { Some(v) => v@.len() == n, None => true })
+        && (match self.fg_non_bg { Some(v) => v@.len() == n, None => true })
+        && (match self.outlier_mask { Some(v) => v@.len() == n, None => true })
+    }
+
     spec fn spec_view(&self) -> Rev0LossyMasksSpec {
         Rev0LossyMasksSpec {
-            nodata_valid: self.nodata_valid@,
+            nodata_valid: self.nodata_valid_spec(),
             all_canon: self.all_canon,
             nan_payloads: self.nan_payloads@,
-            cat_overlay: self.cat_overlay@,
+            cat_overlay: self.cat_overlay_spec(),
             bg_raw: self.bg_raw,
-            fg_non_bg: self.fg_non_bg@,
-            outlier_mask: self.outlier_mask@,
+            fg_non_bg: self.fg_non_bg_spec(),
+            outlier_mask: self.outlier_mask_spec(),
             pt_words: self.pt_words@,
             fg_valid: self.fg_valid@,
         }
@@ -7162,7 +7205,8 @@ pub open spec fn decode_lossy_masks_and_pt_rev0_spec(
 }
 
 #[cfg_attr(verus_only, verifier::spinoff_prover)]
-#[cfg_attr(verus_only, verifier::rlimit(80))]
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(150))]
 fn read_lossy_masks_and_pt_rev0(
     reader: &mut BitReader<'_>,
     n: usize,
@@ -7185,11 +7229,7 @@ fn read_lossy_masks_and_pt_rev0(
         final(reader).data_spec() == old(reader).data_spec(),
         match res {
             Ok(m) => {
-                m.nodata_valid@.len() == n
-                && m.cat_overlay@.len() == n
-                && m.fg_non_bg@.len() == n
-                && m.outlier_mask@.len() == n
-                && m.fg_valid@.len() == n
+                m.wf(n)
                 && decode_lossy_masks_and_pt_rev0_spec(
                     bytes_bits(old(reader).data_spec()),
                     old(reader).pos() as int,
@@ -7231,10 +7271,14 @@ fn read_lossy_masks_and_pt_rev0(
         NodataValue::None => false,
         _ => reader.read_bit()?,
     };
-    let nodata_valid: Vec<bool> = if has_nodata {
-        decode_mask(reader, n, eff_shape)?
+    let nodata_valid: Option<Vec<bool>> = if has_nodata {
+        Some(decode_mask(reader, n, eff_shape)?)
     } else {
-        make_bool_vec(n, true)
+        None
+    };
+    let ghost nv_seq: Seq<bool> = match &nodata_valid {
+        Some(v) => v@,
+        None => Seq::new(n as nat, |_k: int| true),
     };
     let mut all_canon = true;
     let mut nan_payloads: Vec<u64> = Vec::new();
@@ -7246,60 +7290,126 @@ fn read_lossy_masks_and_pt_rev0(
         };
         all_canon = reader.read_bit()?;
         if !all_canon {
-            let n_nan = count_bool_exec(nodata_valid.as_slice(), false);
+            let n_nan = match &nodata_valid {
+                Some(nv) => count_bool_exec(nv.as_slice(), false),
+                None => 0usize,
+            };
             nan_payloads = read_nan_payloads_rev0(reader, fdt, n_nan)?;
         }
     }
-    let cat_overlay: Vec<Option<u64>> = match cat_dict {
+    let cat_overlay: Option<Vec<Option<u64>>> = match cat_dict {
         Some(cd) => {
             if cd.is_semantic_protected {
                 if cd.symbols.len() == 0 || cd.symbols.len() > 4096 {
                     return Err(LpcodecError::InvalidHeader("invalid semantic cat dict len"));
                 }
-                decode_semantic_cat_overlay_rev0(
-                    reader,
-                    n,
-                    nodata_valid.as_slice(),
-                    eff_shape,
-                    cd,
-                    dt,
-                )?
+                let ov = match &nodata_valid {
+                    Some(nv) => decode_semantic_cat_overlay_rev0(
+                        reader,
+                        n,
+                        nv.as_slice(),
+                        eff_shape,
+                        cd,
+                        dt,
+                    )?,
+                    None => {
+                        let all_t = make_bool_vec(n, true);
+                        decode_semantic_cat_overlay_rev0(
+                            reader,
+                            n,
+                            all_t.as_slice(),
+                            eff_shape,
+                            cd,
+                            dt,
+                        )?
+                    }
+                };
+                Some(ov)
             } else {
-                make_none_u64_vec_rev0(n)
+                None
             }
         }
-        None => make_none_u64_vec_rev0(n),
+        None => None,
     };
-    let cv_pair = derive_cont_valid_exec(nodata_valid.as_slice(), cat_overlay.as_slice());
-    let cont_valid = cv_pair.1;
+    let ghost co_seq: Seq<Option<u64>> = match &cat_overlay {
+        Some(v) => v@,
+        None => Seq::new(n as nat, |_k: int| None::<u64>),
+    };
+    let cont_valid_opt: Option<Vec<bool>> = match &cat_overlay {
+        Some(co) => match &nodata_valid {
+            Some(nv) => Some(derive_cont_valid_exec(nv.as_slice(), co.as_slice()).1),
+            None => {
+                let all_t = make_bool_vec(n, true);
+                Some(derive_cont_valid_exec(all_t.as_slice(), co.as_slice()).1)
+            }
+        },
+        None => None,
+    };
+    let ghost cv_seq: Seq<bool> = Seq::new(n as nat, |k: int| nv_seq[k] && co_seq[k].is_none());
+    proof {
+        match &cont_valid_opt {
+            Some(v) => { assert(v@ =~= cv_seq); }
+            None => { assert(nv_seq =~= cv_seq); }
+        }
+    }
     let has_bg = if allow_lossy_bg { reader.read_bit()? } else { false };
     let mut bg_raw: Option<u64> = None;
-    let fg_non_bg: Vec<bool> = if has_bg {
+    let fg_non_bg: Option<Vec<bool>> = if has_bg {
         let bg = reader.read_bits(w)? & wm;
         let fg = decode_mask(reader, n, eff_shape)?;
-        check_fg_subset_cont_exec(fg.as_slice(), cont_valid.as_slice())?;
+        match &cont_valid_opt {
+            Some(cv) => check_fg_subset_cont_exec(fg.as_slice(), cv.as_slice())?,
+            None => match &nodata_valid {
+                Some(nv) => check_fg_subset_cont_exec(fg.as_slice(), nv.as_slice())?,
+                None => {
+                    let all_t = make_bool_vec(n, true);
+                    proof { assert(all_t@ =~= cv_seq); }
+                    check_fg_subset_cont_exec(fg.as_slice(), all_t.as_slice())?;
+                }
+            },
+        }
         bg_raw = Some(bg);
-        fg
+        Some(fg)
     } else {
-        cont_valid
+        cont_valid_opt
+    };
+    let ghost fnb_seq: Seq<bool> = match &fg_non_bg {
+        Some(v) => v@,
+        None => nv_seq,
     };
     let has_outliers = reader.read_bit()?;
-    let outlier_mask: Vec<bool>;
+    let outlier_mask: Option<Vec<bool>>;
     let pt_words: Vec<u64>;
     if has_outliers {
         let om = decode_mask(reader, n, eff_shape)?;
         let n_pt = count_bool_exec(om.as_slice(), true);
         let pts = read_raw_pal_exec(reader, w, wm, n_pt)?;
-        outlier_mask = om;
+        outlier_mask = Some(om);
         pt_words = pts;
     } else {
-        outlier_mask = make_bool_vec(n, false);
+        outlier_mask = None;
         let empty_pt: Vec<u64> = Vec::new();
         proof { assert(empty_pt@ =~= Seq::empty()); }
         pt_words = empty_pt;
     }
-    let fg_valid = derive_fg_valid_exec(fg_non_bg.as_slice(), outlier_mask.as_slice());
-    Ok(Rev0LossyMasks {
+    let fnb_slice: Option<&[bool]> = match &fg_non_bg {
+        Some(fnb) => Some(fnb.as_slice()),
+        None => match &nodata_valid {
+            Some(nv) => Some(nv.as_slice()),
+            None => None,
+        },
+    };
+    let fg_valid: Vec<bool> = match (&outlier_mask, fnb_slice) {
+        (Some(om), Some(fnb)) => derive_fg_valid_exec(fnb, om.as_slice()),
+        (Some(om), None) => {
+            let all_t = make_bool_vec(n, true);
+            derive_fg_valid_exec(all_t.as_slice(), om.as_slice())
+        }
+        (None, Some(fnb)) => crate::decoder::clone_bool_slice(fnb),
+        (None, None) => make_bool_vec(n, true),
+    };
+    let res_m = Rev0LossyMasks {
+        n,
         nodata_valid,
         all_canon,
         nan_payloads,
@@ -7309,7 +7419,41 @@ fn read_lossy_masks_and_pt_rev0(
         outlier_mask,
         pt_words,
         fg_valid,
-    })
+    };
+    proof {
+        assert(res_m.nodata_valid_spec() =~= nv_seq);
+        assert(res_m.cat_overlay_spec() =~= co_seq);
+        assert(res_m.fg_non_bg_spec() =~= fnb_seq);
+        assert(res_m.fg_valid@ =~= Seq::new(n as nat, |k: int| fnb_seq[k] && !res_m.outlier_mask_spec()[k]));
+        let sp = decode_lossy_masks_and_pt_rev0_spec(
+            bytes_bits(old(reader).data_spec()),
+            old(reader).pos() as int,
+            n,
+            eff_shape@,
+            dt,
+            nodata,
+            allow_lossy_bg,
+            match cat_dict {
+                Some(cd) => Some(cd.spec_view()),
+                None => None,
+            },
+        );
+        match sp {
+            Some((ms, p_end)) => {
+                assert(res_m.nodata_valid_spec() =~= ms.nodata_valid);
+                assert(res_m.cat_overlay_spec() =~= ms.cat_overlay);
+                assert(res_m.fg_non_bg_spec() =~= ms.fg_non_bg);
+                assert(res_m.outlier_mask_spec() =~= ms.outlier_mask);
+                assert(res_m.fg_valid@ =~= ms.fg_valid);
+                assert(res_m.spec_view() == ms);
+                assert(p_end == reader.pos() as int);
+            }
+            None => {
+                assert(false);
+            }
+        }
+    }
+    Ok(res_m)
 }
 
 #[verifier::opaque]
@@ -7856,7 +8000,7 @@ fn assemble_lossy_output_rev0(
     valid_range: ResolvedValidRange,
     has_active_dither: bool,
     masks: &Rev0LossyMasks,
-    fg_recon_raw: &[u64],
+    fg_recon_raw: Vec<u64>,
 ) -> (res: Result<Vec<u64>, LpcodecError>)
     requires
         dt.is_canonical_spec(),
@@ -7865,10 +8009,7 @@ fn assemble_lossy_output_rev0(
             Some(cd) => cd.wf(dt),
             None => true,
         },
-        masks.nodata_valid@.len() == n,
-        masks.cat_overlay@.len() == n,
-        masks.fg_non_bg@.len() == n,
-        masks.outlier_mask@.len() == n,
+        masks.wf(n),
         fg_recon_raw@.len() == n,
     ensures
         match res {
@@ -7907,6 +8048,8 @@ fn assemble_lossy_output_rev0(
         },
 {
     proof { reveal(assemble_lossy_output_rev0_spec); }
+    let ghost orig_fg: Seq<u64> = fg_recon_raw@;
+    let mut buf: Vec<u64> = fg_recon_raw;
     let wm = dt.width_mask();
     let default_nd = default_nodata_bits_rev0(dt, nodata);
     let bg_or_nd: u64 = match masks.bg_raw {
@@ -7924,15 +8067,15 @@ fn assemble_lossy_output_rev0(
         cd_view,
         valid_range,
         has_active_dither,
-        masks.nodata_valid@,
+        masks.nodata_valid_spec(),
         is_fn_nc,
         masks.nan_payloads@,
-        masks.cat_overlay@,
+        masks.cat_overlay_spec(),
         bg_or_nd,
-        masks.fg_non_bg@,
-        masks.outlier_mask@,
+        masks.fg_non_bg_spec(),
+        masks.outlier_mask_spec(),
         masks.pt_words@,
-        fg_recon_raw@,
+        orig_fg,
         default_nd,
         wm,
         0,
@@ -7941,8 +8084,110 @@ fn assemble_lossy_output_rev0(
         n,
         Seq::empty(),
     );
-    let mut out: Vec<u64> = Vec::with_capacity(n);
-    proof { assert(out@ =~= Seq::empty()); }
+    proof { assert(buf@.subrange(0, 0) =~= Seq::empty()); }
+    if masks.nodata_valid.is_none()
+        && masks.cat_overlay.is_none()
+        && masks.fg_non_bg.is_none()
+        && masks.outlier_mask.is_none()
+        && valid_range.is_none()
+        && has_active_dither
+    {
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                0 <= i <= n,
+                dt.is_canonical_spec(),
+                valid_range.wf(dt),
+                valid_range.min_raw.is_none() && valid_range.max_raw.is_none(),
+                has_active_dither,
+                masks.wf(n),
+                masks.nodata_valid.is_none(),
+                masks.cat_overlay.is_none(),
+                masks.fg_non_bg.is_none(),
+                masks.outlier_mask.is_none(),
+                wm == dt.width_mask_spec(),
+                orig_fg == fg_recon_raw@,
+                orig_fg.len() == n,
+                buf@.len() == n,
+                forall|k: int| i <= k < n ==> buf@[k] == orig_fg[k],
+                forall|k: int| 0 <= k < i ==> (#[trigger] buf@[k] & wm) == buf@[k],
+                init_a
+                    == assemble_lossy_output_loop_spec(
+                        dt,
+                        nodata,
+                        cd_view,
+                        valid_range,
+                        has_active_dither,
+                        masks.nodata_valid_spec(),
+                        is_fn_nc,
+                        masks.nan_payloads@,
+                        masks.cat_overlay_spec(),
+                        bg_or_nd,
+                        masks.fg_non_bg_spec(),
+                        masks.outlier_mask_spec(),
+                        masks.pt_words@,
+                        orig_fg,
+                        default_nd,
+                        wm,
+                        i as nat,
+                        0,
+                        0,
+                        n,
+                        buf@.subrange(0, i as int),
+                    ),
+                init_a
+                    == assemble_lossy_output_rev0_spec(
+                        n,
+                        dt,
+                        nodata,
+                        cd_view,
+                        valid_range,
+                        has_active_dither,
+                        masks.spec_view(),
+                        orig_fg,
+                    ),
+            decreases n - i,
+        {
+            let ghost pre_o = buf@.subrange(0, i as int);
+            let fg_i = buf[i];
+            let v_raw = fg_i & wm;
+            buf.set(i, v_raw);
+            proof {
+                assert(((fg_i & wm) & wm) == (fg_i & wm)) by (bit_vector);
+                assert(buf@.subrange(0, (i + 1) as int) =~= pre_o.push(v_raw));
+                reveal(finalize_lossy_fg_elem_rev0_spec);
+                reveal(crate::rev0_prim::clamp_raw_to_valid_range_spec);
+                assert(finalize_lossy_fg_elem_rev0_spec(
+                    dt, nodata, cd_view, valid_range, has_active_dither, v_raw,
+                ) == v_raw);
+                assert(assemble_lossy_output_loop_spec(
+                    dt, nodata, cd_view, valid_range, has_active_dither,
+                    masks.nodata_valid_spec(), is_fn_nc, masks.nan_payloads@,
+                    masks.cat_overlay_spec(), bg_or_nd, masks.fg_non_bg_spec(),
+                    masks.outlier_mask_spec(), masks.pt_words@, orig_fg, default_nd, wm,
+                    i as nat, 0, 0, n, pre_o,
+                ) == assemble_lossy_output_loop_spec(
+                    dt, nodata, cd_view, valid_range, has_active_dither,
+                    masks.nodata_valid_spec(), is_fn_nc, masks.nan_payloads@,
+                    masks.cat_overlay_spec(), bg_or_nd, masks.fg_non_bg_spec(),
+                    masks.outlier_mask_spec(), masks.pt_words@, orig_fg, default_nd, wm,
+                    (i + 1) as nat, 0, 0, n, buf@.subrange(0, (i + 1) as int),
+                )) by { reveal(assemble_lossy_output_loop_spec); };
+            }
+            i += 1;
+        }
+        proof {
+            assert(buf@.subrange(0, n as int) =~= buf@);
+            assert(assemble_lossy_output_loop_spec(
+                dt, nodata, cd_view, valid_range, has_active_dither,
+                masks.nodata_valid_spec(), is_fn_nc, masks.nan_payloads@,
+                masks.cat_overlay_spec(), bg_or_nd, masks.fg_non_bg_spec(),
+                masks.outlier_mask_spec(), masks.pt_words@, orig_fg, default_nd, wm,
+                n as nat, 0, 0, n, buf@,
+            ) == Some(buf@)) by { reveal(assemble_lossy_output_loop_spec); };
+        }
+        return Ok(buf);
+    }
     let mut nan_i: usize = 0;
     let mut pt_i: usize = 0;
     let mut i: usize = 0;
@@ -7962,13 +8207,12 @@ fn assemble_lossy_output_rev0(
                 None => None,
             }),
             wm == dt.width_mask_spec(),
-            masks.nodata_valid@.len() == n,
-            masks.cat_overlay@.len() == n,
-            masks.fg_non_bg@.len() == n,
-            masks.outlier_mask@.len() == n,
-            fg_recon_raw@.len() == n,
-            out@.len() == i,
-            forall|k: int| 0 <= k < i ==> (#[trigger] out@[k] & wm) == out@[k],
+            masks.wf(n),
+            orig_fg == fg_recon_raw@,
+            orig_fg.len() == n,
+            buf@.len() == n,
+            forall|k: int| i <= k < n ==> buf@[k] == orig_fg[k],
+            forall|k: int| 0 <= k < i ==> (#[trigger] buf@[k] & wm) == buf@[k],
             init_a
                 == assemble_lossy_output_loop_spec(
                     dt,
@@ -7976,22 +8220,22 @@ fn assemble_lossy_output_rev0(
                     cd_view,
                     valid_range,
                     has_active_dither,
-                    masks.nodata_valid@,
+                    masks.nodata_valid_spec(),
                     is_fn_nc,
                     masks.nan_payloads@,
-                    masks.cat_overlay@,
+                    masks.cat_overlay_spec(),
                     bg_or_nd,
-                    masks.fg_non_bg@,
-                    masks.outlier_mask@,
+                    masks.fg_non_bg_spec(),
+                    masks.outlier_mask_spec(),
                     masks.pt_words@,
-                    fg_recon_raw@,
+                    orig_fg,
                     default_nd,
                     wm,
                     i as nat,
                     nan_i,
                     pt_i,
                     n,
-                    out@,
+                    buf@.subrange(0, i as int),
                 ),
             init_a
                 == assemble_lossy_output_rev0_spec(
@@ -8002,23 +8246,27 @@ fn assemble_lossy_output_rev0(
                     valid_range,
                     has_active_dither,
                     masks.spec_view(),
-                    fg_recon_raw@,
+                    orig_fg,
                 ),
         decreases n - i,
     {
-        let ghost pre_o = out@;
+        let ghost pre_o = buf@.subrange(0, i as int);
         let ghost pre_ni = nan_i;
         let ghost pre_pi = pt_i;
-        let v_raw: u64 = if !masks.nodata_valid[i] {
+        let nv_i: bool = match &masks.nodata_valid {
+            Some(nv) => nv[i],
+            None => true,
+        };
+        let v_raw: u64 = if !nv_i {
             if is_fn_nc {
                 if nan_i >= masks.nan_payloads.len() {
                     proof {
                         assert(assemble_lossy_output_loop_spec(
                             dt, nodata, cd_view, valid_range, has_active_dither,
-                            masks.nodata_valid@, is_fn_nc, masks.nan_payloads@,
-                            masks.cat_overlay@, bg_or_nd, masks.fg_non_bg@, masks.outlier_mask@,
-                            masks.pt_words@, fg_recon_raw@, default_nd, wm, i as nat, pre_ni,
-                            pre_pi, n, pre_o,
+                            masks.nodata_valid_spec(), is_fn_nc, masks.nan_payloads@,
+                            masks.cat_overlay_spec(), bg_or_nd, masks.fg_non_bg_spec(),
+                            masks.outlier_mask_spec(), masks.pt_words@, orig_fg, default_nd, wm,
+                            i as nat, pre_ni, pre_pi, n, pre_o,
                         ).is_none()) by { reveal(assemble_lossy_output_loop_spec); };
                     }
                     return Err(LpcodecError::TruncatedInput);
@@ -8034,7 +8282,10 @@ fn assemble_lossy_output_rev0(
                 d
             }
         } else {
-            let co_i = masks.cat_overlay[i];
+            let co_i: Option<u64> = match &masks.cat_overlay {
+                Some(co) => co[i],
+                None => None,
+            };
             match co_i {
                 Some(cr) => {
                     let c = cr & wm;
@@ -8042,19 +8293,27 @@ fn assemble_lossy_output_rev0(
                     c
                 }
                 None => {
-                    if !masks.fg_non_bg[i] {
+                    let fnb_i: bool = match &masks.fg_non_bg {
+                        Some(fnb) => fnb[i],
+                        None => nv_i,
+                    };
+                    let om_i: bool = match &masks.outlier_mask {
+                        Some(om) => om[i],
+                        None => false,
+                    };
+                    if !fnb_i {
                         let b = bg_or_nd & wm;
                         proof { assert(((bg_or_nd & wm) & wm) == (bg_or_nd & wm)) by (bit_vector); }
                         b
-                    } else if masks.outlier_mask[i] {
+                    } else if om_i {
                         if pt_i >= masks.pt_words.len() {
                             proof {
                                 assert(assemble_lossy_output_loop_spec(
                                     dt, nodata, cd_view, valid_range, has_active_dither,
-                                    masks.nodata_valid@, is_fn_nc,
-                                    masks.nan_payloads@, masks.cat_overlay@, bg_or_nd,
-                                    masks.fg_non_bg@, masks.outlier_mask@, masks.pt_words@,
-                                    fg_recon_raw@, default_nd, wm, i as nat, pre_ni, pre_pi, n,
+                                    masks.nodata_valid_spec(), is_fn_nc,
+                                    masks.nan_payloads@, masks.cat_overlay_spec(), bg_or_nd,
+                                    masks.fg_non_bg_spec(), masks.outlier_mask_spec(), masks.pt_words@,
+                                    orig_fg, default_nd, wm, i as nat, pre_ni, pre_pi, n,
                                     pre_o,
                                 ).is_none()) by { reveal(assemble_lossy_output_loop_spec); };
                             }
@@ -8064,7 +8323,7 @@ fn assemble_lossy_output_rev0(
                         pt_i += 1;
                         clamp_raw_to_valid_range(dt, pt, valid_range)
                     } else {
-                        let fg_i = fg_recon_raw[i];
+                        let fg_i = buf[i];
                         let rh = fg_i & wm;
                         proof { assert(((fg_i & wm) & wm) == (fg_i & wm)) by (bit_vector); }
                         finalize_lossy_fg_elem_rev0(
@@ -8079,33 +8338,36 @@ fn assemble_lossy_output_rev0(
                 }
             }
         };
-        out.push(v_raw);
+        buf.set(i, v_raw);
         proof {
-            assert(out@ =~= pre_o.push(v_raw));
+            assert(buf@.subrange(0, (i + 1) as int) =~= pre_o.push(v_raw));
             assert(assemble_lossy_output_loop_spec(
                 dt, nodata, cd_view, valid_range, has_active_dither,
-                masks.nodata_valid@, is_fn_nc, masks.nan_payloads@,
-                masks.cat_overlay@, bg_or_nd, masks.fg_non_bg@, masks.outlier_mask@,
-                masks.pt_words@, fg_recon_raw@, default_nd, wm, i as nat, pre_ni, pre_pi, n, pre_o,
+                masks.nodata_valid_spec(), is_fn_nc, masks.nan_payloads@,
+                masks.cat_overlay_spec(), bg_or_nd, masks.fg_non_bg_spec(),
+                masks.outlier_mask_spec(), masks.pt_words@, orig_fg, default_nd, wm,
+                i as nat, pre_ni, pre_pi, n, pre_o,
             ) == assemble_lossy_output_loop_spec(
                 dt, nodata, cd_view, valid_range, has_active_dither,
-                masks.nodata_valid@, is_fn_nc, masks.nan_payloads@,
-                masks.cat_overlay@, bg_or_nd, masks.fg_non_bg@, masks.outlier_mask@,
-                masks.pt_words@, fg_recon_raw@, default_nd, wm, (i + 1) as nat, nan_i, pt_i, n,
-                out@,
+                masks.nodata_valid_spec(), is_fn_nc, masks.nan_payloads@,
+                masks.cat_overlay_spec(), bg_or_nd, masks.fg_non_bg_spec(),
+                masks.outlier_mask_spec(), masks.pt_words@, orig_fg, default_nd, wm,
+                (i + 1) as nat, nan_i, pt_i, n, buf@.subrange(0, (i + 1) as int),
             )) by { reveal(assemble_lossy_output_loop_spec); };
         }
         i += 1;
     }
     proof {
+        assert(buf@.subrange(0, n as int) =~= buf@);
         assert(assemble_lossy_output_loop_spec(
             dt, nodata, cd_view, valid_range, has_active_dither,
-            masks.nodata_valid@, is_fn_nc, masks.nan_payloads@,
-            masks.cat_overlay@, bg_or_nd, masks.fg_non_bg@, masks.outlier_mask@,
-            masks.pt_words@, fg_recon_raw@, default_nd, wm, n as nat, nan_i, pt_i, n, out@,
-        ) == Some(out@)) by { reveal(assemble_lossy_output_loop_spec); };
+            masks.nodata_valid_spec(), is_fn_nc, masks.nan_payloads@,
+            masks.cat_overlay_spec(), bg_or_nd, masks.fg_non_bg_spec(),
+            masks.outlier_mask_spec(), masks.pt_words@, orig_fg, default_nd, wm,
+            n as nat, nan_i, pt_i, n, buf@,
+        ) == Some(buf@)) by { reveal(assemble_lossy_output_loop_spec); };
     }
-    Ok(out)
+    Ok(buf)
 }
 
 #[verifier::opaque]
@@ -8225,7 +8487,7 @@ fn decode_lossy_float_rel_fg_exec(
     nodata: NodataValue,
     keepbits: u32,
     fg_valid: &[bool],
-    r64_perm_opt: &Option<Vec<u64>>,
+    r64_perm_opt: Option<Vec<u64>>,
 ) -> (res: Result<Vec<u64>, LpcodecError>)
     requires
         old(reader).wf(),
@@ -8320,31 +8582,33 @@ fn decode_lossy_float_rel_fg_exec(
     }
     let mag_mask_s: u64 = (1u64 << qw1) - 1;
     let sign_shift: u32 = fw - 1;
-    let mut fg_recon_raw: Vec<u64> = Vec::with_capacity(n);
+    let mut fg_recon_raw: Vec<u64> = r64s;
+    let ghost orig_r64: Seq<u64> = fg_recon_raw@;
     let mut i: usize = 0;
     while i < n
         invariant
             0 <= i <= n,
             fdt.is_float_spec(),
             q_perm@.len() == n,
-            r64s@.len() == n,
+            orig_r64.len() == n,
+            fg_recon_raw@.len() == n,
             drop == mantissa_bits_spec(fdt) - keepbits,
             1 <= drop < mantissa_bits_spec(fdt),
             mantissa_bits_spec(fdt) == crate::quant::float_mant_bits_spec(fdt),
             sign_shift < 64,
-            fg_recon_raw@.len() == i,
+            forall|k: int| i <= k < n ==> fg_recon_raw@[k] == orig_r64[k],
             forall|k: int| 0 <= k < i ==> #[trigger] fg_recon_raw@[k] == float_rel_dither_recon_spec(
                 fdt,
                 nodata,
                 float_rel_wire_from_q_spec(q_perm@[k], mag_mask_s, drop, sign_shift),
                 drop,
-                r64s@[k],
+                orig_r64[k],
             ),
         decreases n - i,
     {
         let wire = float_rel_wire_from_q_exec(q_perm[i], mag_mask_s, drop, sign_shift);
-        let rec = float_rel_dither_recon(fdt, nodata, wire, drop, r64s[i]);
-        fg_recon_raw.push(rec);
+        let rec = float_rel_dither_recon(fdt, nodata, wire, drop, fg_recon_raw[i]);
+        fg_recon_raw.set(i, rec);
         i += 1;
     }
     proof {
@@ -8452,7 +8716,7 @@ fn decode_lossy_shot_compand_fg_exec(
     keepbits: u32,
     q_knee: u64,
     fg_valid: &[bool],
-    r64_perm_opt: &Option<Vec<u64>>,
+    r64_perm_opt: Option<Vec<u64>>,
 ) -> (res: Result<Vec<u64>, LpcodecError>)
     requires
         old(reader).wf(),
@@ -8540,7 +8804,7 @@ fn decode_lossy_shot_compand_fg_exec(
     let qk_shifted: i64 = ((q_knee as i128) << sh_k) as i64;
     let x_knee_raw: u64 = soft_ieee_mul_i64(qk_shifted, scale_sub_bits, fdt) & mag_mask;
 
-    let ghost opt_r64 = match r64_perm_opt {
+    let ghost opt_r64 = match &r64_perm_opt {
         Some(rv) => Some(rv@),
         None => None,
     };
@@ -8572,7 +8836,7 @@ fn decode_lossy_shot_compand_fg_exec(
         decreases n - i0,
     {
         let u_i: i64 = if fg_valid[i0] {
-            match r64_perm_opt {
+            match &r64_perm_opt {
                 Some(r64s) => {
                     let u_odd = dither_dyadic_odd_top_rev0(r64s[i0], b_bits);
                     dyadic_u_odd_to_q8_rev0(u_odd, b_bits)
@@ -8608,58 +8872,96 @@ fn decode_lossy_shot_compand_fg_exec(
         eff_strides,
         Rev0DitherScale::Uniform,
     )?;
-    let use_dither = r64_perm_opt.is_some();
-    let mut fg_recon_raw: Vec<u64> = Vec::with_capacity(n);
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            0 <= i <= n,
-            fdt.is_float_spec(),
-            q_perm@.len() == n,
-            1 <= b_bits <= 16,
-            drop <= 52,
-            1 <= q_knee < (1u64 << 44),
-            use_dither == opt_r64.is_some(),
-            match r64_perm_opt {
-                Some(rv) => rv@.len() == n && opt_r64 == Some(rv@),
-                None => opt_r64.is_none(),
-            },
-            fg_recon_raw@.len() == i,
-            forall|k: int| 0 <= k < i ==> #[trigger] fg_recon_raw@[k] == compand_dither_recon_raw_spec(
-                fdt,
-                q_perm@[k],
-                scale_sub_bits,
-                b_bits,
-                drop,
-                q_knee,
-                x_knee_raw,
-                use_dither,
-                match opt_r64 {
-                    Some(rv) => rv[k],
-                    None => 0u64,
-                },
-            ),
-        decreases n - i,
-    {
-        let r64 = match r64_perm_opt {
-            Some(rv) => rv[i],
-            None => 0u64,
-        };
-        let rec = compand_dither_recon_raw(
-            fdt,
-            q_perm[i],
-            scale_sub_bits,
-            b_bits,
-            drop,
-            q_knee,
-            x_knee_raw,
-            use_dither,
-            r64,
-        );
-        fg_recon_raw.push(rec);
-        i += 1;
-    }
+    let fg_recon_raw: Vec<u64> = match r64_perm_opt {
+        Some(mut rv) => {
+            let ghost orig_rv = rv@;
+            let mut i: usize = 0;
+            while i < n
+                invariant
+                    0 <= i <= n,
+                    fdt.is_float_spec(),
+                    q_perm@.len() == n,
+                    1 <= b_bits <= 16,
+                    drop <= 52,
+                    1 <= q_knee < (1u64 << 44),
+                    orig_rv.len() == n,
+                    rv@.len() == n,
+                    opt_r64 == Some(orig_rv),
+                    forall|k: int| i <= k < n ==> rv@[k] == orig_rv[k],
+                    forall|k: int| 0 <= k < i ==> #[trigger] rv@[k] == compand_dither_recon_raw_spec(
+                        fdt,
+                        q_perm@[k],
+                        scale_sub_bits,
+                        b_bits,
+                        drop,
+                        q_knee,
+                        x_knee_raw,
+                        true,
+                        orig_rv[k],
+                    ),
+                decreases n - i,
+            {
+                let rec = compand_dither_recon_raw(
+                    fdt,
+                    q_perm[i],
+                    scale_sub_bits,
+                    b_bits,
+                    drop,
+                    q_knee,
+                    x_knee_raw,
+                    true,
+                    rv[i],
+                );
+                rv.set(i, rec);
+                i += 1;
+            }
+            rv
+        }
+        None => {
+            let mut out: Vec<u64> = Vec::with_capacity(n);
+            let mut i: usize = 0;
+            while i < n
+                invariant
+                    0 <= i <= n,
+                    fdt.is_float_spec(),
+                    q_perm@.len() == n,
+                    1 <= b_bits <= 16,
+                    drop <= 52,
+                    1 <= q_knee < (1u64 << 44),
+                    opt_r64.is_none(),
+                    out@.len() == i,
+                    forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == compand_dither_recon_raw_spec(
+                        fdt,
+                        q_perm@[k],
+                        scale_sub_bits,
+                        b_bits,
+                        drop,
+                        q_knee,
+                        x_knee_raw,
+                        false,
+                        0u64,
+                    ),
+                decreases n - i,
+            {
+                let rec = compand_dither_recon_raw(
+                    fdt,
+                    q_perm[i],
+                    scale_sub_bits,
+                    b_bits,
+                    drop,
+                    q_knee,
+                    x_knee_raw,
+                    false,
+                    0u64,
+                );
+                out.push(rec);
+                i += 1;
+            }
+            out
+        }
+    };
     proof {
+        let use_dither = opt_r64.is_some();
         assert(fg_recon_raw@ =~= Seq::new(n as nat, |k: int| {
             let r64 = match opt_r64 {
                 Some(rv) => rv[k],
@@ -8821,7 +9123,7 @@ fn decode_lossy_int_uniform_fg_ext_exec(
     dt: Rev0Dtype,
     step: u64,
     fg_valid: &[bool],
-    r64_perm_opt: &Option<Vec<u64>>,
+    r64_perm_opt: Option<Vec<u64>>,
     want_wide: bool,
 ) -> (res: Result<(Vec<u64>, Option<Rev0WideTriplet>), LpcodecError>)
     requires
@@ -8921,7 +9223,7 @@ fn decode_lossy_int_uniform_fg_ext_exec(
     if dt.is_float() || step < 3 {
         return Err(LpcodecError::InvalidHeader("invalid int_uniform spec"));
     }
-    let ghost opt_r64 = match r64_perm_opt {
+    let ghost opt_r64 = match &r64_perm_opt {
         Some(rv) => Some(rv@),
         None => None,
     };
@@ -8964,7 +9266,7 @@ fn decode_lossy_int_uniform_fg_ext_exec(
         decreases n - i0,
     {
         if fg_valid[i0] {
-            match r64_perm_opt {
+            match &r64_perm_opt {
                 Some(r64s) => {
                     let d = dither_int_mulhi64(r64s[i0], step);
                     d_vec.push(d);
@@ -9009,28 +9311,57 @@ fn decode_lossy_int_uniform_fg_ext_exec(
         eff_strides,
         Rev0DitherScale::Uniform,
     )?;
-    let mut fg_recon_raw: Vec<u64> = Vec::with_capacity(n);
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            0 <= i <= n,
-            dt.is_canonical_spec(),
-            !dt.is_float_spec(),
-            q_perm@.len() == n,
-            d_vec@.len() == n,
-            fg_recon_raw@.len() == i,
-            forall|k: int| 0 <= k < i ==> #[trigger] fg_recon_raw@[k] == int_dither_recon_rev0_spec(
-                dt,
-                q_perm@[k],
-                step,
-                d_vec@[k],
-            ),
-        decreases n - i,
-    {
-        fg_recon_raw.push(int_dither_recon_rev0(dt, q_perm[i], step, d_vec[i]));
-        i += 1;
-    }
-    let wide_opt: Option<Rev0WideTriplet> = if want_wide && r64_perm_opt.is_some() {
+    let has_r64 = r64_perm_opt.is_some();
+    let fg_recon_raw: Vec<u64> = match r64_perm_opt {
+        Some(mut rv) => {
+            let mut i: usize = 0;
+            while i < n
+                invariant
+                    0 <= i <= n,
+                    dt.is_canonical_spec(),
+                    !dt.is_float_spec(),
+                    q_perm@.len() == n,
+                    d_vec@.len() == n,
+                    rv@.len() == n,
+                    forall|k: int| 0 <= k < i ==> #[trigger] rv@[k] == int_dither_recon_rev0_spec(
+                        dt,
+                        q_perm@[k],
+                        step,
+                        d_vec@[k],
+                    ),
+                decreases n - i,
+            {
+                rv.set(i, int_dither_recon_rev0(dt, q_perm[i], step, d_vec[i]));
+                i += 1;
+            }
+            rv
+        }
+        None => {
+            let mut out: Vec<u64> = Vec::with_capacity(n);
+            let mut i: usize = 0;
+            while i < n
+                invariant
+                    0 <= i <= n,
+                    dt.is_canonical_spec(),
+                    !dt.is_float_spec(),
+                    q_perm@.len() == n,
+                    d_vec@.len() == n,
+                    out@.len() == i,
+                    forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == int_dither_recon_rev0_spec(
+                        dt,
+                        q_perm@[k],
+                        step,
+                        d_vec@[k],
+                    ),
+                decreases n - i,
+            {
+                out.push(int_dither_recon_rev0(dt, q_perm[i], step, d_vec[i]));
+                i += 1;
+            }
+            out
+        }
+    };
+    let wide_opt: Option<Rev0WideTriplet> = if want_wide && has_r64 {
         let mut hw: Vec<u64> = Vec::with_capacity(n);
         let mut lw: Vec<u64> = Vec::with_capacity(n);
         let mut hiw: Vec<u64> = Vec::with_capacity(n);
@@ -9123,7 +9454,7 @@ fn decode_lossy_int_uniform_fg_exec(
     dt: Rev0Dtype,
     step: u64,
     fg_valid: &[bool],
-    r64_perm_opt: &Option<Vec<u64>>,
+    r64_perm_opt: Option<Vec<u64>>,
 ) -> (res: Result<Vec<u64>, LpcodecError>)
     requires
         old(reader).wf(),
@@ -9258,7 +9589,7 @@ fn decode_lossy_float_abs_fg_exec(
     scale_sub_bits: u64,
     b_bits: u32,
     fg_valid: &[bool],
-    r64_perm_opt: &Option<Vec<u64>>,
+    r64_perm_opt: Option<Vec<u64>>,
 ) -> (res: Result<Vec<u64>, LpcodecError>)
     requires
         old(reader).wf(),
@@ -9327,7 +9658,7 @@ fn decode_lossy_float_abs_fg_exec(
     if b_bits == 0 || b_bits > 16 {
         return Err(LpcodecError::InvalidHeader("invalid float_abs b_bits"));
     }
-    let ghost opt_r64 = match r64_perm_opt {
+    let ghost opt_r64 = match &r64_perm_opt {
         Some(rv) => Some(rv@),
         None => None,
     };
@@ -9359,7 +9690,7 @@ fn decode_lossy_float_abs_fg_exec(
         decreases n - i0,
     {
         if fg_valid[i0] {
-            match r64_perm_opt {
+            match &r64_perm_opt {
                 Some(r64s) => {
                     let u_odd = dither_dyadic_odd_rev0(r64s[i0], b_bits);
                     u_q8_perm.push(dyadic_u_odd_to_q8_rev0(u_odd, b_bits));
@@ -9394,43 +9725,61 @@ fn decode_lossy_float_abs_fg_exec(
         eff_strides,
         Rev0DitherScale::Uniform,
     )?;
-    let mut fg_recon_raw: Vec<u64> = Vec::with_capacity(n);
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            0 <= i <= n,
-            fdt.is_float_spec(),
-            1 <= b_bits <= 16,
-            q_perm@.len() == n,
-            match r64_perm_opt {
-                Some(rv) => rv@.len() == n && opt_r64 == Some(rv@),
-                None => opt_r64.is_none(),
-            },
-            fg_recon_raw@.len() == i,
-            forall|k: int| 0 <= k < i ==> #[trigger] fg_recon_raw@[k] == (match opt_r64 {
-                Some(rv) => float_abs_dither_recon_rev0_spec(
-                    fdt,
-                    q_perm@[k],
-                    scale_sub_bits,
-                    b_bits,
-                    rv[k],
-                ),
-                None => float_abs_no_dither_recon_rev0_spec(
-                    fdt,
-                    q_perm@[k],
-                    scale_sub_bits,
-                    b_bits,
-                ),
-            }),
-        decreases n - i,
-    {
-        let rec = match r64_perm_opt {
-            Some(rv) => float_abs_dither_recon_rev0(fdt, q_perm[i], scale_sub_bits, b_bits, rv[i]),
-            None => float_abs_no_dither_recon_rev0(fdt, q_perm[i], scale_sub_bits, b_bits),
-        };
-        fg_recon_raw.push(rec);
-        i += 1;
-    }
+    let fg_recon_raw: Vec<u64> = match r64_perm_opt {
+        Some(mut rv) => {
+            let ghost orig_rv = rv@;
+            let mut i: usize = 0;
+            while i < n
+                invariant
+                    0 <= i <= n,
+                    fdt.is_float_spec(),
+                    1 <= b_bits <= 16,
+                    q_perm@.len() == n,
+                    orig_rv.len() == n,
+                    rv@.len() == n,
+                    opt_r64 == Some(orig_rv),
+                    forall|k: int| i <= k < n ==> rv@[k] == orig_rv[k],
+                    forall|k: int| 0 <= k < i ==> #[trigger] rv@[k] == float_abs_dither_recon_rev0_spec(
+                        fdt,
+                        q_perm@[k],
+                        scale_sub_bits,
+                        b_bits,
+                        orig_rv[k],
+                    ),
+                decreases n - i,
+            {
+                let rec = float_abs_dither_recon_rev0(fdt, q_perm[i], scale_sub_bits, b_bits, rv[i]);
+                rv.set(i, rec);
+                i += 1;
+            }
+            rv
+        }
+        None => {
+            let mut out: Vec<u64> = Vec::with_capacity(n);
+            let mut i: usize = 0;
+            while i < n
+                invariant
+                    0 <= i <= n,
+                    fdt.is_float_spec(),
+                    1 <= b_bits <= 16,
+                    q_perm@.len() == n,
+                    opt_r64.is_none(),
+                    out@.len() == i,
+                    forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == float_abs_no_dither_recon_rev0_spec(
+                        fdt,
+                        q_perm@[k],
+                        scale_sub_bits,
+                        b_bits,
+                    ),
+                decreases n - i,
+            {
+                let rec = float_abs_no_dither_recon_rev0(fdt, q_perm[i], scale_sub_bits, b_bits);
+                out.push(rec);
+                i += 1;
+            }
+            out
+        }
+    };
     proof {
         assert(fg_recon_raw@ =~= Seq::new(n as nat, |k: int| match opt_r64 {
             Some(rv) => float_abs_dither_recon_rev0_spec(
@@ -10252,7 +10601,7 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
     axis: usize,
     steps: &[u64],
     fg_valid: &[bool],
-    r64_perm_opt: &Option<Vec<u64>>,
+    r64_perm_opt: Option<Vec<u64>>,
     want_wide: bool,
 ) -> (res: Result<(Vec<u64>, Option<Rev0WideTriplet>), LpcodecError>)
     requires
@@ -10393,7 +10742,7 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
         step_inv40.push(inv40_for_step_rev0(steps[si]));
         si += 1;
     }
-    let ghost opt_r64 = match r64_perm_opt {
+    let ghost opt_r64 = match &r64_perm_opt {
         Some(rv) => Some(rv@),
         None => None,
     };
@@ -10444,7 +10793,7 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
     {
         let st = elem_steps[i0];
         if fg_valid[i0] && st >= 3 {
-            match r64_perm_opt {
+            match &r64_perm_opt {
                 Some(r64s) => {
                     let d = dither_int_mulhi64(r64s[i0], st);
                     let gi = perm_gidx[i0];
@@ -10497,36 +10846,73 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
         eff_strides,
         Rev0DitherScale::Uniform,
     )?;
-    let mut fg_recon_raw: Vec<u64> = Vec::with_capacity(n);
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            0 <= i <= n,
-            dt.is_canonical_spec(),
-            !dt.is_float_spec(),
-            q_perm@.len() == n,
-            elem_steps@.len() == n,
-            d_vec@.len() == n,
-            fg_recon_raw@.len() == i,
-            forall|k: int| 0 <= k < i ==> #[trigger] fg_recon_raw@[k] == ({
-                let st = elem_steps@[k];
+    let has_r64 = r64_perm_opt.is_some();
+    let fg_recon_raw: Vec<u64> = match r64_perm_opt {
+        Some(mut rv) => {
+            let mut i: usize = 0;
+            while i < n
+                invariant
+                    0 <= i <= n,
+                    dt.is_canonical_spec(),
+                    !dt.is_float_spec(),
+                    q_perm@.len() == n,
+                    elem_steps@.len() == n,
+                    d_vec@.len() == n,
+                    rv@.len() == n,
+                    forall|k: int| 0 <= k < i ==> #[trigger] rv@[k] == ({
+                        let st = elem_steps@[k];
+                        if st <= 1 {
+                            int_signed_to_raw_rev0_spec(dt, q_perm@[k])
+                        } else {
+                            int_dither_recon_rev0_spec(dt, q_perm@[k], st, d_vec@[k])
+                        }
+                    }),
+                decreases n - i,
+            {
+                let st = elem_steps[i];
                 if st <= 1 {
-                    int_signed_to_raw_rev0_spec(dt, q_perm@[k])
+                    rv.set(i, int_signed_to_raw_rev0(dt, q_perm[i]));
                 } else {
-                    int_dither_recon_rev0_spec(dt, q_perm@[k], st, d_vec@[k])
+                    rv.set(i, int_dither_recon_rev0(dt, q_perm[i], st, d_vec[i]));
                 }
-            }),
-        decreases n - i,
-    {
-        let st = elem_steps[i];
-        if st <= 1 {
-            fg_recon_raw.push(int_signed_to_raw_rev0(dt, q_perm[i]));
-        } else {
-            fg_recon_raw.push(int_dither_recon_rev0(dt, q_perm[i], st, d_vec[i]));
+                i += 1;
+            }
+            rv
         }
-        i += 1;
-    }
-    let wide_opt: Option<Rev0WideTriplet> = if want_wide && r64_perm_opt.is_some() {
+        None => {
+            let mut out: Vec<u64> = Vec::with_capacity(n);
+            let mut i: usize = 0;
+            while i < n
+                invariant
+                    0 <= i <= n,
+                    dt.is_canonical_spec(),
+                    !dt.is_float_spec(),
+                    q_perm@.len() == n,
+                    elem_steps@.len() == n,
+                    d_vec@.len() == n,
+                    out@.len() == i,
+                    forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == ({
+                        let st = elem_steps@[k];
+                        if st <= 1 {
+                            int_signed_to_raw_rev0_spec(dt, q_perm@[k])
+                        } else {
+                            int_dither_recon_rev0_spec(dt, q_perm@[k], st, d_vec@[k])
+                        }
+                    }),
+                decreases n - i,
+            {
+                let st = elem_steps[i];
+                if st <= 1 {
+                    out.push(int_signed_to_raw_rev0(dt, q_perm[i]));
+                } else {
+                    out.push(int_dither_recon_rev0(dt, q_perm[i], st, d_vec[i]));
+                }
+                i += 1;
+            }
+            out
+        }
+    };
+    let wide_opt: Option<Rev0WideTriplet> = if want_wide && has_r64 {
         Some(build_wide_triplet_var_steps_exec(
             n,
             dt,
@@ -10565,7 +10951,7 @@ fn decode_lossy_exact_slices_int_fg_exec(
     axis: usize,
     steps: &[u64],
     fg_valid: &[bool],
-    r64_perm_opt: &Option<Vec<u64>>,
+    r64_perm_opt: Option<Vec<u64>>,
 ) -> (res: Result<Vec<u64>, LpcodecError>)
     requires
         old(reader).wf(),
@@ -10845,7 +11231,7 @@ fn decode_lossy_exact_slices_float_fg_exec(
     axis: usize,
     scales: &[Option<(u64, u32)>],
     fg_valid: &[bool],
-    r64_perm_opt: &Option<Vec<u64>>,
+    r64_perm_opt: Option<Vec<u64>>,
 ) -> (res: Result<Vec<u64>, LpcodecError>)
     requires
         old(reader).wf(),
@@ -10926,7 +11312,7 @@ fn decode_lossy_exact_slices_float_fg_exec(
     }
     let perm_gidx = gather_perm_slice_gidx_rev0(origin, clipped, perm, axis, scales.len(), n)?;
     let elem_scales = map_gidx_to_scales_exec(perm_gidx.as_slice(), scales, n)?;
-    let ghost opt_r64 = match r64_perm_opt {
+    let ghost opt_r64 = match &r64_perm_opt {
         Some(rv) => Some(rv@),
         None => None,
     };
@@ -10963,7 +11349,7 @@ fn decode_lossy_exact_slices_float_fg_exec(
     {
         let u_i: i64 = if fg_valid[i0] {
             let sc_i = elem_scales[i0];
-            match (sc_i, r64_perm_opt) {
+            match (sc_i, &r64_perm_opt) {
                 (Some((_, b)), Some(r64s)) => {
                     let u_odd = dither_dyadic_odd_rev0(r64s[i0], b);
                     dyadic_u_odd_to_q8_rev0(u_odd, b)
@@ -10999,43 +11385,72 @@ fn decode_lossy_exact_slices_float_fg_exec(
         eff_strides,
         Rev0DitherScale::Uniform,
     )?;
-    let mut fg_recon_raw: Vec<u64> = Vec::with_capacity(n);
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            0 <= i <= n,
-            fdt.is_float_spec(),
-            q_perm@.len() == n,
-            elem_scales@.len() == n,
-            forall|k: int| 0 <= k < n ==> match #[trigger] elem_scales@[k] {
-                Some((_, b)) => 1 <= b <= 16,
-                None => true,
-            },
-            match r64_perm_opt {
-                Some(rv) => rv@.len() == n && opt_r64 == Some(rv@),
-                None => opt_r64.is_none(),
-            },
-            fg_recon_raw@.len() == i,
-            forall|k: int| 0 <= k < i ==> #[trigger] fg_recon_raw@[k] == (match elem_scales@[k] {
-                None => 0u64,
-                Some((sb, b)) => match opt_r64 {
-                    Some(rv) => float_abs_dither_recon_rev0_spec(fdt, q_perm@[k], sb, b, rv[k]),
-                    None => float_abs_no_dither_recon_rev0_spec(fdt, q_perm@[k], sb, b),
-                },
-            }),
-        decreases n - i,
-    {
-        let sc_i = elem_scales[i];
-        let rec: u64 = match sc_i {
-            None => 0u64,
-            Some((sb, b)) => match r64_perm_opt {
-                Some(rv) => float_abs_dither_recon_rev0(fdt, q_perm[i], sb, b, rv[i]),
-                None => float_abs_no_dither_recon_rev0(fdt, q_perm[i], sb, b),
-            },
-        };
-        fg_recon_raw.push(rec);
-        i += 1;
-    }
+    let fg_recon_raw: Vec<u64> = match r64_perm_opt {
+        Some(mut rv) => {
+            let ghost orig_rv = rv@;
+            let mut i: usize = 0;
+            while i < n
+                invariant
+                    0 <= i <= n,
+                    fdt.is_float_spec(),
+                    q_perm@.len() == n,
+                    elem_scales@.len() == n,
+                    forall|k: int| 0 <= k < n ==> match #[trigger] elem_scales@[k] {
+                        Some((_, b)) => 1 <= b <= 16,
+                        None => true,
+                    },
+                    orig_rv.len() == n,
+                    rv@.len() == n,
+                    opt_r64 == Some(orig_rv),
+                    forall|k: int| i <= k < n ==> rv@[k] == orig_rv[k],
+                    forall|k: int| 0 <= k < i ==> #[trigger] rv@[k] == (match elem_scales@[k] {
+                        None => 0u64,
+                        Some((sb, b)) => float_abs_dither_recon_rev0_spec(fdt, q_perm@[k], sb, b, orig_rv[k]),
+                    }),
+                decreases n - i,
+            {
+                let sc_i = elem_scales[i];
+                let rec: u64 = match sc_i {
+                    None => 0u64,
+                    Some((sb, b)) => float_abs_dither_recon_rev0(fdt, q_perm[i], sb, b, rv[i]),
+                };
+                rv.set(i, rec);
+                i += 1;
+            }
+            rv
+        }
+        None => {
+            let mut out: Vec<u64> = Vec::with_capacity(n);
+            let mut i: usize = 0;
+            while i < n
+                invariant
+                    0 <= i <= n,
+                    fdt.is_float_spec(),
+                    q_perm@.len() == n,
+                    elem_scales@.len() == n,
+                    forall|k: int| 0 <= k < n ==> match #[trigger] elem_scales@[k] {
+                        Some((_, b)) => 1 <= b <= 16,
+                        None => true,
+                    },
+                    opt_r64.is_none(),
+                    out@.len() == i,
+                    forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == (match elem_scales@[k] {
+                        None => 0u64,
+                        Some((sb, b)) => float_abs_no_dither_recon_rev0_spec(fdt, q_perm@[k], sb, b),
+                    }),
+                decreases n - i,
+            {
+                let sc_i = elem_scales[i];
+                let rec: u64 = match sc_i {
+                    None => 0u64,
+                    Some((sb, b)) => float_abs_no_dither_recon_rev0(fdt, q_perm[i], sb, b),
+                };
+                out.push(rec);
+                i += 1;
+            }
+            out
+        }
+    };
     proof {
         assert(fg_recon_raw@ =~= Seq::new(n as nat, |k: int| match elem_scales@[k] {
             None => 0u64,
@@ -11369,7 +11784,7 @@ fn decode_lossy_smooth_knot_int_fg_ext_exec(
     knots: &[u8],
     base_half: u64,
     fg_valid: &[bool],
-    r64_perm_opt: &Option<Vec<u64>>,
+    r64_perm_opt: Option<Vec<u64>>,
     want_wide: bool,
 ) -> (res: Result<(Vec<u64>, Option<Rev0WideTriplet>), LpcodecError>)
     requires
@@ -11500,7 +11915,7 @@ fn decode_lossy_smooth_knot_int_fg_ext_exec(
     let q4_levels = eval_subchunk_knot_levels_perm_rev0(
         axis_modes, knot_shape, knots, origin, clipped, perm, n,
     )?;
-    let ghost opt_r64 = match r64_perm_opt {
+    let ghost opt_r64 = match &r64_perm_opt {
         Some(rv) => Some(rv@),
         None => None,
     };
@@ -11548,7 +11963,7 @@ fn decode_lossy_smooth_knot_int_fg_ext_exec(
         let st = int_q4_step(dt, base_half, q4_levels[i0]);
         elem_steps.push(st);
         if fg_valid[i0] && st >= 3 {
-            match r64_perm_opt {
+            match &r64_perm_opt {
                 Some(r64s) => {
                     let d = dither_int_mulhi64(r64s[i0], st);
                     d_vec.push(d);
@@ -11607,36 +12022,73 @@ fn decode_lossy_smooth_knot_int_fg_ext_exec(
         eff_strides,
         scale,
     )?;
-    let mut fg_recon_raw: Vec<u64> = Vec::with_capacity(n);
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            0 <= i <= n,
-            dt.is_canonical_spec(),
-            !dt.is_float_spec(),
-            q_perm@.len() == n,
-            elem_steps@.len() == n,
-            d_vec@.len() == n,
-            fg_recon_raw@.len() == i,
-            forall|k: int| 0 <= k < i ==> #[trigger] fg_recon_raw@[k] == ({
-                let st = elem_steps@[k];
+    let has_r64 = r64_perm_opt.is_some();
+    let fg_recon_raw: Vec<u64> = match r64_perm_opt {
+        Some(mut rv) => {
+            let mut i: usize = 0;
+            while i < n
+                invariant
+                    0 <= i <= n,
+                    dt.is_canonical_spec(),
+                    !dt.is_float_spec(),
+                    q_perm@.len() == n,
+                    elem_steps@.len() == n,
+                    d_vec@.len() == n,
+                    rv@.len() == n,
+                    forall|k: int| 0 <= k < i ==> #[trigger] rv@[k] == ({
+                        let st = elem_steps@[k];
+                        if st <= 1 {
+                            int_signed_to_raw_rev0_spec(dt, q_perm@[k])
+                        } else {
+                            int_dither_recon_rev0_spec(dt, q_perm@[k], st, d_vec@[k])
+                        }
+                    }),
+                decreases n - i,
+            {
+                let st = elem_steps[i];
                 if st <= 1 {
-                    int_signed_to_raw_rev0_spec(dt, q_perm@[k])
+                    rv.set(i, int_signed_to_raw_rev0(dt, q_perm[i]));
                 } else {
-                    int_dither_recon_rev0_spec(dt, q_perm@[k], st, d_vec@[k])
+                    rv.set(i, int_dither_recon_rev0(dt, q_perm[i], st, d_vec[i]));
                 }
-            }),
-        decreases n - i,
-    {
-        let st = elem_steps[i];
-        if st <= 1 {
-            fg_recon_raw.push(int_signed_to_raw_rev0(dt, q_perm[i]));
-        } else {
-            fg_recon_raw.push(int_dither_recon_rev0(dt, q_perm[i], st, d_vec[i]));
+                i += 1;
+            }
+            rv
         }
-        i += 1;
-    }
-    let wide_opt: Option<Rev0WideTriplet> = if want_wide && r64_perm_opt.is_some() {
+        None => {
+            let mut out: Vec<u64> = Vec::with_capacity(n);
+            let mut i: usize = 0;
+            while i < n
+                invariant
+                    0 <= i <= n,
+                    dt.is_canonical_spec(),
+                    !dt.is_float_spec(),
+                    q_perm@.len() == n,
+                    elem_steps@.len() == n,
+                    d_vec@.len() == n,
+                    out@.len() == i,
+                    forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == ({
+                        let st = elem_steps@[k];
+                        if st <= 1 {
+                            int_signed_to_raw_rev0_spec(dt, q_perm@[k])
+                        } else {
+                            int_dither_recon_rev0_spec(dt, q_perm@[k], st, d_vec@[k])
+                        }
+                    }),
+                decreases n - i,
+            {
+                let st = elem_steps[i];
+                if st <= 1 {
+                    out.push(int_signed_to_raw_rev0(dt, q_perm[i]));
+                } else {
+                    out.push(int_dither_recon_rev0(dt, q_perm[i], st, d_vec[i]));
+                }
+                i += 1;
+            }
+            out
+        }
+    };
+    let wide_opt: Option<Rev0WideTriplet> = if want_wide && has_r64 {
         Some(build_wide_triplet_var_steps_exec(
             n,
             dt,
@@ -11677,7 +12129,7 @@ fn decode_lossy_smooth_knot_int_fg_exec(
     knots: &[u8],
     base_half: u64,
     fg_valid: &[bool],
-    r64_perm_opt: &Option<Vec<u64>>,
+    r64_perm_opt: Option<Vec<u64>>,
 ) -> (res: Result<Vec<u64>, LpcodecError>)
     requires
         old(reader).wf(),
@@ -11851,7 +12303,7 @@ fn decode_lossy_smooth_knot_float_fg_exec(
     base_sbits: u64,
     b_bits: u32,
     fg_valid: &[bool],
-    r64_perm_opt: &Option<Vec<u64>>,
+    r64_perm_opt: Option<Vec<u64>>,
 ) -> (res: Result<Vec<u64>, LpcodecError>)
     requires
         old(reader).wf(),
@@ -11939,7 +12391,7 @@ fn decode_lossy_smooth_knot_float_fg_exec(
     )?;
     let m = mantissa_bits(fdt);
     let r0_q4: u8 = ((base_sbits >> (m - 4)) & 15) as u8;
-    let ghost opt_r64 = match r64_perm_opt {
+    let ghost opt_r64 = match &r64_perm_opt {
         Some(rv) => Some(rv@),
         None => None,
     };
@@ -11972,7 +12424,7 @@ fn decode_lossy_smooth_knot_float_fg_exec(
         decreases n - i0,
     {
         if fg_valid[i0] {
-            match r64_perm_opt {
+            match &r64_perm_opt {
                 Some(r64s) => {
                     let u_odd = dither_dyadic_odd_rev0(r64s[i0], b_bits);
                     u_q8_perm.push(dyadic_u_odd_to_q8_rev0(u_odd, b_bits));
@@ -12016,39 +12468,64 @@ fn decode_lossy_smooth_knot_float_fg_exec(
         eff_strides,
         scale,
     )?;
-    let mut fg_recon_raw: Vec<u64> = Vec::with_capacity(n);
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            0 <= i <= n,
-            dt.is_canonical_spec(),
-            dt.is_float_spec(),
-            fdt.is_float_spec(),
-            1 <= b_bits <= 16,
-            q_perm@.len() == n,
-            q4_levels@.len() == n,
-            match r64_perm_opt {
-                Some(rv) => rv@.len() == n && opt_r64 == Some(rv@),
-                None => opt_r64.is_none(),
-            },
-            fg_recon_raw@.len() == i,
-            forall|k: int| 0 <= k < i ==> #[trigger] fg_recon_raw@[k] == ({
-                let sb = float_q4_sbits_spec(dt, base_sbits, q4_levels@[k]);
-                match opt_r64 {
-                    Some(rv) => float_abs_dither_recon_rev0_spec(fdt, q_perm@[k], sb, b_bits, rv[k]),
-                    None => float_abs_no_dither_recon_rev0_spec(fdt, q_perm@[k], sb, b_bits),
-                }
-            }),
-        decreases n - i,
-    {
-        let sb = float_q4_sbits(dt, base_sbits, q4_levels[i]);
-        let rec = match r64_perm_opt {
-            Some(rv) => float_abs_dither_recon_rev0(fdt, q_perm[i], sb, b_bits, rv[i]),
-            None => float_abs_no_dither_recon_rev0(fdt, q_perm[i], sb, b_bits),
-        };
-        fg_recon_raw.push(rec);
-        i += 1;
-    }
+    let fg_recon_raw: Vec<u64> = match r64_perm_opt {
+        Some(mut rv) => {
+            let ghost orig_rv = rv@;
+            let mut i: usize = 0;
+            while i < n
+                invariant
+                    0 <= i <= n,
+                    dt.is_canonical_spec(),
+                    dt.is_float_spec(),
+                    fdt.is_float_spec(),
+                    1 <= b_bits <= 16,
+                    q_perm@.len() == n,
+                    q4_levels@.len() == n,
+                    orig_rv.len() == n,
+                    rv@.len() == n,
+                    opt_r64 == Some(orig_rv),
+                    forall|k: int| i <= k < n ==> rv@[k] == orig_rv[k],
+                    forall|k: int| 0 <= k < i ==> #[trigger] rv@[k] == ({
+                        let sb = float_q4_sbits_spec(dt, base_sbits, q4_levels@[k]);
+                        float_abs_dither_recon_rev0_spec(fdt, q_perm@[k], sb, b_bits, orig_rv[k])
+                    }),
+                decreases n - i,
+            {
+                let sb = float_q4_sbits(dt, base_sbits, q4_levels[i]);
+                let rec = float_abs_dither_recon_rev0(fdt, q_perm[i], sb, b_bits, rv[i]);
+                rv.set(i, rec);
+                i += 1;
+            }
+            rv
+        }
+        None => {
+            let mut out: Vec<u64> = Vec::with_capacity(n);
+            let mut i: usize = 0;
+            while i < n
+                invariant
+                    0 <= i <= n,
+                    dt.is_canonical_spec(),
+                    dt.is_float_spec(),
+                    fdt.is_float_spec(),
+                    1 <= b_bits <= 16,
+                    q_perm@.len() == n,
+                    q4_levels@.len() == n,
+                    opt_r64.is_none(),
+                    out@.len() == i,
+                    forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == ({
+                        let sb = float_q4_sbits_spec(dt, base_sbits, q4_levels@[k]);
+                        float_abs_no_dither_recon_rev0_spec(fdt, q_perm@[k], sb, b_bits)
+                    }),
+                decreases n - i,
+            {
+                let sb = float_q4_sbits(dt, base_sbits, q4_levels[i]);
+                let rec = float_abs_no_dither_recon_rev0(fdt, q_perm[i], sb, b_bits);
+                out.push(rec);
+                i += 1;
+            }
+            out
+        }
+    };
     proof {
         assert(fg_recon_raw@ =~= Seq::new(n as nat, |k: int| {
             let sb = float_q4_sbits_spec(dt, base_sbits, q4_levels@[k]);
@@ -12325,7 +12802,7 @@ pub(crate) fn decode_lossy_lp_subchunk_ext_rev0(
     valid_range: ResolvedValidRange,
     allow_lossy_bg: bool,
     cat_dict: &Option<Rev0CategoricalDict>,
-    r64_perm_opt: &Option<Vec<u64>>,
+    r64_perm_opt: Option<Vec<u64>>,
     want_wide: bool,
 ) -> (res: Result<(Vec<u64>, Option<Rev0WideTriplet>), LpcodecError>)
     requires
@@ -12473,6 +12950,7 @@ pub(crate) fn decode_lossy_lp_subchunk_ext_rev0(
         allow_lossy_bg,
         cat_dict,
     )?;
+    let has_active_dither = r64_perm_opt.is_some();
     let (fg_recon_raw, wide_opt): (Vec<u64>, Option<Rev0WideTriplet>) = match spec {
         Rev0LossySpec::FloatRel { keepbits, .. } => (
             decode_lossy_float_rel_fg_exec(
@@ -12623,9 +13101,9 @@ pub(crate) fn decode_lossy_lp_subchunk_ext_rev0(
         nodata,
         cat_dict,
         valid_range,
-        r64_perm_opt.is_some(),
+        has_active_dither,
         &masks,
-        fg_recon_raw.as_slice(),
+        fg_recon_raw,
     )?;
     Ok((out, wide_opt))
 }
@@ -12645,7 +13123,7 @@ pub(crate) fn decode_lossy_lp_subchunk_rev0(
     valid_range: ResolvedValidRange,
     allow_lossy_bg: bool,
     cat_dict: &Option<Rev0CategoricalDict>,
-    r64_perm_opt: &Option<Vec<u64>>,
+    r64_perm_opt: Option<Vec<u64>>,
 ) -> (res: Result<Vec<u64>, LpcodecError>)
     requires
         old(reader).wf(),
@@ -13889,7 +14367,7 @@ pub(crate) fn decode_one_subchunk_ext_rev0(
                     hdr.valid_range,
                     hdr.allow_lossy_bg,
                     &hdr.cat_dict,
-                    &r64_perm_opt,
+                    r64_perm_opt,
                     want_wide,
                 )?
             } else {

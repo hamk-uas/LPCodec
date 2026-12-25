@@ -691,36 +691,37 @@ pub open spec fn invert_int_gcd_scale_rev0_spec(
     })
 }
 
-/// Division-free & `i128`-free `IntMult` inverse `sign_extend(base + q * mult, eff_width)`.
+/// Division-free & `i128`-free `IntMult` inverse `sign_extend(base + q * mult, eff_width)` in place.
 pub(crate) fn invert_int_gcd_scale_rev0(
-    q_vals: &[i64],
+    q_vals: &mut Vec<i64>,
     valid: &[bool],
     base: i64,
     mult: u64,
     eff_width: u32,
-) -> (out: Vec<i64>)
+)
     requires
-        valid@.len() == q_vals@.len(),
+        valid@.len() == old(q_vals)@.len(),
         1 <= eff_width <= 64,
     ensures
-        out@.len() == q_vals@.len(),
-        out@ =~= invert_int_gcd_scale_rev0_spec(q_vals@, valid@, base, mult, eff_width),
+        final(q_vals)@.len() == old(q_vals)@.len(),
+        final(q_vals)@ =~= invert_int_gcd_scale_rev0_spec(old(q_vals)@, valid@, base, mult, eff_width),
 {
     let n = q_vals.len();
+    let ghost orig = q_vals@;
     #[cfg_attr(verus_only, verifier::truncate)]
     let base_u = base as u64;
-    let mut out: Vec<i64> = Vec::with_capacity(n);
     let mut i: usize = 0;
     while i < n
         invariant
             0 <= i <= n,
-            n == q_vals@.len(),
+            n == orig.len(),
+            q_vals@.len() == n,
             valid@.len() == n,
             base_u == base as u64,
             1 <= eff_width <= 64,
-            out@.len() == i,
-            forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == (if valid@[k] {
-                let qu: u64 = q_vals@[k] as u64;
+            forall|k: int| i <= k < n ==> q_vals@[k] == orig[k],
+            forall|k: int| 0 <= k < i ==> #[trigger] q_vals@[k] == (if valid@[k] {
+                let qu: u64 = orig[k] as u64;
                 let prod: u64 = (((qu as int) * (mult as int)) % 0x1_0000_0000_0000_0000int) as u64;
                 let sum: u64 = (((base_u as int) + (prod as int)) % 0x1_0000_0000_0000_0000int) as u64;
                 sign_extend_spec(sum, eff_width)
@@ -733,13 +734,12 @@ pub(crate) fn invert_int_gcd_scale_rev0(
             #[cfg_attr(verus_only, verifier::truncate)]
             let qu = q_vals[i] as u64;
             let v_u = base_u.wrapping_add(qu.wrapping_mul(mult));
-            out.push(sign_extend(v_u, eff_width));
+            q_vals.set(i, sign_extend(v_u, eff_width));
         } else {
-            out.push(0i64);
+            q_vals.set(i, 0i64);
         }
         i = i + 1;
     }
-    out
 }
 
 pub open spec fn channel_ref_idx_bits_rev0_spec(c: usize) -> u32 {

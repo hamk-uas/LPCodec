@@ -3010,6 +3010,260 @@ pub fn extract_subchunk_raw_verified(
     Ok(out)
 }
 
+/// Compute verified `(row_len, row_g_starts)` for a tile so strip-mined validators can scan
+/// each contiguous inner row `(k = r * row_len + j, g = row_g_starts[r] + j)` without
+/// allocating a full-chunk decoded buffer or recomputing N-D coordinates per element.
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(80))]
+pub(crate) fn compute_tile_row_starts_verified(
+    full_shape: &[usize],
+    full_strides: &[usize],
+    origin: &[usize],
+    sc_shape: &[usize],
+    total_elems: usize,
+) -> (res: Result<(usize, Vec<usize>), LpcodecError>)
+    requires
+        tile_valid_spec(full_shape@, full_strides@, origin@, sc_shape@, total_elems),
+    ensures
+        res.is_ok(),
+        match res {
+            Ok((row_len, row_g_starts)) => {
+                let n_tile = shape_prod_spec(sc_shape@, sc_shape@.len() as int);
+                row_len >= 1
+                && (row_g_starts@.len() as nat) * (row_len as nat) == n_tile
+                && (forall|r: int| #![trigger row_g_starts@[r]] 0 <= r < row_g_starts@.len() ==> (
+                    (row_g_starts@[r] as nat) + (row_len as nat) <= (total_elems as nat)
+                    && (forall|j: int| 0 <= j < row_len ==>
+                        #[trigger] tile_global_idx(
+                            full_shape@,
+                            origin@,
+                            sc_shape@,
+                            ((r * (row_len as int) + j) as nat),
+                        ) == (row_g_starts@[r] as nat) + (j as nat))
+                ))
+            }
+            Err(_) => false,
+        },
+{
+    let ndim = full_shape.len();
+    let ghost strides_nat = Seq::new(ndim as nat, |d: int| full_strides@[d] as nat);
+    let ghost origin_nat = Seq::new(ndim as nat, |d: int| origin@[d] as nat);
+    proof {
+        reveal(tile_valid_spec);
+        lemma_shape_prod_eq_suffix_prod(sc_shape@);
+        assert forall|d: int| 0 <= d < ndim implies #[trigger] sc_shape@[d] <= full_shape@[d] by {
+            assert(sc_shape@[d] >= 1);
+        };
+        lemma_suffix_prod_mono_pointwise(sc_shape@, full_shape@, 0);
+        lemma_suffix_prod_pos(sc_shape@, 0);
+    }
+    let n = crate::decoder::shape_product_checked(sc_shape)?;
+    let mut coord: Vec<usize> = Vec::with_capacity(ndim);
+    let mut ci: usize = 0;
+    while ci < ndim
+        invariant
+            0 <= ci <= ndim,
+            coord@.len() == ci,
+            forall|i: int| 0 <= i < ci ==> coord@[i] == 0usize,
+        decreases ndim - ci,
+    {
+        coord.push(0);
+        ci += 1;
+    }
+
+    let mut cur_off = compute_origin_offset(full_shape, full_strides, origin, sc_shape, total_elems)?;
+    let ghost base_off: nat = cur_off as nat;
+    proof {
+        lemma_dot_from_zeros(ndim as nat, strides_nat, 0);
+        assert(Seq::new(ndim as nat, |i: int| coord@[i] as nat) =~= Seq::new(ndim as nat, |_i: int| 0nat));
+        assert forall|i: int| 0 <= i < ndim implies coord_at(0nat, sc_shape@, i) == 0nat by {
+            assert(sc_shape@[i] >= 1);
+            lemma_suffix_prod_pos(sc_shape@, i + 1);
+            assert(0nat / shape_suffix_prod(sc_shape@, i + 1) == 0nat);
+        };
+    }
+
+    if ndim >= 1 && sc_shape[ndim - 1] >= 2 && full_strides[ndim - 1] == 1 && n % sc_shape[ndim - 1] == 0 {
+        let last = sc_shape[ndim - 1];
+        let row_count = n / last;
+        proof {
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(n as int, last as int);
+            assert((row_count as nat) * (last as nat) == n as nat) by (nonlinear_arith)
+                requires n as int == (last as int) * (row_count as int) + ((n as int) % (last as int)),
+                         n % last == 0;
+        }
+        let mut row_g_starts: Vec<usize> = Vec::with_capacity(row_count);
+        let mut r: usize = 0;
+        let mut row_base: usize = 0;
+        while r < row_count
+            invariant
+                0 <= r <= row_count,
+                (row_count as nat) * (last as nat) == n as nat,
+                row_base as nat == (r as nat) * (last as nat),
+                row_base <= n,
+                last >= 2,
+                ndim >= 1,
+                n as nat == shape_prod_spec(sc_shape@, sc_shape@.len() as int),
+                n as nat == shape_suffix_prod(sc_shape@, 0),
+                ndim == full_shape@.len(),
+                origin@.len() == ndim,
+                coord@.len() == ndim,
+                coord@[ndim - 1] == 0usize,
+                full_strides@.len() == ndim,
+                sc_shape@.len() == ndim,
+                last == sc_shape@[ndim - 1],
+                full_strides@[ndim - 1] == 1usize,
+                strides_nat =~= Seq::new(ndim as nat, |i: int| full_strides@[i] as nat),
+                origin_nat =~= Seq::new(ndim as nat, |i: int| origin@[i] as nat),
+                base_off == dot_from(origin_nat, strides_nat, 0),
+                cur_off as nat == base_off + dot_from(Seq::new(ndim as nat, |i: int| coord@[i] as nat), strides_nat, 0),
+                tile_valid_spec(full_shape@, full_strides@, origin@, sc_shape@, total_elems),
+                total_elems as nat == shape_suffix_prod(full_shape@, 0),
+                forall|d: int| 0 <= d < ndim ==> #[trigger] full_strides@[d] as nat == shape_suffix_prod(full_shape@, d + 1),
+                forall|d: int| 0 <= d < ndim ==> #[trigger] sc_shape@[d] >= 1 && (origin@[d] as nat) + (sc_shape@[d] as nat) <= (full_shape@[d] as nat),
+                r < row_count ==> forall|i: int| 0 <= i < ndim ==> coord@[i] < sc_shape@[i] && coord@[i] as nat == coord_at(row_base as nat, sc_shape@, i),
+                row_g_starts@.len() == r,
+                forall|rr: int| #![trigger row_g_starts@[rr]] 0 <= rr < r ==> (
+                    (row_g_starts@[rr] as nat) + (last as nat) <= (total_elems as nat)
+                    && (forall|j: int| 0 <= j < last ==>
+                        #[trigger] tile_global_idx(
+                            full_shape@,
+                            origin@,
+                            sc_shape@,
+                            ((rr * (last as int) + j) as nat),
+                        ) == (row_g_starts@[rr] as nat) + (j as nat))
+                ),
+            decreases row_count - r,
+        {
+            proof {
+                assert(((r + 1) as nat) * (last as nat) == (row_base as nat) + (last as nat)
+                    && (row_base as nat) + (last as nat) <= (n as nat)
+                    && ((r + 1 < row_count) <==> ((row_base as nat) + (last as nat) < (n as nat)))) by (nonlinear_arith)
+                    requires r < row_count, (row_count as nat) * (last as nat) == n as nat,
+                             row_base as nat == (r as nat) * (last as nat), last >= 2;
+                let c0 = Seq::new(ndim as nat, |i: int| coord@[i] as nat);
+                assert(c0 =~= Seq::new(ndim as nat, |i: int| coord_at(row_base as nat, sc_shape@, i)));
+                assert(strides_nat =~= Seq::new(ndim as nat, |i: int| shape_suffix_prod(full_shape@, i + 1)));
+                assert forall|j: int| 0 <= j < last implies (
+                    (cur_off as nat) + (j as nat) < (total_elems as nat)
+                    && #[trigger] tile_global_idx(
+                        full_shape@,
+                        origin@,
+                        sc_shape@,
+                        ((r * (last as int) + j) as nat),
+                    ) == (cur_off as nat) + (j as nat)
+                ) by {
+                    let k_nat: nat = (row_base + (j as usize)) as nat;
+                    lemma_coord_at_row_col(sc_shape@, strides_nat, r as nat, j as nat);
+                    let cj = Seq::new(ndim as nat, |i: int| coord_at(k_nat, sc_shape@, i));
+                    assert(strides_nat[ndim - 1] == 1nat && (j as nat) * 1nat == (j as nat));
+                    lemma_dot_from_add(origin_nat, cj, strides_nat, 0);
+                    assert(Seq::new(ndim as nat, |i: int| origin_nat[i] + cj[i])
+                        =~= tile_global_coord(origin@, sc_shape@, k_nat));
+                    assert(tile_global_idx(full_shape@, origin@, sc_shape@, k_nat) == (cur_off as nat) + (j as nat));
+                    lemma_tile_global_idx_props(full_shape@, origin@, sc_shape@, k_nat);
+                };
+                let j_last: int = (last - 1) as int;
+                let _ = tile_global_idx(full_shape@, origin@, sc_shape@, ((r * (last as int) + j_last) as nat));
+                assert((cur_off as nat) + (last as nat) <= (total_elems as nat));
+            }
+            row_g_starts.push(cur_off);
+            if r + 1 < row_count {
+                if ndim < 2 {
+                    proof {
+                        assert(ndim == 1);
+                        assert(shape_suffix_prod(sc_shape@, 0) == (sc_shape@[0] as nat) * 1nat);
+                        assert(n == last);
+                        assert(row_count == 1) by (nonlinear_arith)
+                            requires (row_count as nat) * (last as nat) == n as nat, n == last, last >= 2;
+                        assert(false);
+                    }
+                    return Err(LpcodecError::InvalidConfig("tile row count mismatch"));
+                }
+                step_tile_odometer_outer(
+                    &mut coord,
+                    &mut cur_off,
+                    full_shape,
+                    full_strides,
+                    origin,
+                    sc_shape,
+                    total_elems,
+                    Ghost(r as nat),
+                    Ghost(n as nat),
+                    Ghost(base_off),
+                )?;
+            }
+            row_base += last;
+            r += 1;
+        }
+        return Ok((last, row_g_starts));
+    }
+
+    // Fallback (0D or `sc_shape[ndim - 1] == 1`): `row_len = 1`, one entry per tile element.
+    let mut row_g_starts: Vec<usize> = Vec::with_capacity(n);
+    let mut k: usize = 0;
+    while k < n
+        invariant
+            0 <= k <= n,
+            n as nat == shape_prod_spec(sc_shape@, sc_shape@.len() as int),
+            n as nat == shape_suffix_prod(sc_shape@, 0),
+            ndim == full_shape@.len(),
+            origin@.len() == ndim,
+            coord@.len() == ndim,
+            full_strides@.len() == ndim,
+            sc_shape@.len() == ndim,
+            strides_nat =~= Seq::new(ndim as nat, |i: int| full_strides@[i] as nat),
+            origin_nat =~= Seq::new(ndim as nat, |i: int| origin@[i] as nat),
+            base_off == dot_from(origin_nat, strides_nat, 0),
+            cur_off as nat == base_off + dot_from(Seq::new(ndim as nat, |i: int| coord@[i] as nat), strides_nat, 0),
+            tile_valid_spec(full_shape@, full_strides@, origin@, sc_shape@, total_elems),
+            total_elems as nat == shape_suffix_prod(full_shape@, 0),
+            forall|d: int| 0 <= d < ndim ==> #[trigger] full_strides@[d] as nat == shape_suffix_prod(full_shape@, d + 1),
+            forall|d: int| 0 <= d < ndim ==> #[trigger] sc_shape@[d] >= 1 && (origin@[d] as nat) + (sc_shape@[d] as nat) <= (full_shape@[d] as nat),
+            k < n ==> forall|i: int| 0 <= i < ndim ==> coord@[i] < sc_shape@[i] && coord@[i] as nat == coord_at(k as nat, sc_shape@, i),
+            row_g_starts@.len() == k,
+            forall|rr: int| #![trigger row_g_starts@[rr]] 0 <= rr < k ==> (
+                (row_g_starts@[rr] as nat) + 1nat <= (total_elems as nat)
+                && (forall|j: int| 0 <= j < 1 ==>
+                    #[trigger] tile_global_idx(
+                        full_shape@,
+                        origin@,
+                        sc_shape@,
+                        ((rr * 1int + j) as nat),
+                    ) == (row_g_starts@[rr] as nat) + (j as nat))
+            ),
+        decreases n - k,
+    {
+        proof {
+            let c_seq = Seq::new(ndim as nat, |i: int| coord@[i] as nat);
+            assert(c_seq =~= Seq::new(ndim as nat, |i: int| coord_at(k as nat, sc_shape@, i)));
+            lemma_dot_from_add(origin_nat, c_seq, strides_nat, 0);
+            assert(Seq::new(ndim as nat, |i: int| origin_nat[i] + c_seq[i])
+                =~= tile_global_coord(origin@, sc_shape@, k as nat));
+            assert(strides_nat =~= Seq::new(ndim as nat, |i: int| shape_suffix_prod(full_shape@, i + 1)));
+            assert(cur_off as nat == tile_global_idx(full_shape@, origin@, sc_shape@, k as nat));
+            lemma_tile_global_idx_props(full_shape@, origin@, sc_shape@, k as nat);
+        }
+        row_g_starts.push(cur_off);
+        if k + 1 < n {
+            step_tile_odometer(
+                &mut coord,
+                &mut cur_off,
+                full_shape,
+                full_strides,
+                origin,
+                sc_shape,
+                total_elems,
+                Ghost(k as nat),
+                Ghost(n as nat),
+                Ghost(base_off),
+            )?;
+        }
+        k += 1;
+    }
+    Ok((1usize, row_g_starts))
+}
+
 /// Verified bounds-safe scatter of one sub-chunk's raw elements into the C-contiguous output buffer,
 /// with both inside-tile element write guarantees and outside-tile frame preservation!
 pub fn scatter_subchunk_raw_verified(
