@@ -3376,6 +3376,401 @@ pub(crate) fn unpermute_u64_checked(
     Ok(dst)
 }
 
+spec fn byte_disjoint_from_strided_col(
+    b: int,
+    dst_start: int,
+    elem_stride: int,
+    bw: int,
+    col: int,
+) -> bool {
+    b < (dst_start + col * elem_stride) * bw
+        || b >= (dst_start + col * elem_stride + 1) * bw
+}
+
+/// Hoisted-dtype strided LE byte writer for `unpermute_and_pack_u64_checked` (`inner_stride >= 1`):
+/// writes `count` elements from `src[src_start..src_start + count]` to `dst` at element indices
+/// `dst_start + col * elem_stride` with zero per-element `match dtype` or multiply overhead.
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(80))]
+fn write_strided_row_le(
+    dst: &mut Vec<u8>,
+    dtype: crate::dtype::Dtype,
+    dst_start: usize,
+    elem_stride: usize,
+    src: &[u64],
+    src_start: usize,
+    count: usize,
+)
+    requires
+        count >= 1,
+        elem_stride >= 1,
+        src_start + count <= src@.len(),
+        ((dst_start as nat) + ((count - 1) as nat) * (elem_stride as nat) + 1nat)
+            * (dtype.byte_width_spec() as nat) <= old(dst)@.len(),
+    ensures
+        final(dst)@.len() == old(dst)@.len(),
+        forall|col: int| 0 <= col < count ==>
+            crate::dtype::le_bytes_to_u64_spec(
+                final(dst)@,
+                dtype,
+                ((dst_start as int) + col * (elem_stride as int)) * (dtype.byte_width_spec() as int),
+            ) == (#[trigger] src@[src_start as int + col] & dtype.width_mask_spec()),
+        forall|b: int| 0 <= b < old(dst)@.len()
+            && (forall|col: int| 0 <= col < count ==>
+                #[trigger] byte_disjoint_from_strided_col(b, dst_start as int, elem_stride as int, dtype.byte_width_spec() as int, col))
+            ==> final(dst)@[b] == old(dst)@[b],
+{
+    let dst_len_u = dst.len();
+    let src_len_u = src.len();
+    let bw = dtype.byte_width();
+    let ghost dst_len = dst@.len();
+    proof {
+        assert((dst_start as nat) * (bw as nat) + (bw as nat) <= (dst_len_u as nat)) by (nonlinear_arith)
+            requires
+                ((dst_start as nat) + ((count - 1) as nat) * (elem_stride as nat) + 1nat) * (bw as nat) <= dst_len_u as nat,
+                count >= 1, elem_stride >= 1, bw >= 1;
+        assert(count >= 2 ==> (elem_stride as nat) * (bw as nat) <= (dst_len_u as nat)) by (nonlinear_arith)
+            requires
+                ((dst_start as nat) + ((count - 1) as nat) * (elem_stride as nat) + 1nat) * (bw as nat) <= dst_len_u as nat,
+                elem_stride >= 1, bw >= 1;
+    }
+    let byte_stride: usize = if count >= 2 { elem_stride * bw } else { 0usize };
+    let mut off: usize = dst_start * bw;
+    match dtype {
+        crate::dtype::Dtype::I8 | crate::dtype::Dtype::U8 => {
+            proof {
+                assert(bw == 1);
+                assert(((dst_start as nat) + ((count - 1) as nat) * (elem_stride as nat) + 1nat) * 1nat
+                    == (dst_start as nat) + ((count - 1) as nat) * (elem_stride as nat) + 1nat);
+                assert((dst_start as nat) * 1nat == dst_start as nat);
+                assert(count >= 2 ==> (elem_stride as nat) * 1nat == elem_stride as nat);
+            }
+            let mut col: usize = 0;
+            while col < count
+                invariant
+                    0 <= col <= count,
+                    count >= 1,
+                    elem_stride >= 1,
+                    matches!(dtype, crate::dtype::Dtype::I8 | crate::dtype::Dtype::U8),
+                    bw == 1,
+                    dst_len == dst_len_u as int,
+                    src_len_u == src@.len(),
+                    src_start + count <= src_len_u,
+                    dst@.len() == dst_len,
+                    count >= 2 ==> byte_stride == elem_stride,
+                    ((dst_start as nat) + ((count - 1) as nat) * (elem_stride as nat) + 1nat) <= dst_len_u as nat,
+                    col < count ==> off as nat == (dst_start as nat) + (col as nat) * (elem_stride as nat),
+                    forall|q: int| 0 <= q < col ==>
+                        crate::dtype::le_bytes_to_u64_spec(dst@, dtype, (dst_start as int) + q * (elem_stride as int))
+                            == (#[trigger] src@[src_start as int + q] & dtype.width_mask_spec()),
+                    forall|b: int| 0 <= b < dst_len
+                        && (forall|q: int| 0 <= q < col ==>
+                            #[trigger] byte_disjoint_from_strided_col(b, dst_start as int, elem_stride as int, 1, q))
+                        ==> dst@[b] == old(dst)@[b],
+                decreases count - col,
+            {
+                proof {
+                    assert((off as nat) < (dst_len_u as nat)) by (nonlinear_arith)
+                        requires col < count, off as nat == (dst_start as nat) + (col as nat) * (elem_stride as nat),
+                                 (dst_start as nat) + ((count - 1) as nat) * (elem_stride as nat) + 1nat <= dst_len_u as nat,
+                                 elem_stride >= 1;
+                }
+                let v = src[src_start + col];
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let b0 = v as u8;
+                let ghost pre = dst@;
+                dst.set(off, b0);
+                proof {
+                    assert((b0 as u64) == (v & 0xFFu64)) by (bit_vector) requires b0 == (v as u8);
+                    assert forall|q: int| 0 <= q < col implies
+                        crate::dtype::le_bytes_to_u64_spec(dst@, dtype, (dst_start as int) + q * (elem_stride as int))
+                            == (#[trigger] src@[src_start as int + q] & dtype.width_mask_spec())
+                    by {
+                        assert(q * (elem_stride as int) < (col as int) * (elem_stride as int)) by (nonlinear_arith)
+                            requires q < col as int, elem_stride >= 1;
+                    };
+                    assert forall|b: int| 0 <= b < dst_len
+                        && (forall|q: int| 0 <= q < (col + 1) as int ==>
+                            #[trigger] byte_disjoint_from_strided_col(b, dst_start as int, elem_stride as int, 1, q))
+                    implies dst@[b] == old(dst)@[b] by {
+                        assert(byte_disjoint_from_strided_col(b, dst_start as int, elem_stride as int, 1, col as int));
+                        assert(b != off as int);
+                        assert(dst@[b] == pre[b]);
+                    };
+                }
+                if col + 1 < count {
+                    proof {
+                        assert(((col + 1) as nat) * (elem_stride as nat) == (col as nat) * (elem_stride as nat) + (elem_stride as nat)
+                            && (off as nat) + (byte_stride as nat) < (dst_len_u as nat)) by (nonlinear_arith)
+                            requires col + 1 < count, byte_stride == elem_stride,
+                                     off as nat == (dst_start as nat) + (col as nat) * (elem_stride as nat),
+                                     (dst_start as nat) + ((count - 1) as nat) * (elem_stride as nat) + 1nat <= dst_len_u as nat;
+                    }
+                    off += byte_stride;
+                }
+                col += 1;
+            }
+        }
+        crate::dtype::Dtype::I16 | crate::dtype::Dtype::U16 | crate::dtype::Dtype::F16 | crate::dtype::Dtype::BF16 => {
+            let mut col: usize = 0;
+            while col < count
+                invariant
+                    0 <= col <= count,
+                    count >= 1,
+                    elem_stride >= 1,
+                    matches!(dtype, crate::dtype::Dtype::I16 | crate::dtype::Dtype::U16 | crate::dtype::Dtype::F16 | crate::dtype::Dtype::BF16),
+                    bw == 2,
+                    dst_len == dst_len_u as int,
+                    src_len_u == src@.len(),
+                    src_start + count <= src_len_u,
+                    dst@.len() == dst_len,
+                    count >= 2 ==> byte_stride == elem_stride * 2,
+                    ((dst_start as nat) + ((count - 1) as nat) * (elem_stride as nat) + 1nat) * 2nat <= dst_len_u as nat,
+                    col < count ==> off as nat == ((dst_start as nat) + (col as nat) * (elem_stride as nat)) * 2nat,
+                    forall|q: int| 0 <= q < col ==>
+                        crate::dtype::le_bytes_to_u64_spec(dst@, dtype, ((dst_start as int) + q * (elem_stride as int)) * 2)
+                            == (#[trigger] src@[src_start as int + q] & dtype.width_mask_spec()),
+                    forall|b: int| 0 <= b < dst_len
+                        && (forall|q: int| 0 <= q < col ==>
+                            #[trigger] byte_disjoint_from_strided_col(b, dst_start as int, elem_stride as int, 2, q))
+                        ==> dst@[b] == old(dst)@[b],
+                decreases count - col,
+            {
+                proof {
+                    assert((off as nat) + 2nat <= (dst_len_u as nat)) by (nonlinear_arith)
+                        requires col < count, off as nat == ((dst_start as nat) + (col as nat) * (elem_stride as nat)) * 2nat,
+                                 ((dst_start as nat) + ((count - 1) as nat) * (elem_stride as nat) + 1nat) * 2nat <= dst_len_u as nat,
+                                 elem_stride >= 1;
+                }
+                let v = src[src_start + col];
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let b0 = v as u8;
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let b1 = (v >> 8) as u8;
+                let ghost pre = dst@;
+                dst.set(off, b0);
+                dst.set(off + 1, b1);
+                proof {
+                    assert(((b0 as u64) | ((b1 as u64) << 8u64)) == (v & 0xFFFFu64)) by (bit_vector)
+                        requires b0 == (v as u8), b1 == ((v >> 8u64) as u8);
+                    assert forall|q: int| 0 <= q < col implies
+                        crate::dtype::le_bytes_to_u64_spec(dst@, dtype, ((dst_start as int) + q * (elem_stride as int)) * 2)
+                            == (#[trigger] src@[src_start as int + q] & dtype.width_mask_spec())
+                    by {
+                        let qo = ((dst_start as int) + q * (elem_stride as int)) * 2;
+                        assert(qo + 2 <= off as int) by (nonlinear_arith)
+                            requires q < col as int, elem_stride >= 1,
+                                     qo == ((dst_start as int) + q * (elem_stride as int)) * 2,
+                                     off as int == ((dst_start as int) + (col as int) * (elem_stride as int)) * 2;
+                        assert(dst@[qo] == pre[qo] && dst@[qo + 1] == pre[qo + 1]);
+                    };
+                    assert forall|b: int| 0 <= b < dst_len
+                        && (forall|q: int| 0 <= q < (col + 1) as int ==>
+                            #[trigger] byte_disjoint_from_strided_col(b, dst_start as int, elem_stride as int, 2, q))
+                    implies dst@[b] == old(dst)@[b] by {
+                        assert(byte_disjoint_from_strided_col(b, dst_start as int, elem_stride as int, 2, col as int));
+                        assert(b < off as int || b >= (off as int) + 2);
+                        assert(dst@[b] == pre[b]);
+                    };
+                }
+                if col + 1 < count {
+                    proof {
+                        assert((((dst_start as nat) + ((col + 1) as nat) * (elem_stride as nat)) * 2nat)
+                            == (off as nat) + (byte_stride as nat)
+                            && (off as nat) + (byte_stride as nat) + 2nat <= (dst_len_u as nat)) by (nonlinear_arith)
+                            requires col + 1 < count, byte_stride == elem_stride * 2,
+                                     off as nat == ((dst_start as nat) + (col as nat) * (elem_stride as nat)) * 2nat,
+                                     ((dst_start as nat) + ((count - 1) as nat) * (elem_stride as nat) + 1nat) * 2nat <= dst_len_u as nat;
+                    }
+                    off += byte_stride;
+                }
+                col += 1;
+            }
+        }
+        crate::dtype::Dtype::I32 | crate::dtype::Dtype::U32 | crate::dtype::Dtype::F32 => {
+            let mut col: usize = 0;
+            while col < count
+                invariant
+                    0 <= col <= count,
+                    count >= 1,
+                    elem_stride >= 1,
+                    matches!(dtype, crate::dtype::Dtype::I32 | crate::dtype::Dtype::U32 | crate::dtype::Dtype::F32),
+                    bw == 4,
+                    dst_len == dst_len_u as int,
+                    src_len_u == src@.len(),
+                    src_start + count <= src_len_u,
+                    dst@.len() == dst_len,
+                    count >= 2 ==> byte_stride == elem_stride * 4,
+                    ((dst_start as nat) + ((count - 1) as nat) * (elem_stride as nat) + 1nat) * 4nat <= dst_len_u as nat,
+                    col < count ==> off as nat == ((dst_start as nat) + (col as nat) * (elem_stride as nat)) * 4nat,
+                    forall|q: int| 0 <= q < col ==>
+                        crate::dtype::le_bytes_to_u64_spec(dst@, dtype, ((dst_start as int) + q * (elem_stride as int)) * 4)
+                            == (#[trigger] src@[src_start as int + q] & dtype.width_mask_spec()),
+                    forall|b: int| 0 <= b < dst_len
+                        && (forall|q: int| 0 <= q < col ==>
+                            #[trigger] byte_disjoint_from_strided_col(b, dst_start as int, elem_stride as int, 4, q))
+                        ==> dst@[b] == old(dst)@[b],
+                decreases count - col,
+            {
+                proof {
+                    assert((off as nat) + 4nat <= (dst_len_u as nat)) by (nonlinear_arith)
+                        requires col < count, off as nat == ((dst_start as nat) + (col as nat) * (elem_stride as nat)) * 4nat,
+                                 ((dst_start as nat) + ((count - 1) as nat) * (elem_stride as nat) + 1nat) * 4nat <= dst_len_u as nat,
+                                 elem_stride >= 1;
+                }
+                let v = src[src_start + col];
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let b0 = v as u8;
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let b1 = (v >> 8) as u8;
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let b2 = (v >> 16) as u8;
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let b3 = (v >> 24) as u8;
+                let ghost pre = dst@;
+                dst.set(off, b0);
+                dst.set(off + 1, b1);
+                dst.set(off + 2, b2);
+                dst.set(off + 3, b3);
+                proof {
+                    assert(((b0 as u64) | ((b1 as u64) << 8u64) | ((b2 as u64) << 16u64) | ((b3 as u64) << 24u64))
+                        == (v & 0xFFFF_FFFFu64)) by (bit_vector)
+                        requires b0 == (v as u8), b1 == ((v >> 8u64) as u8), b2 == ((v >> 16u64) as u8), b3 == ((v >> 24u64) as u8);
+                    assert forall|q: int| 0 <= q < col implies
+                        crate::dtype::le_bytes_to_u64_spec(dst@, dtype, ((dst_start as int) + q * (elem_stride as int)) * 4)
+                            == (#[trigger] src@[src_start as int + q] & dtype.width_mask_spec())
+                    by {
+                        let qo = ((dst_start as int) + q * (elem_stride as int)) * 4;
+                        assert(qo + 4 <= off as int) by (nonlinear_arith)
+                            requires q < col as int, elem_stride >= 1,
+                                     qo == ((dst_start as int) + q * (elem_stride as int)) * 4,
+                                     off as int == ((dst_start as int) + (col as int) * (elem_stride as int)) * 4;
+                        assert(dst@[qo] == pre[qo] && dst@[qo + 1] == pre[qo + 1] && dst@[qo + 2] == pre[qo + 2] && dst@[qo + 3] == pre[qo + 3]);
+                    };
+                    assert forall|b: int| 0 <= b < dst_len
+                        && (forall|q: int| 0 <= q < (col + 1) as int ==>
+                            #[trigger] byte_disjoint_from_strided_col(b, dst_start as int, elem_stride as int, 4, q))
+                    implies dst@[b] == old(dst)@[b] by {
+                        assert(byte_disjoint_from_strided_col(b, dst_start as int, elem_stride as int, 4, col as int));
+                        assert(b < off as int || b >= (off as int) + 4);
+                        assert(dst@[b] == pre[b]);
+                    };
+                }
+                if col + 1 < count {
+                    proof {
+                        assert((((dst_start as nat) + ((col + 1) as nat) * (elem_stride as nat)) * 4nat)
+                            == (off as nat) + (byte_stride as nat)
+                            && (off as nat) + (byte_stride as nat) + 4nat <= (dst_len_u as nat)) by (nonlinear_arith)
+                            requires col + 1 < count, byte_stride == elem_stride * 4,
+                                     off as nat == ((dst_start as nat) + (col as nat) * (elem_stride as nat)) * 4nat,
+                                     ((dst_start as nat) + ((count - 1) as nat) * (elem_stride as nat) + 1nat) * 4nat <= dst_len_u as nat;
+                    }
+                    off += byte_stride;
+                }
+                col += 1;
+            }
+        }
+        crate::dtype::Dtype::I64 | crate::dtype::Dtype::U64 | crate::dtype::Dtype::F64 => {
+            let mut col: usize = 0;
+            while col < count
+                invariant
+                    0 <= col <= count,
+                    count >= 1,
+                    elem_stride >= 1,
+                    matches!(dtype, crate::dtype::Dtype::I64 | crate::dtype::Dtype::U64 | crate::dtype::Dtype::F64),
+                    bw == 8,
+                    dst_len == dst_len_u as int,
+                    src_len_u == src@.len(),
+                    src_start + count <= src_len_u,
+                    dst@.len() == dst_len,
+                    count >= 2 ==> byte_stride == elem_stride * 8,
+                    ((dst_start as nat) + ((count - 1) as nat) * (elem_stride as nat) + 1nat) * 8nat <= dst_len_u as nat,
+                    col < count ==> off as nat == ((dst_start as nat) + (col as nat) * (elem_stride as nat)) * 8nat,
+                    forall|q: int| 0 <= q < col ==>
+                        crate::dtype::le_bytes_to_u64_spec(dst@, dtype, ((dst_start as int) + q * (elem_stride as int)) * 8)
+                            == (#[trigger] src@[src_start as int + q] & dtype.width_mask_spec()),
+                    forall|b: int| 0 <= b < dst_len
+                        && (forall|q: int| 0 <= q < col ==>
+                            #[trigger] byte_disjoint_from_strided_col(b, dst_start as int, elem_stride as int, 8, q))
+                        ==> dst@[b] == old(dst)@[b],
+                decreases count - col,
+            {
+                proof {
+                    assert((off as nat) + 8nat <= (dst_len_u as nat)) by (nonlinear_arith)
+                        requires col < count, off as nat == ((dst_start as nat) + (col as nat) * (elem_stride as nat)) * 8nat,
+                                 ((dst_start as nat) + ((count - 1) as nat) * (elem_stride as nat) + 1nat) * 8nat <= dst_len_u as nat,
+                                 elem_stride >= 1;
+                }
+                let v = src[src_start + col];
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let b0 = v as u8;
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let b1 = (v >> 8) as u8;
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let b2 = (v >> 16) as u8;
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let b3 = (v >> 24) as u8;
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let b4 = (v >> 32) as u8;
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let b5 = (v >> 40) as u8;
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let b6 = (v >> 48) as u8;
+                #[cfg_attr(verus_only, verifier::truncate)]
+                let b7 = (v >> 56) as u8;
+                let ghost pre = dst@;
+                dst.set(off, b0);
+                dst.set(off + 1, b1);
+                dst.set(off + 2, b2);
+                dst.set(off + 3, b3);
+                dst.set(off + 4, b4);
+                dst.set(off + 5, b5);
+                dst.set(off + 6, b6);
+                dst.set(off + 7, b7);
+                proof {
+                    assert(((b0 as u64) | ((b1 as u64) << 8u64) | ((b2 as u64) << 16u64) | ((b3 as u64) << 24u64)
+                        | ((b4 as u64) << 32u64) | ((b5 as u64) << 40u64) | ((b6 as u64) << 48u64) | ((b7 as u64) << 56u64))
+                        == (v & u64::MAX)) by (bit_vector)
+                        requires b0 == (v as u8), b1 == ((v >> 8u64) as u8), b2 == ((v >> 16u64) as u8), b3 == ((v >> 24u64) as u8),
+                                 b4 == ((v >> 32u64) as u8), b5 == ((v >> 40u64) as u8), b6 == ((v >> 48u64) as u8), b7 == ((v >> 56u64) as u8);
+                    assert forall|q: int| 0 <= q < col implies
+                        crate::dtype::le_bytes_to_u64_spec(dst@, dtype, ((dst_start as int) + q * (elem_stride as int)) * 8)
+                            == (#[trigger] src@[src_start as int + q] & dtype.width_mask_spec())
+                    by {
+                        let qo = ((dst_start as int) + q * (elem_stride as int)) * 8;
+                        assert(qo + 8 <= off as int) by (nonlinear_arith)
+                            requires q < col as int, elem_stride >= 1,
+                                     qo == ((dst_start as int) + q * (elem_stride as int)) * 8,
+                                     off as int == ((dst_start as int) + (col as int) * (elem_stride as int)) * 8;
+                        assert(dst@[qo] == pre[qo] && dst@[qo + 1] == pre[qo + 1] && dst@[qo + 2] == pre[qo + 2] && dst@[qo + 3] == pre[qo + 3]
+                            && dst@[qo + 4] == pre[qo + 4] && dst@[qo + 5] == pre[qo + 5] && dst@[qo + 6] == pre[qo + 6] && dst@[qo + 7] == pre[qo + 7]);
+                    };
+                    assert forall|b: int| 0 <= b < dst_len
+                        && (forall|q: int| 0 <= q < (col + 1) as int ==>
+                            #[trigger] byte_disjoint_from_strided_col(b, dst_start as int, elem_stride as int, 8, q))
+                    implies dst@[b] == old(dst)@[b] by {
+                        assert(byte_disjoint_from_strided_col(b, dst_start as int, elem_stride as int, 8, col as int));
+                        assert(b < off as int || b >= (off as int) + 8);
+                        assert(dst@[b] == pre[b]);
+                    };
+                }
+                if col + 1 < count {
+                    proof {
+                        assert((((dst_start as nat) + ((col + 1) as nat) * (elem_stride as nat)) * 8nat)
+                            == (off as nat) + (byte_stride as nat)
+                            && (off as nat) + (byte_stride as nat) + 8nat <= (dst_len_u as nat)) by (nonlinear_arith)
+                            requires col + 1 < count, byte_stride == elem_stride * 8,
+                                     off as nat == ((dst_start as nat) + (col as nat) * (elem_stride as nat)) * 8nat,
+                                     ((dst_start as nat) + ((count - 1) as nat) * (elem_stride as nat) + 1nat) * 8nat <= dst_len_u as nat;
+                    }
+                    off += byte_stride;
+                }
+                col += 1;
+            }
+        }
+    }
+}
+
 /// Fused unpermute + little-endian byte packing (`src: &[u64]` in permuted tile order directly
 /// into `dst: Vec<u8>` in original tile order), eliminating the intermediate `Vec<u64>`
 /// allocation (`128 KiB/tile`) and extra copy pass on every non-identity `dim_order` tile.
@@ -3680,120 +4075,84 @@ pub(crate) fn unpermute_and_pack_u64_checked(
                 }
                 return Err(LpcodecError::InvalidHeader("unpermute_and_pack index out of bounds"));
             }
-            let mut cur_d = dst_idx;
-            let mut col: usize = 0;
-            while col < last
-                invariant
-                    0 <= col <= last,
-                    last >= 2,
-                    row_base + last <= total,
-                    total == src@.len(),
-                    bw == dtype.byte_width_spec(),
-                    dst@.len() == total * bw,
-                    ndim == orig_shape@.len(),
-                    is_valid_perm(perm@, orig_shape@.len()),
-                    perm_shape@.len() == ndim,
-                    perm_shape@ =~= perm_shape_spec(orig_shape@, perm@),
-                    last == perm_shape@[ndim - 1],
-                    pstrides_nat =~= Seq::new(ndim as nat, |i: int| shape_suffix_prod(orig_shape@, perm@[i] as int + 1)),
-                    inner_stride as nat == pstrides_nat[ndim - 1],
-                    (dst_idx as nat) + ((last - 1) as nat) * (inner_stride as nat) < total as nat,
-                    coord@.len() == ndim,
-                    dst_idx as nat == dot_from(Seq::new(ndim as nat, |i: int| coord@[i] as nat), pstrides_nat, 0),
-                    col < last ==> cur_d as nat == (dst_idx as nat) + (col as nat) * (inner_stride as nat),
-                    r_nat * (last as nat) == row_base as nat,
-                    valid_prod == (total as nat == shape_suffix_prod(orig_shape@, 0)
-                        && forall|d: int| 0 <= d < orig_shape@.len() ==> orig_shape@[d] >= 1),
-                    valid_prod ==> (
-                        total as nat == shape_suffix_prod(orig_shape@, 0)
-                        && total as nat == shape_suffix_prod(perm_shape@, 0)
-                        && (forall|i: int| 0 <= i < ndim ==> orig_shape@[i] >= 1)
-                        && (forall|i: int| 0 <= i < ndim ==> coord@[i] < perm_shape@[i] && coord@[i] as nat == coord_at(row_base as nat, perm_shape@, i))
-                        && (forall|j: int| 0 <= j < row_base + col ==>
-                            crate::dtype::le_bytes_to_u64_spec(dst@, dtype, (perm_to_orig_flat(orig_shape@, perm@, j as nat) as int) * (bw as int))
-                                == (src@[j] & dtype.width_mask_spec()))
-                    ),
-                decreases last - col,
-            {
-                proof {
-                    assert((cur_d as nat) < total as nat) by (nonlinear_arith)
-                        requires col < last,
-                                 cur_d as nat == (dst_idx as nat) + (col as nat) * (inner_stride as nat),
-                                 (dst_idx as nat) + ((last - 1) as nat) * (inner_stride as nat) < total as nat;
-                    assert((cur_d as nat) * (bw as nat) + (bw as nat) <= (total as nat) * (bw as nat)) by (nonlinear_arith)
-                        requires (cur_d as nat) < total as nat, bw >= 1;
-                }
-                let ghost pre_dst = dst@;
-                crate::dtype::write_raw_element(&mut dst, dtype, cur_d, src[row_base + col]);
+            if inner_stride == 0 {
                 proof {
                     if valid_prod {
-                        lemma_coord_at_row_col(perm_shape@, pstrides_nat, r_nat, col as nat);
-                        assert(Seq::new(ndim as nat, |i: int| coord@[i] as nat)
-                            =~= Seq::new(ndim as nat, |i: int| coord_at(row_base as nat, perm_shape@, i)));
-                        assert(cur_d as nat == perm_to_orig_flat(orig_shape@, perm@, (row_base + col) as nat));
-                        assert forall|j: int| 0 <= j < row_base + col implies
-                            crate::dtype::le_bytes_to_u64_spec(dst@, dtype, (perm_to_orig_flat(orig_shape@, perm@, j as nat) as int) * (bw as int))
-                                == (src@[j] & dtype.width_mask_spec())
-                        by {
+                        lemma_suffix_prod_pos(orig_shape@, perm@[ndim - 1] as int + 1);
+                        assert(false);
+                    }
+                }
+                return Err(LpcodecError::InvalidHeader("unpermute_and_pack zero stride"));
+            }
+            proof {
+                assert(((dst_idx as nat) + ((last - 1) as nat) * (inner_stride as nat) + 1nat) * (bw as nat) <= (total as nat) * (bw as nat)) by (nonlinear_arith)
+                    requires (dst_idx as nat) + ((last - 1) as nat) * (inner_stride as nat) < total as nat, bw >= 1;
+            }
+            let ghost pre_dst = dst@;
+            write_strided_row_le(&mut dst, dtype, dst_idx, inner_stride, src, row_base, last);
+            proof {
+                if valid_prod {
+                    assert(Seq::new(ndim as nat, |i: int| coord@[i] as nat)
+                        =~= Seq::new(ndim as nat, |i: int| coord_at(row_base as nat, perm_shape@, i)));
+                    assert forall|j: int| 0 <= j < row_base + last implies
+                        crate::dtype::le_bytes_to_u64_spec(dst@, dtype, (perm_to_orig_flat(orig_shape@, perm@, j as nat) as int) * (bw as int))
+                            == (src@[j] & dtype.width_mask_spec())
+                    by {
+                        if j >= row_base {
+                            let col: nat = (j - row_base) as nat;
+                            lemma_coord_at_row_col(perm_shape@, pstrides_nat, r_nat, col);
+                            assert((dst_idx as nat) + col * (inner_stride as nat) == perm_to_orig_flat(orig_shape@, perm@, j as nat));
+                            let _ = src@[row_base + (col as int)];
+                        } else {
                             let pj = perm_to_orig_flat(orig_shape@, perm@, j as nat);
-                            if pj == cur_d as nat {
-                                lemma_perm_to_orig_injective(orig_shape@, perm@, j as nat, (row_base + col) as nat);
-                            }
                             lemma_perm_to_orig_bound(orig_shape@, perm@, j as nat);
-                            assert(((pj as int) * (bw as int) + (bw as int) <= (cur_d as int) * (bw as int))
-                                || ((cur_d as int) * (bw as int) + (bw as int) <= (pj as int) * (bw as int))) by (nonlinear_arith)
-                                requires pj != cur_d as nat, bw >= 1;
                             assert forall|b: int| 0 <= b < bw as int implies
                                 #[trigger] dst@[(pj as int) * (bw as int) + b] == pre_dst[(pj as int) * (bw as int) + b]
                             by {
                                 let idx_b = (pj as int) * (bw as int) + b;
                                 assert(0 <= idx_b < dst@.len()) by (nonlinear_arith)
                                     requires idx_b == (pj as int) * (bw as int) + b, 0 <= pj < total as nat, 0 <= b < bw as int, dst@.len() == total * bw;
-                                assert(idx_b < (cur_d as int) * (bw as int) || idx_b >= (cur_d as int) * (bw as int) + (bw as int));
+                                assert forall|col: int| 0 <= col < last implies
+                                    #[trigger] byte_disjoint_from_strided_col(idx_b, dst_idx as int, inner_stride as int, bw as int, col)
+                                by {
+                                    lemma_coord_at_row_col(perm_shape@, pstrides_nat, r_nat, col as nat);
+                                    let dc: int = (dst_idx as int) + col * (inner_stride as int);
+                                    if (pj as int) == dc {
+                                        lemma_perm_to_orig_injective(orig_shape@, perm@, j as nat, (row_base + (col as usize)) as nat);
+                                    }
+                                    assert((pj as int) != dc);
+                                    assert(idx_b < dc * (bw as int) || idx_b >= (dc + 1) * (bw as int)) by (nonlinear_arith)
+                                        requires idx_b == (pj as int) * (bw as int) + b, (pj as int) != dc, 0 <= b < bw as int, bw >= 1;
+                                };
                             };
-                            assert(crate::dtype::le_bytes_to_u64_spec(dst@, dtype, (pj as int) * (bw as int))
-                                == crate::dtype::le_bytes_to_u64_spec(pre_dst, dtype, (pj as int) * (bw as int))) by {
-                                match dtype {
-                                    crate::dtype::Dtype::I8 | crate::dtype::Dtype::U8 => {
-                                        assert(dst@[(pj as int) * (bw as int) + 0] == pre_dst[(pj as int) * (bw as int) + 0]);
-                                    }
-                                    crate::dtype::Dtype::I16 | crate::dtype::Dtype::U16 | crate::dtype::Dtype::F16 | crate::dtype::Dtype::BF16 => {
-                                        assert(dst@[(pj as int) * (bw as int) + 0] == pre_dst[(pj as int) * (bw as int) + 0]
-                                            && dst@[(pj as int) * (bw as int) + 1] == pre_dst[(pj as int) * (bw as int) + 1]);
-                                    }
-                                    crate::dtype::Dtype::I32 | crate::dtype::Dtype::U32 | crate::dtype::Dtype::F32 => {
-                                        assert(dst@[(pj as int) * (bw as int) + 0] == pre_dst[(pj as int) * (bw as int) + 0]
-                                            && dst@[(pj as int) * (bw as int) + 1] == pre_dst[(pj as int) * (bw as int) + 1]
-                                            && dst@[(pj as int) * (bw as int) + 2] == pre_dst[(pj as int) * (bw as int) + 2]
-                                            && dst@[(pj as int) * (bw as int) + 3] == pre_dst[(pj as int) * (bw as int) + 3]);
-                                    }
-                                    crate::dtype::Dtype::I64 | crate::dtype::Dtype::U64 | crate::dtype::Dtype::F64 => {
-                                        assert(dst@[(pj as int) * (bw as int) + 0] == pre_dst[(pj as int) * (bw as int) + 0]
-                                            && dst@[(pj as int) * (bw as int) + 1] == pre_dst[(pj as int) * (bw as int) + 1]
-                                            && dst@[(pj as int) * (bw as int) + 2] == pre_dst[(pj as int) * (bw as int) + 2]
-                                            && dst@[(pj as int) * (bw as int) + 3] == pre_dst[(pj as int) * (bw as int) + 3]
-                                            && dst@[(pj as int) * (bw as int) + 4] == pre_dst[(pj as int) * (bw as int) + 4]
-                                            && dst@[(pj as int) * (bw as int) + 5] == pre_dst[(pj as int) * (bw as int) + 5]
-                                            && dst@[(pj as int) * (bw as int) + 6] == pre_dst[(pj as int) * (bw as int) + 6]
-                                            && dst@[(pj as int) * (bw as int) + 7] == pre_dst[(pj as int) * (bw as int) + 7]);
-                                    }
+                            match dtype {
+                                crate::dtype::Dtype::I8 | crate::dtype::Dtype::U8 => {
+                                    assert(dst@[(pj as int) * (bw as int) + 0] == pre_dst[(pj as int) * (bw as int) + 0]);
                                 }
-                            };
-                        };
-                    }
+                                crate::dtype::Dtype::I16 | crate::dtype::Dtype::U16 | crate::dtype::Dtype::F16 | crate::dtype::Dtype::BF16 => {
+                                    assert(dst@[(pj as int) * (bw as int) + 0] == pre_dst[(pj as int) * (bw as int) + 0]
+                                        && dst@[(pj as int) * (bw as int) + 1] == pre_dst[(pj as int) * (bw as int) + 1]);
+                                }
+                                crate::dtype::Dtype::I32 | crate::dtype::Dtype::U32 | crate::dtype::Dtype::F32 => {
+                                    assert(dst@[(pj as int) * (bw as int) + 0] == pre_dst[(pj as int) * (bw as int) + 0]
+                                        && dst@[(pj as int) * (bw as int) + 1] == pre_dst[(pj as int) * (bw as int) + 1]
+                                        && dst@[(pj as int) * (bw as int) + 2] == pre_dst[(pj as int) * (bw as int) + 2]
+                                        && dst@[(pj as int) * (bw as int) + 3] == pre_dst[(pj as int) * (bw as int) + 3]);
+                                }
+                                crate::dtype::Dtype::I64 | crate::dtype::Dtype::U64 | crate::dtype::Dtype::F64 => {
+                                    assert(dst@[(pj as int) * (bw as int) + 0] == pre_dst[(pj as int) * (bw as int) + 0]
+                                        && dst@[(pj as int) * (bw as int) + 1] == pre_dst[(pj as int) * (bw as int) + 1]
+                                        && dst@[(pj as int) * (bw as int) + 2] == pre_dst[(pj as int) * (bw as int) + 2]
+                                        && dst@[(pj as int) * (bw as int) + 3] == pre_dst[(pj as int) * (bw as int) + 3]
+                                        && dst@[(pj as int) * (bw as int) + 4] == pre_dst[(pj as int) * (bw as int) + 4]
+                                        && dst@[(pj as int) * (bw as int) + 5] == pre_dst[(pj as int) * (bw as int) + 5]
+                                        && dst@[(pj as int) * (bw as int) + 6] == pre_dst[(pj as int) * (bw as int) + 6]
+                                        && dst@[(pj as int) * (bw as int) + 7] == pre_dst[(pj as int) * (bw as int) + 7]);
+                                }
+                            }
+                        }
+                    };
                 }
-                if col + 1 < last {
-                    proof {
-                        assert(((col + 1) as nat) * (inner_stride as nat)
-                            == (col as nat) * (inner_stride as nat) + (inner_stride as nat)
-                            && (cur_d as nat) + (inner_stride as nat) < total as nat) by (nonlinear_arith)
-                            requires col + 1 < last,
-                                     cur_d as nat == (dst_idx as nat) + (col as nat) * (inner_stride as nat),
-                                     (dst_idx as nat) + ((last - 1) as nat) * (inner_stride as nat) < total as nat;
-                    }
-                    cur_d += inner_stride;
-                }
-                col += 1;
             }
         }
 
