@@ -810,6 +810,11 @@ pub open spec fn orig_to_perm_flat(orig_shape: Seq<usize>, perm: Seq<usize>, i: 
     dot_from(pc, pstrides, 0)
 }
 
+/// Generic pure spec: permute `src` of shape `orig_shape` under permutation `perm`.
+pub open spec fn permute_seq_spec<T>(src: Seq<T>, orig_shape: Seq<usize>, perm: Seq<usize>) -> Seq<T> {
+    Seq::new(src.len(), |j: int| src[perm_to_orig_flat(orig_shape, perm, j as nat) as int])
+}
+
 /// Pure spec: `permute_u64` result on `src` of shape `orig_shape` under permutation `perm`.
 pub open spec fn permute_u64_spec(src: Seq<u64>, orig_shape: Seq<usize>, perm: Seq<usize>) -> Seq<u64> {
     Seq::new(src.len(), |j: int| src[perm_to_orig_flat(orig_shape, perm, j as nat) as int])
@@ -1972,6 +1977,41 @@ pub(crate) fn permute_u64_checked(
             Err(_) => true,
         },
 {
+    let res = permute_copy_checked(src, orig_shape, perm);
+    proof {
+        match &res {
+            Ok(dst) => {
+                if forall|d: int| 0 <= d < orig_shape@.len() ==> orig_shape@[d] >= 1 {
+                    assert(permute_seq_spec(src@, orig_shape@, perm@) =~= permute_u64_spec(src@, orig_shape@, perm@));
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    res
+}
+
+/// Owned `Vec<u8>` permutation that returns `src` directly without allocation
+/// when `perm` is identity (or `ndim <= 1` / `src.is_empty()`).
+pub(crate) fn permute_u8_owned_checked(
+    src: Vec<u8>,
+    orig_shape: &[usize],
+    perm: &[usize],
+) -> (res: Result<Vec<u8>, LpcodecError>)
+    requires
+        is_valid_perm(perm@, orig_shape@.len()),
+        src@.len() as nat == shape_suffix_prod(orig_shape@, 0),
+    ensures
+        (forall|d: int| 0 <= d < orig_shape@.len() ==> orig_shape@[d] >= 1) ==> res.is_ok(),
+        match res {
+            Ok(dst) => {
+                dst@.len() == src@.len()
+                && ((forall|d: int| 0 <= d < orig_shape@.len() ==> orig_shape@[d] >= 1)
+                    ==> dst@ =~= permute_seq_spec(src@, orig_shape@, perm@))
+            }
+            Err(_) => true,
+        },
+{
     let ndim = orig_shape.len();
     let total = src.len();
     let mut is_id = true;
@@ -1989,7 +2029,66 @@ pub(crate) fn permute_u64_checked(
         ii += 1;
     }
     if ndim <= 1 || is_id || total == 0 {
-        let mut copy: Vec<u64> = Vec::with_capacity(total);
+        proof {
+            if total > 0 && forall|d: int| 0 <= d < orig_shape@.len() ==> orig_shape@[d] >= 1 {
+                assert(forall|d: int| 0 <= d < ndim ==> perm@[d] == d) by {
+                    if ndim == 1 {
+                        assert(perm@[0] < 1);
+                    }
+                };
+                assert(perm_shape_spec(orig_shape@, perm@) =~= orig_shape@);
+                assert(Seq::new(ndim as nat, |d: int| shape_suffix_prod(orig_shape@, perm@[d] as int + 1))
+                    =~= Seq::new(ndim as nat, |d: int| shape_suffix_prod(orig_shape@, d + 1)));
+                assert forall|j: int| 0 <= j < total implies src@[j] == permute_seq_spec(src@, orig_shape@, perm@)[j] by {
+                    lemma_mixed_radix_reconstruct(j as nat, orig_shape@, 0);
+                    vstd::arithmetic::div_mod::lemma_small_mod(j as nat, total as nat);
+                    assert(perm_to_orig_flat(orig_shape@, perm@, j as nat) == j as nat);
+                };
+            }
+        }
+        return Ok(src);
+    }
+    permute_copy_checked(src.as_slice(), orig_shape, perm)
+}
+
+pub(crate) fn permute_copy_checked<T: Copy>(
+    src: &[T],
+    orig_shape: &[usize],
+    perm: &[usize],
+) -> (res: Result<Vec<T>, LpcodecError>)
+    requires
+        is_valid_perm(perm@, orig_shape@.len()),
+        src@.len() as nat == shape_suffix_prod(orig_shape@, 0),
+        forall|a: T, b: T| #[trigger] cloned(a, b) ==> a == b,
+    ensures
+        (forall|d: int| 0 <= d < orig_shape@.len() ==> orig_shape@[d] >= 1) ==> res.is_ok(),
+        match res {
+            Ok(dst) => {
+                dst@.len() == src@.len()
+                && ((forall|d: int| 0 <= d < orig_shape@.len() ==> orig_shape@[d] >= 1)
+                    ==> dst@ =~= permute_seq_spec(src@, orig_shape@, perm@))
+            }
+            Err(_) => true,
+        },
+{
+    let ndim = orig_shape.len();
+    let total = src.len();
+    let mut is_id = true;
+    let mut ii: usize = 0;
+    while ii < ndim && is_id
+        invariant
+            0 <= ii <= ndim,
+            perm@.len() == ndim,
+            is_id ==> forall|k: int| 0 <= k < ii ==> perm@[k] == k,
+        decreases ndim - ii,
+    {
+        if perm[ii] != ii {
+            is_id = false;
+        }
+        ii += 1;
+    }
+    if ndim <= 1 || is_id || total == 0 {
+        let mut copy: Vec<T> = Vec::with_capacity(total);
         copy.extend_from_slice(src);
         proof {
             if total > 0 && forall|d: int| 0 <= d < orig_shape@.len() ==> orig_shape@[d] >= 1 {
@@ -2001,7 +2100,7 @@ pub(crate) fn permute_u64_checked(
                 assert(perm_shape_spec(orig_shape@, perm@) =~= orig_shape@);
                 assert(Seq::new(ndim as nat, |d: int| shape_suffix_prod(orig_shape@, perm@[d] as int + 1))
                     =~= Seq::new(ndim as nat, |d: int| shape_suffix_prod(orig_shape@, d + 1)));
-                assert forall|j: int| 0 <= j < total implies copy@[j] == permute_u64_spec(src@, orig_shape@, perm@)[j] by {
+                assert forall|j: int| 0 <= j < total implies copy@[j] == permute_seq_spec(src@, orig_shape@, perm@)[j] by {
                     lemma_mixed_radix_reconstruct(j as nat, orig_shape@, 0);
                     vstd::arithmetic::div_mod::lemma_small_mod(j as nat, total as nat);
                     assert(perm_to_orig_flat(orig_shape@, perm@, j as nat) == j as nat);
@@ -2037,7 +2136,7 @@ pub(crate) fn permute_u64_checked(
         d += 1;
     }
 
-    let mut dst: Vec<u64> = Vec::with_capacity(total);
+    let mut dst: Vec<T> = Vec::with_capacity(total);
     let mut coord: Vec<usize> = Vec::with_capacity(ndim);
     let mut ci: usize = 0;
     while ci < ndim
@@ -2083,6 +2182,7 @@ pub(crate) fn permute_u64_checked(
         while r < row_count
             invariant
                 0 <= r <= row_count,
+                forall|a: T, b: T| #[trigger] cloned(a, b) ==> a == b,
                 (row_count as nat) * (last as nat) == total as nat,
                 row_base as nat == (r as nat) * (last as nat),
                 row_base <= total,
@@ -2133,7 +2233,8 @@ pub(crate) fn permute_u64_checked(
                     return Err(LpcodecError::InvalidHeader("permute row out of bounds"));
                 }
                 let ghost pre_dst = dst@;
-                dst.extend_from_slice(&src[src_idx..src_idx + last]);
+                let sub = &src[src_idx..src_idx + last];
+                dst.extend_from_slice(sub);
                 proof {
                     if forall|i: int| 0 <= i < ndim ==> orig_shape@[i] >= 1 {
                         assert(Seq::new(ndim as nat, |i: int| coord@[i] as nat)
@@ -2147,6 +2248,8 @@ pub(crate) fn permute_u64_checked(
                                 let col: nat = (idx - row_base) as nat;
                                 lemma_coord_at_row_col(perm_shape@, pstrides_nat, r_nat, col);
                                 assert(perm_to_orig_flat(orig_shape@, perm@, idx as nat) == (src_idx as nat) + col);
+                                assert(sub@[col as int] == src@[(src_idx as int) + (col as int)]);
+                                assert(cloned(sub@[col as int], dst@[idx]));
                                 assert(dst@[idx] == src@[(src_idx as int) + (col as int)]);
                             }
                         };

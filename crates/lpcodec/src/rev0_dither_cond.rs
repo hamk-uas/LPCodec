@@ -6001,6 +6001,10 @@ proof fn lemma_advance_coord_loop_frame(
     }
 }
 
+pub(crate) open spec fn u_q8_i16_to_i64_seq(s: Seq<i16>) -> Seq<i64> {
+    Seq::new(s.len(), |k: int| s[k] as i64)
+}
+
 #[cfg_attr(verus_only, verifier::spinoff_prover)]
 #[cfg_attr(verus_only, verifier::rlimit(120))]
 fn decode_dither_pipe_run_uniform_row_exec<'r>(
@@ -6008,7 +6012,7 @@ fn decode_dither_pipe_run_uniform_row_exec<'r>(
     d1_init: PipeBandDecoderRev0<'r>,
     d2_init: PipeBandDecoderRev0<'r>,
     tau: u8,
-    u_q8_perm: &[i64],
+    u_q8_perm: &[i16],
     fg_valid: &[bool],
     eff_shape: &[usize],
     strides: &[usize],
@@ -6047,7 +6051,7 @@ fn decode_dither_pipe_run_uniform_row_exec<'r>(
                     d1_init.spec_view(),
                     d2_init.spec_view(),
                     tau,
-                    u_q8_perm@,
+                    u_q8_i16_to_i64_seq(u_q8_perm@),
                     fg_valid@,
                     eff_shape@,
                     strides@,
@@ -6066,7 +6070,7 @@ fn decode_dither_pipe_run_uniform_row_exec<'r>(
                     d1_init.spec_view(),
                     d2_init.spec_view(),
                     tau,
-                    u_q8_perm@,
+                    u_q8_i16_to_i64_seq(u_q8_perm@),
                     fg_valid@,
                     eff_shape@,
                     strides@,
@@ -6210,11 +6214,11 @@ fn decode_dither_pipe_run_uniform_row_exec<'r>(
             forall|k: int| 0 <= k < m ==> -15 <= #[trigger] a1s@[k] <= 16,
             forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
             decode_dither_pipe_run_spec(
-                bb, st0_0, st1_0, st2_0, tau, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                bb, st0_0, st1_0, st2_0, tau, u_q8_i16_to_i64_seq(u_q8_perm@), fg_valid@, eff_shape@, strides@,
                 Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@, n, m,
             ) == decode_dither_pipe_loop_spec(
                 bb, d0.spec_view(), d1.spec_view(), d2.spec_view(), tau,
-                u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                u_q8_i16_to_i64_seq(u_q8_perm@), fg_valid@, eff_shape@, strides@,
                 Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
                 row_base as nat, n, m, coord@, flat_stages@, q_vals@,
             ),
@@ -6341,20 +6345,20 @@ fn decode_dither_pipe_run_uniform_row_exec<'r>(
                     ) == (sp_c, #[trigger] row_outer_sum@[cc])
                 }),
                 c < row_len ==> decode_dither_pipe_run_spec(
-                    bb, st0_0, st1_0, st2_0, tau, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    bb, st0_0, st1_0, st2_0, tau, u_q8_i16_to_i64_seq(u_q8_perm@), fg_valid@, eff_shape@, strides@,
                     Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@, n, m,
                 ) == decode_dither_pipe_loop_spec(
                     bb, d0.spec_view(), d1.spec_view(), d2.spec_view(), tau,
-                    u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    u_q8_i16_to_i64_seq(u_q8_perm@), fg_valid@, eff_shape@, strides@,
                     Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
                     (row_base + c) as nat, n, m, coord@.update(outer_m as int, c), flat_stages@, q_vals@,
                 ),
                 c == row_len ==> decode_dither_pipe_run_spec(
-                    bb, st0_0, st1_0, st2_0, tau, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    bb, st0_0, st1_0, st2_0, tau, u_q8_i16_to_i64_seq(u_q8_perm@), fg_valid@, eff_shape@, strides@,
                     Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@, n, m,
                 ) == decode_dither_pipe_loop_spec(
                     bb, d0.spec_view(), d1.spec_view(), d2.spec_view(), tau,
-                    u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    u_q8_i16_to_i64_seq(u_q8_perm@), fg_valid@, eff_shape@, strides@,
                     Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
                     (row_base + row_len) as nat, n, m,
                     advance_dither_coord_spec(eff_shape@, coord@.update(outer_m as int, (row_len - 1) as usize), m),
@@ -6384,7 +6388,7 @@ fn decode_dither_pipe_run_uniform_row_exec<'r>(
             };
             let outer_sum_c = row_outer_sum[c];
             let y_hat_q8 = sat_add_i64(outer_sum_c, p_last);
-            let u_q8_i = u_q8_perm[idx];
+            let u_q8_i = u_q8_perm[idx] as i64;
             let (q_hat, dist, fn_b) = uniform_q8_predict_q(y_hat_q8, u_q8_i);
             let ghost coord_c = coord@.update(outer_m as int, c);
             let ghost sp_outer = Seq::new(outer_m as nat, |a: int| row_outer_sp@[a * (row_len as int) + (c as int)]);
@@ -6542,7 +6546,7 @@ fn decode_dither_pipe_run_exec<'r, 'a>(
     d1_init: PipeBandDecoderRev0<'r>,
     d2_init: PipeBandDecoderRev0<'r>,
     tau: u8,
-    u_q8_perm: &[i64],
+    u_q8_perm: &[i16],
     fg_valid: &[bool],
     eff_shape: &[usize],
     strides: &[usize],
@@ -6577,7 +6581,7 @@ fn decode_dither_pipe_run_exec<'r, 'a>(
                     d1_init.spec_view(),
                     d2_init.spec_view(),
                     tau,
-                    u_q8_perm@,
+                    u_q8_i16_to_i64_seq(u_q8_perm@),
                     fg_valid@,
                     eff_shape@,
                     strides@,
@@ -6596,7 +6600,7 @@ fn decode_dither_pipe_run_exec<'r, 'a>(
                     d1_init.spec_view(),
                     d2_init.spec_view(),
                     tau,
-                    u_q8_perm@,
+                    u_q8_i16_to_i64_seq(u_q8_perm@),
                     fg_valid@,
                     eff_shape@,
                     strides@,
@@ -6686,7 +6690,7 @@ fn decode_dither_pipe_run_exec<'r, 'a>(
                 st1_0,
                 st2_0,
                 tau,
-                u_q8_perm@,
+                u_q8_i16_to_i64_seq(u_q8_perm@),
                 fg_valid@,
                 eff_shape@,
                 strides@,
@@ -6702,7 +6706,7 @@ fn decode_dither_pipe_run_exec<'r, 'a>(
                 d1.spec_view(),
                 d2.spec_view(),
                 tau,
-                u_q8_perm@,
+                u_q8_i16_to_i64_seq(u_q8_perm@),
                 fg_valid@,
                 eff_shape@,
                 strides@,
@@ -6746,7 +6750,7 @@ fn decode_dither_pipe_run_exec<'r, 'a>(
                 }
             }
             let pred_tup =
-                eval_scale_predict_q_rev0(scale, idx, n, y_hat_q8, u_q8_perm[idx], elem_dc);
+                eval_scale_predict_q_rev0(scale, idx, n, y_hat_q8, u_q8_perm[idx] as i64, elem_dc);
             let q_hat = pred_tup.0;
             let d_b = pred_tup.1;
             let fn_b = pred_tup.2;
@@ -6791,7 +6795,7 @@ fn decode_dither_pipe_run_exec<'r, 'a>(
             };
             let qi = wrapping_add_i64_exec(q_hat, r_i);
             q_vals.set(idx, qi);
-            let cur_r = eval_scale_recon_y_q8_rev0(scale, idx, n, qi, u_q8_perm[idx], elem_dc);
+            let cur_r = eval_scale_recon_y_q8_rev0(scale, idx, n, qi, u_q8_perm[idx] as i64, elem_dc);
             flat_stages = wf.update_stages(
                 eff_shape,
                 strides,
@@ -6932,7 +6936,7 @@ pub open spec fn decode_dither_pipe_rev0_spec(
 #[cfg_attr(verus_only, verifier::rlimit(80))]
 fn decode_dither_pipe_rev0_exec<'a>(
     reader: &mut BitReader<'_>,
-    u_q8_perm: &[i64],
+    u_q8_perm: &[i16],
     fg_valid: &[bool],
     eff_shape: &[usize],
     strides: &[usize],
@@ -6963,7 +6967,7 @@ fn decode_dither_pipe_rev0_exec<'a>(
                 && decode_dither_pipe_rev0_spec(
                     bytes_bits(old(reader).data_spec()),
                     old(reader).pos() as int,
-                    u_q8_perm@,
+                    u_q8_i16_to_i64_seq(u_q8_perm@),
                     fg_valid@,
                     eff_shape@,
                     strides@,
@@ -6977,7 +6981,7 @@ fn decode_dither_pipe_rev0_exec<'a>(
                 decode_dither_pipe_rev0_spec(
                     bytes_bits(old(reader).data_spec()),
                     old(reader).pos() as int,
-                    u_q8_perm@,
+                    u_q8_i16_to_i64_seq(u_q8_perm@),
                     fg_valid@,
                     eff_shape@,
                     strides@,
@@ -8217,7 +8221,7 @@ pub open spec fn reconstruct_dither_nonpipe_rev0_spec(
 #[cfg_attr(verus_only, verifier::rlimit(120))]
 fn reconstruct_dither_nonpipe_uniform_row_exec(
     res_vec: Vec<i64>,
-    u_q8_perm: &[i64],
+    u_q8_perm: &[i16],
     fg_valid: &[bool],
     eff_shape: &[usize],
     strides: &[usize],
@@ -8247,7 +8251,7 @@ fn reconstruct_dither_nonpipe_uniform_row_exec(
         qv@.len() == u_q8_perm@.len(),
         qv@ == reconstruct_dither_nonpipe_rev0_spec(
             res_vec@,
-            u_q8_perm@,
+            u_q8_i16_to_i64_seq(u_q8_perm@),
             fg_valid@,
             eff_shape@,
             strides@,
@@ -8364,10 +8368,10 @@ fn reconstruct_dither_nonpipe_uniform_row_exec(
             forall|k: int| 0 <= k < row_base ==> q_vals@[k] == ghost_q[k],
             forall|k: int| row_base <= k < n ==> q_vals@[k] == orig_res[k],
             reconstruct_dither_nonpipe_rev0_spec(
-                orig_res, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                orig_res, u_q8_i16_to_i64_seq(u_q8_perm@), fg_valid@, eff_shape@, strides@,
                 Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
             ) == reconstruct_dither_nonpipe_loop_spec(
-                orig_res, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                orig_res, u_q8_i16_to_i64_seq(u_q8_perm@), fg_valid@, eff_shape@, strides@,
                 Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
                 row_base as nat, n, m, coord@, flat_stages@, ghost_q,
             ),
@@ -8492,18 +8496,18 @@ fn reconstruct_dither_nonpipe_uniform_row_exec(
                     ) == (sp_c, #[trigger] row_outer_sum@[cc])
                 }),
                 c < row_len ==> reconstruct_dither_nonpipe_rev0_spec(
-                    orig_res, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    orig_res, u_q8_i16_to_i64_seq(u_q8_perm@), fg_valid@, eff_shape@, strides@,
                     Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
                 ) == reconstruct_dither_nonpipe_loop_spec(
-                    orig_res, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    orig_res, u_q8_i16_to_i64_seq(u_q8_perm@), fg_valid@, eff_shape@, strides@,
                     Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
                     (row_base + c) as nat, n, m, coord@.update(outer_m as int, c), flat_stages@, ghost_q,
                 ),
                 c == row_len ==> reconstruct_dither_nonpipe_rev0_spec(
-                    orig_res, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    orig_res, u_q8_i16_to_i64_seq(u_q8_perm@), fg_valid@, eff_shape@, strides@,
                     Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
                 ) == reconstruct_dither_nonpipe_loop_spec(
-                    orig_res, u_q8_perm@, fg_valid@, eff_shape@, strides@,
+                    orig_res, u_q8_i16_to_i64_seq(u_q8_perm@), fg_valid@, eff_shape@, strides@,
                     Rev0DitherScaleSpec::Uniform, dc.spec_view(), preds@, a1s@,
                     (row_base + row_len) as nat, n, m,
                     advance_dither_coord_spec(eff_shape@, coord@.update(outer_m as int, (row_len - 1) as usize), m),
@@ -8533,7 +8537,7 @@ fn reconstruct_dither_nonpipe_uniform_row_exec(
             };
             let outer_sum_c = row_outer_sum[c];
             let y_hat_q8 = sat_add_i64(outer_sum_c, p_last);
-            let u_q8_i = u_q8_perm[idx];
+            let u_q8_i = u_q8_perm[idx] as i64;
             let (q_hat, _dist, _fn_b) = uniform_q8_predict_q(y_hat_q8, u_q8_i);
             let ghost coord_c = coord@.update(outer_m as int, c);
             let ghost sp_outer = Seq::new(outer_m as nat, |a: int| row_outer_sp@[a * (row_len as int) + (c as int)]);
@@ -8660,7 +8664,7 @@ fn reconstruct_dither_nonpipe_uniform_row_exec(
 #[cfg_attr(verus_only, verifier::rlimit(80))]
 fn reconstruct_dither_nonpipe_rev0_exec<'a>(
     res_vec: Vec<i64>,
-    u_q8_perm: &[i64],
+    u_q8_perm: &[i16],
     fg_valid: &[bool],
     eff_shape: &[usize],
     strides: &[usize],
@@ -8686,7 +8690,7 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
         qv@.len() == u_q8_perm@.len(),
         qv@ == reconstruct_dither_nonpipe_rev0_spec(
             res_vec@,
-            u_q8_perm@,
+            u_q8_i16_to_i64_seq(u_q8_perm@),
             fg_valid@,
             eff_shape@,
             strides@,
@@ -8762,7 +8766,7 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
             forall|k: int| 0 <= k < m ==> dither_axis_pred_wf_spec(#[trigger] preds@[k]),
             reconstruct_dither_nonpipe_rev0_spec(
                 orig_res,
-                u_q8_perm@,
+                u_q8_i16_to_i64_seq(u_q8_perm@),
                 fg_valid@,
                 eff_shape@,
                 strides@,
@@ -8772,7 +8776,7 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
                 a1s@,
             ) == reconstruct_dither_nonpipe_loop_spec(
                 orig_res,
-                u_q8_perm@,
+                u_q8_i16_to_i64_seq(u_q8_perm@),
                 fg_valid@,
                 eff_shape@,
                 strides@,
@@ -8816,11 +8820,11 @@ fn reconstruct_dither_nonpipe_rev0_exec<'a>(
                 }
             }
             let (q_hat, _, _) =
-                eval_scale_predict_q_rev0(scale, idx, n, y_hat_q8, u_q8_perm[idx], elem_dc);
+                eval_scale_predict_q_rev0(scale, idx, n, y_hat_q8, u_q8_perm[idx] as i64, elem_dc);
             let qi = wrapping_add_i64_exec(q_hat, q_vals[idx]);
             q_vals.set(idx, qi);
             proof { ghost_q = ghost_q.update(idx as int, qi); }
-            let cur_r = eval_scale_recon_y_q8_rev0(scale, idx, n, qi, u_q8_perm[idx], elem_dc);
+            let cur_r = eval_scale_recon_y_q8_rev0(scale, idx, n, qi, u_q8_perm[idx] as i64, elem_dc);
             flat_stages = wf.update_stages(
                 eff_shape,
                 strides,
@@ -9053,7 +9057,7 @@ pub open spec fn decode_dither_cond_rev0_spec(
 #[cfg_attr(verus_only, verifier::rlimit(40))]
 pub(crate) fn decode_dither_cond_uniform_rev0(
     reader: &mut BitReader<'_>,
-    u_q8_perm: &[i64],
+    u_q8_perm: &[i16],
     fg_valid: &[bool],
     eff_shape: &[usize],
     strides: &[usize],
@@ -9074,7 +9078,7 @@ pub(crate) fn decode_dither_cond_uniform_rev0(
                 && decode_dither_cond_rev0_spec(
                     bytes_bits(old(reader).data_spec()),
                     old(reader).pos() as int,
-                    u_q8_perm@,
+                    u_q8_i16_to_i64_seq(u_q8_perm@),
                     fg_valid@,
                     eff_shape@,
                     strides@,
@@ -9085,7 +9089,7 @@ pub(crate) fn decode_dither_cond_uniform_rev0(
                 decode_dither_cond_rev0_spec(
                     bytes_bits(old(reader).data_spec()),
                     old(reader).pos() as int,
-                    u_q8_perm@,
+                    u_q8_i16_to_i64_seq(u_q8_perm@),
                     fg_valid@,
                     eff_shape@,
                     strides@,
@@ -9108,7 +9112,7 @@ pub(crate) fn decode_dither_cond_uniform_rev0(
 #[cfg_attr(verus_only, verifier::rlimit(80))]
 pub(crate) fn decode_dither_cond_rev0<'a>(
     reader: &mut BitReader<'_>,
-    u_q8_perm: &[i64],
+    u_q8_perm: &[i16],
     fg_valid: &[bool],
     eff_shape: &[usize],
     strides: &[usize],
@@ -9131,7 +9135,7 @@ pub(crate) fn decode_dither_cond_rev0<'a>(
                 && decode_dither_cond_rev0_spec(
                     bytes_bits(old(reader).data_spec()),
                     old(reader).pos() as int,
-                    u_q8_perm@,
+                    u_q8_i16_to_i64_seq(u_q8_perm@),
                     fg_valid@,
                     eff_shape@,
                     strides@,
@@ -9142,7 +9146,7 @@ pub(crate) fn decode_dither_cond_rev0<'a>(
                 decode_dither_cond_rev0_spec(
                     bytes_bits(old(reader).data_spec()),
                     old(reader).pos() as int,
-                    u_q8_perm@,
+                    u_q8_i16_to_i64_seq(u_q8_perm@),
                     fg_valid@,
                     eff_shape@,
                     strides@,

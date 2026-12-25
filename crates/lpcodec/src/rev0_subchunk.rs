@@ -34,10 +34,11 @@ use crate::float_map::{
 use crate::mask::decode_mask;
 #[cfg(verus_only)]
 use crate::mask::decode_mask_spec;
-use crate::order::{permute_u64_checked, unpermute_u64_checked, DimPlan};
+use crate::order::{permute_u64_checked, permute_u8_owned_checked, unpermute_u64_checked, DimPlan};
 #[cfg(verus_only)]
 use crate::order::{
-    effective_shape_from_seqs_spec, groups_sum, is_valid_perm, permute_u64_spec, unpermute_u64_spec,
+    effective_shape_from_seqs_spec, groups_sum, is_valid_perm, permute_seq_spec, permute_u64_spec,
+    unpermute_u64_spec,
 };
 use crate::rev0_categorical::{
     decode_nd_index_grid, decode_semantic_cat_overlay_rev0, read_ordered_dict_subset,
@@ -55,7 +56,7 @@ use crate::rev0_dither_cond::{
 #[cfg(verus_only)]
 use crate::rev0_dither_cond::{
     decode_dither_cond_rev0_spec, int_dither_recon_rev0_spec, int_dither_recon_wide_rev0_spec,
-    Rev0DitherScaleSpec,
+    u_q8_i16_to_i64_seq, Rev0DitherScaleSpec,
 };
 use crate::rev0_lp_cascade::{
     checked_shape_product_rev0, decode_lp_cascade_rev0, invert_int_gcd_scale_rev0,
@@ -3516,7 +3517,7 @@ fn eval_orig_knot_levels_loop_exec(
     clipped: &[usize],
     clip_strides: &[usize],
     n: usize,
-) -> (res: Result<Vec<u64>, LpcodecError>)
+) -> (res: Result<Vec<u8>, LpcodecError>)
     requires
         clipped@.len() <= 15,
         axis_modes@.len() == clipped@.len(),
@@ -3540,7 +3541,7 @@ fn eval_orig_knot_levels_loop_exec(
                     0,
                     n,
                     Seq::empty(),
-                ) == Some(v@)
+                ) == Some(Seq::new(v@.len(), |i: int| v@[i] as u64))
             }
             Err(_) => {
                 eval_orig_knot_levels_loop_spec(
@@ -3558,8 +3559,8 @@ fn eval_orig_knot_levels_loop_exec(
             }
         },
 {
-    let mut orig_levels: Vec<u64> = Vec::with_capacity(n);
-    proof { assert(orig_levels@ =~= Seq::empty()); }
+    let mut orig_levels: Vec<u8> = Vec::with_capacity(n);
+    proof { assert(Seq::new(orig_levels@.len(), |i: int| orig_levels@[i] as u64) =~= Seq::empty()); }
     let ghost init_s = eval_orig_knot_levels_loop_spec(
         axis_modes@,
         knot_shape@,
@@ -3595,7 +3596,7 @@ fn eval_orig_knot_levels_loop_exec(
                     clip_strides@,
                     idx as nat,
                     n,
-                    orig_levels@,
+                    Seq::new(orig_levels@.len(), |i: int| orig_levels@[i] as u64),
                 ),
             init_s
                 == eval_orig_knot_levels_loop_spec(
@@ -3627,31 +3628,34 @@ fn eval_orig_knot_levels_loop_exec(
                 proof {
                     assert(eval_orig_knot_levels_loop_spec(
                         axis_modes@, knot_shape@, knot_strides@, knots@, origin@, clipped@,
-                        clip_strides@, idx as nat, n, orig_levels@,
+                        clip_strides@, idx as nat, n,
+                        Seq::new(orig_levels@.len(), |i: int| orig_levels@[i] as u64),
                     ).is_none()) by { reveal(eval_orig_knot_levels_loop_spec); };
                 }
                 return Err(e);
             }
         };
-        let ghost pre_o = orig_levels@;
-        orig_levels.push(lv as u64);
+        let ghost pre_o = Seq::new(orig_levels@.len(), |i: int| orig_levels@[i] as u64);
+        orig_levels.push(lv);
         proof {
-            assert(orig_levels@ =~= pre_o.push(lv as u64));
+            let post_o = Seq::new(orig_levels@.len(), |i: int| orig_levels@[i] as u64);
+            assert(post_o =~= pre_o.push(lv as u64));
             assert(eval_orig_knot_levels_loop_spec(
                 axis_modes@, knot_shape@, knot_strides@, knots@, origin@, clipped@,
                 clip_strides@, idx as nat, n, pre_o,
             ) == eval_orig_knot_levels_loop_spec(
                 axis_modes@, knot_shape@, knot_strides@, knots@, origin@, clipped@,
-                clip_strides@, (idx + 1) as nat, n, orig_levels@,
+                clip_strides@, (idx + 1) as nat, n, post_o,
             )) by { reveal(eval_orig_knot_levels_loop_spec); };
         }
         idx += 1;
     }
     proof {
+        let post_o = Seq::new(orig_levels@.len(), |i: int| orig_levels@[i] as u64);
         assert(eval_orig_knot_levels_loop_spec(
             axis_modes@, knot_shape@, knot_strides@, knots@, origin@, clipped@,
-            clip_strides@, n as nat, n, orig_levels@,
-        ) == Some(orig_levels@)) by { reveal(eval_orig_knot_levels_loop_spec); };
+            clip_strides@, n as nat, n, post_o,
+        ) == Some(post_o)) by { reveal(eval_orig_knot_levels_loop_spec); };
     }
     Ok(orig_levels)
 }
@@ -3732,33 +3736,27 @@ pub(crate) fn eval_subchunk_knot_levels_perm_rev0(
         clip_strides.as_slice(),
         n,
     )?;
-    let perm_u64 = permute_tile_u64_rev0(orig_levels.as_slice(), clipped, perm);
-    let out_u8 = truncate_u64_to_u8_vec_rev0(perm_u64.as_slice());
-    Ok(out_u8)
-}
-
-fn truncate_u64_to_u8_vec_rev0(src: &[u64]) -> (out: Vec<u8>)
-    ensures
-        out@ == Seq::new(src@.len(), |i: int| src@[i] as u8),
-{
-    let n = src.len();
-    let mut out: Vec<u8> = Vec::with_capacity(n);
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            0 <= i <= n,
-            n == src@.len(),
-            out@.len() == i,
-            forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == (src@[k] as u8),
-        decreases n - i,
-    {
-        #[cfg_attr(verus_only, verifier::truncate)]
-        let b = src[i] as u8;
-        out.push(b);
-        i += 1;
+    let ghost orig_u8 = orig_levels@;
+    let ghost orig_u64 = Seq::new(orig_u8.len(), |i: int| orig_u8[i] as u64);
+    proof {
+        crate::decoder::lemma_shape_prod_nonzero_all_pos_pub(clipped@, clipped@.len() as int);
+        crate::order::lemma_shape_prod_eq_suffix_prod(clipped@);
     }
-    proof { assert(out@ =~= Seq::new(src@.len(), |i: int| src@[i] as u8)); }
-    out
+    let out_u8 = permute_u8_owned_checked(orig_levels, clipped, perm).unwrap();
+    proof {
+        let perm_u64 = permute_tile_u64_rev0_spec(orig_u64, clipped@, perm@);
+        assert(out_u8@ =~= permute_seq_spec(orig_u8, clipped@, perm@));
+        assert forall|i: int| 0 <= i < out_u8@.len() implies out_u8@[i] == (perm_u64[i] as u8) by {
+            let src_i = crate::order::perm_to_orig_flat(clipped@, perm@, i as nat) as int;
+            crate::order::lemma_perm_to_orig_bound(clipped@, perm@, i as nat);
+            assert(out_u8@[i] == orig_u8[src_i]);
+            assert(perm_u64[i] == orig_u64[src_i]);
+            assert(orig_u64[src_i] == orig_u8[src_i] as u64);
+            assert(((orig_u8[src_i] as u64) as u8) == orig_u8[src_i]);
+        };
+        assert(out_u8@ =~= Seq::new(perm_u64.len(), |i: int| perm_u64[i] as u8));
+    }
+    Ok(out_u8)
 }
 
 #[verifier::opaque]
@@ -6343,6 +6341,8 @@ fn d_to_u_q8_inv40_rev0(d: i64, step: u64, inv40: u64) -> (res: i64)
         ),
     ensures
         res == d_to_u_q8_rev0_spec(d, step),
+        step >= 1 && -((step / 2u64) as int) <= (d as int) && (d as int) <= ((step / 2u64) as int)
+            ==> -128 <= res && res <= 128,
 {
     if step >= 3 && step <= 65_535 {
         let half: i64 = (step / 2u64) as i64;
@@ -6401,17 +6401,49 @@ fn d_to_u_q8_inv40_rev0(d: i64, step: u64, inv40: u64) -> (res: i64)
                 );
                 assert(q as nat == qt);
             }
+            proof {
+                assert(q as nat <= 128nat) by (nonlinear_arith)
+                    requires
+                        step >= 3u64,
+                        mag <= step / 2u64,
+                        q as nat == ((mag as nat) * 256nat) / (step as nat);
+            }
             return if d >= 0 { q as i64 } else { 0i64 - (q as i64) };
         }
     }
     d_to_u_q8_rev0(d, step)
 }
 
+proof fn lemma_d_to_u_q8_rev0_bounds(d: i64, step: u64)
+    requires
+        step >= 1,
+        -((step / 2u64) as int) <= (d as int) && (d as int) <= ((step / 2u64) as int),
+    ensures
+        -128 <= d_to_u_q8_rev0_spec(d, step) && d_to_u_q8_rev0_spec(d, step) <= 128,
+{
+    reveal(d_to_u_q8_rev0_spec);
+    let mag: nat = if d >= 0 { d as nat } else { (-(d as int)) as nat };
+    assert(mag <= (step / 2u64) as nat);
+    let q: nat = (mag * 256nat) / (step as nat);
+    assert(q <= 128nat) by (nonlinear_arith)
+        requires
+            step >= 1u64,
+            mag <= (step / 2u64) as nat,
+            q == (mag * 256nat) / (step as nat);
+}
+
 fn d_to_u_q8_rev0(d: i64, step: u64) -> (res: i64)
     ensures
         res == d_to_u_q8_rev0_spec(d, step),
+        step >= 1 && -((step / 2u64) as int) <= (d as int) && (d as int) <= ((step / 2u64) as int)
+            ==> -128 <= res && res <= 128,
 {
-    proof { reveal(d_to_u_q8_rev0_spec); }
+    proof {
+        reveal(d_to_u_q8_rev0_spec);
+        if step >= 1 && -((step / 2u64) as int) <= (d as int) && (d as int) <= ((step / 2u64) as int) {
+            lemma_d_to_u_q8_rev0_bounds(d, step);
+        }
+    }
     if step == 0 {
         return 0;
     }
@@ -6521,6 +6553,8 @@ fn dyadic_u_odd_to_q8_rev0(u_odd: i64, bb: u32) -> (res: i64)
         1 <= bb <= 16,
     ensures
         res == dyadic_u_odd_to_q8_rev0_spec(u_odd, bb),
+        -((1u64 << bb) as int) < (u_odd as int) && (u_odd as int) < ((1u64 << bb) as int)
+            ==> -128 <= res && res <= 128,
 {
     proof {
         reveal(dyadic_u_odd_to_q8_rev0_spec);
@@ -6530,6 +6564,18 @@ fn dyadic_u_odd_to_q8_rev0(u_odd: i64, bb: u32) -> (res: i64)
     }
     let num: i128 = (u_odd as i128) * 128i128;
     let sh: i128 = num >> bb;
+    proof {
+        assert(
+            (1u32 <= bb && bb <= 16u32
+                && -((1i128 << bb) as i128) < (u_odd as i128)
+                && (u_odd as i128) < ((1i128 << bb) as i128)
+                && num == mul(u_odd as i128, 128i128)
+                && sh == (num >> bb))
+            ==> (-128i128 <= sh && sh <= 128i128)
+        ) by (bit_vector);
+        assert(1u32 <= bb && bb <= 16u32 ==> ((1u64 << bb) as i128) == (1i128 << bb))
+            by (bit_vector);
+    }
     if sh < (i64::MIN as i128) {
         i64::MIN
     } else if sh > (i64::MAX as i128) {
@@ -6553,6 +6599,7 @@ fn dither_dyadic_odd_rev0(r64: u64, bb: u32) -> (u_odd: i64)
         1 <= bb <= 16,
     ensures
         u_odd == dither_dyadic_odd_rev0_spec(r64, bb),
+        -((1u64 << bb) as int) < (u_odd as int) && (u_odd as int) < ((1u64 << bb) as int),
 {
     proof {
         reveal(dither_dyadic_odd_rev0_spec);
@@ -6563,7 +6610,7 @@ fn dither_dyadic_odd_rev0(r64: u64, bb: u32) -> (u_odd: i64)
     let d_u: u64 = r64 & mask;
     proof {
         assert(1u32 <= bb && bb <= 16u32 && mask == sub(1u64 << bb, 1u64) && d_u == (r64 & mask)
-            ==> d_u <= 65535u64 && (1u64 << bb) <= 65536u64)
+            ==> d_u <= mask && d_u <= 65535u64 && (1u64 << bb) <= 65536u64)
             by (bit_vector);
     }
     let two_b: i64 = (1u64 << bb) as i64;
@@ -6583,12 +6630,13 @@ fn dither_dyadic_odd_top_rev0(r64: u64, bb: u32) -> (u_odd: i64)
         1 <= bb <= 16,
     ensures
         u_odd == dither_dyadic_odd_top_rev0_spec(r64, bb),
+        -((1u64 << bb) as int) < (u_odd as int) && (u_odd as int) < ((1u64 << bb) as int),
 {
     proof { reveal(dither_dyadic_odd_top_rev0_spec); }
     let r_top: u64 = r64 >> (64 - bb);
     proof {
         assert(1u32 <= bb && bb <= 16u32 && r_top == (r64 >> sub(64u32, bb))
-            ==> r_top <= 65535u64 && (1u64 << bb) <= 65536u64)
+            ==> r_top < (1u64 << bb) && r_top <= 65535u64 && (1u64 << bb) <= 65536u64)
             by (bit_vector);
     }
     let two_b: i64 = (1u64 << bb) as i64;
@@ -6817,7 +6865,7 @@ pub open spec fn decode_q_adaptive_rev0_spec(
 
 fn decode_q_adaptive_rev0<'a>(
     reader: &mut BitReader<'_>,
-    u_q8_perm: &[i64],
+    u_q8_perm: &[i16],
     fg_valid: &[bool],
     eff_shape: &[usize],
     eff_strides: &[usize],
@@ -6841,7 +6889,7 @@ fn decode_q_adaptive_rev0<'a>(
                 && decode_q_adaptive_rev0_spec(
                     bytes_bits(old(reader).data_spec()),
                     old(reader).pos() as int,
-                    u_q8_perm@,
+                    u_q8_i16_to_i64_seq(u_q8_perm@),
                     fg_valid@,
                     eff_shape@,
                     eff_strides@,
@@ -6852,7 +6900,7 @@ fn decode_q_adaptive_rev0<'a>(
                 decode_q_adaptive_rev0_spec(
                     bytes_bits(old(reader).data_spec()),
                     old(reader).pos() as int,
-                    u_q8_perm@,
+                    u_q8_i16_to_i64_seq(u_q8_perm@),
                     fg_valid@,
                     eff_shape@,
                     eff_strides@,
@@ -8808,7 +8856,7 @@ fn decode_lossy_shot_compand_fg_exec(
         Some(rv) => Some(rv@),
         None => None,
     };
-    let mut u_q8_perm: Vec<i64> = Vec::with_capacity(n);
+    let mut u_q8_perm: Vec<i16> = Vec::with_capacity(n);
     let mut i0: usize = 0;
     while i0 < n
         invariant
@@ -8820,7 +8868,7 @@ fn decode_lossy_shot_compand_fg_exec(
                 None => opt_r64.is_none(),
             },
             u_q8_perm@.len() == i0,
-            forall|k: int| 0 <= k < i0 ==> #[trigger] u_q8_perm@[k] == (
+            forall|k: int| 0 <= k < i0 ==> (#[trigger] u_q8_perm@[k] as i64) == (
                 if fg_valid@[k] {
                     match opt_r64 {
                         Some(r64s) => dyadic_u_odd_to_q8_rev0_spec(
@@ -8846,11 +8894,11 @@ fn decode_lossy_shot_compand_fg_exec(
         } else {
             0i64
         };
-        u_q8_perm.push(u_i);
+        u_q8_perm.push(u_i as i16);
         i0 += 1;
     }
     proof {
-        assert(u_q8_perm@ =~= Seq::new(n as nat, |k: int| {
+        assert(u_q8_i16_to_i64_seq(u_q8_perm@) =~= Seq::new(n as nat, |k: int| {
             if fg_valid@[k] {
                 match opt_r64 {
                     Some(r64s) => dyadic_u_odd_to_q8_rev0_spec(
@@ -9229,7 +9277,7 @@ fn decode_lossy_int_uniform_fg_ext_exec(
     };
     let step_inv40 = inv40_for_step_rev0(step);
     let mut d_vec: Vec<i64> = Vec::with_capacity(n);
-    let mut u_q8_perm: Vec<i64> = Vec::with_capacity(n);
+    let mut u_q8_perm: Vec<i16> = Vec::with_capacity(n);
     let mut i0: usize = 0;
     while i0 < n
         invariant
@@ -9256,7 +9304,7 @@ fn decode_lossy_int_uniform_fg_ext_exec(
                     0i64
                 }
             ),
-            forall|k: int| 0 <= k < i0 ==> #[trigger] u_q8_perm@[k] == (
+            forall|k: int| 0 <= k < i0 ==> (#[trigger] u_q8_perm@[k] as i64) == (
                 if fg_valid@[k] && opt_r64.is_some() {
                     d_to_u_q8_rev0_spec(d_vec@[k], step)
                 } else {
@@ -9270,16 +9318,16 @@ fn decode_lossy_int_uniform_fg_ext_exec(
                 Some(r64s) => {
                     let d = dither_int_mulhi64(r64s[i0], step);
                     d_vec.push(d);
-                    u_q8_perm.push(d_to_u_q8_inv40_rev0(d, step, step_inv40));
+                    u_q8_perm.push(d_to_u_q8_inv40_rev0(d, step, step_inv40) as i16);
                 }
                 None => {
                     d_vec.push(0i64);
-                    u_q8_perm.push(0i64);
+                    u_q8_perm.push(0i16);
                 }
             }
         } else {
             d_vec.push(0i64);
-            u_q8_perm.push(0i64);
+            u_q8_perm.push(0i16);
         }
         i0 += 1;
     }
@@ -9295,7 +9343,7 @@ fn decode_lossy_int_uniform_fg_ext_exec(
     });
     proof {
         assert(d_vec@ =~= d_spec);
-        assert(u_q8_perm@ =~= Seq::new(n as nat, |k: int| {
+        assert(u_q8_i16_to_i64_seq(u_q8_perm@) =~= Seq::new(n as nat, |k: int| {
             if fg_valid@[k] && opt_r64.is_some() {
                 d_to_u_q8_rev0_spec(d_spec[k], step)
             } else {
@@ -9662,7 +9710,7 @@ fn decode_lossy_float_abs_fg_exec(
         Some(rv) => Some(rv@),
         None => None,
     };
-    let mut u_q8_perm: Vec<i64> = Vec::with_capacity(n);
+    let mut u_q8_perm: Vec<i16> = Vec::with_capacity(n);
     let mut i0: usize = 0;
     while i0 < n
         invariant
@@ -9674,7 +9722,7 @@ fn decode_lossy_float_abs_fg_exec(
                 None => opt_r64.is_none(),
             },
             u_q8_perm@.len() == i0,
-            forall|k: int| 0 <= k < i0 ==> #[trigger] u_q8_perm@[k] == (
+            forall|k: int| 0 <= k < i0 ==> (#[trigger] u_q8_perm@[k] as i64) == (
                 if fg_valid@[k] {
                     match opt_r64 {
                         Some(r64s) => dyadic_u_odd_to_q8_rev0_spec(
@@ -9693,17 +9741,17 @@ fn decode_lossy_float_abs_fg_exec(
             match &r64_perm_opt {
                 Some(r64s) => {
                     let u_odd = dither_dyadic_odd_rev0(r64s[i0], b_bits);
-                    u_q8_perm.push(dyadic_u_odd_to_q8_rev0(u_odd, b_bits));
+                    u_q8_perm.push(dyadic_u_odd_to_q8_rev0(u_odd, b_bits) as i16);
                 }
-                None => u_q8_perm.push(0i64),
+                None => u_q8_perm.push(0i16),
             }
         } else {
-            u_q8_perm.push(0i64);
+            u_q8_perm.push(0i16);
         }
         i0 += 1;
     }
     proof {
-        assert(u_q8_perm@ =~= Seq::new(n as nat, |k: int| {
+        assert(u_q8_i16_to_i64_seq(u_q8_perm@) =~= Seq::new(n as nat, |k: int| {
             if fg_valid@[k] {
                 match opt_r64 {
                     Some(r64s) => dyadic_u_odd_to_q8_rev0_spec(
@@ -10747,7 +10795,7 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
         None => None,
     };
     let mut d_vec: Vec<i64> = Vec::with_capacity(n);
-    let mut u_q8_perm: Vec<i64> = Vec::with_capacity(n);
+    let mut u_q8_perm: Vec<i16> = Vec::with_capacity(n);
     let mut i0: usize = 0;
     while i0 < n
         invariant
@@ -10781,7 +10829,7 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
                     0i64
                 }
             }),
-            forall|k: int| 0 <= k < i0 ==> #[trigger] u_q8_perm@[k] == ({
+            forall|k: int| 0 <= k < i0 ==> (#[trigger] u_q8_perm@[k] as i64) == ({
                 let st = elem_steps@[k];
                 if fg_valid@[k] && st >= 3 && opt_r64.is_some() {
                     d_to_u_q8_rev0_spec(d_vec@[k], st)
@@ -10800,19 +10848,19 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
                     d_vec.push(d);
                     if gi < (step_inv40.len() as u64) && steps[gi as usize] == st {
                         let iv = step_inv40[gi as usize];
-                        u_q8_perm.push(d_to_u_q8_inv40_rev0(d, st, iv));
+                        u_q8_perm.push(d_to_u_q8_inv40_rev0(d, st, iv) as i16);
                     } else {
-                        u_q8_perm.push(d_to_u_q8_rev0(d, st));
+                        u_q8_perm.push(d_to_u_q8_rev0(d, st) as i16);
                     }
                 }
                 None => {
                     d_vec.push(0i64);
-                    u_q8_perm.push(0i64);
+                    u_q8_perm.push(0i16);
                 }
             }
         } else {
             d_vec.push(0i64);
-            u_q8_perm.push(0i64);
+            u_q8_perm.push(0i16);
         }
         i0 += 1;
     }
@@ -10829,7 +10877,7 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
     });
     proof {
         assert(d_vec@ =~= d_spec);
-        assert(u_q8_perm@ =~= Seq::new(n as nat, |k: int| {
+        assert(u_q8_i16_to_i64_seq(u_q8_perm@) =~= Seq::new(n as nat, |k: int| {
             let st = elem_steps@[k];
             if fg_valid@[k] && st >= 3 && opt_r64.is_some() {
                 d_to_u_q8_rev0_spec(d_spec[k], st)
@@ -11316,7 +11364,7 @@ fn decode_lossy_exact_slices_float_fg_exec(
         Some(rv) => Some(rv@),
         None => None,
     };
-    let mut u_q8_perm: Vec<i64> = Vec::with_capacity(n);
+    let mut u_q8_perm: Vec<i16> = Vec::with_capacity(n);
     let mut i0: usize = 0;
     while i0 < n
         invariant
@@ -11332,7 +11380,7 @@ fn decode_lossy_exact_slices_float_fg_exec(
                 None => opt_r64.is_none(),
             },
             u_q8_perm@.len() == i0,
-            forall|k: int| 0 <= k < i0 ==> #[trigger] u_q8_perm@[k] == (
+            forall|k: int| 0 <= k < i0 ==> (#[trigger] u_q8_perm@[k] as i64) == (
                 if fg_valid@[k] {
                     match (elem_scales@[k], opt_r64) {
                         (Some((_, b)), Some(r64s)) => dyadic_u_odd_to_q8_rev0_spec(
@@ -11359,11 +11407,11 @@ fn decode_lossy_exact_slices_float_fg_exec(
         } else {
             0i64
         };
-        u_q8_perm.push(u_i);
+        u_q8_perm.push(u_i as i16);
         i0 += 1;
     }
     proof {
-        assert(u_q8_perm@ =~= Seq::new(n as nat, |k: int| {
+        assert(u_q8_i16_to_i64_seq(u_q8_perm@) =~= Seq::new(n as nat, |k: int| {
             if fg_valid@[k] {
                 match (elem_scales@[k], opt_r64) {
                     (Some((_, b)), Some(r64s)) => dyadic_u_odd_to_q8_rev0_spec(
@@ -11921,7 +11969,7 @@ fn decode_lossy_smooth_knot_int_fg_ext_exec(
     };
     let mut elem_steps: Vec<u64> = Vec::with_capacity(n);
     let mut d_vec: Vec<i64> = Vec::with_capacity(n);
-    let mut u_q8_perm: Vec<i64> = Vec::with_capacity(n);
+    let mut u_q8_perm: Vec<i16> = Vec::with_capacity(n);
     let mut i0: usize = 0;
     while i0 < n
         invariant
@@ -11950,7 +11998,7 @@ fn decode_lossy_smooth_knot_int_fg_ext_exec(
                     0i64
                 }
             }),
-            forall|k: int| 0 <= k < i0 ==> #[trigger] u_q8_perm@[k] == ({
+            forall|k: int| 0 <= k < i0 ==> (#[trigger] u_q8_perm@[k] as i64) == ({
                 let st = elem_steps@[k];
                 if fg_valid@[k] && st >= 3 && opt_r64.is_some() {
                     d_to_u_q8_rev0_spec(d_vec@[k], st)
@@ -11967,16 +12015,16 @@ fn decode_lossy_smooth_knot_int_fg_ext_exec(
                 Some(r64s) => {
                     let d = dither_int_mulhi64(r64s[i0], st);
                     d_vec.push(d);
-                    u_q8_perm.push(d_to_u_q8_rev0(d, st));
+                    u_q8_perm.push(d_to_u_q8_rev0(d, st) as i16);
                 }
                 None => {
                     d_vec.push(0i64);
-                    u_q8_perm.push(0i64);
+                    u_q8_perm.push(0i16);
                 }
             }
         } else {
             d_vec.push(0i64);
-            u_q8_perm.push(0i64);
+            u_q8_perm.push(0i16);
         }
         i0 += 1;
     }
@@ -11995,7 +12043,7 @@ fn decode_lossy_smooth_knot_int_fg_ext_exec(
     proof {
         assert(elem_steps@ =~= es_spec);
         assert(d_vec@ =~= d_spec);
-        assert(u_q8_perm@ =~= Seq::new(n as nat, |k: int| {
+        assert(u_q8_i16_to_i64_seq(u_q8_perm@) =~= Seq::new(n as nat, |k: int| {
             let st = es_spec[k];
             if fg_valid@[k] && st >= 3 && opt_r64.is_some() {
                 d_to_u_q8_rev0_spec(d_spec[k], st)
@@ -12395,7 +12443,7 @@ fn decode_lossy_smooth_knot_float_fg_exec(
         Some(rv) => Some(rv@),
         None => None,
     };
-    let mut u_q8_perm: Vec<i64> = Vec::with_capacity(n);
+    let mut u_q8_perm: Vec<i16> = Vec::with_capacity(n);
     let mut i0: usize = 0;
     while i0 < n
         invariant
@@ -12408,7 +12456,7 @@ fn decode_lossy_smooth_knot_float_fg_exec(
                 None => opt_r64.is_none(),
             },
             u_q8_perm@.len() == i0,
-            forall|k: int| 0 <= k < i0 ==> #[trigger] u_q8_perm@[k] == (
+            forall|k: int| 0 <= k < i0 ==> (#[trigger] u_q8_perm@[k] as i64) == (
                 if fg_valid@[k] {
                     match opt_r64 {
                         Some(r64s) => dyadic_u_odd_to_q8_rev0_spec(
@@ -12427,17 +12475,17 @@ fn decode_lossy_smooth_knot_float_fg_exec(
             match &r64_perm_opt {
                 Some(r64s) => {
                     let u_odd = dither_dyadic_odd_rev0(r64s[i0], b_bits);
-                    u_q8_perm.push(dyadic_u_odd_to_q8_rev0(u_odd, b_bits));
+                    u_q8_perm.push(dyadic_u_odd_to_q8_rev0(u_odd, b_bits) as i16);
                 }
-                None => u_q8_perm.push(0i64),
+                None => u_q8_perm.push(0i16),
             }
         } else {
-            u_q8_perm.push(0i64);
+            u_q8_perm.push(0i16);
         }
         i0 += 1;
     }
     proof {
-        assert(u_q8_perm@ =~= Seq::new(n as nat, |k: int| {
+        assert(u_q8_i16_to_i64_seq(u_q8_perm@) =~= Seq::new(n as nat, |k: int| {
             if fg_valid@[k] {
                 match opt_r64 {
                     Some(r64s) => dyadic_u_odd_to_q8_rev0_spec(
