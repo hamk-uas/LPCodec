@@ -1,6 +1,6 @@
 # Research, Architectural & Branch Guidance for Agents (`main`)
 
-This document covers the **`main`** branch of [HAMK's LPCodec repository](https://github.com/hamk-uas/LPCodec), which hosts the frozen, deductively verified **`LPCodec2`** (`v2.0.0`) array codec (see [README.md](./README.md), [docs/format_spec.md](./docs/format_spec.md), and [docs/lpcodec2_guidance.md](./docs/lpcodec2_guidance.md)).
+This document covers the **`main`** branch of [HAMK's LPCodec repository](https://github.com/hamk-uas/LPCodec), which hosts the frozen, deductively verified **`LPCodec2`** (`v2.0.3`) array codec (see [README.md](./README.md), [docs/format_spec.md](./docs/format_spec.md), and [docs/lpcodec2_guidance.md](./docs/lpcodec2_guidance.md)).
 
 ---
 
