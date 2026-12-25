@@ -491,6 +491,38 @@ def render_nonearth_figure(part_b: dict[str, Any], combined_13: dict[str, Any]) 
     plt.close(fp_b)
 
 
+def render_paper_pdf(
+    ec_summary: dict[str, Any],
+    part_b: dict[str, Any],
+    combined_13: dict[str, Any],
+) -> None:
+    """Render combined 2x2 publication PDF `paper/fig_heldout_v2.pdf`."""
+    plt.rcParams.update({
+        "font.family": "DejaVu Sans",
+        "font.size": 8.4,
+        "axes.titlesize": 9.4,
+        "axes.labelsize": 8.6,
+        "xtick.labelsize": 7.7,
+        "ytick.labelsize": 7.8,
+        "legend.fontsize": 7.3,
+    })
+    fig, axes = plt.subplots(2, 2, figsize=(13.6, 9.2), dpi=180)
+    _draw_ec_panel_a(axes[0, 0], ec_summary, standalone=False)
+    v_dis = _draw_ec_panel_b(axes[0, 1], ec_summary, standalone=False)
+    _draw_ec_panel_c(axes[1, 0], ec_summary, v_dis, standalone=False)
+    _draw_ne_panel_b(axes[1, 1], part_b, combined_13, standalone=False)
+    axes[1, 1].set_title(
+        axes[1, 1].get_title().replace("(b) ", "(d) ", 1),
+        fontweight="bold",
+        fontsize=9.1,
+    )
+    fig.tight_layout(pad=1.4, w_pad=2.0, h_pad=2.2)
+    out_pdf = ROOT / "paper" / "fig_heldout_v2.pdf"
+    fig.savefig(out_pdf, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Rendered {out_pdf} ({out_pdf.stat().st_size:,} B)")
+
+
 def write_markdown(full_json: dict[str, Any]) -> None:
     ec_s = full_json["part_a_earthcompress"]["summaries"]
     ec_c = full_json["part_a_earthcompress"]["corpora"]
@@ -776,6 +808,7 @@ def main() -> None:
     print(f"Rendered {IMG_EC} (+ light/dark SVGs)")
     render_nonearth_figure(part_b, combined_13)
     print(f"Rendered {IMG_NE} (+ light/dark SVGs)")
+    render_paper_pdf(summaries, part_b, combined_13)
     write_markdown(full_json)
 
 
