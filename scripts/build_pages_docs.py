@@ -1057,8 +1057,8 @@ def build_portal_index(out_dir: Path, version: str) -> None:
   <section class="hero">
     <h1>LPCodec API Documentation</h1>
     <p>Unified multi-language API reference and wire-format documentation for <strong>LPCodec v{html.escape(version)}</strong>
-       (<code>LPCodec2</code> / Zarr &amp; Python codec ID <code>&quot;lpcodec&quot;</code>) — a formally verified
-       multi-dimensional lossless and error-bounded array codec for Zarr v3, scientific computing, browsers, and embedded sensors.</p>
+       (<em>Linear Prediction Codec</em>, wire format <code>LPCodec2</code> / Zarr &amp; Python codec ID <code>&quot;lpcodec&quot;</code>) — a deductively verified
+       multi-dimensional linear-predictive lossless and error-bounded array codec for Zarr v3, scientific computing, browsers, and embedded sensors.</p>
     <div style="margin:0.9rem 0 1.1rem;padding:0.8rem 1rem;border-radius:8px;border:1px solid #2da44e;background:rgba(45,164,78,0.10);font-size:0.93rem;">
       <strong>Frozen Wire Format (<code>LPCodec2</code> · <code>v{html.escape(version)}</code>):</strong>
       <code>LPCodec2</code> (<code>b&quot;LPCodec2&quot;</code>, codec ID <code>&quot;lpcodec&quot;</code>) is frozen with permanent

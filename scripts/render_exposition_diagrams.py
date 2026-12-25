@@ -75,7 +75,7 @@ SIGNAL_FLOW_PANEL_A = r"""
 % =========================================================================
 % PANEL (A): 1D LOSSLESS PREDICTION & RECONSTRUCTION SIGNAL FLOW
 % =========================================================================
-\node[panelhdr] at (0, 6.95) {(a) 1D Lossless Integer Prediction and Exact Mirror Reconstruction ($W$-bit wrapping arithmetic $\oplus_W, \ominus_W$)};
+\node[panelhdr] at (0, 6.95) {(a) 1D Lossless Linear Prediction and Exact Mirror Reconstruction ($W$-bit wrapping arithmetic $\oplus_W, \ominus_W$)};
 
 \fill[lpcard, rounded corners=5pt, draw=lpborder, line width=0.6pt] (0, 2.85) rectangle (10.05, 6.55);
 \fill[lpcard, rounded corners=5pt, draw=lpborder, line width=0.6pt] (11.55, 2.85) rectangle (21.60, 6.55);
@@ -87,27 +87,27 @@ SIGNAL_FLOW_PANEL_A = r"""
 \node[sig] (xin) at (0.55, 5.30) {$x[t]$};
 \node[blk] (diff1) at (2.48, 5.30) {1st Difference\\[-1pt]\scriptsize $d[t] = x[t] \ominus_W x[t{-}1]$};
 \node[sumj] (esum) at (5.55, 5.30) {$\ominus_W$};
-\node[codeblk] (ecoder) at (8.50, 5.30) {Variable-Length\\[-1pt]Bit Coder ($k$)};
-\node[predblk] (epred) at (6.35, 3.62) {Neighbor Guess ($\div 16$ integer weights)\\[-1pt]\scriptsize $\hat{d}[t] = \lfloor (c_1 d[t{-}1] + c_2 d[t{-}2] + 8) / 16 \rfloor$};
+\node[codeblk] (ecoder) at (8.50, 5.30) {Prefix Entropy\\[-1pt]Coder ($k$)};
+\node[predblk] (epred) at (6.35, 3.62) {Linear Predictor ($\div 16$ fixed-point)\\[-1pt]\scriptsize $\hat{d}[t] = \lfloor (c_1 d[t{-}1] + c_2 d[t{-}2] + 8) / 16 \rfloor$};
 
 \coordinate (etap) at (4.45, 5.30);
 \node[dotj] at (etap) {};
 \draw[flowarrow] (xin) -- (diff1.west);
 \draw[flowarrow] (diff1.east) -- node[above, sig, pos=0.40] {$d[t]$} (esum.west);
-\draw[flowarrow] (esum.east) -- node[above, sig] {$r[t]$} node[below, lbl] {small\\errors} (ecoder.west);
+\draw[flowarrow] (esum.east) -- node[above, sig] {$r[t]$} node[below, lbl] {residuals} (ecoder.west);
 \draw[flowarrow] (etap) -- ++(0, -0.82) -| ([xshift=-7pt]epred.west) -- (epred.west);
 \draw[flowarrow] (epred.north -| esum) -- node[right, sig, pos=0.52] {$\hat{d}[t]$} (esum.south);
 \node[lbl] at (1.68, 3.62) {Anchor $a = x[0]$\\[-1pt]stored once};
 
 % Bitstream bridge
-\node[codeblk] (dcoder) at (12.85, 5.30) {Bit\\[-1pt]Decoder};
+\node[codeblk] (dcoder) at (12.90, 5.30) {Entropy\\[-1pt]Decoder};
 \draw[flowarrow, line width=1.05pt, draw=lpteal] (ecoder.east) -- node[above, font=\scriptsize\sffamily\bfseries, text=lpteal] {Compressed Bytes} node[below, lbl] {$a, c_1, c_2, k$\\$+ \text{bits}(r)$} (dcoder.west);
 
 % Decoder nodes
 \node[sumj] (dsum) at (15.05, 5.30) {$\oplus_W$};
 \node[blk] (csum) at (18.65, 5.30) {Cumulative Sum\\[-1pt]\scriptsize $x[t] = x[t{-}1] \oplus_W d[t]$};
 \node[sig] (xout) at (20.98, 5.30) {$x[t]$};
-\node[predblk] (dpred) at (15.15, 3.62) {Identical Neighbor Guess ($\div 16$)\\[-1pt]\scriptsize $\hat{d}[t] = \lfloor (c_1 d[t{-}1] + c_2 d[t{-}2] + 8) / 16 \rfloor$};
+\node[predblk] (dpred) at (15.15, 3.62) {Identical Linear Predictor ($\div 16$)\\[-1pt]\scriptsize $\hat{d}[t] = \lfloor (c_1 d[t{-}1] + c_2 d[t{-}2] + 8) / 16 \rfloor$};
 
 \coordinate (dtap) at (16.32, 5.30);
 \node[dotj] at (dtap) {};
@@ -131,21 +131,21 @@ SIGNAL_FLOW_PANEL_B = r"""
 \node[font=\footnotesize\sffamily\bfseries, text=lpteal, anchor=west] at (11.83, 1.50) {DECODER};
 
 % Shared PRNG banner above both pipelines
-\node[dithblk] (prng) at (10.80, 1.22) {Shared Random Offset Generator (\texttt{Threefry-4x32-12})\\[-1pt]\scriptsize keyed by $(\text{chunk\_key},\, \text{global index } i) \;\Longrightarrow\; u[i] \in [-\Delta/2, +\Delta/2)$};
+\node[dithblk] (prng) at (10.80, 1.22) {Shared Pseudorandom Dither Generator (\texttt{Threefry-4x32-12})\\[-1pt]\scriptsize keyed by $(\text{chunk\_key},\, \text{global index } i) \;\Longrightarrow\; u[i] \in [-\Delta/2, +\Delta/2)$};
 
-% Encoder forward path: x[i] -> (+u[i]) -> [Round to Step Delta] -> (- q_hat[i]) -> [Conditioned Bit Coder]
+% Encoder forward path: x[i] -> (+u[i]) -> [Quantize (Step Delta)] -> (- q_hat[i]) -> [Conditioned Entropy Coder]
 \node[sig] (lx) at (0.64, 0.08) {$x[i]$};
 \node[sumj, draw=lpamber, fill=lpdith] (eadd) at (1.68, 0.08) {$+$};
-\node[blk] (eround) at (3.68, 0.08) {Round to Step $\Delta$\\[-1pt]\scriptsize $\mathrm{round}(\cdot / \Delta)$};
+\node[blk] (eround) at (3.68, 0.08) {Quantize (Step $\Delta$)\\[-1pt]\scriptsize $\mathrm{round}(\cdot / \Delta)$};
 \node[sumj] (eqsub) at (6.12, 0.08) {$-$};
-\node[codeblk] (lecoder) at (8.58, 0.08) {Conditioned\\[-1pt]Bit Coder};
+\node[codeblk] (lecoder) at (8.52, 0.08) {Conditioned\\[-1pt]Entropy Coder};
 
-% Encoder clean reconstruction & separate Neighbor Guess + Round boxes
+% Encoder clean reconstruction & separate Linear Predictor + Quantize boxes
 \node[blk, inner sep=3.2pt] (escale) at (3.55, -1.02) {\scriptsize $\times \Delta$};
 \node[sumj, draw=lpamber, fill=lpdith] (edsub) at (1.88, -2.10) {$-$};
-\node[predblk] (egss) at (4.18, -2.10) {Neighbor Guess\\[-1pt]\scriptsize $\hat{y}[i] = P(\hat{x}[{<}i])$};
-\node[sumj, draw=lpamber, fill=lpdith] (epadd) at (6.12, -2.10) {$+$};
-\node[blk] (epround) at (8.05, -2.10) {Round\\[-1pt]\scriptsize $\mathrm{round}(\cdot / \Delta)$};
+\node[predblk] (egss) at (4.22, -2.10) {Linear Predictor\\[-1pt]\scriptsize $\hat{y}[i] = P(\hat{x}[{<}i])$};
+\node[sumj, draw=lpamber, fill=lpdith] (epadd) at (6.16, -2.10) {$+$};
+\node[blk] (epround) at (8.05, -2.10) {Quantize\\[-1pt]\scriptsize $\mathrm{round}(\cdot / \Delta)$};
 
 \coordinate (eqtap) at (5.16, 0.08);
 \node[dotj] at (eqtap) {};
@@ -160,17 +160,17 @@ SIGNAL_FLOW_PANEL_B = r"""
 \draw[flowarrow] (epadd.east) -- (epround.west);
 \draw[flowarrow] (epround.north) -- ++(0, 0.65) -| node[pos=0.78, right, sig] {$\hat{q}[i]$} (eqsub.south);
 
-% Decoder forward path: [Bit Decoder] -> (+ q_hat[i]) -> scale Delta -> (- u[i]) -> x_hat[i]
-\node[codeblk] (ldcoder) at (12.80, 0.08) {Bit\\[-1pt]Decoder};
+% Decoder forward path: [Entropy Decoder] -> (+ q_hat[i]) -> scale Delta -> (- u[i]) -> x_hat[i]
+\node[codeblk] (ldcoder) at (12.82, 0.08) {Entropy\\[-1pt]Decoder};
 \node[sumj] (dqadd) at (14.80, 0.08) {$+$};
 \node[blk, inner sep=4pt] (dscale) at (16.68, 0.08) {Step Scale\\[-1pt]\scriptsize $\times \Delta$};
 \node[sumj, draw=lpamber, fill=lpdith] (ddsub) at (18.52, 0.08) {$-$};
 \node[sig] (lxout) at (20.95, 0.08) {$\hat{x}[i]$};
 
-% Decoder identical Neighbor Guess + (+u[i]) + Round loop
-\node[predblk] (dgss) at (18.42, -2.10) {Neighbor Guess\\[-1pt]\scriptsize $\hat{y}[i] = P(\hat{x}[{<}i])$};
+% Decoder identical Linear Predictor + (+u[i]) + Quantize loop
+\node[predblk] (dgss) at (18.42, -2.10) {Linear Predictor\\[-1pt]\scriptsize $\hat{y}[i] = P(\hat{x}[{<}i])$};
 \node[sumj, draw=lpamber, fill=lpdith] (dpadd) at (16.45, -2.10) {$+$};
-\node[blk] (dpround) at (14.80, -2.10) {Round\\[-1pt]\scriptsize $\mathrm{round}(\cdot / \Delta)$};
+\node[blk] (dpround) at (14.80, -2.10) {Quantize\\[-1pt]\scriptsize $\mathrm{round}(\cdot / \Delta)$};
 
 \coordinate (dxtap) at (20.18, 0.08);
 \node[dotj] at (dxtap) {};
@@ -205,7 +205,7 @@ SIGNAL_FLOW_A_VERT_BODY = SIGNAL_FLOW_PREAMBLE + r"""
 % =========================================================================
 % VERTICAL PANEL (A): 1D LOSSLESS PREDICTION & RECONSTRUCTION SIGNAL FLOW
 % =========================================================================
-\node[panelhdr, align=left] at (0, 7.15) {(a) 1D Lossless Integer Prediction \& Exact Mirror Reconstruction\\[-1pt]\scriptsize\mdseries ($W$-bit wrapping arithmetic $\oplus_W, \ominus_W$)};
+\node[panelhdr, align=left] at (0, 7.15) {(a) 1D Lossless Linear Prediction \& Exact Mirror Reconstruction\\[-1pt]\scriptsize\mdseries ($W$-bit wrapping arithmetic $\oplus_W, \ominus_W$)};
 
 \fill[lpcard, rounded corners=5pt, draw=lpborder, line width=0.6pt] (0, 2.85) rectangle (10.05, 6.55);
 \fill[lpcard, rounded corners=5pt, draw=lpborder, line width=0.6pt] (0, -2.15) rectangle (10.05, 1.55);
@@ -217,24 +217,24 @@ SIGNAL_FLOW_A_VERT_BODY = SIGNAL_FLOW_PREAMBLE + r"""
 \node[sig] (xin) at (0.55, 5.30) {$x[t]$};
 \node[blk] (diff1) at (2.48, 5.30) {1st Difference\\[-1pt]\scriptsize $d[t] = x[t] \ominus_W x[t{-}1]$};
 \node[sumj] (esum) at (5.55, 5.30) {$\ominus_W$};
-\node[codeblk] (ecoder) at (8.50, 5.30) {Variable-Length\\[-1pt]Bit Coder ($k$)};
-\node[predblk] (epred) at (5.45, 3.62) {Neighbor Guess ($\div 16$ integer weights)\\[-1pt]\scriptsize $\hat{d}[t] = \lfloor (c_1 d[t{-}1] + c_2 d[t{-}2] + 8) / 16 \rfloor$};
+\node[codeblk] (ecoder) at (8.50, 5.30) {Prefix Entropy\\[-1pt]Coder ($k$)};
+\node[predblk] (epred) at (5.45, 3.62) {Linear Predictor ($\div 16$ fixed-point)\\[-1pt]\scriptsize $\hat{d}[t] = \lfloor (c_1 d[t{-}1] + c_2 d[t{-}2] + 8) / 16 \rfloor$};
 
 \coordinate (etap) at (4.45, 5.30);
 \node[dotj] at (etap) {};
 \draw[flowarrow] (xin) -- (diff1.west);
 \draw[flowarrow] (diff1.east) -- node[above, sig, pos=0.40] {$d[t]$} (esum.west);
-\draw[flowarrow] (esum.east) -- node[above, sig] {$r[t]$} node[below, lbl] {small\\errors} (ecoder.west);
+\draw[flowarrow] (esum.east) -- node[above, sig] {$r[t]$} node[below, lbl] {residuals} (ecoder.west);
 \draw[flowarrow] (etap) -- ++(0, -0.82) -| ([xshift=-7pt]epred.west) -- (epred.west);
 \draw[flowarrow] (epred.north -| esum) -- node[right, sig, pos=0.52] {$\hat{d}[t]$} (esum.south);
 \node[lbl] at (1.25, 3.62) {Anchor $a = x[0]$\\[-1pt]stored once};
 
 % Decoder nodes (shifted from x=11.55..21.60 to x=0..10.05, y=-2.15..1.55)
-\node[codeblk] (dcoder) at (1.30, 0.30) {Bit\\[-1pt]Decoder};
+\node[codeblk] (dcoder) at (1.35, 0.30) {Entropy\\[-1pt]Decoder};
 \node[sumj] (dsum) at (3.50, 0.30) {$\oplus_W$};
 \node[blk] (csum) at (7.10, 0.30) {Cumulative Sum\\[-1pt]\scriptsize $x[t] = x[t{-}1] \oplus_W d[t]$};
 \node[sig] (xout) at (9.43, 0.30) {$x[t]$};
-\node[predblk] (dpred) at (3.60, -1.38) {Identical Neighbor Guess ($\div 16$)\\[-1pt]\scriptsize $\hat{d}[t] = \lfloor (c_1 d[t{-}1] + c_2 d[t{-}2] + 8) / 16 \rfloor$};
+\node[predblk] (dpred) at (3.60, -1.38) {Identical Linear Predictor ($\div 16$)\\[-1pt]\scriptsize $\hat{d}[t] = \lfloor (c_1 d[t{-}1] + c_2 d[t{-}2] + 8) / 16 \rfloor$};
 
 \coordinate (dtap) at (4.77, 0.30);
 \node[dotj] at (dtap) {};
@@ -256,7 +256,7 @@ SIGNAL_FLOW_B_VERT_BODY = SIGNAL_FLOW_PREAMBLE + r"""
 \node[panelhdr, align=left] at (0, 8.75) {(b) Closed-Loop Subtractively Dithered Lossy Mode\\[-1pt]\scriptsize\mdseries (Step $\Delta = 2 e_{\max}$: strict $|\hat{x}[i]-x[i]| \le \Delta/2$, unbiased white error)};
 
 % Shared PRNG banner at top feeding both Encoder and Decoder
-\node[dithblk] (prng) at (5.02, 7.65) {Shared Random Offset Generator (\texttt{Threefry-4x32-12})\\[-1pt]\scriptsize keyed by $(\text{chunk\_key},\, \text{global index } i) \;\Longrightarrow\; u[i] \in [-\Delta/2, +\Delta/2)$};
+\node[dithblk] (prng) at (5.02, 7.65) {Shared Pseudorandom Dither Generator (\texttt{Threefry-4x32-12})\\[-1pt]\scriptsize keyed by $(\text{chunk\_key},\, \text{global index } i) \;\Longrightarrow\; u[i] \in [-\Delta/2, +\Delta/2)$};
 
 \fill[lpcard, rounded corners=5pt, draw=lpborder, line width=0.6pt] (0, 1.35) rectangle (10.05, 6.72);
 \fill[lpcard, rounded corners=5pt, draw=lpborder, line width=0.6pt] (0, -5.40) rectangle (10.05, -0.03);
@@ -267,15 +267,15 @@ SIGNAL_FLOW_B_VERT_BODY = SIGNAL_FLOW_PREAMBLE + r"""
 % Encoder nodes (y shifted +4.90 vs horizontal panel B)
 \node[sig] (lx) at (0.64, 4.98) {$x[i]$};
 \node[sumj, draw=lpamber, fill=lpdith] (eadd) at (1.68, 4.98) {$+$};
-\node[blk] (eround) at (3.68, 4.98) {Round to Step $\Delta$\\[-1pt]\scriptsize $\mathrm{round}(\cdot / \Delta)$};
+\node[blk] (eround) at (3.68, 4.98) {Quantize (Step $\Delta$)\\[-1pt]\scriptsize $\mathrm{round}(\cdot / \Delta)$};
 \node[sumj] (eqsub) at (6.12, 4.98) {$-$};
-\node[codeblk] (lecoder) at (8.58, 4.98) {Conditioned\\[-1pt]Bit Coder};
+\node[codeblk] (lecoder) at (8.52, 4.98) {Conditioned\\[-1pt]Entropy Coder};
 
 \node[blk, inner sep=3.2pt] (escale) at (3.25, 3.88) {\scriptsize $\times \Delta$};
-\node[sumj, draw=lpamber, fill=lpdith] (edsub) at (1.20, 2.80) {$-$};
-\node[predblk] (egss) at (3.35, 2.80) {Neighbor Guess\\[-1pt]\scriptsize $\hat{y}[i] = P(\hat{x}[{<}i])$};
-\node[sumj, draw=lpamber, fill=lpdith] (epadd) at (5.20, 2.80) {$+$};
-\node[blk] (epround) at (6.95, 2.80) {Round\\[-1pt]\scriptsize $\mathrm{round}(\cdot / \Delta)$};
+\node[sumj, draw=lpamber, fill=lpdith] (edsub) at (1.15, 2.80) {$-$};
+\node[predblk] (egss) at (3.42, 2.80) {Linear Predictor\\[-1pt]\scriptsize $\hat{y}[i] = P(\hat{x}[{<}i])$};
+\node[sumj, draw=lpamber, fill=lpdith] (epadd) at (5.30, 2.80) {$+$};
+\node[blk] (epround) at (7.02, 2.80) {Quantize\\[-1pt]\scriptsize $\mathrm{round}(\cdot / \Delta)$};
 
 \coordinate (eqtap) at (5.16, 4.98);
 \node[dotj] at (eqtap) {};
@@ -291,15 +291,15 @@ SIGNAL_FLOW_B_VERT_BODY = SIGNAL_FLOW_PREAMBLE + r"""
 \draw[flowarrow] (epround.north) -- ++(0, 0.65) -| node[pos=0.78, right, sig] {$\hat{q}[i]$} (eqsub.south);
 
 % Decoder nodes (x shifted -11.55, y shifted -1.85 vs horizontal panel B)
-\node[codeblk] (ldcoder) at (1.25, -1.77) {Bit\\[-1pt]Decoder};
+\node[codeblk] (ldcoder) at (1.28, -1.77) {Entropy\\[-1pt]Decoder};
 \node[sumj] (dqadd) at (3.25, -1.77) {$+$};
 \node[blk, inner sep=4pt] (dscale) at (5.13, -1.77) {Step Scale\\[-1pt]\scriptsize $\times \Delta$};
 \node[sumj, draw=lpamber, fill=lpdith] (ddsub) at (6.97, -1.77) {$-$};
 \node[sig] (lxout) at (9.40, -1.77) {$\hat{x}[i]$};
 
-\node[predblk] (dgss) at (6.87, -3.95) {Neighbor Guess\\[-1pt]\scriptsize $\hat{y}[i] = P(\hat{x}[{<}i])$};
+\node[predblk] (dgss) at (6.87, -3.95) {Linear Predictor\\[-1pt]\scriptsize $\hat{y}[i] = P(\hat{x}[{<}i])$};
 \node[sumj, draw=lpamber, fill=lpdith] (dpadd) at (4.90, -3.95) {$+$};
-\node[blk] (dpround) at (3.25, -3.95) {Round\\[-1pt]\scriptsize $\mathrm{round}(\cdot / \Delta)$};
+\node[blk] (dpround) at (3.25, -3.95) {Quantize\\[-1pt]\scriptsize $\mathrm{round}(\cdot / \Delta)$};
 
 \coordinate (dxtap) at (8.63, -1.77);
 \node[dotj] at (dxtap) {};
@@ -319,7 +319,7 @@ SIGNAL_FLOW_B_VERT_BODY = SIGNAL_FLOW_PREAMBLE + r"""
 % Perimeter dither u[i] routing: direct drop from prng.south -> eadd.north, left bus -> edsub/epadd, right bus -> Decoder
 \draw[ditharrow] (prng.south -| eadd.north) -- node[pos=0.62, right, font=\scriptsize, text=lpamber] {$u[i]$} (eadd.north);
 \draw[ditharrow] (prng.west) -- (-0.28, 7.65) -- (-0.28, 1.74) -| node[pos=0.80, right, font=\scriptsize, text=lpamber] {$u[i]$} (edsub.south);
-\draw[ditharrow] (1.20, 1.74) -| node[pos=0.80, right, font=\scriptsize, text=lpamber] {$u[i]$} (epadd.south);
+\draw[ditharrow] (1.15, 1.74) -| node[pos=0.80, right, font=\scriptsize, text=lpamber] {$u[i]$} (epadd.south);
 
 \draw[ditharrow] (prng.east) -- (10.35, 7.65) -- (10.35, -0.58) -| node[pos=0.78, left, font=\scriptsize, text=lpamber] {$u[i]$} (ddsub.north);
 \draw[ditharrow] (10.35, -0.58) -- (10.35, -5.01) -| node[pos=0.80, right, font=\scriptsize, text=lpamber] {$u[i]$} (dpadd.south);
@@ -349,7 +349,7 @@ CASCADE_2D_PANEL_A = r"""
 % =========================================================================
 % PANEL (A): 2D CASCADE ON A 4x4 TILE
 % =========================================================================
-\node[panelhdr] at (0, 5.55) {(a) Two-Pass Prediction on a $4\times 4$ Tile (Differences Taken at Most Once)};
+\node[panelhdr] at (0, 5.55) {(a) Two-Pass Linear Prediction on a $4\times 4$ Tile (Differences Taken at Most Once)};
 \fill[lpcard, rounded corners=5pt, draw=lpborder, line width=0.6pt] (0, 0.0) rectangle (12.15, 5.15);
 
 % Stage 1: Raw 4x4 grid X[y, x]
@@ -366,7 +366,7 @@ CASCADE_2D_PANEL_A = r"""
 \draw[-{Stealth[length=4pt]}, lpgray] (0.45, 4.28) -- node[left, font=\scriptsize\sffamily, rotate=90, anchor=south] {axis $y$} (0.45, 2.04);
 
 % Arrow Pass 0
-\draw[flowarrow] (3.08, 3.16) -- node[above, font=\scriptsize\sffamily\bfseries, text=lpblue] {Pass 0} node[below, lbl] {1st diff +\\row predict} (4.22, 3.16);
+\draw[flowarrow] (3.08, 3.16) -- node[above, font=\scriptsize\sffamily\bfseries, text=lpblue] {Pass 0} node[below, lbl] {1st diff +\\linear predict} (4.22, 3.16);
 
 % Stage 2: Anchor column A[y] + Row residuals R^(0)[y, 1..3]
 \node[font=\footnotesize\sffamily\bfseries, text=lpink] at (5.72, 4.65) {2. After Pass 0 (Rows)};
@@ -381,7 +381,7 @@ CASCADE_2D_PANEL_A = r"""
   }
 }
 \node[lbl, text=lpamber] at (4.65, 1.56) {anchor\\levels};
-\node[lbl, text=lpblue] at (6.02, 1.56) {zero-centered\\row errors};
+\node[lbl, text=lpblue] at (6.02, 1.56) {row prediction\\residuals};
 
 % Arrow Pass 1
 \draw[flowarrow] (7.02, 3.16) -- node[above, font=\scriptsize\sffamily\bfseries, text=lpteal] {Pass 1} node[below, lbl] {along\\columns $y$} (8.16, 3.16);

@@ -1,6 +1,6 @@
 # How `LPCodec2` Works: Mathematical Exposition, Signal Flow & Worked Examples
 
-> **Format status (`main`):** This document gives a self-contained mathematical and visual introduction to **`LPCodec2`** (`b"LPCodec2"`), starting from concrete 1D and 2D examples and building up to general $n$-dimensional arrays without assuming prior expertise in data compression, digital signal processing, or formal verification. The final evaluation-only `LPCodec1` (`v0.5.0`) implementation is preserved on `lpcodec1` at commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f).
+> **Format status (`main`):** This document gives a self-contained mathematical and visual introduction to **`LPCodec2`** (`b"LPCodec2"`, the second-generation format of **LPCodec** — *Linear Prediction Codec*), starting from concrete 1D and 2D examples and building up to general $n$-dimensional arrays while pairing standard data-compression, signal-processing, and verification terminology with plain-language definitions. The final evaluation-only `LPCodec1` (`v0.5.0`) implementation is preserved on `lpcodec1` at commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f).
 
 ---
 
@@ -23,11 +23,11 @@ Each element is either a **valid value** (an integer or finite IEEE 754 floating
 
 ---
 
-## 2. Starting in 1D: Lossless Integer Prediction & Signal Flow
+## 2. Starting in 1D: Lossless Linear Prediction & Signal Flow
 
-![1D lossless integer prediction and exact mirror reconstruction signal flow](images/lpcodec_signal_flow_lossless_vertical-dark.png)
+![1D lossless linear prediction and exact mirror reconstruction signal flow](images/lpcodec_signal_flow_lossless_vertical-dark.png)
 
-Before considering 2D images or 4D climate cubes, Figure 1(a) traces how LPCodec compresses a **1D sequence** of $W$-bit signed integers $x[0], x[1], \dots, x[L-1]$ using **only exact integer arithmetic**.
+Before considering 2D images or 4D climate cubes, Figure 1(a) traces how LPCodec compresses a **1D sequence** of $W$-bit signed integers $x[0], x[1], \dots, x[L-1]$ using **linear prediction**—estimating each step as a weighted linear combination of nearby preceding steps and encoding only the remaining difference, called the **prediction residual**—in **100% exact integer arithmetic**.
 
 **Definition 3 ($W$-Bit Wrapping Integer Arithmetic).** Let $`\mathcal{I}_W = [-2^{W-1},\, 2^{W-1} - 1]`$ denote signed $W$-bit two's-complement integers ($`W \in \{1, \dots, 64\}`$). For any $a, b \in \mathcal{I}_W$, define **wrapping addition** $a \oplus_W b \in \mathcal{I}_W$ and **wrapping subtraction** $a \ominus_W b \in \mathcal{I}_W$ as the unique values in $\mathcal{I}_W$ congruent to $a + b$ and $a - b \pmod{2^W}$. By modular arithmetic, every pair $(u, \hat{u}) \in \mathcal{I}_W^2$ satisfies the exact cancellation identity:
 
@@ -37,11 +37,11 @@ Before considering 2D images or 4D climate cubes, Figure 1(a) traces how LPCodec
 
 ### Step-by-Step 1D Signal Flow (Figure 1a)
 1. **Anchor & first difference:** Store the initial value (*anchor*) $a = x[0]$, and form first differences $d[t] = x[t] \ominus_W x[t-1]$ for $t = 1, \dots, L - 1$. Taking one difference removes any large constant offset (such as `1000` or `101325 Pa`).
-2. **2-step integer linear prediction:** Predict each difference $d[t]$ from the two preceding differences $d[t-1]$ and $d[t-2]$ (with $d[0] = d[-1] = 0$) using two integer weights $(c_1, c_2)$ expressed in sixteenths (fixed-point denominator $16 = 2^4$, written `Q4`):
+2. **2-step integer linear prediction (second-order autoregressive, `AR(2)`):** Estimate each difference $d[t]$ as a weighted sum of the two preceding differences $d[t-1]$ and $d[t-2]$ (with $d[0] = d[-1] = 0$) using two integer weights $(c_1, c_2)$ expressed in sixteenths (**fixed-point arithmetic** with denominator $16 = 2^4$, written `Q4`):
 
    $`\displaystyle \hat{d}[t] = \left\lfloor \frac{c_1\, d[t-1] + c_2\, d[t-2] + 8}{16} \right\rfloor.`$
 
-   Adding $8$ rounds to the nearest sixteenth, and dividing by $16$ is a single 4-bit arithmetic right shift (`>> 4`) — requiring zero floating-point operations. The encoder emits the small **prediction residual** $r[t] = d[t] \ominus_W \hat{d}[t]$.
+   Adding $8$ rounds to the nearest sixteenth, and dividing by $16$ is a single 4-bit arithmetic right shift (`>> 4`) — requiring zero floating-point operations. The encoder subtracts this prediction to form the small **prediction residual** $r[t] = d[t] \ominus_W \hat{d}[t]$ and passes $r[t]$ to the **entropy coder** (§5).
 3. **Exact mirror decoding:** The decoder reads $(a, c_1, c_2)$ and the residuals $r[t]$. Because $d[t-1]$ and $d[t-2]$ have already been reconstructed, the decoder evaluates the **exact same integer formula** $\hat{d}[t]$, recovers $d[t] = \hat{d}[t] \oplus_W r[t]$ without any rounding loss, and accumulates $x[t] = x[t-1] \oplus_W d[t]$ starting from $x[0] = a$.
 
 ### Concrete 1D Worked Example
@@ -107,12 +107,12 @@ As Figure 2(b) shows, dividing a large chunk into byte-aligned sub-chunks (`~2�
 
 ![Closed-loop subtractively dithered lossy signal flow](images/lpcodec_signal_flow_lossy_vertical-dark.png)
 
-Suppose a scientist allows a maximum pointwise error $e_{\max} = \Delta / 2$ (step size $\Delta = 2 e_{\max}$). Why not simply round every number to the nearest multiple of $\Delta$, $\hat{x}_{\text{round}}[i] = \Delta \cdot \mathrm{round}(x[i]/\Delta)$?
+Suppose a scientist allows a maximum pointwise error $e_{\max} = \Delta / 2$ (quantization step size $\Delta = 2 e_{\max}$). Why not use ordinary **uniform scalar quantization** — simply rounding every number to the nearest multiple of $\Delta$, $\hat{x}_{\text{round}}[i] = \Delta \cdot \mathrm{round}(x[i]/\Delta)$?
 
-On a gentle slope $`x[t] = 10.00 + 0.25\,t`$ with $\Delta = 1.0$ ($e_{\max} = 0.5$), ordinary rounding flattens three consecutive samples `[10.00, 10.25, 10.50, 10.75, 11.00]` onto `[10, 10, 10, 11, 11]` — turning real physical gradients into flat stair-steps (*terracing*) and locking errors deterministically to the signal so averaging repeated or neighboring pixels cannot reduce bias.
+On a gentle slope $`x[t] = 10.00 + 0.25\,t`$ with $\Delta = 1.0$ ($e_{\max} = 0.5$), ordinary scalar quantization flattens three consecutive samples `[10.00, 10.25, 10.50, 10.75, 11.00]` onto `[10, 10, 10, 11, 11]` — turning real physical gradients into flat stair-steps (*terracing*) and locking errors deterministically to the signal so averaging repeated or neighboring pixels cannot reduce bias.
 
 ### Exact Mathematical Mechanism (Figure 1b)
-Let $U[i] \sim \mathrm{Uniform}[-\Delta/2, +\Delta/2)$ be a pseudorandom offset generated deterministically from a 128-bit `chunk_key` (chosen independently of the data) and the element's chunk-global flat index $I(\mathbf{i})$ via the counter-based `Threefry-4x32-12` cipher. **Subtractive dithering** rounds the shifted value and subtracts the exact same offset during decoding:
+Let $U[i] \sim \mathrm{Uniform}[-\Delta/2, +\Delta/2)$ be a pseudorandom offset (*dither*) generated deterministically from a 128-bit `chunk_key` (chosen independently of the data) and the element's chunk-global flat index $I(\mathbf{i})$ via the counter-based `Threefry-4x32-12` pseudorandom generator. **Subtractive dithering** quantizes (rounds) the dither-shifted value and subtracts the exact same offset during decoding:
 
 ```math
 q[i] = \mathrm{round}\!\left(\frac{x[i] + U[i]}{\Delta}\right), \qquad \hat{x}[i] = q[i]\Delta - U[i].
@@ -155,7 +155,7 @@ Geometrically, subtractive dithering $`\hat{r} = Q_\Delta(r + U) - U`$ shifts th
 Four integer mechanisms in `LPCodec2` push dithered and multi-band compression further without altering reconstructed values or adding lookup tables:
 1. **Dither-distance partitioning & boundary-sign prediction (`PIPE`):** Both encoder and decoder know how close $(\hat{y}[i] + u[i])/\Delta$ landed to the nearest half-integer rounding line ($d_{\text{bound}}[i] \in [0, 128]$ in `1/256`-step units). A 1-byte cutoff $\tau = \max_{r[i] \ne 0} d_{\text{bound}}[i]$ skips all safe bin-center samples ($d_{\text{bound}}[i] > \tau$) in **`0` bits**, flips residual signs toward the nearest boundary (`>95%` of small boundary crossings map to `+1`), and codes the remaining boundary-adjacent samples across three forward-streaming distance bands (`[0..8]`, `[9..32]`, `[33..τ]`) using run-length subexponential coding — breaking well below `1 bit/sample` on smooth fields without arithmetic-coding tables.
 2. **Shift-add exponential smoothing (`EMA`, a fixed-gain steady-state 1D Kalman smoother):** At coarse error tolerances where two noisy history samples carry substantial quantization variance, each axis can select a 1-register shift-add running average $`\hat{y}_t = s_{t-1}`$, $`s_t = s_{t-1} + \lfloor(\tilde{y}_t - s_{t-1} + 2^{m-1}) / 2^m\rfloor`$ ($`m \in \{1, 2, 3\}`$, averaging `3–15` samples with zero multiplications). Mathematically, feeding back its own smoothed state with fixed gain $`\alpha = 2^{-m}`$ makes this running average a steady-state 1-dimensional (local-level) Kalman filter for a smooth signal observed through additive white quantization noise, without any online covariance-matrix updates.
-3. **Chunk-level step maps (`ExactSlices` & continuous $C^0$ `SmoothKnot`) and continuous read-plus-shot-noise scaling (`FloatShotCompand`):** When measurement uncertainty varies across spectral bands, acquisition epochs, or smooth 2D/3D spatial footprints, `LPCodec2` stores a single compact step description (`ChunkLossySpec`) in the chunk header — choosing between exact per-slice steps (`ExactSlices`) and linearly interpolated `1/16`-octave (`Q4`) control knots spaced every `8` or `16` samples (`SmoothKnot`) — so each sub-chunk pays only `4` framing bits, smooth backgrounds never suffer rectangular noise jumps at tile borders, and compressed chunks can be re-tiled 10 times without needing the original `σ` map (`0.000000` extra drift). On floating-point arrays, `Q4` steps are evaluated with zero floating-point math by adding `level << (mantissa_bits - 4)` directly to the base IEEE 754 bit pattern (`float_q4_sbits`), and closed-loop prediction converts from a shared fine coordinate frame to each sample's local step without integer division using a 16-entry `Q24` reciprocal lookup table (`inv_16_plus_r_q24`). For sensors combining a constant dark-noise floor with brightness-proportional photon shot noise (`max(abs_err, rel_err * |x|)`), an 8-line integer-only curve transitions continuously from uniform `soft_ieee_mul_i64` steps below a knee amplitude to bit-shifted IEEE 754 logarithmic steps on bright peaks without falling back to raw 32-bit floats. (Missing or negative entries in `noise_sigma_map`/`max_error_map` reject fast by default under `InvalidMapEntryPolicy::Error`, or can be treated as lossless under `InvalidMapEntryPolicy::Lossless`.)
+3. **Chunk-level *heteroscedastic* step maps (`ExactSlices` & continuous $C^0$ `SmoothKnot`) and continuous read-plus-shot-noise *companding* (`FloatShotCompand`):** When measurement uncertainty $\sigma_i$ varies across spectral bands, acquisition epochs, or smooth 2D/3D spatial footprints (*heteroscedastic* noise, in contrast to constant *homoscedastic* noise), `LPCodec2` stores a single compact step description (`ChunkLossySpec`) in the chunk header — choosing between exact per-slice steps (`ExactSlices`) and linearly interpolated `1/16`-octave (`Q4`) control knots spaced every `8` or `16` samples (`SmoothKnot`) — so each sub-chunk pays only `4` framing bits, smooth backgrounds never suffer rectangular noise jumps at tile borders, and compressed chunks can be re-tiled 10 times without needing the original `σ` map (`0.000000` extra drift). On floating-point arrays, `Q4` steps are evaluated with zero floating-point math by adding `level << (mantissa_bits - 4)` directly to the base IEEE 754 bit pattern (`float_q4_sbits`), and closed-loop prediction converts from a shared fine coordinate frame to each sample's local step without integer division using a 16-entry `Q24` reciprocal lookup table (`inv_16_plus_r_q24`). For sensors combining a constant dark-noise floor with brightness-proportional photon shot noise (`max(abs_err, rel_err * |x|)`), an 8-line integer-only **companding** curve (nonlinearly compressing wide signal dynamic range so step sizes match local detector noise) transitions continuously from uniform `soft_ieee_mul_i64` steps below a knee amplitude to bit-shifted IEEE 754 logarithmic steps on bright peaks without falling back to raw 32-bit floats. (Missing or negative entries in `noise_sigma_map`/`max_error_map` reject fast by default under `InvalidMapEntryPolicy::Error`, or can be treated as lossless under `InvalidMapEntryPolicy::Lossless`.)
 4. **Reference-band prediction (`ChannelRef`):** On multispectral and multi-variable cubes, each channel $c$ can predict from its best-correlated earlier band $0 \le \text{ref}_c < c$ rather than only $c - 1$.
 
 ### Physical Domain Bounds (`[min, max]`, Non-Negative `≥ 0`, and Strictly Positive `> 0`)
@@ -168,9 +168,9 @@ Many quantities have physical range limits — rainfall, chemical concentrations
 
 ---
 
-## 5. Variable-Length Bit Coding: Concrete Example & Single-Pass Scale Selection
+## 5. Entropy Coding with Prefix Codes: Concrete Example & Single-Pass Scale Selection
 
-After prediction, most residuals $r$ are small signed integers near `0`, with occasional larger jumps at physical edges.
+After linear prediction, most prediction residuals $r$ are small signed integers near `0`, with occasional larger jumps at physical edges. **Entropy coding** compresses these integers losslessly by assigning shorter bit sequences to high-probability small values and longer bit sequences to rare large values, approaching Shannon's information-theoretic limit (*entropy*). Specifically, LPCodec uses table-free **prefix codes**—instantaneous variable-length bit codes in which no valid codeword is the beginning (*prefix*) of any other codeword, allowing the decoder to read bits sequentially without lookup tables.
 
 **Definition 4 (Signed Bit Depth & Bounded Subexponential Code).** For a $W$-bit signed integer $r \in \mathcal{I}_W$, define its **signed bit depth** $`b(r) \in \{0, \dots, W\}`$ as $b(0) = 0$, $b(-1) = 1$, and for $`r \notin \{0, -1\}`$ the smallest $b \ge 2$ such that $r \in [-2^{b-1}, 2^{b-1} - 1]$. Given a scale parameter $`k \in \{0, \dots, W - 1\}`$:
 - **Small bucket ($b(r) \le k$):** write a single `0` bit followed by the low $k$ two's-complement bits of $r$ (**$k + 1$ bits** total).

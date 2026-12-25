@@ -1,6 +1,6 @@
 # lpcodec-zarrs
 
-Zarr v3 ([`zarrs`](https://crates.io/crates/zarrs)) `ArrayToBytes` and sub-chunk partial-decode codec adapter for the formally verified **`"LPCodec2"`** array codec ([`lpcodec`](https://crates.io/crates/lpcodec)).
+Zarr v3 ([`zarrs`](https://crates.io/crates/zarrs)) `ArrayToBytes` and sub-chunk partial-decode codec adapter for **`"LPCodec2"`** ([`lpcodec`](https://crates.io/crates/lpcodec)), a formally verified multi-dimensional linear-predictive array codec.
 
 > **Format Status (`"LPCodec2"` / `"lpcodec"`):** Bitstreams carry the frozen 8-byte magic `b"LPCodec2"` and register in Zarr v3 under `"lpcodec"` (`https://github.com/hamk-uas/LPCodec#lpcodec-v2`). For an evaluation-only `LPCodec1` (`v0.5.0`) implementation, see commit [`7d9fe95fb8fd2be2cdaf255e55f33503fce1348f`](https://github.com/OlliNiemitalo/LPCodec/commit/7d9fe95fb8fd2be2cdaf255e55f33503fce1348f) on `lpcodec1`.
 

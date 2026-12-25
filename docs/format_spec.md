@@ -41,8 +41,8 @@ Bits within each byte are packed **least-significant-bit first**: the first bit 
 
 Whenever the specification says **byte-align (zero-padded)**, the writer pads the remaining `0..=7` bits of the current partial byte with `0` bits, and a conforming decoder **must reject** any stream where any of those padding bits is `1`.
 
-### 2.2 Unsigned & Signed Howard–Vitter Subexponential Codes (`Subexp`)
-After neighbor prediction, most numbers we write (prediction errors, small dimensions, step deltas) are clustered near `0` with occasional large values. A **Howard–Vitter subexponential code** (`k`, `W`) encodes integers in `0 .. 2^W` (unsigned) or `-2^{W-1} .. 2^{W-1}-1` (signed) with `0` lookup tables:
+### 2.2 Unsigned & Signed Howard–Vitter Subexponential Prefix Codes (`Subexp`)
+After linear prediction, most integers written to the bitstream (prediction residuals, small dimensions, step deltas) are clustered near `0` with occasional large values. For table-free **entropy coding**, LPCodec uses instantaneous **prefix codes** (where no codeword is a prefix of another): a **Howard–Vitter subexponential code** (`k`, `W`) encodes integers in `0 .. 2^W` (unsigned) or `-2^{W-1} .. 2^{W-1}-1` (signed) with `0` lookup tables:
 
 1. **Bit depth `d`:**
     - For unsigned $n \in [0, 2^W - 1]$: $d = 0$ if $n = 0$, else $d = \lfloor \log_2 n \rfloor + 1 \in [1, W]$.

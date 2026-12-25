@@ -110,9 +110,9 @@ band_means /= np.maximum(band_counts, 1)
 - `Tolerance.from_noise_sigma(sigma, 1.0)` $\implies \Delta = 1.0\sigma$, worst-case $|\hat{x} - x| \le 0.50\sigma$ ($`\approx +4.1\%`$ RMS total uncertainty inflation).
 - `Tolerance.from_noise_sigma(sigma, 0.5)` $\implies \Delta = 0.5\sigma$, worst-case $|\hat{x} - x| \le 0.25\sigma$ ($`\approx +1.0\%`$ RMS total uncertainty inflation).
 
-### 3. Heteroscedastic Per-Subchunk Uncertainty (`noise_sigma_map` / `max_error_map`) & Seam Guidance
+### 3. Heteroscedastic (Spatially or Spectrally Varying) Uncertainty (`noise_sigma_map` / `max_error_map`) & Seam Guidance
 
-When additive per-pixel retrieval uncertainty $\sigma_i$ or per-channel tolerance varies across an array, passing any NumPy-broadcastable `noise_sigma_map` or `max_error_map` (such as `(128,)` channel weights, `(H, W, 1)` spatial maps, or `()` scalars — evaluated directly without `8 × N` expansion) derives each sub-chunk's quantization step from $\min_{i \in \text{subchunk}} \sigma_i$ (ignoring `NaN`/`nodata` pixels) with **zero wire-format or decoder changes**:
+When additive measurement uncertainty $\sigma_i$ or per-channel tolerance varies across pixels, bands, or time (*heteroscedastic* uncertainty, as opposed to constant *homoscedastic* noise), passing any NumPy-broadcastable `noise_sigma_map` or `max_error_map` (such as `(128,)` channel weights, `(H, W, 1)` spatial maps, or `()` scalars — evaluated directly without `8 × N` expansion) encodes a compact chunk-level step description (`ChunkLossySpec`: exact per-slice steps or smooth linearly interpolated knots) guaranteeing the pointwise bound at every valid pixel:
 
 ```python
 # Guarantees |ch4_hat[i] - ch4[i]| <= 0.5 * ch4_sigma[i] at every valid pixel i:
@@ -175,7 +175,7 @@ For fixed per-channel or per-level tolerances (e.g., Matryoshka-graded embedding
 
 ### 5. `dither="auto"` vs. `dither="auto_with_relative"`
 
-- **`dither="auto"` (default):** Enables `Threefry-4x32-12` subtractive RPDF dithering on step-based tolerances (`Tolerance.absolute`, `from_noise_sigma`, `from_cf_physical_error`, `from_scale_offset_error`, and `max_error_map`/`noise_sigma_map`), while keeping `Relative*` tolerances (`relative_keepbits`, `relative_max_error`, `relative_db`) undithered so trailing mantissa zeros strip cleanly.
+- **`dither="auto"` (default):** Enables `Threefry-4x32-12` subtractive uniform-density (*RPDF*, rectangular probability density function) dithering on step-based tolerances (`Tolerance.absolute`, `from_noise_sigma`, `from_cf_physical_error`, `from_scale_offset_error`, and `max_error_map`/`noise_sigma_map`), while keeping `Relative*` tolerances (`relative_keepbits`, `relative_max_error`, `relative_db`) undithered so trailing mantissa zeros strip cleanly.
 - **`dither="auto_with_relative"` (`Dither.auto_with_relative()`):** Also enables subtractive dithering on `Relative*` tolerances — recommended when compressing positive-scale variables (such as uncertainty fields with `Tolerance.relative_max_error(...)`) where whitening spatial error autocorrelation matters.
 
 ### 6. Cross-Chunk Dither Seeding in Zarr v3 (`LpcodecCodec`)
