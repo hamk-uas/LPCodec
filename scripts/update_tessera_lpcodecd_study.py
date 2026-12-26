@@ -708,22 +708,28 @@ def _draw_overview_b(ax_b: plt.Axes, data: dict[str, Any], wi: dict, ca: dict, m
     ax_b.spines["top"].set_visible(False)
     ax_b.spines["right"].set_visible(False)
 
-    wi_dith_curve = [p for p in wi["rd_sweep_dith"] if p["land_bytes_per_px"] >= 18.0]
-    ca_dith_curve = [p for p in ca["rd_sweep_dith"] if p["land_bytes_per_px"] >= 18.0]
+    wi_dith_curve = sorted([p for p in wi["rd_sweep_dith"] if p["recall_k128"] >= 0.52], key=lambda x: x["land_bytes_per_px"])
+    ca_dith_curve = sorted([p for p in ca["rd_sweep_dith"] if p["recall_k128"] >= 0.52], key=lambda x: x["land_bytes_per_px"])
+    wi_pca_curve = sorted([p for p in wi["pca_sweep_dith"] if p["recall_k128"] >= 0.52], key=lambda x: x["land_bytes_per_px"])
     ax_b.plot(
         [p["land_bytes_per_px"] for p in wi_dith_curve],
         [p["recall_k128"] for p in wi_dith_curve],
-        "-o", color="#1d4ed8", lw=2.2, ms=5.8 if standalone else 5.4, label="LPCodec2 (dithered f32, |e|≤0.015..2.0σ_obs) — WI",
+        "-o", color="#1d4ed8", lw=2.2, ms=5.5 if standalone else 5.0, label="Direct LPCodec2 (dithered f32, |e|≤0.004..2.0σ_obs) — WI",
     )
     ax_b.plot(
         [p["land_bytes_per_px"] for p in ca_dith_curve],
         [p["recall_k128"] for p in ca_dith_curve],
-        "--o", color="#0284c7", lw=1.6, ms=5.2 if standalone else 4.8, mfc="white", mew=1.3, label="LPCodec2 (dithered f32, |e|≤0.015..2.0σ_obs) — CA",
+        "--o", color="#0284c7", lw=1.6, ms=5.0 if standalone else 4.6, mfc="white", mew=1.3, label="Direct LPCodec2 (dithered f32, |e|≤0.004..2.0σ_obs) — CA",
+    )
+    ax_b.plot(
+        [p["land_bytes_per_px"] for p in wi_pca_curve],
+        [p["recall_k128"] for p in wi_pca_curve],
+        "-P", color="#059669", lw=2.0, ms=5.6 if standalone else 5.0, label="Chunk-PCA 128² + LPCodec2 (dithered, τ=0.004..0.15, 3 arrays) — WI",
     )
     lp1_wi_m = data["wi_driftless"]["methods"]
 
     for mkey, lbl, col, mk in [
-        ("LPD-Matryoshka-Graded", "LPCodec2 Matryoshka-Graded (|e_b|=0.32..0.85σ_obs, WI)", "#059669", "P"),
+        ("LPD-Matryoshka-Graded", "LPCodec2 Matryoshka-Graded (|e_b|=0.32..0.85σ_obs, WI)", "#0d9488", "*"),
         ("TESSERA-Int8+Scale-LPCodecD", "Pre-quant int8+scale + LPCodec2 lossless (RMSE 0.009, WI)", "#7c3aed", "D"),
         ("dClimate-ADR031-v2-Zstd1", "dClimate ADR-031 v2 (int8+scale + Zstd1, RMSE 0.009)", "#d97706", "^"),
         ("dClimate-v1.1-Int8+Scale", "dClimate v1.1 (int8+scale + Zstd3, RMSE 0.009)", "#b45309", "v"),
@@ -733,10 +739,10 @@ def _draw_overview_b(ax_b: plt.Axes, data: dict[str, Any], wi: dict, ca: dict, m
         ax_b.plot(
             [src["land_bytes_per_px"]],
             [src["prefixes"]["K128"]["recall_at_10"]],
-            linestyle="None", marker=mk, ms=8.0 if standalone else 7.2, color=col, label=lbl,
+            linestyle="None", marker=mk, ms=9.5 if mk == "*" else (8.0 if standalone else 7.2), color=col, label=lbl,
         )
-    ax_b.set_xlim(16, 175)
-    ax_b.set_ylim(0.55, 1.015)
+    ax_b.set_xlim(12, 172)
+    ax_b.set_ylim(0.50, 1.015)
     ax_b.set_xlabel("Storage bytes / valid land pixel (512 B = raw float32; 395 B = float32 LPCodec2 lossless)", fontsize=9.1 if standalone else 8.5)
     ax_b.set_ylabel("Non-local cosine similarity search Recall@10 (K=128)", fontsize=9.4 if standalone else 8.5)
     ax_b.set_title(
@@ -851,17 +857,17 @@ def _draw_crossover_panel(
         labels_all.append(lbl)
 
     ax.set_xscale("log")
-    ax.set_xlim(0.18, 95.0)
+    ax.set_xlim(0.18, 112.0)
     ax.grid(True, which="both", ls=":", lw=0.55, alpha=0.45, color="#94a3b8")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    ax.set_xticks([0.25, 0.5, 1, 2, 4, 8, 16, 32, 64])
-    ax.set_xticklabels(["0.25", "0.5", "1", "2", "4", "8", "16", "32", "64 B/px"], fontsize=8.5 if standalone else 7.6)
+    ax.set_xticks([0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 96])
+    ax.set_xticklabels(["0.25", "0.5", "1", "2", "4", "8", "16", "32", "64", "96 B/px"], fontsize=8.3 if standalone else 7.4)
     ax.set_xlabel("Storage bytes / valid land pixel (log scale; 16 B/px = 1 bit/element)", fontsize=9.4 if standalone else 8.5)
 
     if metric == "rmse":
         ax.set_yscale("log")
-        ax.set_ylim(0.006, 0.55)
+        ax.set_ylim(0.0018, 0.55)
         ax.axhline(sigma_obs, color="#475569", ls=":", lw=1.0)
         ax.text(0.21, sigma_obs * 1.08, "1.0σ revisit noise", fontsize=8.1 if standalone else 7.0, color="#334155")
         ax.set_ylabel("Empirical 128-D RMSE vs. float32 ground truth (log scale)", fontsize=9.4 if standalone else 8.5)
@@ -1561,13 +1567,14 @@ def update_pca_only_and_render() -> None:
     DIRECT_RECALL_SCHEDULE = [
         (8, 0.40), (8, 0.20), (16, 0.20), (16, 0.10), (24, 0.10),
         (32, 0.10), (32, 0.048), (48, 0.048), (96, 0.075),
-        (128, 0.048), (128, 0.025), (128, 0.015),
+        (128, 0.048), (128, 0.025), (128, 0.015), (128, 0.008), (128, 0.004),
     ]
     PCA_PARETO_SCHEDULE = [
         (4, 5e-3, 0.90), (4, 3e-3, 0.45), (6, 3e-3, 0.45), (8, 5e-3, 0.32),
         (12, 5e-3, 0.15), (16, 5e-3, 0.15), (24, 3e-3, 0.15), (32, 1e-3, 0.15),
         (32, 1e-3, 0.10), (48, 1e-3, 0.06), (96, 1e-3, 0.06),
-        (128, 1e-3, 0.048), (128, 1e-3, 0.025),
+        (128, 1e-3, 0.048), (128, 1e-3, 0.025), (128, 1e-3, 0.015),
+        (128, 1e-3, 0.008), (128, 2e-4, 0.004),
     ]
     RVQ_PARETO_SCHEDULE = [
         (512, 1, 20), (128, 1, 20), (512, 2, 20), (256, 2, 20), (256, 2, 256),
@@ -1618,7 +1625,7 @@ def update_pca_only_and_render() -> None:
 
         # Regime 1: Direct LPCodec2 (K=128, dithered, independent bounded white error)
         rd_dith = []
-        for em in (0.015, 0.025, e_050, 0.075, e_100, 0.14, 0.20, 0.28, 0.40, 0.55):
+        for em in (0.004, 0.008, 0.015, 0.025, e_050, 0.075, e_100, 0.14, 0.20, 0.28, 0.40, 0.55):
             tb, r4, _ = fast_holistic_chunks_4d(emb_4d, e_max=em, dither="auto", k_prefix=128)
             ms = fast_rmse_and_recall(emb_4d, r4, pre)
             terr_s, ac1_s = spatial_terracing_and_ac1(r4[1], emb_4d[1])
@@ -1630,12 +1637,13 @@ def update_pca_only_and_render() -> None:
 
         # Regime 2: Full-rank Chunk-PCA 1x128^2 + LPCodec2 (R=128, dithered + pinv, uncorrelated white error)
         pca_dith = []
-        for em in (0.025, e_050, 0.075, e_100, 0.15, 0.22, 0.32, 0.45, 0.65):
-            pb_s, prec_s, pmeta_s = eval_store_pca_lpcodecd(emb_4d, e_max=em, dither="auto", r_comp=128, basis_emax=1e-3)
+        for em in (0.004, 0.008, 0.015, 0.025, e_050, 0.075, e_100, 0.15, 0.22, 0.32, 0.45, 0.65):
+            bt_d = 2e-4 if em <= 0.005 else 1e-3
+            pb_s, prec_s, pmeta_s = eval_store_pca_lpcodecd(emb_4d, e_max=em, dither="auto", r_comp=128, basis_emax=bt_d)
             ms = fast_rmse_and_recall(emb_4d, prec_s, pre)
             terr_s, ac1_s = spatial_terracing_and_ac1(prec_s[1], emb_4d[1])
             pca_dith.append({
-                "R": 128, "basis_emax": 1e-3, "e_max": round(em, 4),
+                "R": 128, "basis_emax": bt_d, "e_max": round(em, 4),
                 "land_bytes_per_px": round(pb_s / land_px, 3),
                 "basis_bytes_per_px": round(pmeta_s["basis_bytes"] / land_px, 3),
                 "mean_r_active": pmeta_s["mean_r_active"],
@@ -1645,7 +1653,7 @@ def update_pca_only_and_render() -> None:
 
         # Regime 3a: Direct LPCodec2 (K, tau) Matryoshka schedules (RMSE schedule & Recall@10 schedule)
         rd_pareto_rmse = []
-        for em in (0.55, 0.40, 0.32, 0.22, 0.14, e_100, 0.075, e_050, 0.025, 0.015):
+        for em in (0.55, 0.40, 0.32, 0.22, 0.14, e_100, 0.075, e_050, 0.025, 0.015, 0.008, 0.004):
             tb, r4, _ = fast_holistic_chunks_4d(emb_4d, e_max=em, dither="none", k_prefix=128)
             ms = fast_rmse_and_recall(emb_4d, r4, pre)
             terr_s, ac1_s = spatial_terracing_and_ac1(r4[1], emb_4d[1])
@@ -1689,10 +1697,10 @@ def update_pca_only_and_render() -> None:
                 best_r = pt["rmse"]
                 pca_pareto_clean.append(pt)
 
-        # Regime 3c & 3d: RVQ / Tessera-VQ and FAISS PQ out-of-sample Pareto schedules (evaluated on WI; CA reuses cached VQ + LPCodec curves)
+        # Regime 3c & 3d: RVQ / Tessera-VQ and FAISS PQ out-of-sample Pareto schedules (reuse cached WI VQ curves when already present)
         if prefix == "wi_driftless":
-            rvq_pareto = _eval_rvq_schedule_4d(emb_4d, pre, land_px, RVQ_PARETO_SCHEDULE)
-            pq_pareto = _eval_pq_schedule_4d(emb_4d, pre, land_px, PQ_PARETO_SCHEDULE)
+            rvq_pareto = s_entry.get("rvq_pareto_opt") or _eval_rvq_schedule_4d(emb_4d, pre, land_px, RVQ_PARETO_SCHEDULE)
+            pq_pareto = s_entry.get("pq_pareto_opt") or _eval_pq_schedule_4d(emb_4d, pre, land_px, PQ_PARETO_SCHEDULE)
             s_entry["rvq_pareto_opt"] = rvq_pareto
             s_entry["pq_pareto_opt"] = pq_pareto
         else:
