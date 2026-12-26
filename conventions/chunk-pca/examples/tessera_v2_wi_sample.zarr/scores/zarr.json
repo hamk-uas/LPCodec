@@ -1,0 +1,104 @@
+{
+  "shape": [
+    1,
+    128,
+    64,
+    64
+  ],
+  "data_type": "float32",
+  "chunk_grid": {
+    "name": "regular",
+    "configuration": {
+      "chunk_shape": [
+        1,
+        16,
+        64,
+        64
+      ]
+    }
+  },
+  "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+      "separator": "/"
+    }
+  },
+  "fill_value": "NaN",
+  "codecs": [
+    {
+      "name": "lpcodec",
+      "configuration": {
+        "format": "LPCodec2",
+        "effort": "best",
+        "tolerance": {
+          "mode": "absolute",
+          "max_error": 0.22
+        },
+        "nodata_mode": "fill_value",
+        "subchunk_target_elems": 4096,
+        "dither": {
+          "mode": "none"
+        },
+        "preserve_signed_zero": true,
+        "preserve_zero_in_lossy": false,
+        "max_subchunk_shape": [
+          1,
+          1,
+          64,
+          64
+        ]
+      }
+    }
+  ],
+  "attributes": {
+    "zarr_conventions": [
+      {
+        "uuid": "689b58e2-cf7b-45e0-9fff-9cfc0883d6b4",
+        "schema_url": "https://raw.githubusercontent.com/zarr-conventions/spatial/refs/tags/v0.1/schema.json",
+        "spec_url": "https://github.com/zarr-conventions/spatial/blob/v0.1/README.md",
+        "name": "spatial",
+        "description": "Spatial coordinate information"
+      },
+      {
+        "uuid": "8c4f9b2a-7e31-4d86-9a52-1f0c6b3d8e41",
+        "schema_url": "https://hamk-uas.github.io/LPCodec/conventions/chunk-pca/v0.1/schema.json",
+        "spec_url": "https://github.com/hamk-uas/LPCodec/blob/main/conventions/chunk-pca/README.md",
+        "name": "pca:",
+        "description": "Chunk-local Principal Component Analysis (PCA / KLT) decomposition for multi-channel Zarr v3 groups."
+      }
+    ],
+    "spatial:dimensions": [
+      "y",
+      "x"
+    ],
+    "spatial:shape": [
+      64,
+      64
+    ],
+    "spatial:transform": [
+      10.0,
+      0.0,
+      667680.0,
+      0.0,
+      -10.0,
+      4826960.0
+    ],
+    "spatial:bbox": [
+      667680.0,
+      4826320.0,
+      668320.0,
+      4826960.0
+    ],
+    "spatial:registration": "pixel",
+    "pca:role": "scores"
+  },
+  "dimension_names": [
+    "time",
+    "band",
+    "y",
+    "x"
+  ],
+  "zarr_format": 3,
+  "node_type": "array",
+  "storage_transformers": []
+}

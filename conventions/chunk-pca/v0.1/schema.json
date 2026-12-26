@@ -1,0 +1,401 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hamk-uas.github.io/LPCodec/conventions/chunk-pca/v0.1/schema.json",
+  "title": "Chunk-Local PCA Convention (pca:)",
+  "description": "Draft Zarr v3 convention (`pca:`) for representing a multi-channel array (such as 128-channel geospatial foundation-model embeddings, hyperspectral cubes, or ensemble fields) as a composable Zarr v3 group of chunk-local Principal Component Analysis (PCA / Karhunen-Loeve) arrays: rotated component `scores`, per-block orthonormal eigenvectors `pca_basis`, and optional per-block channel means `pca_mean`.",
+  "type": "object",
+  "properties": {
+    "zarr_format": {
+      "title": "Zarr format",
+      "description": "Version of the Zarr specification (must be 3).",
+      "const": 3
+    },
+    "node_type": {
+      "title": "Node type",
+      "description": "Zarr v3 node type: `group` for the container declaring the PCA decomposition, or `array` for a member array (`scores`, `pca_basis`, or `pca_mean`).",
+      "oneOf": [
+        {
+          "const": "group",
+          "title": "Group",
+          "description": "Parent Zarr v3 group holding the `scores`, `pca_basis`, and optional `pca_mean` child arrays."
+        },
+        {
+          "const": "array",
+          "title": "Array",
+          "description": "Child Zarr v3 array storing rotated component scores, orthonormal basis vectors, or per-block channel means."
+        }
+      ]
+    },
+    "attributes": {
+      "title": "Attributes",
+      "description": "Zarr v3 node attributes declaring `zarr_conventions` and `pca:` properties.",
+      "type": "object",
+      "properties": {
+        "zarr_conventions": {
+          "title": "Zarr conventions",
+          "description": "Array of Zarr convention metadata objects (`zarr-conventions-spec`) declaring active conventions on this node.",
+          "type": "array",
+          "contains": {
+            "$ref": "#/$defs/conventionMetadata"
+          }
+        },
+        "pca:version": {
+          "title": "Convention version",
+          "description": "Version of the `pca:` Zarr convention schema (`\"0.1\"`).",
+          "type": "string",
+          "oneOf": [
+            {
+              "const": "0.1",
+              "title": "v0.1 (draft)",
+              "description": "Initial draft of the chunk-local PCA Zarr v3 group convention."
+            }
+          ]
+        },
+        "pca:scores_array": {
+          "title": "Scores array path",
+          "description": "Relative path within the Zarr group to the array holding rotated principal-component coordinates (for example `\"scores\"`), shaped like the logical array with `pca:n_components` along `pca:channel_axis`.",
+          "type": "string",
+          "minLength": 1,
+          "examples": [
+            "scores"
+          ]
+        },
+        "pca:basis_array": {
+          "title": "Basis array path",
+          "description": "Relative path within the Zarr group to the array holding per-block synthesis basis matrices `B` (orthonormal row eigenvectors `Q`, or weighted synthesis rows `V^T diag(1 / w)` when `pca:channel_weights` is set; for example `\"pca_basis\"`), with trailing dimensions `[pca:n_components, pca:n_channels]`.",
+          "type": "string",
+          "minLength": 1,
+          "examples": [
+            "pca_basis"
+          ]
+        },
+        "pca:mean_array": {
+          "title": "Mean array path",
+          "description": "Optional relative path within the Zarr group to the array holding per-block channel means `mu` subtracted before projection (for example `\"pca_mean\"`), with trailing dimension `[pca:n_channels]`. Omitted when `pca:reconstruction` is `\"scores_times_basis\"`.",
+          "type": "string",
+          "minLength": 1,
+          "examples": [
+            "pca_mean"
+          ]
+        },
+        "pca:channel_axis": {
+          "title": "Channel axis index",
+          "description": "Zero-based axis index of the channel / embedding dimension in the logical reconstructed array and in `pca:scores_array` (for example `1` for `[time, band, y, x]`).",
+          "type": "integer",
+          "minimum": 0,
+          "examples": [
+            1
+          ]
+        },
+        "pca:n_channels": {
+          "title": "Number of channels",
+          "description": "Number of unrotated channels `C` in the reconstructed logical array (for example `128` for TESSERA v2 embeddings).",
+          "type": "integer",
+          "minimum": 1,
+          "examples": [
+            128
+          ]
+        },
+        "pca:n_components": {
+          "title": "Number of principal components",
+          "description": "Length `R` (`1 <= R <= C`) of the principal-component axis in `pca:scores_array` and the second-to-last axis of `pca:basis_array`.",
+          "type": "integer",
+          "minimum": 1,
+          "examples": [
+            128
+          ]
+        },
+        "pca:block_shape": {
+          "title": "PCA locality block shape",
+          "description": "Window size along each axis of the logical array over which one local PCA basis `Q` and mean `mu` are fitted, with `null` at `pca:channel_axis` (for example `[1, null, 128, 128]` for single-year `128 x 128` spatial blocks on `[time, band, y, x]`). Edge blocks at array boundaries cover the remaining extent.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "title": "Axis block length",
+            "description": "Positive integer block length on a non-channel axis, or `null` on `pca:channel_axis`.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "examples": [
+            [
+              1,
+              null,
+              128,
+              128
+            ]
+          ]
+        },
+        "pca:shells": {
+          "title": "Matryoshka block-diagonal shell sizes",
+          "description": "Optional contiguous channel-shell widths summing to `pca:n_channels` (for example `[4, 12, 16, 32, 64]` for nested Matryoshka prefixes `4, 16, 32, 64, 128`). When present, each basis matrix `B` is block-diagonal across these shells so a leading prefix of `K = sum_{j<=s} shells[j]` channels can be reconstructed by reading only the first `K` score components and basis rows. When omitted, `B` spans all `pca:n_channels` channels jointly.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "title": "Shell channel count",
+            "description": "Number of contiguous channels in one independent PCA shell.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "examples": [
+            [
+              4,
+              12,
+              16,
+              32,
+              64
+            ]
+          ]
+        },
+        "pca:channel_weights": {
+          "title": "Matryoshka per-channel importance weights",
+          "description": "Optional positive importance weights `w_0 .. w_{C-1}` of length `pca:n_channels` used for weighted PCA (`z = (x - mu) diag(w) = U Sigma V^T`, storing pre-unweighted synthesis rows `B = V^T diag(1 / w)` in `pca:basis_array`). Decoding still evaluates `x_hat = scores @ B + mu` with zero extra operations while grading per-channel error standard deviation inversely with `w_c` (for example tighter accuracy on leading Matryoshka channels) and keeping channel errors uncorrelated under subtractive dithering.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "title": "Channel importance weight",
+            "description": "Positive importance weight `w_c > 0` for channel `c` (larger `w_c` allocates finer reconstruction precision).",
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "examples": [
+            [
+              2.0,
+              1.5,
+              1.0,
+              0.75
+            ]
+          ]
+        },
+        "pca:reconstruction": {
+          "title": "Reconstruction formula",
+          "description": "Exact linear formula mapping a block's decoded `scores` (`[..., R]`), `basis` (`[R, C]`), and optional `mean` (`[C]`) back to unrotated `float32` / `float64` values (`x_hat`), preserving `NaN` / `fill_value` masks from `scores`.",
+          "type": "string",
+          "oneOf": [
+            {
+              "const": "scores_times_basis_plus_mean",
+              "title": "Centered PCA (scores @ basis + mean)",
+              "description": "Reconstruct each valid sample vector `s` as `x_hat = s @ Q + mu`, where rows of `Q` (`pca:basis_array`) are unit eigenvectors and `mu` (`pca:mean_array`) is the block channel mean."
+            },
+            {
+              "const": "scores_times_basis",
+              "title": "Uncentered PCA (scores @ basis)",
+              "description": "Reconstruct each valid sample vector `s` as `x_hat = s @ Q` without adding a separate mean array."
+            }
+          ]
+        },
+        "pca:logical_dtype": {
+          "title": "Logical reconstructed data type",
+          "description": "Target floating-point data type of the reconstructed logical array.",
+          "type": "string",
+          "oneOf": [
+            {
+              "const": "float32",
+              "title": "32-bit IEEE 754 float",
+              "description": "Reconstruct into single-precision `float32`."
+            },
+            {
+              "const": "float64",
+              "title": "64-bit IEEE 754 float",
+              "description": "Reconstruct into double-precision `float64`."
+            },
+            {
+              "const": "float16",
+              "title": "16-bit IEEE 754 half float",
+              "description": "Reconstruct into half-precision `float16`."
+            },
+            {
+              "const": "bfloat16",
+              "title": "16-bit Brain float",
+              "description": "Reconstruct into `bfloat16`."
+            }
+          ]
+        },
+        "pca:pruned_rows_zeroed": {
+          "title": "Zeroed inactive basis rows",
+          "description": "True when trailing rows `[r_active:, :]` of a block's `pca_basis` whose quantized `scores` are identically zero are written as exact `0.0` so sub-chunk-aware codecs such as `LPCodec2` (`preserve_zero_in_lossy=true`) compress inactive basis rows to 1-byte constant-zero tiles.",
+          "type": "boolean"
+        },
+        "pca:role": {
+          "title": "Member array role",
+          "description": "Role of a child Zarr v3 array within an enclosing `pca:` group.",
+          "type": "string",
+          "oneOf": [
+            {
+              "const": "scores",
+              "title": "Principal component scores",
+              "description": "Rotated principal-component coordinates `s = (x - mu) @ Q^T`, with `NaN` / fill values preserved at missing-data positions."
+            },
+            {
+              "const": "basis",
+              "title": "Orthonormal basis vectors",
+              "description": "Per-block row-orthonormal eigenvector matrices `Q` of shape `[..., R, C]`, typically compressed with tight bounded error (`max_error = 1e-3`)."
+            },
+            {
+              "const": "mean",
+              "title": "Per-block channel mean",
+              "description": "Per-block channel mean vectors `mu` of shape `[..., C]`, typically stored losslessly."
+            }
+          ]
+        }
+      },
+      "required": [
+        "zarr_conventions"
+      ],
+      "additionalProperties": true
+    }
+  },
+  "required": [
+    "zarr_format",
+    "node_type",
+    "attributes"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "node_type": {
+            "const": "group"
+          }
+        },
+        "required": [
+          "node_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "attributes": {
+            "title": "Group attributes",
+            "description": "Attributes of the Zarr v3 group declaring a chunk-local PCA decomposition.",
+            "properties": {
+              "pca:role": false
+            },
+            "required": [
+              "pca:version",
+              "pca:scores_array",
+              "pca:basis_array",
+              "pca:channel_axis",
+              "pca:n_channels",
+              "pca:n_components",
+              "pca:block_shape",
+              "pca:reconstruction"
+            ],
+            "if": {
+              "properties": {
+                "pca:reconstruction": {
+                  "const": "scores_times_basis_plus_mean"
+                }
+              },
+              "required": [
+                "pca:reconstruction"
+              ]
+            },
+            "then": {
+              "required": [
+                "pca:mean_array"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "node_type": {
+            "const": "array"
+          }
+        },
+        "required": [
+          "node_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "attributes": {
+            "title": "Member array attributes",
+            "description": "Attributes of a member array (`scores`, `pca_basis`, or `pca_mean`) inside a `pca:` group.",
+            "properties": {
+              "pca:version": false,
+              "pca:scores_array": false,
+              "pca:basis_array": false,
+              "pca:mean_array": false,
+              "pca:channel_axis": false,
+              "pca:n_channels": false,
+              "pca:n_components": false,
+              "pca:block_shape": false,
+              "pca:shells": false,
+              "pca:channel_weights": false,
+              "pca:reconstruction": false,
+              "pca:logical_dtype": false,
+              "pca:pruned_rows_zeroed": false
+            },
+            "required": [
+              "pca:role"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "conventionMetadata": {
+      "title": "Chunk-Local PCA convention metadata object",
+      "description": "Entry in `attributes.zarr_conventions` identifying the `pca:` Zarr v3 convention.",
+      "type": "object",
+      "properties": {
+        "uuid": {
+          "title": "Convention UUID",
+          "description": "Immutable UUIDv4 permanently identifying the `pca:` Zarr convention.",
+          "type": "string",
+          "const": "8c4f9b2a-7e31-4d86-9a52-1f0c6b3d8e41"
+        },
+        "schema_url": {
+          "title": "Schema URL",
+          "description": "URL of the JSON Schema validating `pca:` group and member-array metadata.",
+          "type": "string",
+          "const": "https://hamk-uas.github.io/LPCodec/conventions/chunk-pca/v0.1/schema.json"
+        },
+        "spec_url": {
+          "title": "Specification URL",
+          "description": "URL of the human-readable `pca:` convention specification.",
+          "type": "string",
+          "const": "https://github.com/hamk-uas/LPCodec/blob/main/conventions/chunk-pca/README.md"
+        },
+        "name": {
+          "title": "Convention namespace prefix",
+          "description": "Short display name matching the `pca:` attribute prefix.",
+          "type": "string",
+          "const": "pca:"
+        },
+        "description": {
+          "title": "Convention summary",
+          "description": "Concise summary of the `pca:` convention.",
+          "type": "string",
+          "const": "Chunk-local Principal Component Analysis (PCA / KLT) decomposition for multi-channel Zarr v3 groups."
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "uuid"
+          ]
+        },
+        {
+          "required": [
+            "schema_url"
+          ]
+        },
+        {
+          "required": [
+            "spec_url"
+          ]
+        }
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -129,40 +129,155 @@ def eval_store_pca_lpcodecd(
     emb_4d: np.ndarray,
     *,
     e_max: float,
-    dither: str,
+    dither: str = "auto",
     matryoshka_blocks: bool = False,
+    basis_emax: float = 1e-3,
 ) -> tuple[int, np.ndarray, dict[str, Any]]:
-    """Modular Zarr v3 ArrayToArray orthogonal rotation (either global 128-D PCA or
-    Matryoshka tier-preserving [0:16],[16:32],[32:64],[64:128] block KLT) followed by LPCodecD."""
+    """Composable Zarr v3 Group Chunk-Local PCA (`T_pca = 1` year, `S_pca = 128` px = 1.28x1.28 km)
+    selected out-of-sample on the European Bavaria & Garda/Alps 4x1024x1024 search cubes.
+
+    Stores three LPCodec2-compressed Zarr arrays per `[1, 128, 128]` chunk:
+      1. `scores`: `[1, r_active, 128, 128]` (`[1, 16, 128, 128]` chunks, `[1, 1, 64, 64]` sub-chunks),
+      2. `pca_basis`: `[r_active, 128]` float32 eigenvectors (`Tolerance.absolute(basis_emax)`),
+      3. `pca_mean`: `[128]` float32 channel mean (lossless LPCodec2).
+    Counts 100% of `scores + pca_basis + pca_mean` bytes in `total_b`, `k16_1yr_bytes`, and `roi64_k32_bytes`.
+    """
     T, H, W, D = emb_4d.shape
     water = ~np.isfinite(emb_4d[..., 0])
-    valid_vecs = emb_4d[~water].astype(np.float64)
-    rng = np.random.default_rng(20261213)
-    sub_v = valid_vecs[rng.choice(len(valid_vecs), size=min(30000, len(valid_vecs)), replace=False)]
-    mean_v = sub_v.mean(axis=0).astype(np.float32)
-    centered = sub_v - mean_v
+    recon = np.full_like(emb_4d, np.nan, dtype=np.float32)
+    tol_score = lpcodec.Tolerance.absolute(float(e_max))
+    tol_basis = lpcodec.Tolerance.absolute(float(basis_emax))
 
-    if matryoshka_blocks:
-        Q = np.zeros((D, D), dtype=np.float32)
-        for a, b in ((0, 16), (16, 32), (32, 64), (64, 128)):
-            cov = (centered[:, a:b].T @ centered[:, a:b]) / max(1, len(centered) - 1)
-            eigvals, eigvecs = np.linalg.eigh(cov)
-            Q[a:b, a:b] = eigvecs[:, np.argsort(eigvals)[::-1]].astype(np.float32)
-    else:
-        cov = (centered.T @ centered) / max(1, len(centered) - 1)
-        eigvals, eigvecs = np.linalg.eigh(cov)
-        Q = eigvecs[:, np.argsort(eigvals)[::-1]].astype(np.float32)
+    tasks = [
+        (t, r0, min(r0 + 128, H), c0, min(c0 + 128, W))
+        for t in range(T)
+        for r0 in range(0, H, 128)
+        for c0 in range(0, W, 128)
+        if not np.all(water[t, r0 : min(r0 + 128, H), c0 : min(c0 + 128, W)])
+    ]
 
-    basis_bytes = len(lpcodec.encode(Q)) + len(lpcodec.encode(mean_v))
-    clean = np.where(water[..., None], 0.0, emb_4d - mean_v)
-    rot = (clean @ Q).astype(np.float32)
-    rot[water] = np.nan
+    def _encode_chunk_pca(item: tuple[int, int, int, int, int]):
+        t, r0, r1, c0, c1 = item
+        patch = emb_4d[t, r0:r1, c0:c1, :]  # (hc, wc, 128)
+        w_sub = water[t, r0:r1, c0:c1]
+        pts = patch[~w_sub].astype(np.float64)
+        mean_v = pts.mean(axis=0).astype(np.float32)
+        centered = pts - mean_v
 
-    sb, rec_rot, meta = fast_holistic_chunks_4d(rot, e_max=e_max, dither=dither)
-    rec_clean = (np.where(water[..., None], 0.0, rec_rot) @ Q.T + mean_v).astype(np.float32)
-    rec_clean[water] = np.nan
-    total_b = sb + basis_bytes
-    return total_b, rec_clean, {**meta, "basis_bytes": basis_bytes}
+        if len(centered) >= 2:
+            if matryoshka_blocks:
+                Q = np.zeros((D, D), dtype=np.float32)
+                for a, b in ((0, 16), (16, 32), (32, 64), (64, 128)):
+                    cov = (centered[:, a:b].T @ centered[:, a:b]) / (len(centered) - 1)
+                    eigvals, eigvecs = np.linalg.eigh(cov)
+                    Q[a:b, a:b] = eigvecs[:, np.argsort(eigvals)[::-1]].astype(np.float32)
+            else:
+                cov = (centered.T @ centered) / (len(centered) - 1)
+                eigvals, eigvecs = np.linalg.eigh(cov)
+                Q = eigvecs[:, np.argsort(eigvals)[::-1]].astype(np.float32)
+        else:
+            Q = np.eye(D, dtype=np.float32)
+
+        clean = np.where(w_sub[..., None], 0.0, patch - mean_v)
+        rot = (clean @ Q).astype(np.float32)
+        rot[w_sub] = np.nan
+        rot_bf = np.ascontiguousarray(rot.transpose(2, 0, 1))  # (128, hc, wc)
+
+        if dither == "none" and not matryoshka_blocks:
+            abs_mx = np.max(np.where(np.isfinite(rot_bf), np.abs(rot_bf), 0.0), axis=(1, 2))
+            nz = np.where(abs_mx >= e_max)[0]
+            r_act = int(nz[-1] + 1) if len(nz) > 0 else 0
+        else:
+            r_act = D
+
+        mean_enc = lpcodec.encode(mean_v, num_threads=1)
+        mean_b = len(mean_enc)
+
+        if r_act == 0:
+            rec_patch = np.where(w_sub[..., None], np.nan, mean_v).astype(np.float32)
+            k16_b = mean_b if t == 1 else 0
+            roi_b = mean_b if (t == 1 and r0 == 128 and c0 == 128) else 0
+            return t, r0, r1, c0, c1, 0, mean_b, 0, k16_b, roi_b, rec_patch
+
+        if matryoshka_blocks:
+            # Encode the 4 diagonal blocks ([16,16], [16,16], [32,32], [64,64]) separately so K=16/32 reads fetch only needed shells!
+            Q_dec = np.zeros((D, D), dtype=np.float32)
+            shell_basis_b = []
+            for a, b in ((0, 16), (16, 32), (32, 64), (64, 128)):
+                blk_q = np.ascontiguousarray(Q[a:b, a:b].T)
+                qe = lpcodec.encode(blk_q, tolerance=tol_basis, dither="none", num_threads=1)
+                shell_basis_b.append(len(qe))
+                Q_dec[a:b, a:b] = lpcodec.decode(qe, num_threads=1)
+            basis_b = sum(shell_basis_b)
+            basis_k16_b = shell_basis_b[0] + mean_b
+            basis_k32_b = shell_basis_b[0] + shell_basis_b[1] + mean_b
+        else:
+            Q_rows = np.ascontiguousarray(Q[:, :r_act].T)  # (r_act, 128)
+            qe = lpcodec.encode(Q_rows, tolerance=tol_basis, dither="none", num_threads=1)
+            basis_b = len(qe)
+            Q_dec = lpcodec.decode(qe, num_threads=1)
+            basis_k16_b = basis_b + mean_b
+            basis_k32_b = basis_b + mean_b
+
+        score_b = 0
+        k16_score_b = 0
+        roi_score_b = 0
+        dec_bf = np.full((r_act, r1 - r0, c1 - c0), np.nan, dtype=np.float32)
+        n_s = (r_act + 15) // 16
+        for s_idx in range(n_s):
+            b0 = s_idx * 16
+            b1 = min(b0 + 16, r_act)
+            blk = np.ascontiguousarray(rot_bf[b0:b1])[None, ...]
+            eb = lpcodec.encode(
+                blk,
+                tolerance=tol_score,
+                nodata="nan",
+                subchunk_shape=[1, 1, min(64, r1 - r0), min(64, c1 - c0)],
+                dither=dither,
+                num_threads=1,
+            )
+            score_b += len(eb)
+            dec_bf[b0:b1] = lpcodec.decode(eb, num_threads=1)[0]
+            # Without Matryoshka block structure, reconstructing K=16/32 unrotated channels requires all r_act components!
+            if t == 1 and (not matryoshka_blocks or s_idx == 0):
+                k16_score_b += len(eb)
+            if t == 1 and r0 == 128 and c0 == 128 and (not matryoshka_blocks or s_idx < 2):
+                pdir = lpcodec.parse_chunk_directory(eb)
+                plan = lpcodec.plan_box_partial_decode(
+                    pdir, [0, 0, 0, 0], [1, b1 - b0, min(64, r1 - r0), min(64, c1 - c0)]
+                )
+                roi_score_b += sum(ln for _, ln in plan.tile_byte_ranges) + 128
+
+        dec_clean = np.where(np.isfinite(dec_bf), dec_bf, 0.0)
+        rec_patch = (dec_clean.transpose(1, 2, 0) @ Q_dec + mean_v).astype(np.float32)
+        rec_patch[w_sub] = np.nan
+        k16_tot_c = (k16_score_b + basis_k16_b) if t == 1 else 0
+        roi_tot_c = (roi_score_b + basis_k32_b) if (t == 1 and r0 == 128 and c0 == 128) else 0
+        return t, r0, r1, c0, c1, score_b, basis_b + mean_b, r_act, k16_tot_c, roi_tot_c, rec_patch
+
+    tot_score_b = 0
+    tot_basis_b = 0
+    k16_tot = 0
+    roi_tot = 0
+    r_acts = []
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        for t, r0, r1, c0, c1, sb, bb, ra, k16_c, roi_c, rec_p in pool.map(_encode_chunk_pca, tasks):
+            tot_score_b += sb
+            tot_basis_b += bb
+            k16_tot += k16_c
+            roi_tot += roi_c
+            r_acts.append(ra)
+            recon[t, r0:r1, c0:c1] = rec_p
+
+    total_b = tot_score_b + tot_basis_b
+    return total_b, recon, {
+        "arrays": 3,
+        "pca_locality": [1, 128, 128],
+        "basis_bytes": tot_basis_b,
+        "mean_r_active": round(float(np.mean(r_acts)), 1) if r_acts else 0.0,
+        "k16_1yr_bytes": k16_tot,
+        "roi64_k32_bytes": roi_tot,
+    }
 
 
 def fast_holistic_chunks_4d(
@@ -588,14 +703,6 @@ def _draw_overview_b(ax_b: plt.Axes, data: dict[str, Any], wi: dict, ca: dict, m
         "--o", color="#0284c7", lw=1.6, ms=5.2 if standalone else 4.8, mfc="white", mew=1.3, label="LPCodec2 (dithered f32, |e|≤0.015..2.0σ_obs) — CA",
     )
     lp1_wi_m = data["wi_driftless"]["methods"]
-    lp1_wi_al = data["wi_driftless"]["key_aliases"]
-    lp1_keys = ["LP1-MatchedRMSE-SubDith(0.015)", "LP1-MatchInt8-SubDith(0.025)", "LP1-0.5sig-SubDith", "LP1-1.0sig-SubDith", "LP1-1.5sig-SubDith"]
-    lp1_pts = [lp1_wi_m[lp1_wi_al.get(k, k)] for k in lp1_keys]
-    ax_b.plot(
-        [p["land_bytes_per_px"] for p in lp1_pts],
-        [p["prefixes"]["K128"]["recall_at_10"] for p in lp1_pts],
-        ":s", color="#64748b", lw=1.35, ms=4.5 if standalone else 4.2, label="LPCodec1 v0.5.0 (dithered, |e|≤0.015..1.5σ_obs) — WI",
-    )
 
     for mkey, lbl, col, mk in [
         ("LPD-Matryoshka-Graded", "LPCodec2 Matryoshka-Graded (|e_b|=0.32..0.85σ_obs, WI)", "#059669", "P"),
@@ -799,8 +906,8 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
     curves_to_plot = [
         (wi["rd_sweep_dith"], "LPCodec2 (dithered, strict |e|≤τ, white error)", "#1d4ed8", "-", "o", 2.1),
         (wi["rd_sweep_undith"], "LPCodec2 (undithered, strict |e|≤τ)", "#0284c7", "--", "o", 1.65),
-        (wi["pca_sweep_dith"], "Global PCA + LPCodec2 (dithered, L₂-rotated)", "#059669", "-", "P", 1.75),
-        (wi["pca_sweep_undith"], "Global PCA + LPCodec2 (undithered, L₂-rotated)", "#10b981", ":", "P", 1.5),
+        (wi["pca_sweep_dith"], "Chunk-Local PCA 1×128×128 + LPCodec2 (dithered, Zarr Group)", "#059669", "-", "P", 1.75),
+        (wi["pca_sweep_undith"], "Chunk-Local PCA 1×128×128 + LPCodec2 (undithered, Zarr Group)", "#10b981", ":", "P", 1.5),
         (xo_wi["rvq_multistage_sweep"], "Deep Multi-Stage RVQ (S=1..68, p=512)", "#e11d48", "--", "H", 1.65),
         (xo_wi["pq_subspace_sweep"], "FAISS Product Quantizer (M=2..64 subspaces)", "#db2777", "-.", "d", 1.5),
         (xo_wi["vq_2stage_tile_sweep"], "Tessera-VQ 2-Stage (p=512→32, k=20/256)", "#7c2d12", "-", "p", 1.7),
@@ -1096,7 +1203,7 @@ def main() -> None:
         ("LPD-1.0sig-SubDith", "LPCodec2 1.0σ (Dithered)"),
         ("LPD-1.0sig-Undith", "LPCodec2 1.0σ (Undithered)"),
         ("LPD-Coarse-Undith", "LPCodec2 Coarse (e=0.32, Undith)"),
-        ("GlobalPCA+LPD-LowRate", "Global PCA + LPCodec2 (Undith)"),
+        ("GlobalPCA+LPD-LowRate", "Chunk PCA 128² + LPCodec2 (Undith)"),
         ("Tessera-VQ-p128", "Tessera-VQ (p=128, k=20/256)"),
         ("Tessera-VQ-p512", "Tessera-VQ (p=512, k=20/256)"),
     ]
@@ -1141,7 +1248,7 @@ def render_only_from_json() -> None:
         ("LPD-1.0sig-SubDith", "LPCodec2 1.0σ (Dithered)"),
         ("LPD-1.0sig-Undith", "LPCodec2 1.0σ (Undithered)"),
         ("LPD-Coarse-Undith", "LPCodec2 Coarse (e=0.32, Undith)"),
-        ("GlobalPCA+LPD-LowRate", "Global PCA + LPCodec2 (Undith)"),
+        ("GlobalPCA+LPD-LowRate", "Chunk PCA 128² + LPCodec2 (Undith)"),
         ("Tessera-VQ-p128", "Tessera-VQ (p=128, k=20/256)"),
         ("Tessera-VQ-p512", "Tessera-VQ (p=512, k=20/256)"),
     ]
@@ -1286,11 +1393,96 @@ def render_only_from_json() -> None:
     )
 
 
+def update_pca_only_and_render() -> None:
+    """Recompute only the Composable Zarr Group Chunk-Local PCA (1x128x128) entries, sweeps, and crossovers on WI & CA, then render all figures."""
+    t0 = time.perf_counter()
+    data = json.loads(JSON_PATH.read_text())
+
+    site_configs = [
+        ("wi_driftless", False, {1, 5, 24, 28, 36, 37}, {121, 141, 142, 143, 176, 190}),
+        ("ca_delta", True, {1, 21, 24, 33, 36, 37, 54, 61, 205}, {69, 75, 76, 121, 190, 195}),
+    ]
+
+    for prefix, mask_w, ann_c, per_c in site_configs:
+        print(f"\n=== Updating Chunk-Local PCA (1x128x128, Zarr Group) on {prefix} ===")
+        emb_4d, cdl_3d, _odd20, _even20, sigma_obs = load_4d_site(prefix, mask_w)
+        pre = bt.prepare_benchmark_ground_truth(emb_4d, cdl_3d, annual_crops=ann_c, perennials=per_c)
+        land_px = int(np.sum(np.isfinite(emb_4d[..., 0])))
+        e_050 = round(0.50 * sigma_obs, 4)
+        e_100 = round(1.00 * sigma_obs, 4)
+
+        s_entry = data["lpcodecd_sites"][prefix]
+        methods_out = s_entry["methods"]
+
+        for mkey, mat_blk in [("Matryoshka-BlockKLT+LPD-0.5sig", True), ("GlobalPCA+LPD-0.5sig-SubDith", False)]:
+            tot_b, rec_4d, meta = eval_store_pca_lpcodecd(emb_4d, e_max=e_050, dither="auto", matryoshka_blocks=mat_blk)
+            m = bt.evaluate_downstream_tasks(emb_4d, rec_4d, cdl_3d, pre)
+            terr, ac1 = spatial_terracing_and_ac1(rec_4d[1], emb_4d[1])
+            bpx = tot_b / land_px
+            methods_out[mkey] = {
+                "compressed_bytes": int(tot_b),
+                "land_bytes_per_px": round(bpx, 2),
+                "land_ratio_vs_f32": round(512.0 / bpx, 2),
+                "terracing_pct": round(terr, 4),
+                "spatial_err_ac1": round(ac1, 4),
+                **meta,
+                **m,
+            }
+            print(f"  {mkey:32s}: {bpx:6.2f} B/px (basis={meta['basis_bytes']/land_px:.2f} B/px) | RMSE={m['rmse']:.4f} | R@10={m['prefixes']['K128']['recall_at_10']:.3f} | ROI64={meta['roi64_k32_bytes']/1000:.1f}kB")
+
+        pca_dith = []
+        pca_undith = []
+        for em in (0.025, e_050, e_100, 0.22, 0.32, 0.45, 0.70, 1.00):
+            for dmode, bucket in (("auto", pca_dith), ("none", pca_undith)):
+                if dmode == "auto" and em > 0.70:
+                    continue
+                pb_s, prec_s, pmeta_s = eval_store_pca_lpcodecd(emb_4d, e_max=em, dither=dmode, matryoshka_blocks=False)
+                ms = fast_rmse_and_recall(emb_4d, prec_s, pre)
+                terr_s, ac1_s = spatial_terracing_and_ac1(prec_s[1], emb_4d[1])
+                bpx_s = pb_s / land_px
+                bucket.append({
+                    "e_max": round(em, 4),
+                    "land_bytes_per_px": round(bpx_s, 2),
+                    "basis_bytes_per_px": round(pmeta_s["basis_bytes"] / land_px, 3),
+                    "mean_r_active": pmeta_s["mean_r_active"],
+                    "rmse": round(ms["rmse"], 4),
+                    "max_abs_err": round(ms["max_abs_err"], 4),
+                    "recall_k128": round(ms["recall_k128"], 4),
+                    "terracing_pct": round(terr_s, 3),
+                    "spatial_err_ac1": round(ac1_s, 4),
+                })
+                print(f"  sweep {dmode:4s} e={em:.4f}: {bpx_s:6.2f} B/px (bas {pmeta_s['basis_bytes']/land_px:.2f}B, r={pmeta_s['mean_r_active']:.0f}) | RMSE={ms['rmse']:.4f} | R@10={ms['recall_k128']:.3f}")
+
+        s_entry["pca_sweep_dith"] = pca_dith
+        s_entry["pca_sweep_undith"] = pca_undith
+        xo_src = data["vq_crossover"][prefix]
+        rd_dith = s_entry["rd_sweep_dith"]
+        rd_undith = s_entry["rd_sweep_undith"]
+        for fam_k in ("vq_2stage_tile_sweep", "pq_subspace_sweep", "rvq_multistage_sweep"):
+            s_entry["crossovers"][fam_k] = {
+                "dith_rmse": bt.interpolate_lograte_crossover(rd_dith, xo_src[fam_k], "rmse"),
+                "undith_rmse": bt.interpolate_lograte_crossover(rd_undith, xo_src[fam_k], "rmse"),
+                "dith_r10": bt.interpolate_lograte_crossover(rd_dith, xo_src[fam_k], "recall_k128"),
+                "undith_r10": bt.interpolate_lograte_crossover(rd_undith, xo_src[fam_k], "recall_k128"),
+                "pca_dith_rmse": bt.interpolate_lograte_crossover(pca_dith, xo_src[fam_k], "rmse"),
+                "pca_undith_rmse": bt.interpolate_lograte_crossover(pca_undith, xo_src[fam_k], "rmse"),
+                "pca_dith_r10": bt.interpolate_lograte_crossover(pca_dith, xo_src[fam_k], "recall_k128"),
+                "pca_undith_r10": bt.interpolate_lograte_crossover(pca_undith, xo_src[fam_k], "recall_k128"),
+            }
+
+    JSON_PATH.write_text(json.dumps(data, indent=2) + "\n")
+    print(f"\nUpdated {JSON_PATH} in {time.perf_counter() - t0:.1f}s; rendering figures...")
+    render_only_from_json()
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Update TESSERA v2 LPCodec2 study and render figures.")
     ap.add_argument("--render-only", action="store_true", help="Only re-render figures from existing JSON + 2020 npz.")
+    ap.add_argument("--update-pca-only", action="store_true", help="Recompute only Chunk-Local PCA (1x128x128) entries/sweeps and re-render.")
     cli_args = ap.parse_args()
     if cli_args.render_only:
         render_only_from_json()
+    elif cli_args.update_pca_only:
+        update_pca_only_and_render()
     else:
         main()

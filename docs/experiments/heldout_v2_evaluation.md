@@ -52,11 +52,11 @@ In `earth-compress/benchmark`, each budgeted corpus specifies a `matched` physic
 
 ![External earth-compress/benchmark near-lossless matched-budget compression and promise compliance](../images/heldout_v2_earthcompress_b_near_lossless-dark.png)
 
-*Figure 2: Near-lossless compression under `earth-compress/benchmark`'s `matched` per-corpus physical error budget ($|\hat{x}_i - x_i| \le \tau$, `preserve_zero_in_lossy=True`, and exact `sentinel` preservation). Red `(k/18)` badges mark codecs that violated a `zero`, `sentinel`, or integer `bound` promise on `18 - k` corpora.*
+*Figure 2: Near-lossless compression under `earth-compress/benchmark`'s `matched` per-corpus physical error budget ($`|\hat{x}_i - x_i| \le \tau`$, `preserve_zero_in_lossy=True`, and exact `sentinel` preservation). Red `(k/18)` badges mark codecs that violated a `zero`, `sentinel`, or integer `bound` promise on `18 - k` corpora.*
 
 ![External earth-compress/benchmark spatial error autocorrelation vs. compression ratio](../images/heldout_v2_earthcompress_c_autocorr-dark.png)
 
-*Figure 3: Trade-off between `matched`-budget compression ratio (vertical, higher is better) and neighbor-to-neighbor error autocorrelation $|\text{lag-1}|$ (horizontal, closer to `0` means spatially independent white error so regional averages shrink as $1/\sqrt{M}$) across the 10 mission-disjoint budgeted corpora (`*` = broke `sentinel` or `zero` promises).*
+*Figure 3: Trade-off between `matched`-budget compression ratio (vertical, higher is better) and neighbor-to-neighbor error autocorrelation $`|\text{lag-1}|`$ (horizontal, closer to `0` means spatially independent white error so regional averages shrink as $`1/\sqrt{M}`$) across the 10 mission-disjoint budgeted corpora (`*` = broke `sentinel` or `zero` promises).*
 
 | Near-Lossless Configuration (`matched` tier) | Disjoint Clean Corpora | Disjoint Equal-Corpus CR | All Matched Clean Corpora | All Matched Equal-Corpus CR | Mean Spatial `\|error_lag1\|` |
 | :--- | :---: | :---: | :---: | :---: | :---: |

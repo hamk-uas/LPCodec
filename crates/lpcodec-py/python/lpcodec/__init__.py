@@ -1143,6 +1143,13 @@ __all__ = [
 ]
 
 try:
+    from .chunk_pca import CHUNK_PCA_SCHEMA_URL as CHUNK_PCA_SCHEMA_URL
+    from .chunk_pca import CHUNK_PCA_SPEC_URL as CHUNK_PCA_SPEC_URL
+    from .chunk_pca import CHUNK_PCA_UUID as CHUNK_PCA_UUID
+    from .chunk_pca import ChunkPcaGroup as ChunkPcaGroup
+    from .chunk_pca import chunk_pca_convention_metadata as chunk_pca_convention_metadata
+    from .chunk_pca import open_chunk_pca_zarr as open_chunk_pca_zarr
+    from .chunk_pca import write_chunk_pca_zarr as write_chunk_pca_zarr
     from .zarr3 import LpcodecCodec as LpcodecCodec
     from .zarr3 import LpcodecZarrView as LpcodecZarrView
     from .zarr3 import get_zarr_codec as get_zarr_codec
@@ -1154,12 +1161,18 @@ try:
 
     __all__.extend(
         [
+            "CHUNK_PCA_SCHEMA_URL",
+            "CHUNK_PCA_SPEC_URL",
+            "CHUNK_PCA_UUID",
+            "ChunkPcaGroup",
             "LpcodecCodec",
             "LpcodecZarrView",
+            "chunk_pca_convention_metadata",
             "get_zarr_codec",
             "iter_zarr_subchunks",
+            "open_chunk_pca_zarr",
             "sharded_codec",
-            "write_zarr",
+            "write_chunk_pca_zarr",
             "zarr_codec_config",
             "zarr_view",
         ]

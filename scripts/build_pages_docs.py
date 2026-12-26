@@ -728,16 +728,20 @@ def parse_dts_file(dts_path: Path, module_label: str) -> list[ApiItem]:
     return items
 
 
-def rewrite_repo_links(html_body: str, md_path: Path) -> str:
+def rewrite_repo_links(html_body: str, md_path: Path, root_rel: str = "..") -> str:
+    r = root_rel.rstrip("/")
     internal_map = {
-        (REPO_ROOT / "docs" / "format_spec.md").resolve(): "../spec/index.html",
-        (REPO_ROOT / "docs" / "verification.md").resolve(): "../verification/index.html",
-        (REPO_ROOT / "crates" / "lpcodec-cli" / "README.md").resolve(): "../cli/index.html",
-        (REPO_ROOT / "crates" / "lpcodec-capi" / "README.md").resolve(): "../c/index.html",
-        (REPO_ROOT / "crates" / "lpcodec-micro" / "README.md").resolve(): "../c/index.html",
-        (REPO_ROOT / "crates" / "lpcodec-wasm" / "README.md").resolve(): "../wasm/index.html",
-        (REPO_ROOT / "crates" / "lpcodec-zarrs" / "README.md").resolve(): "../rust/lpcodec_zarrs/index.html",
-        (REPO_ROOT / "crates" / "lpcodec-py" / "README.md").resolve(): "../python/lpcodec.html",
+        (REPO_ROOT / "docs" / "format_spec.md").resolve(): f"{r}/spec/index.html",
+        (REPO_ROOT / "docs" / "verification.md").resolve(): f"{r}/verification/index.html",
+        (REPO_ROOT / "conventions" / "chunk-pca" / "README.md").resolve(): f"{r}/conventions/chunk-pca/index.html",
+        (REPO_ROOT / "conventions" / "chunk-pca" / "v0.1" / "schema.json").resolve(): f"{r}/conventions/chunk-pca/v0.1/schema.json",
+        (REPO_ROOT / "conventions" / "chunk-pca" / "examples" / "tessera_v2_wi_sample.zarr" / "zarr.json").resolve(): f"{r}/conventions/chunk-pca/examples/tessera_v2_wi_sample.zarr/zarr.json",
+        (REPO_ROOT / "crates" / "lpcodec-cli" / "README.md").resolve(): f"{r}/cli/index.html",
+        (REPO_ROOT / "crates" / "lpcodec-capi" / "README.md").resolve(): f"{r}/c/index.html",
+        (REPO_ROOT / "crates" / "lpcodec-micro" / "README.md").resolve(): f"{r}/c/index.html",
+        (REPO_ROOT / "crates" / "lpcodec-wasm" / "README.md").resolve(): f"{r}/wasm/index.html",
+        (REPO_ROOT / "crates" / "lpcodec-zarrs" / "README.md").resolve(): f"{r}/rust/lpcodec_zarrs/index.html",
+        (REPO_ROOT / "crates" / "lpcodec-py" / "README.md").resolve(): f"{r}/python/lpcodec.html",
     }
 
     def repl(match: re.Match[str]) -> str:
@@ -826,12 +830,12 @@ def restore_stashed_math(html_body: str, stash: list[str]) -> str:
     return re.sub(r"@@M[BI](\d+)@@", lambda m: stash[int(m.group(1))], html_body)
 
 
-def render_markdown(md_text: str, md_path: Path | None = None) -> tuple[str, str]:
+def render_markdown(md_text: str, md_path: Path | None = None, root_rel: str = "..") -> tuple[str, str]:
     prepared, math_stash = prepare_math_markdown(md_text)
     md = markdown.Markdown(extensions=["tables", "fenced_code", "toc"])
     html_body = restore_stashed_math(md.convert(prepared), math_stash)
     if md_path is not None:
-        html_body = rewrite_repo_links(html_body, md_path)
+        html_body = rewrite_repo_links(html_body, md_path, root_rel=root_rel)
     toc_html = getattr(md, "toc", "")
     return html_body, toc_html
 
@@ -897,15 +901,17 @@ def render_api_reference_page(
     return page_shell(title, "..", version, active, body, extra_js=FILTER_JS)
 
 
-def render_markdown_doc_page(title: str, md_path: Path, version: str, active: str) -> str:
-    md_html, toc_html = render_markdown(md_path.read_text(encoding="utf-8"), md_path)
+def render_markdown_doc_page(
+    title: str, md_path: Path, version: str, active: str, *, root_rel: str = ".."
+) -> str:
+    md_html, toc_html = render_markdown(md_path.read_text(encoding="utf-8"), md_path, root_rel=root_rel)
     body = (
         f'<div class="doc-layout">'
         f'  <aside class="sidebar"><h3>Contents</h3>{toc_html}</aside>'
         f'  <main class="md-content">{md_html}</main>'
         f"</div>"
     )
-    return page_shell(title, "..", version, active, body)
+    return page_shell(title, root_rel, version, active, body)
 
 
 def build_rust_docs(out_dir: Path, version: str, skip_cargo_doc: bool) -> None:
@@ -966,6 +972,7 @@ def build_python_docs(out_dir: Path, version: str, python_exe: str) -> None:
         str(py_dst),
         "lpcodec",
         "lpcodec.zarr3",
+        "lpcodec.chunk_pca",
         "lpcodec.numcodecs",
         "lpcodec._types",
     ]
@@ -1114,6 +1121,7 @@ def build_portal_index(out_dir: Path, version: str) -> None:
           <a href="./python/lpcodec.html#Tolerance">Tolerance</a>
           <a href="./python/lpcodec.html#ValidRange">ValidRange</a>
           <a href="./python/lpcodec/zarr3.html#LpcodecCodec">zarr3.LpcodecCodec</a>
+          <a href="./python/lpcodec/chunk_pca.html#write_chunk_pca_zarr">chunk_pca.write_chunk_pca_zarr</a>
           <a href="./python/lpcodec/numcodecs.html#LPCodec">numcodecs.LPCodec</a>
         </div>
       </div>
@@ -1181,6 +1189,7 @@ def build_portal_index(out_dir: Path, version: str) -> None:
         <div class="symbol-links">
           <a href="./spec/index.html">LPCodec2 Bitstream Spec</a>
           <a href="./verification/index.html">Verus Proofs &amp; TCB</a>
+          <a href="./conventions/chunk-pca/index.html">Chunk-PCA Zarr Convention (v0.1)</a>
           <a href="./paper/main.pdf">Technical Paper (PDF)</a>
         </div>
       </div>
@@ -1220,6 +1229,7 @@ def verify_internal_links(out_dir: Path) -> None:
         out_dir / "cli" / "index.html",
         out_dir / "spec" / "index.html",
         out_dir / "verification" / "index.html",
+        out_dir / "conventions" / "chunk-pca" / "index.html",
         out_dir / "python" / "lpcodec.html",
     ]
     id_cache: dict[Path, set[str]] = {}
@@ -1302,6 +1312,21 @@ def main() -> None:
         sec_dir.mkdir(parents=True, exist_ok=True)
         (sec_dir / "index.html").write_text(
             render_markdown_doc_page(title, REPO_ROOT / md_rel, version, active),
+            encoding="utf-8",
+        )
+
+    conv_src = REPO_ROOT / "conventions" / "chunk-pca"
+    if conv_src.exists():
+        conv_dst = out_dir / "conventions" / "chunk-pca"
+        shutil.copytree(conv_src, conv_dst, dirs_exist_ok=True)
+        (conv_dst / "index.html").write_text(
+            render_markdown_doc_page(
+                "Chunk-Local PCA Zarr v3 Convention (v0.1)",
+                conv_src / "README.md",
+                version,
+                "spec",
+                root_rel="../..",
+            ),
             encoding="utf-8",
         )
 
