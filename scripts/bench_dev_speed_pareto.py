@@ -11,17 +11,22 @@ Writes:
 
 from __future__ import annotations
 
+import ctypes
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import os
 from pathlib import Path
 import platform
+import struct
 import subprocess
 import sys
 import time
 from typing import Any
 
-os.environ.setdefault("OMP_NUM_THREADS", "1")
+# Note: do NOT force OMP_NUM_THREADS=1 globally here because multi-threaded
+# external codecs (ZFP, OpenMP Falcons, OpenMP SZ3, OpenMP SPERR) use OpenMP.
+# Single-threaded (`-1t`) benchmarks explicitly pass numthreads=1 / openmp=False.
 
 import geozl
 import imagecodecs
@@ -29,6 +34,7 @@ import lpcodec
 from lpcodec import Dither, Tolerance
 import numcodecs
 from numcodecs import Blosc
+from compression_safeguards.api import Safeguards
 import numpy as np
 import pcodec
 from pyfalcons import falcons, falconsAlgorithm, falconsConfig, falconsErrorBoundMode
@@ -55,6 +61,194 @@ DEV_DIR = ROOT / "tmp" / "sample_data"
 PARETO_JSON = ROOT / "docs" / "experiments" / "dev_speed_pareto.json"
 EC_JSON = ROOT / "docs" / "experiments" / "earthcompress_and_hpc_codecs.json"
 TOL_JSON = ROOT / "docs" / "experiments" / "corpus_tolerance_results.json"
+SZ3_OMP_SO = ROOT / "tmp" / "ext_codecs" / "libsz3_omp.so"
+SPERR_OMP_SO = ROOT / "tmp" / "ext_codecs" / "SPERR-build" / "src" / "libSPERR.so"
+
+
+class _OmpNativeCodecs:
+    """Optional locally-built OpenMP wrappers for SZ3 3.4.0 and SPERR 0.8.5."""
+
+    def __init__(self) -> None:
+        self.sz3 = None
+        self.sperr = None
+        self.libc = ctypes.CDLL(None)
+        self.libc.free.argtypes = [ctypes.c_void_p]
+
+        if SZ3_OMP_SO.exists():
+            lib = ctypes.CDLL(str(SZ3_OMP_SO))
+            lib.sz3_omp_compress_abs.argtypes = [
+                ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
+                ctypes.c_double, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_size_t),
+            ]
+            lib.sz3_omp_compress_abs.restype = ctypes.c_void_p
+            lib.sz3_omp_decompress.argtypes = [
+                ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_int,
+            ]
+            lib.sz3_omp_decompress.restype = ctypes.c_void_p
+            lib.sz3_omp_free.argtypes = [ctypes.c_void_p]
+            self.sz3 = lib
+
+        if SPERR_OMP_SO.exists():
+            lib = ctypes.CDLL(str(SPERR_OMP_SO))
+            lib.sperr_comp_2d.argtypes = [
+                ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t, ctypes.c_size_t,
+                ctypes.c_int, ctypes.c_double, ctypes.c_int,
+                ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t),
+            ]
+            lib.sperr_comp_2d.restype = ctypes.c_int
+            lib.sperr_decomp_2d.argtypes = [
+                ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int,
+                ctypes.c_size_t, ctypes.c_size_t, ctypes.POINTER(ctypes.c_void_p),
+            ]
+            lib.sperr_decomp_2d.restype = ctypes.c_int
+            lib.sperr_comp_3d.argtypes = [
+                ctypes.c_void_p, ctypes.c_int,
+                ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t,
+                ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t,
+                ctypes.c_int, ctypes.c_double, ctypes.c_size_t,
+                ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t),
+            ]
+            lib.sperr_comp_3d.restype = ctypes.c_int
+            lib.sperr_decomp_3d.argtypes = [
+                ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_size_t,
+                ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t),
+                ctypes.POINTER(ctypes.c_void_p),
+            ]
+            lib.sperr_decomp_3d.restype = ctypes.c_int
+            self.sperr = lib
+
+    def sz3_encode(self, arr: np.ndarray, tol: float, nthreads: int) -> bytes:
+        work = np.ascontiguousarray(arr)
+        is_dbl = 1 if work.dtype == np.float64 else 0
+        dims_c = (ctypes.c_size_t * work.ndim)(*work.shape)
+        out_sz = ctypes.c_size_t(0)
+        p = self.sz3.sz3_omp_compress_abs(is_dbl, work.ctypes.data, ctypes.byref(out_sz), float(tol), int(nthreads), work.ndim, dims_c)
+        if not p or out_sz.value == 0:
+            raise RuntimeError("sz3_omp_compress_abs failed")
+        buf = ctypes.string_at(p, out_sz.value)
+        self.sz3.sz3_omp_free(p)
+        return buf
+
+    def sz3_decode(self, buf: bytes, shape: tuple[int, ...], dtype: np.dtype, nthreads: int) -> np.ndarray:
+        is_dbl = 1 if dtype == np.float64 else 0
+        n = int(math.prod(shape))
+        p = self.sz3.sz3_omp_decompress(is_dbl, buf, len(buf), n, int(nthreads))
+        if not p:
+            raise RuntimeError("sz3_omp_decompress failed")
+        ct = ctypes.c_double if is_dbl else ctypes.c_float
+        rec = np.ctypeslib.as_array((ct * n).from_address(p)).reshape(shape).copy()
+        self.sz3.sz3_omp_free(p)
+        return rec
+
+    def sperr_encode(self, arr: np.ndarray, tol: float, nthreads: int) -> bytes:
+        work = np.ascontiguousarray(arr)
+        is_flt = 1 if work.dtype == np.float32 else 0
+        dst = ctypes.c_void_p()
+        dst_len = ctypes.c_size_t(0)
+        if work.ndim == 2:
+            dy, dx = work.shape
+            rc = self.sperr.sperr_comp_2d(work.ctypes.data, is_flt, dx, dy, 3, float(tol), 0, ctypes.byref(dst), ctypes.byref(dst_len))
+        elif work.ndim == 3:
+            dz, dy, dx = work.shape
+            # Choose chunk dimensions so 3D volumes have enough chunks to utilize OpenMP threads
+            cx = min(dx, max(64, dx // 2))
+            cy = min(dy, max(64, dy // 2))
+            cz = min(dz, max(16, (dz + max(nthreads // 4, 1) - 1) // max(nthreads // 4, 1)))
+            rc = self.sperr.sperr_comp_3d(work.ctypes.data, is_flt, dx, dy, dz, cx, cy, cz, 3, float(tol), int(nthreads), ctypes.byref(dst), ctypes.byref(dst_len))
+        else:
+            raise RuntimeError("SPERR only supports 2D/3D")
+        if rc != 0 or not dst.value:
+            raise RuntimeError(f"sperr_comp failed rc={rc}")
+        buf = ctypes.string_at(dst.value, dst_len.value)
+        self.libc.free(dst)
+        return buf
+
+    def sperr_decode(self, buf: bytes, shape: tuple[int, ...], dtype: np.dtype, nthreads: int) -> np.ndarray:
+        is_flt = 1 if dtype == np.float32 else 0
+        ct = ctypes.c_float if is_flt else ctypes.c_double
+        n = int(math.prod(shape))
+        dst = ctypes.c_void_p()
+        if len(shape) == 2:
+            dy, dx = shape
+            rc = self.sperr.sperr_decomp_2d(buf, len(buf), is_flt, dx, dy, ctypes.byref(dst))
+        elif len(shape) == 3:
+            ox, oy, oz = ctypes.c_size_t(), ctypes.c_size_t(), ctypes.c_size_t()
+            rc = self.sperr.sperr_decomp_3d(buf, len(buf), is_flt, int(nthreads), ctypes.byref(ox), ctypes.byref(oy), ctypes.byref(oz), ctypes.byref(dst))
+        else:
+            raise RuntimeError("SPERR only supports 2D/3D")
+        if rc != 0 or not dst.value:
+            raise RuntimeError(f"sperr_decomp failed rc={rc}")
+        rec = np.ctypeslib.as_array((ct * n).from_address(dst.value)).reshape(shape).copy()
+        self.libc.free(dst)
+        return rec
+
+
+def run_safeguarded_mt(
+    arr: np.ndarray,
+    enc_fn,
+    dec_fn,
+    max_error: float,
+    nodata: Any,
+    pool: ThreadPoolExecutor,
+    nthreads: int,
+    preserve_zero: bool = False,
+) -> tuple[int, np.ndarray, float, float]:
+    """Multi-threaded pointwise safeguards wrapper:
+    runs the MT inner codec, parallelizes `Safeguards.compute_correction` /
+    `apply_correction` across `nthreads` disjoint flat slices via `pool`,
+    and compresses corrections with MT Blosc+Zstd3 BitShuffle.
+    """
+    eb = int(math.floor(max_error)) if arr.dtype.kind in ("i", "u") else float(max_error)
+    rules: list[dict[str, Any]] = [{"kind": "eb", "type": "abs", "eb": eb}]
+    if isinstance(nodata, str) and nodata.lower() == "nan":
+        rules.append({"kind": "same", "value": float("nan"), "exclusive": True})
+    elif nodata is not None:
+        rules.append({"kind": "same", "value": int(nodata), "exclusive": True})
+    if preserve_zero and (nodata is None or (isinstance(nodata, str) and nodata.lower() == "nan") or int(nodata) != 0):
+        rules.append({"kind": "same", "value": 0 if arr.dtype.kind in ("i", "u") else 0.0})
+    sg_api = Safeguards(safeguards=rules)
+    blosc_corr = Blosc(cname="zstd", clevel=3, shuffle=Blosc.BITSHUFFLE)
+
+    work = np.ascontiguousarray(arr)
+    af = work.reshape(-1)
+    n = af.size
+    step = max(4096, (n + nthreads - 1) // nthreads)
+    slices = [(i, min(i + step, n)) for i in range(0, n, step)]
+
+    prev_ut = numcodecs.blosc.use_threads
+    numcodecs.blosc.use_threads = True
+    numcodecs.blosc.set_nthreads(nthreads)
+    try:
+        t0 = time.perf_counter()
+        inner_bytes = enc_fn(work)
+        dec = dec_fn(inner_bytes).reshape(-1)
+        corrs = list(pool.map(lambda s: sg_api.compute_correction(af[s[0]:s[1]], dec[s[0]:s[1]]), slices))
+        corr_dt = corrs[0].dtype
+        corr_full = np.empty(n, dtype=corr_dt)
+        for (i0, i1), c in zip(slices, corrs):
+            corr_full[i0:i1] = c
+        cbytes = bytes(blosc_corr.encode(corr_full))
+        enc = struct.pack("<IB", len(inner_bytes), corr_dt.itemsize) + inner_bytes + cbytes
+        t1 = time.perf_counter()
+
+        elen, corr_isz = struct.unpack_from("<IB", enc, 0)
+        dec2 = dec_fn(enc[5:5 + elen]).reshape(-1)
+        corr_dt2 = {1: np.uint8, 2: np.uint16, 4: np.uint32, 8: np.uint64}[corr_isz]
+        corr_rec = np.frombuffer(blosc_corr.decode(enc[5 + elen:]), dtype=corr_dt2)
+        out_flat = np.empty(n, dtype=work.dtype)
+
+        def _apply(s: tuple[int, int]) -> None:
+            i0, i1 = s
+            out_flat[i0:i1] = sg_api.apply_correction(dec2[i0:i1], corr_rec[i0:i1])
+
+        list(pool.map(_apply, slices))
+        out = out_flat.reshape(work.shape)
+        t2 = time.perf_counter()
+    finally:
+        numcodecs.blosc.set_nthreads(1)
+        numcodecs.blosc.use_threads = False if prev_ut is None else prev_ut
+
+    return len(enc), out, t1 - t0, t2 - t1
 
 
 def host_summary() -> str:
@@ -234,6 +428,243 @@ def summarize_suite(rows: list[dict[str, Any]], weight_key: str) -> dict[str, An
     }
 
 
+def bench_external_mt(
+    scalar_items: list[dict[str, Any]],
+    mt_threads: int,
+    lp2_025_per_ds: dict[str, int] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Measure genuinely multi-threaded (`mt_threads`) external lossless & ±0.25σ codecs."""
+    print(f"\n=== EXTERNAL MULTI-THREADED SUITE ({mt_threads} THREADS) ===")
+    # 1. Blosc2 BitShuffle & ByteShuffle + Zstd-3 (`use_threads=True` required so
+    #    numcodecs does not silently disable Blosc threading after Rust threads ran)
+    prev_use_threads = numcodecs.blosc.use_threads
+    numcodecs.blosc.use_threads = True
+    numcodecs.blosc.set_nthreads(mt_threads)
+    blosc_bit_mt = Blosc(cname="zstd", clevel=3, shuffle=Blosc.BITSHUFFLE)
+    blosc_byte_mt = Blosc(cname="zstd", clevel=3, shuffle=Blosc.SHUFFLE)
+    bbit_mt_rows, bbyte_mt_rows = [], []
+    for item in scalar_items:
+        arr = np.ascontiguousarray(item["arr"])
+        for codec, acc in [(blosc_bit_mt, bbit_mt_rows), (blosc_byte_mt, bbyte_mt_rows)]:
+            t0 = time.perf_counter()
+            bb = bytes(codec.encode(arr))
+            t1 = time.perf_counter()
+            _ = codec.decode(bb)
+            t2 = time.perf_counter()
+            acc.append({
+                "name": item["name"],
+                "raw_bytes": item["raw_bytes"],
+                "bytes": len(bb),
+                "enc_s": t1 - t0,
+                "dec_s": t2 - t1,
+                "w_scalar": item["w_scalar"],
+            })
+    numcodecs.blosc.set_nthreads(1)
+    numcodecs.blosc.use_threads = False if prev_use_threads is None else prev_use_threads
+
+    # 2. Zstd-3 MT (multi-threaded compression; Zstd frame decompression is single-threaded)
+    zstd_c3_mt = zstd.ZstdCompressor(level=3, write_checksum=False, threads=mt_threads)
+    zstd_d = zstd.ZstdDecompressor()
+    zstd_mt_rows = []
+    for item in scalar_items:
+        raw = np.ascontiguousarray(item["arr"]).tobytes()
+        t0 = time.perf_counter()
+        zb = zstd_c3_mt.compress(raw)
+        t1 = time.perf_counter()
+        _ = zstd_d.decompress(zb, max_output_size=item["raw_bytes"])
+        t2 = time.perf_counter()
+        zstd_mt_rows.append({
+            "name": item["name"],
+            "raw_bytes": item["raw_bytes"],
+            "bytes": len(zb),
+            "enc_s": t1 - t0,
+            "dec_s": t2 - t1,
+            "w_scalar": item["w_scalar"],
+        })
+
+    # 3. ZFP Reversible MT (OpenMP encode; ZFP reversible decode is single-threaded)
+    zfp_rev_mt_rows = []
+    for item in scalar_items:
+        arr = item["arr"]
+        if arr.dtype in (np.float32, np.float64, np.int32, np.int64) and 1 <= arr.ndim <= 4:
+            try:
+                work = np.ascontiguousarray(arr)
+                t0 = time.perf_counter()
+                zfb = bytes(imagecodecs.zfp_encode(work, mode=imagecodecs.ZFP.MODE.REVERSIBLE, numthreads=mt_threads))
+                t1 = time.perf_counter()
+                zfd = imagecodecs.zfp_decode(zfb, numthreads=mt_threads)
+                t2 = time.perf_counter()
+                if np.array_equal(zfd.reshape(arr.shape), arr, equal_nan=True):
+                    zfp_rev_mt_rows.append({
+                        "name": item["name"],
+                        "raw_bytes": item["raw_bytes"],
+                        "bytes": len(zfb),
+                        "enc_s": t1 - t0,
+                        "dec_s": t2 - t1,
+                        "w_scalar": item["w_scalar"],
+                    })
+            except Exception:
+                pass
+
+    ll_mt = {
+        "blosc-bitshf-mt": summarize_suite(bbit_mt_rows, "w_scalar"),
+        "blosc-byteshf-mt": summarize_suite(bbyte_mt_rows, "w_scalar"),
+        "zstd-3-mt": summarize_suite(zstd_mt_rows, "w_scalar"),
+        "zfp-rev-mt": summarize_suite(zfp_rev_mt_rows, "w_scalar"),
+    }
+    for k, s in ll_mt.items():
+        print(f"  Lossless {k:20s} (n={s['n_datasets']:2d}): GVol={s['gvol_cr']:5.2f}x | {s['enc_mb_s']:7.1f} / {s['dec_mb_s']:7.1f} MB/s")
+
+    # 4. Multi-threaded ±0.25σ external codecs:
+    #    - falcons-abs-mt (OpenMP Falcons 1.1)
+    #    - sg-falcons-mt, sg-sz3-mt, sg-sperr-mt, sg-zfp-mt
+    #      (OpenMP inner codecs + multi-threaded pointwise safeguards wrapper)
+    omp_native = _OmpNativeCodecs()
+    lossy_rows: dict[str, list[dict[str, Any]]] = {
+        "falcons-abs-mt": [],
+        "sg-falcons-mt": [],
+        "sg-sz3-mt": [],
+        "sg-sperr-mt": [],
+        "sg-zfp-mt": [],
+    }
+    with ThreadPoolExecutor(max_workers=mt_threads) as pool:
+        for item in scalar_items:
+            arr = item["arr"]
+            dmeta = item["meta"]
+            raw_nd = dmeta.get("nodata")
+            nd_raw = "nan" if isinstance(raw_nd, str) and raw_nd.lower() == "nan" else raw_nd
+            se = dmeta.get("standard_error") or {}
+            if se.get("error_model") == "multiplicative":
+                continue
+            is_exact = not se or se.get("kind") == "exact_discrete" or se.get("error_model") == "exact"
+            sig_arr = item["sigma_arr"]
+            if sig_arr is not None:
+                pos = sig_arr[np.isfinite(sig_arr) & (sig_arr > 0)]
+                sig_scalar = float(np.median(pos)) if pos.size else 0.0
+            else:
+                sig_scalar = float(se.get("sigma_scalar") or 0.0)
+            tau = 0.0 if (is_exact or sig_scalar <= 0.0 or not math.isfinite(sig_scalar)) else 0.25 * sig_scalar
+            if arr.dtype.kind in ("i", "u") and math.floor(tau) < 1:
+                tau = 0.0
+
+            def _add(k: str, nb: int, es: float, ds_t: float) -> None:
+                lossy_rows[k].append({
+                    "name": item["name"],
+                    "raw_bytes": item["raw_bytes"],
+                    "bytes": int(nb),
+                    "enc_s": float(es),
+                    "dec_s": float(ds_t),
+                    "w_scalar": item["w_scalar"],
+                })
+
+            # 4a. Falcons 1.1 ABS (OpenMP)
+            if tau <= 0.0:
+                fr = falcons_lossless_timed(arr, openmp=True)
+                if fr is not None:
+                    _add("falcons-abs-mt", fr[0], fr[1], fr[2])
+            else:
+                fr = falcons_abs_timed(arr, tau, nd_raw, openmp=True)
+                if fr is not None:
+                    _add("falcons-abs-mt", fr[0], fr[2], fr[3])
+
+            # 4b. Safeguarded Falcons 1.1 (OpenMP + MT safeguards)
+            if 1 <= arr.ndim <= 4 and arr.dtype != np.uint64:
+                if tau <= 0.0:
+                    fr = falcons_lossless_timed(arr, openmp=True)
+                    if fr is not None:
+                        _add("sg-falcons-mt", fr[0], fr[1], fr[2])
+                elif arr.dtype in (np.float32, np.float64):
+                    try:
+                        def _f_enc_mt(a: np.ndarray, _t: float = tau) -> bytes:
+                            clean = np.where(np.isnan(a), 0.0, a)
+                            cfg = falconsConfig(*clean.shape)
+                            cfg.cmprAlgo = falconsAlgorithm.INTERP
+                            cfg.errorBoundMode = falconsErrorBoundMode.ABS
+                            cfg.absErrorBound = float(_t)
+                            cfg.openmp = True
+                            comp, _ = falcons.compress(np.ascontiguousarray(clean), cfg, copy=True)
+                            return bytes(comp)
+
+                        def _f_dec_mt(b: bytes, _dt=arr.dtype, _sh=arr.shape) -> np.ndarray:
+                            u8 = np.frombuffer(b, dtype=np.uint8)
+                            dec, _ = falcons.decompress(u8, _dt, _sh)
+                            return dec.reshape(_sh)
+
+                        sfr = run_safeguarded_mt(arr, _f_enc_mt, _f_dec_mt, tau, nd_raw, pool, mt_threads, preserve_zero=False)
+                        _add("sg-falcons-mt", sfr[0], sfr[2], sfr[3])
+                    except Exception:
+                        pass
+
+            # 4c. Safeguarded ZFP / SZ3 / SPERR (OpenMP + MT safeguards)
+            if arr.dtype in (np.float32, np.float64) and tau > 0.0:
+                if 1 <= arr.ndim <= 4:
+                    try:
+                        s_zf = run_safeguarded_mt(
+                            arr,
+                            lambda a, _t=tau: bytes(
+                                imagecodecs.zfp_encode(
+                                    np.where(np.isnan(a), 0.0, a),
+                                    mode=imagecodecs.ZFP.MODE.FIXED_ACCURACY,
+                                    level=float(_t),
+                                    numthreads=mt_threads,
+                                )
+                            ),
+                            lambda b: imagecodecs.zfp_decode(b, numthreads=mt_threads),
+                            tau,
+                            nd_raw,
+                            pool,
+                            mt_threads,
+                            preserve_zero=False,
+                        )
+                        _add("sg-zfp-mt", s_zf[0], s_zf[2], s_zf[3])
+                    except Exception:
+                        pass
+                    if omp_native.sz3 is not None:
+                        try:
+                            s_sz = run_safeguarded_mt(
+                                arr,
+                                lambda a, _t=tau: omp_native.sz3_encode(np.where(np.isnan(a), 0.0, a), _t, mt_threads),
+                                lambda b, _s=arr.shape, _d=arr.dtype: omp_native.sz3_decode(b, _s, _d, mt_threads),
+                                tau,
+                                nd_raw,
+                                pool,
+                                mt_threads,
+                                preserve_zero=False,
+                            )
+                            _add("sg-sz3-mt", s_sz[0], s_sz[2], s_sz[3])
+                        except Exception:
+                            pass
+                if omp_native.sperr is not None and arr.ndim in (2, 3) and min(arr.shape) >= 9:
+                    try:
+                        s_sp = run_safeguarded_mt(
+                            arr,
+                            lambda a, _t=tau: omp_native.sperr_encode(np.where(np.isnan(a), 0.0, a), _t, mt_threads),
+                            lambda b, _s=arr.shape, _d=arr.dtype: omp_native.sperr_decode(b, _s, _d, mt_threads),
+                            tau,
+                            nd_raw,
+                            pool,
+                            mt_threads,
+                            preserve_zero=False,
+                        )
+                        _add("sg-sperr-mt", s_sp[0], s_sp[2], s_sp[3])
+                    except Exception:
+                        pass
+
+    lossy_mt: dict[str, Any] = {}
+    for k, rows in lossy_rows.items():
+        if not rows:
+            continue
+        s = summarize_suite(rows, "w_scalar")
+        if lp2_025_per_ds is not None:
+            w_sum = sum(r["w_scalar"] for r in rows)
+            lp_gvol = w_sum / sum(r["w_scalar"] * (lp2_025_per_ds[r["name"]] / r["raw_bytes"]) for r in rows)
+            s["lpcodec2_matched_gvol_cr"] = round(lp_gvol, 4)
+        lossy_mt[k] = s
+        print(f"  ±0.25σ   {k:20s} (n={s['n_datasets']:2d}): GVol={s['gvol_cr']:5.2f}x | {s['enc_mb_s']:7.1f} / {s['dec_mb_s']:7.1f} MB/s")
+
+    return ll_mt, lossy_mt
+
+
 def main() -> None:
     host = host_summary()
     mt_threads = os.cpu_count() or 18
@@ -259,6 +690,26 @@ def main() -> None:
             "w_all": float(d["global_volume"]["weight_all"]),
             "w_scalar": float(d["global_volume"].get("weight_scalar", 0.0)),
         })
+
+    if "--only-ext-mt" in sys.argv[1:]:
+        assert PARETO_JSON.exists(), f"{PARETO_JSON} must exist for --only-ext-mt"
+        doc = json.loads(PARETO_JSON.read_text(encoding="utf-8"))
+        scalar_items = [it for it in loaded if not it["is_complex"]]
+        ll_mt, lossy_mt = bench_external_mt(scalar_items, mt_threads)
+        doc["lossless_73_external"].update(ll_mt)
+        for mk, sk in [
+            ("falcons-abs-mt", "falcons-abs-1t"),
+            ("sg-falcons-mt", "sg-falcons-1t"),
+            ("sg-sz3-mt", "sg-sz3-1t"),
+            ("sg-sperr-mt", "sg-sperr-1t"),
+            ("sg-zfp-mt", "sg-zfp-1t"),
+        ]:
+            if mk in lossy_mt and sk in doc["lossy_025_sigma_external"]:
+                lossy_mt[mk]["lpcodec2_matched_gvol_cr"] = doc["lossy_025_sigma_external"][sk]["lpcodec2_matched_gvol_cr"]
+        doc["lossy_025_sigma_external"].update(lossy_mt)
+        PARETO_JSON.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+        print(f"\nUpdated external MT entries in {PARETO_JSON}")
+        return
 
     # Warm up JIT / thread pool once before timing
     _w = lpcodec.encode(loaded[0]["arr"], num_threads=0)
@@ -344,32 +795,16 @@ def main() -> None:
         prev_pareto = json.loads(PARETO_JSON.read_text(encoding="utf-8"))
         p_bbit_mt = prev_pareto["lossless_73_external"]["blosc-bitshf-mt"]
         p_bbyte_mt = prev_pareto["lossless_73_external"]["blosc-byteshf-mt"]
+        p_zstd_mt = prev_pareto["lossless_73_external"].get("zstd-3-mt")
+        p_zfp_rev_mt = prev_pareto["lossless_73_external"].get("zfp-rev-mt")
         print("\n=== 2 & 3. SKIPPING EC REFRESH (--skip-ec-refresh) ===")
     else:
         print("\n=== 2. EXTERNAL LOSSLESS PARETO SUITE (73 SCALAR ARRAYS) ===")
-        numcodecs.blosc.set_nthreads(mt_threads)
-        blosc_bit_mt = Blosc(cname="zstd", clevel=3, shuffle=Blosc.BITSHUFFLE)
-        blosc_byte_mt = Blosc(cname="zstd", clevel=3, shuffle=Blosc.SHUFFLE)
-        bbit_mt_rows, bbyte_mt_rows = [], []
-        for item in scalar_items:
-            arr = np.ascontiguousarray(item["arr"])
-            for codec, acc in [(blosc_bit_mt, bbit_mt_rows), (blosc_byte_mt, bbyte_mt_rows)]:
-                t0 = time.perf_counter()
-                bb = bytes(codec.encode(arr))
-                t1 = time.perf_counter()
-                _ = codec.decode(bb)
-                t2 = time.perf_counter()
-                acc.append({
-                    "name": item["name"],
-                    "raw_bytes": item["raw_bytes"],
-                    "bytes": len(bb),
-                    "enc_s": t1 - t0,
-                    "dec_s": t2 - t1,
-                    "w_scalar": item["w_scalar"],
-                })
-        numcodecs.blosc.set_nthreads(1)
-        p_bbit_mt = summarize_suite(bbit_mt_rows, "w_scalar")
-        p_bbyte_mt = summarize_suite(bbyte_mt_rows, "w_scalar")
+        ll_mt_res, _ = bench_external_mt(scalar_items, mt_threads)
+        p_bbit_mt = ll_mt_res["blosc-bitshf-mt"]
+        p_bbyte_mt = ll_mt_res["blosc-byteshf-mt"]
+        p_zstd_mt = ll_mt_res["zstd-3-mt"]
+        p_zfp_rev_mt = ll_mt_res["zfp-rev-mt"]
 
         falc_1t_rows, falc_mt_rows = [], []
         for item in scalar_items:
@@ -574,6 +1009,7 @@ def main() -> None:
         "sg-sperr-1t": [],
         "lerc-1t": [],
         "sg-zfp-1t": [],
+        "sg-zfp-mt": [],
     }
     for item in scalar_items:
         arr = item["arr"]
@@ -662,7 +1098,7 @@ def main() -> None:
                         clean = np.where(np.isnan(a), 0.0, a)
                         cfg = falconsConfig(*clean.shape)
                         cfg.cmprAlgo = falconsAlgorithm.INTERP
-                        cfg.errBoundMode = falconsErrorBoundMode.ABS
+                        cfg.errorBoundMode = falconsErrorBoundMode.ABS
                         cfg.absErrorBound = float(_t)
                         cfg.openmp = False
                         comp, _ = falcons.compress(np.ascontiguousarray(clean), cfg, copy=True)
@@ -712,12 +1148,24 @@ def main() -> None:
                     add_pt("sg-zfp-1t", s_zf[0], s_zf[2], s_zf[3])
                 except Exception:
                     pass
+                try:
+                    s_zf_mt = run_safeguarded(
+                        arr,
+                        lambda a, _t=tau: bytes(imagecodecs.zfp_encode(np.where(np.isnan(a), 0.0, a), mode=imagecodecs.ZFP.MODE.FIXED_ACCURACY, level=float(_t), numthreads=mt_threads)),
+                        lambda b: imagecodecs.zfp_decode(b, numthreads=mt_threads),
+                        tau,
+                        nd_raw,
+                        preserve_zero=False,
+                    )
+                    add_pt("sg-zfp-mt", s_zf_mt[0], s_zf_mt[2], s_zf_mt[3])
+                except Exception:
+                    pass
             if arr.ndim in (2, 3) and min(arr.shape) >= 9:
                 try:
                     s_sp = run_safeguarded(
                         arr,
                         lambda a, _t=tau: bytes(imagecodecs.sperr_encode(np.where(np.isnan(a), 0.0, a), level=float(_t), mode="pwe", numthreads=1)),
-                        lambda b: imagecodecs.sperr_decode(b),
+                        lambda b: imagecodecs.sperr_decode(b, numthreads=1),
                         tau,
                         nd_raw,
                         preserve_zero=False,
@@ -747,10 +1195,6 @@ def main() -> None:
             f"  ±0.25σ {k:24s} (n={s['n_datasets']:2d}): GVol={s['gvol_cr']:5.2f}x "
             f"(LP2 matched={s['lpcodec2_matched_gvol_cr']:5.2f}x) | {s['enc_mb_s']:6.1f} / {s['dec_mb_s']:6.1f} MB/s"
         )
-
-    if not skip_ec:
-        p_bbit_mt = summarize_suite(bbit_mt_rows, "w_scalar")
-        p_bbyte_mt = summarize_suite(bbyte_mt_rows, "w_scalar")
 
     # Also compute LPCodec2 Fast/Default/Best (dithered & undithered, 1T & MT) on the exact 69-array additive/exact scalar suite
     add69_items = [
@@ -787,6 +1231,7 @@ def main() -> None:
         "lpcodec2_69_additive_025": lp2_69_add_025,
         "lossless_73_external": {
             "zstd-3-1t": ec_doc["lossless_summary"]["zstd-c3"],
+            **({"zstd-3-mt": p_zstd_mt} if p_zstd_mt is not None else {}),
             "blosc-bitshf-1t": ec_doc["lossless_summary"]["blosc-zstd3-bitshuffle"],
             "blosc-bitshf-mt": p_bbit_mt,
             "blosc-byteshf-1t": ec_doc["lossless_summary"]["byteshuf-zstd3"],
@@ -803,6 +1248,7 @@ def main() -> None:
             "lerc-1t": ec_doc["lossless_summary"]["lerc-lossless"],
             "jpegls-1t": ec_doc["lossless_summary"]["jpegls-lossless"],
             "zfp-rev-1t": ec_doc["lossless_summary"]["zfp-reversible"],
+            **({"zfp-rev-mt": p_zfp_rev_mt} if p_zfp_rev_mt is not None else {}),
         },
         "lossy_025_sigma_external": ext_025_summary,
     }

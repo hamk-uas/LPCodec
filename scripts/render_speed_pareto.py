@@ -115,14 +115,16 @@ def _draw_lossless_panel(
         ax.text(ext_ll["geozl-med-entropy-1t"]["enc_mb_s"] * 1.06, ext_ll["geozl-med-entropy-1t"]["gvol_cr"] + 0.02, "GeoZL-MED* (60)", fontsize=fs_lbl, color="#1d4ed8")
         ax.text(ext_ll["geozl-planar-pivco-1t"]["enc_mb_s"] * 1.07, ext_ll["geozl-planar-pivco-1t"]["gvol_cr"] + 0.005, "GeoZL-Planar* (60)", fontsize=fs_sm, color="#2563eb")
         ax.text(ext_ll["pcodec-8-1t"]["enc_mb_s"] * 0.92, ext_ll["pcodec-8-1t"]["gvol_cr"] + 0.04, "Pcodec-8* (65)", fontsize=fs_lbl, ha="right", color="#6d28d9")
-        ax.text(ext_ll["blosc-byteshf-1t"]["enc_mb_s"] * 0.92, ext_ll["blosc-byteshf-1t"]["gvol_cr"] - 0.005, "ByteShf+Zstd (1 & 18 threads)", fontsize=fs_sm, ha="right", color="#334155")
-        ax.text(ext_ll["blosc-bitshf-mt"]["enc_mb_s"] * 1.05, ext_ll["blosc-bitshf-mt"]["gvol_cr"] - 0.02, "Blosc+BitShf (1 & 18 threads)", fontsize=fs_sm, color="#475569")
-        ax.text(ext_ll["zstd-3-1t"]["enc_mb_s"] * 1.06, ext_ll["zstd-3-1t"]["gvol_cr"] - 0.045, "Zstd-3", fontsize=fs_sm, color="#64748b")
+        ax.text(ext_ll["blosc-byteshf-1t"]["enc_mb_s"] * 0.90, ext_ll["blosc-byteshf-1t"]["gvol_cr"] + 0.015, "ByteShf+Zstd (1 thread)", fontsize=fs_sm, ha="right", color="#334155")
+        ax.text(ext_ll["blosc-byteshf-mt"]["enc_mb_s"] * 0.95, ext_ll["blosc-byteshf-mt"]["gvol_cr"] + 0.05, "ByteShf+Zstd (18 threads)", fontsize=fs_sm, ha="center", color="#334155")
+        ax.text(ext_ll["blosc-bitshf-1t"]["enc_mb_s"] * 1.07, ext_ll["blosc-bitshf-1t"]["gvol_cr"] - 0.01, "Blosc+BitShf (1 thread)", fontsize=fs_sm, color="#475569")
+        ax.text(ext_ll["blosc-bitshf-mt"]["enc_mb_s"] * 0.92, ext_ll["blosc-bitshf-mt"]["gvol_cr"] - 0.085, "Blosc+BitShf (18 threads)", fontsize=fs_sm, ha="center", color="#475569")
+        ax.text(ext_ll["zstd-3-mt"]["enc_mb_s"] * 1.08, ext_ll["zstd-3-mt"]["gvol_cr"] - 0.045, "Zstd-3 (1 & 18 threads)", fontsize=fs_sm, color="#64748b")
         ax.text(ext_ll["falcons-1t"]["enc_mb_s"] * 1.07, ext_ll["falcons-1t"]["gvol_cr"] - 0.06, "Falcons 1.1* (72)", fontsize=fs_sm, color="#047857")
         ax.text(ext_ll["lerc-1t"]["enc_mb_s"] * 0.92, ext_ll["lerc-1t"]["gvol_cr"] - 0.06, "LERC* (42)", fontsize=fs_sm, ha="right", color="#92400e")
-        ax.text(ext_ll["zfp-rev-1t"]["enc_mb_s"] * 1.08, ext_ll["zfp-rev-1t"]["gvol_cr"] + 0.01, "ZFP-Rev* (37)", fontsize=fs_sm, color="#15803d")
+        ax.text(ext_ll["zfp-rev-1t"]["enc_mb_s"] * 1.12, ext_ll["zfp-rev-1t"]["gvol_cr"] + 0.045, "ZFP-Rev* (37, 1 & 18 threads)", fontsize=fs_sm, color="#15803d")
         _style_log_speed_axis(
-            ax, (8.0, 2600.0), (1.10, 2.74),
+            ax, (8.0, 3200.0), (1.10, 2.74),
             "Compression Throughput (MB/s, log scale — higher is better)",
             "Archive-Weighted Lossless Ratio (× — higher is better)",
             "Lossless Compression Speed vs. Ratio (73 Scalar Arrays)" if standalone else "(a) Lossless Compression Speed vs. Ratio (73 Scalar Arrays)",
@@ -139,14 +141,16 @@ def _draw_lossless_panel(
         ax.text(ext_ll["geozl-med-entropy-1t"]["dec_mb_s"] * 0.92, ext_ll["geozl-med-entropy-1t"]["gvol_cr"] + 0.02, "GeoZL-MED* (60)", fontsize=fs_lbl, ha="right", color="#1d4ed8")
         ax.text(ext_ll["geozl-planar-pivco-1t"]["dec_mb_s"] * 1.05, ext_ll["geozl-planar-pivco-1t"]["gvol_cr"] + 0.015, "GeoZL-Planar* (60)", fontsize=fs_sm, color="#2563eb")
         ax.text(ext_ll["pcodec-8-1t"]["dec_mb_s"] * 1.05, ext_ll["pcodec-8-1t"]["gvol_cr"] + 0.03, "Pcodec-8* (65)", fontsize=fs_lbl, color="#6d28d9")
-        ax.text(ext_ll["blosc-byteshf-mt"]["dec_mb_s"] * 0.96, ext_ll["blosc-byteshf-mt"]["gvol_cr"] + 0.03, "ByteShf+Zstd (18 threads)", fontsize=fs_sm, ha="right", color="#334155")
-        ax.text(ext_ll["blosc-bitshf-mt"]["dec_mb_s"] * 0.96, ext_ll["blosc-bitshf-mt"]["gvol_cr"] - 0.055, "Blosc+BitShf (18 threads)", fontsize=fs_sm, ha="right", color="#475569")
-        ax.text(ext_ll["zstd-3-1t"]["dec_mb_s"] * 1.05, ext_ll["zstd-3-1t"]["gvol_cr"] - 0.04, "Zstd-3", fontsize=fs_sm, color="#64748b")
-        ax.text(ext_ll["falcons-mt"]["dec_mb_s"] * 1.06, ext_ll["falcons-mt"]["gvol_cr"] - 0.05, "Falcons 1.1* (72)", fontsize=fs_sm, color="#047857")
+        ax.text(ext_ll["blosc-byteshf-1t"]["dec_mb_s"] * 1.07, ext_ll["blosc-byteshf-1t"]["gvol_cr"] - 0.02, "ByteShf+Zstd (1 thread)", fontsize=fs_sm, color="#334155")
+        ax.text(ext_ll["blosc-byteshf-mt"]["dec_mb_s"] * 0.96, ext_ll["blosc-byteshf-mt"]["gvol_cr"] + 0.155, "ByteShf+Zstd (18 threads)", fontsize=fs_sm, ha="center", color="#334155")
+        ax.text(ext_ll["blosc-bitshf-1t"]["dec_mb_s"] * 1.07, ext_ll["blosc-bitshf-1t"]["gvol_cr"] - 0.02, "Blosc+BitShf (1 thread)", fontsize=fs_sm, color="#475569")
+        ax.text(ext_ll["blosc-bitshf-mt"]["dec_mb_s"] * 0.95, ext_ll["blosc-bitshf-mt"]["gvol_cr"] - 0.095, "Blosc+BitShf (18 threads)", fontsize=fs_sm, ha="center", color="#475569")
+        ax.text(ext_ll["zstd-3-1t"]["dec_mb_s"] * 1.06, ext_ll["zstd-3-1t"]["gvol_cr"] - 0.045, "Zstd-3", fontsize=fs_sm, color="#64748b")
+        ax.text(ext_ll["falcons-1t"]["dec_mb_s"] * 1.06, ext_ll["falcons-1t"]["gvol_cr"] - 0.05, "Falcons 1.1* (72)", fontsize=fs_sm, color="#047857")
         ax.text(ext_ll["lerc-1t"]["dec_mb_s"] * 0.92, ext_ll["lerc-1t"]["gvol_cr"] - 0.04, "LERC* (42)", fontsize=fs_sm, ha="right", color="#92400e")
         ax.text(ext_ll["zfp-rev-1t"]["dec_mb_s"] * 1.08, ext_ll["zfp-rev-1t"]["gvol_cr"] + 0.01, "ZFP-Rev* (37)", fontsize=fs_sm, color="#15803d")
         _style_log_speed_axis(
-            ax, (70.0, 7500.0), (1.10, 2.74),
+            ax, (70.0, 9000.0), (1.10, 2.74),
             "Decompression Throughput (MB/s, log scale — higher is better)",
             "Archive-Weighted Lossless Ratio (× — higher is better)",
             "Lossless Decompression Speed vs. Ratio (73 Scalar Arrays)" if standalone else "(b) Lossless Decompression Speed vs. Ratio (73 Scalar Arrays)",
@@ -186,9 +190,12 @@ def _draw_lossy_panel(
         ax.scatter([pu1[spd_k]], [pu1["gvol_cr"]], color="#ffffff", marker="o", s=sz * 0.85, edgecolors="#0284c7", linewidths=1.1, zorder=8)
         ax.scatter([pum[spd_k]], [pum["gvol_cr"]], color="#e0f2fe", marker="D", s=sz * 0.85, edgecolors="#0284c7", linewidths=1.1, zorder=8)
 
-    for _lbl, k, col, mk in b025_specs:
+    for _lbl, k, col, mk, th_kind in b025_specs:
         d = ext_025[k]
-        ax.scatter([d[spd_k]], [d["gvol_cr"]], color=col, edgecolors="#ffffff", marker=mk, s=66 if standalone else 58, linewidths=0.6, zorder=6)
+        fc = col if th_kind == "1t" else "#ffffff"
+        ec = "#ffffff" if th_kind == "1t" else col
+        lw = 0.6 if th_kind == "1t" else 1.2
+        ax.scatter([d[spd_k]], [d["gvol_cr"]], color=fc, edgecolors=ec, marker=mk, s=66 if standalone else 58, linewidths=lw, zorder=6)
 
     if spd_k == "enc_mb_s":
         ax.annotate("LPCodec2 (1 thread)\nBest / Default / Fast", xy=(dith_1t[1]["enc_mb_s"], dith_1t[1]["gvol_cr"]), xytext=(4.1, 7.60), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
@@ -196,14 +203,15 @@ def _draw_lossy_panel(
         ax.text(ext_025["geozl-med-linear-1t"]["enc_mb_s"] * 1.07, ext_025["geozl-med-linear-1t"]["gvol_cr"] + 0.12, "GeoZL-MED-Lin* (56)", fontsize=fs_lbl, color="#1d4ed8")
         ax.text(ext_025["geozl-planar-linear-1t"]["enc_mb_s"] * 1.07, ext_025["geozl-planar-linear-1t"]["gvol_cr"] - 0.15, "GeoZL-Planar-Lin* (56)", fontsize=fs_sm, color="#2563eb")
         ax.text(ext_025["lerc-1t"]["enc_mb_s"] * 0.90, ext_025["lerc-1t"]["gvol_cr"] + 0.12, "LERC* (35)", fontsize=fs_sm, ha="right", color="#92400e")
-        ax.text(ext_025["sg-sz3-1t"]["enc_mb_s"] * 1.12, ext_025["sg-sz3-1t"]["gvol_cr"] + 0.08, "Safeguard SZ3* (26)", fontsize=fs_sm, color="#c2410c")
-        ax.text(ext_025["quant-pco-1t"]["enc_mb_s"] * 0.90, ext_025["quant-pco-1t"]["gvol_cr"] + 0.10, "Quant+Pcodec* (61)", fontsize=fs_sm, ha="right", color="#6d28d9")
-        ax.text(ext_025["falcons-abs-1t"]["enc_mb_s"] * 1.08, ext_025["falcons-abs-1t"]["gvol_cr"] - 0.14, "Falcons 1.1* (35)", fontsize=fs_sm, color="#047857")
-        ax.text(ext_025["sg-zfp-1t"]["enc_mb_s"] * 1.12, ext_025["sg-zfp-1t"]["gvol_cr"] - 0.12, "Safeguard ZFP* (26)", fontsize=fs_sm, color="#15803d")
-        ax.text(ext_025["sg-falcons-1t"]["enc_mb_s"] * 1.07, ext_025["sg-falcons-1t"]["gvol_cr"] - 0.08, "Safeguard Falcons* (16)", fontsize=fs_sm, color="#0f766e")
-        ax.text(ext_025["sg-sperr-1t"]["enc_mb_s"] * 1.12, ext_025["sg-sperr-1t"]["gvol_cr"] - 0.10, "Safeguard SPERR* (17)", fontsize=fs_sm, color="#7e22ce")
+        ax.text(ext_025["sg-sz3-1t"]["enc_mb_s"] * 1.12, ext_025["sg-sz3-1t"]["gvol_cr"] + 0.10, "Safeguard SZ3* (26, 1 thread)", fontsize=fs_sm, color="#c2410c")
+        ax.text(ext_025["sg-sz3-mt"]["enc_mb_s"] * 1.10, ext_025["sg-sz3-mt"]["gvol_cr"] + 0.14, "Safeguard SZ3* (18 threads)", fontsize=fs_sm, color="#c2410c")
+        ax.text(ext_025["quant-pco-1t"]["enc_mb_s"] * 0.92, ext_025["quant-pco-1t"]["gvol_cr"] + 0.14, "Quant+Pcodec* (61)", fontsize=fs_sm, ha="right", color="#6d28d9")
+        ax.text(ext_025["falcons-abs-mt"]["enc_mb_s"] * 1.08, ext_025["falcons-abs-mt"]["gvol_cr"] - 0.14, "Falcons 1.1* (35, 1 & 18 threads)", fontsize=fs_sm, color="#047857")
+        ax.text(ext_025["sg-zfp-1t"]["enc_mb_s"] * 0.92, ext_025["sg-zfp-1t"]["gvol_cr"] - 0.08, "Safeguard ZFP* (26, 1 & 18 threads)", fontsize=fs_sm, ha="right", color="#15803d")
+        ax.text(ext_025["sg-falcons-mt"]["enc_mb_s"] * 1.10, ext_025["sg-falcons-mt"]["gvol_cr"] - 0.10, "Safeguard Falcons* (42, 1 & 18 threads)", fontsize=fs_sm, color="#0f766e")
+        ax.text(ext_025["sg-sperr-1t"]["enc_mb_s"] * 1.12, ext_025["sg-sperr-1t"]["gvol_cr"] - 0.18, "Safeguard SPERR* (17, 1 & 18 threads)", fontsize=fs_sm, color="#7e22ce")
         _style_log_speed_axis(
-            ax, (3.2, 1100.0), (2.4, 8.35),
+            ax, (2.6, 1350.0), (2.4, 8.35),
             "Compression Throughput (MB/s, log scale — higher is better)",
             "Archive-Weighted ±0.25σ Ratio (× — higher is better)",
             "Calibrated ±0.25σ (+1% Noise) Compression Speed vs. Ratio" if standalone else "(c) Calibrated ±0.25σ (+1% Noise) Compression Speed vs. Ratio",
@@ -216,15 +224,16 @@ def _draw_lossy_panel(
         ax.annotate(f"LPCodec2 (18 threads)\n{bd_mt_lo}–{bd_mt_hi} MB/s", xy=(dith_mt[1]["dec_mb_s"], dith_mt[1]["gvol_cr"]), xytext=(180.0, 7.58), fontsize=fs_ann, fontweight="bold", color="#0b6e4f")
         ax.text(ext_025["geozl-med-linear-1t"]["dec_mb_s"] * 1.06, ext_025["geozl-med-linear-1t"]["gvol_cr"] + 0.12, "GeoZL-MED-Lin* (56)", fontsize=fs_lbl, color="#1d4ed8")
         ax.text(ext_025["geozl-planar-linear-1t"]["dec_mb_s"] * 0.95, ext_025["geozl-planar-linear-1t"]["gvol_cr"] + 0.20, "GeoZL-Planar-Lin* (56)", fontsize=fs_sm, ha="center", color="#2563eb")
-        ax.text(ext_025["lerc-1t"]["dec_mb_s"] * 0.93, ext_025["lerc-1t"]["gvol_cr"] - 0.08, "LERC* (35)", fontsize=fs_sm, ha="right", color="#92400e")
-        ax.text(ext_025["sg-sz3-1t"]["dec_mb_s"] * 0.92, ext_025["sg-sz3-1t"]["gvol_cr"] + 0.10, "Safeguard SZ3* (26)", fontsize=fs_sm, ha="right", color="#c2410c")
-        ax.text(ext_025["quant-pco-1t"]["dec_mb_s"] * 0.92, ext_025["quant-pco-1t"]["gvol_cr"] - 0.22, "Quant+Pcodec* (61)", fontsize=fs_sm, ha="right", color="#6d28d9")
-        ax.text(ext_025["falcons-abs-1t"]["dec_mb_s"] * 1.06, ext_025["falcons-abs-1t"]["gvol_cr"] - 0.14, "Falcons 1.1* (35)", fontsize=fs_sm, color="#047857")
-        ax.text(ext_025["sg-zfp-1t"]["dec_mb_s"] * 1.06, ext_025["sg-zfp-1t"]["gvol_cr"] - 0.08, "Safeguard ZFP* (26)", fontsize=fs_sm, color="#15803d")
-        ax.text(ext_025["sg-falcons-1t"]["dec_mb_s"] * 1.06, ext_025["sg-falcons-1t"]["gvol_cr"] - 0.08, "Safeguard Falcons* (16)", fontsize=fs_sm, color="#0f766e")
-        ax.text(ext_025["sg-sperr-1t"]["dec_mb_s"] * 1.08, ext_025["sg-sperr-1t"]["gvol_cr"] - 0.10, "Safeguard SPERR* (17)", fontsize=fs_sm, color="#7e22ce")
+        ax.text(ext_025["lerc-1t"]["dec_mb_s"] * 0.93, ext_025["lerc-1t"]["gvol_cr"] + 0.10, "LERC* (35)", fontsize=fs_sm, ha="right", color="#92400e")
+        ax.text(ext_025["sg-sz3-1t"]["dec_mb_s"] * 0.92, ext_025["sg-sz3-1t"]["gvol_cr"] + 0.10, "Safeguard SZ3* (26, 1 thread)", fontsize=fs_sm, ha="right", color="#c2410c")
+        ax.text(ext_025["sg-sz3-mt"]["dec_mb_s"] * 1.06, ext_025["sg-sz3-mt"]["gvol_cr"] - 0.08, "Safeguard SZ3* (18 threads)", fontsize=fs_sm, color="#c2410c")
+        ax.text(ext_025["quant-pco-1t"]["dec_mb_s"] * 0.92, ext_025["quant-pco-1t"]["gvol_cr"] - 0.16, "Quant+Pcodec* (61)", fontsize=fs_sm, ha="right", color="#6d28d9")
+        ax.text(ext_025["falcons-abs-mt"]["dec_mb_s"] * 1.07, ext_025["falcons-abs-mt"]["gvol_cr"] - 0.08, "Falcons 1.1* (35, 1 & 18 threads)", fontsize=fs_sm, color="#047857")
+        ax.text(ext_025["sg-zfp-1t"]["dec_mb_s"] * 0.90, ext_025["sg-zfp-1t"]["gvol_cr"] - 0.08, "Safeguard ZFP* (26, 1 & 18 threads)", fontsize=fs_sm, ha="right", color="#15803d")
+        ax.text(ext_025["sg-falcons-mt"]["dec_mb_s"] * 1.08, ext_025["sg-falcons-mt"]["gvol_cr"] - 0.22, "Safeguard Falcons* (42, 1 & 18 threads)", fontsize=fs_sm, color="#0f766e")
+        ax.text(ext_025["sg-sperr-1t"]["dec_mb_s"] * 1.08, ext_025["sg-sperr-1t"]["gvol_cr"] - 0.20, "Safeguard SPERR* (17, 1 & 18 threads)", fontsize=fs_sm, color="#7e22ce")
         _style_log_speed_axis(
-            ax, (25.0, 2600.0), (2.4, 8.35),
+            ax, (25.0, 3200.0), (2.4, 8.35),
             "Decompression Throughput (MB/s, log scale — higher is better)",
             "Archive-Weighted ±0.25σ Ratio (× — higher is better)",
             "Calibrated ±0.25σ (+1% Noise) Decompression Speed vs. Ratio" if standalone else "(d) Calibrated ±0.25σ (+1% Noise) Decompression Speed vs. Ratio",
@@ -267,26 +276,32 @@ def main() -> None:
         ("ByteShf+Zstd (18T)", "blosc-byteshf-mt", "#475569", "D", "mt", True),
         ("Blosc+BitShf (1T)", "blosc-bitshf-1t", "#64748b", "o", "1t", True),
         ("Blosc+BitShf (18T)", "blosc-bitshf-mt", "#64748b", "D", "mt", True),
-        ("Zstd-3", "zstd-3-1t", "#94a3b8", "h", "1t", True),
+        ("Zstd-3 (1T)", "zstd-3-1t", "#94a3b8", "h", "1t", True),
+        ("Zstd-3 (18T)", "zstd-3-mt", "#94a3b8", "h", "mt", True),
         ("Falcons 1.1* (72, 1T)", "falcons-1t", "#059669", "<", "1t", False),
-        ("Falcons 1.1* (72, 18T)", "falcons-mt", "#059669", ">", "mt", False),
         ("LERC* (42)", "lerc-1t", "#b45309", "d", "1t", False),
-        ("ZFP-Rev* (37)", "zfp-rev-1t", "#16a34a", "X", "1t", False),
+        ("ZFP-Rev* (37, 1T)", "zfp-rev-1t", "#16a34a", "X", "1t", False),
+        ("ZFP-Rev* (37, 18T)", "zfp-rev-mt", "#16a34a", "X", "mt", False),
     ]
     dith_1t = [lp69["dithered"][f"{e}-1t"] for e in ("fast", "default", "best")]
     dith_mt = [lp69["dithered"][f"{e}-mt"] for e in ("fast", "default", "best")]
     und_1t = [lp69["undithered"][f"{e}-1t"] for e in ("fast", "default", "best")]
     und_mt = [lp69["undithered"][f"{e}-mt"] for e in ("fast", "default", "best")]
     b025_specs = [
-        ("GeoZL-MED-Lin* (56)", "geozl-med-linear-1t", "#2563eb", "^"),
-        ("GeoZL-Planar-Lin* (56)", "geozl-planar-linear-1t", "#3b82f6", "v"),
-        ("LERC 4.0* (35)", "lerc-1t", "#b45309", "d"),
-        ("Safeguard SZ3* (26)", "sg-sz3-1t", "#ea580c", "s"),
-        ("Quant+Pcodec* (61)", "quant-pco-1t", "#7c3aed", "P"),
-        ("Falcons 1.1* (35, raw)", "falcons-abs-1t", "#059669", "<"),
-        ("Safeguard ZFP* (26)", "sg-zfp-1t", "#16a34a", "X"),
-        ("Safeguard Falcons* (16)", "sg-falcons-1t", "#0d9488", ">"),
-        ("Safeguard SPERR* (17)", "sg-sperr-1t", "#9333ea", "*"),
+        ("GeoZL-MED-Lin* (56)", "geozl-med-linear-1t", "#2563eb", "^", "1t"),
+        ("GeoZL-Planar-Lin* (56)", "geozl-planar-linear-1t", "#3b82f6", "v", "1t"),
+        ("LERC 4.0* (35)", "lerc-1t", "#b45309", "d", "1t"),
+        ("Safeguard SZ3* (26, 1T)", "sg-sz3-1t", "#ea580c", "s", "1t"),
+        ("Safeguard SZ3* (26, 18T)", "sg-sz3-mt", "#ea580c", "s", "mt"),
+        ("Quant+Pcodec* (61)", "quant-pco-1t", "#7c3aed", "P", "1t"),
+        ("Falcons 1.1* (35, 1T)", "falcons-abs-1t", "#059669", "<", "1t"),
+        ("Falcons 1.1* (35, 18T)", "falcons-abs-mt", "#059669", "<", "mt"),
+        ("Safeguard ZFP* (26, 1T)", "sg-zfp-1t", "#16a34a", "X", "1t"),
+        ("Safeguard ZFP* (26, 18T)", "sg-zfp-mt", "#16a34a", "X", "mt"),
+        ("Safeguard Falcons* (42, 1T)", "sg-falcons-1t", "#0d9488", ">", "1t"),
+        ("Safeguard Falcons* (42, 18T)", "sg-falcons-mt", "#0d9488", ">", "mt"),
+        ("Safeguard SPERR* (17, 1T)", "sg-sperr-1t", "#9333ea", "*", "1t"),
+        ("Safeguard SPERR* (17, 18T)", "sg-sperr-mt", "#9333ea", "*", "mt"),
     ]
 
     # Combined 2x2 figure for paper PDF & full PNG/SVGs
@@ -322,7 +337,7 @@ def main() -> None:
     )
     lossy_note = (
         "Lossy setting: strict per-sample |x̂_i − x_i| ≤ 0.25σ_i relative to calibrated standard error σ_i (+1.04% RMS noise; 10 discrete arrays lossless).\n"
-        "*Parentheses give eligible subset size out of 69 additive/exact scalar arrays (external codecs run on 1 CPU thread)."
+        "*Parentheses give eligible subset size out of 69 additive/exact scalar arrays (filled = 1 CPU thread; hollow = 18 CPU threads for OpenMP-capable codecs)."
     )
     for stem, fn, spd_k, note in [
         ("speed_pareto_a_lossless_encode.png", _draw_lossless_panel, "enc_mb_s", ll_note),

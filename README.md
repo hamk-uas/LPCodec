@@ -74,7 +74,7 @@ The four Pareto charts below measure uncontended **single-threaded (`1 thread`)*
 
 ![Calibrated ±0.25σ error-bounded compression speed vs. archive-weighted ratio](docs/images/speed_pareto_c_lossy_encode-dark.png)
 
-*Figure 3(c) — Error-bounded compression throughput vs. `GLOBAL-VOL` ratio at **`±0.25σ`** (strict per-sample bound $`|\hat{x}_i - x_i| \le 0.25\,\sigma_i`$, `+1.04%` RMS noise inflation across the 69 additive-tolerance and exact-discrete scalar arrays, with the 10 discrete arrays kept lossless; external codecs run on `1 thread`, while `LPCodec2` is shown both subtractively dithered and undithered on `1 thread` and `18 threads`).*
+*Figure 3(c) — Error-bounded compression throughput vs. `GLOBAL-VOL` ratio at **`±0.25σ`** (strict per-sample bound $`|\hat{x}_i - x_i| \le 0.25\,\sigma_i`$, `+1.04%` RMS noise inflation across the 69 additive-tolerance and exact-discrete scalar arrays, with the 10 discrete arrays kept lossless; filled markers = `1 thread`, hollow markers = `18 threads` for OpenMP-capable external codecs — `Falcons 1.1`, `Safeguard SZ3`, `Safeguard ZFP`, `Safeguard Falcons`, `Safeguard SPERR` with multi-threaded pointwise safeguards — and `LPCodec2`, which is shown both subtractively dithered and undithered).*
 
 ![Calibrated ±0.25σ error-bounded decompression speed vs. archive-weighted ratio](docs/images/speed_pareto_d_lossy_decode-dark.png)
 
