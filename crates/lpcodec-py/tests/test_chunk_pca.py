@@ -115,3 +115,34 @@ def test_chunk_pca_matryoshka_channel_weights() -> None:
     rmse_tail = float(np.sqrt(np.mean((rec[:, 16:] - x[:, 16:]) ** 2)))
     assert rmse_k4 < 0.45 * rmse_tail
 
+
+def test_chunk_pca_full_rank_dithered_errors_are_uncorrelated_white() -> None:
+    rng = np.random.default_rng(99)
+    # Smoothly correlated spatial + cross-channel field so any basis leak would inflate pooling
+    gy, gx = np.meshgrid(np.linspace(0, 2 * np.pi, 128), np.linspace(0, 2 * np.pi, 128), indexing="ij")
+    modes = np.stack([np.sin(gy + k * 0.4) * np.cos(gx - k * 0.3) for k in range(6)], axis=0).astype(np.float32)
+    mix = rng.normal(0.0, 0.8, size=(6, 16)).astype(np.float32)
+    x = np.einsum("khw,kc->chw", modes, mix)[None, ...]
+
+    store = MemoryStore()
+    write_chunk_pca_zarr(
+        store,
+        x,
+        channel_axis=1,
+        block_shape=(1, None, 128, 128),
+        score_tolerance=0.05,
+        basis_tolerance=1e-3,
+        dither="auto",
+    )
+    rec = open_chunk_pca_zarr(store)[:]
+    err = (rec - x)[0]  # [16, 128, 128]
+    ac1_x = float(np.mean(err[:, :, :-1] * err[:, :, 1:]) / np.mean(err**2))
+    corr_mat = np.corrcoef(err.reshape(16, -1))
+    off_diag = float(np.mean(np.abs(corr_mat[~np.eye(16, dtype=bool)])))
+    blk_e = err.reshape(16, 8, 16, 8, 16).mean(axis=(2, 4))
+    pool_ratio = float(np.sqrt(np.mean(blk_e**2)) / (np.sqrt(np.mean(err**2)) / 16.0))
+    assert abs(ac1_x) < 0.02
+    assert off_diag < 0.02
+    assert 0.94 <= pool_ratio <= 1.06
+
+

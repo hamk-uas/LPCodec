@@ -1,4 +1,6 @@
-# Chunk-Local PCA Convention (`pca:`) for Zarr v3 (`v0.1` Draft)
+# Chunk-Local PCA (`pca:`) for Zarr v3 — Exploratory Research Artifact (`v0.1-exp`)
+
+> **Status — Living Exploratory Research Artifact:** This specification, JSON Schema, and reference helper are an **exploratory research artifact** accompanying the [`TESSERA v2` compression study](../../docs/experiments/tessera_v2_case_study.md), intended to evaluate and iterate on composable Zarr v3 Group designs with the community rather than prescribe a finalized standard.
 
 - **Convention UUID:** `8c4f9b2a-7e31-4d86-9a52-1f0c6b3d8e41`
 - **Namespace prefix:** `pca:`
@@ -81,11 +83,13 @@ Let the logical array have $`N`$ dimensions of shape $`[D_0, \dots, D_{N-1}]`$ w
 1. **`scores` (`pca:scores_array`):** Shape $`[D_0, \dots, D_{a-1}, R, D_{a+1}, \dots, D_{N-1}]`$. Missing-data (`NaN`) samples in the original input retain `NaN` across `scores`.
 2. **`pca_basis` (`pca:basis_array`):** Shape $`[G_0, \dots, G_{N-2}, R, C]`$. Each block entry $`\mathbf{Q}_{\mathbf{g}} \in \mathbb{R}^{R \times C}`$ contains orthonormal active row vectors.
 3. **`pca_mean` (`pca:mean_array`):** Shape $`[G_0, \dots, G_{N-2}, C]`$.
-4. **Reconstruction:** For any sample index whose non-channel coordinates fall in block $`\mathbf{g} = (\lfloor i_{d_0}/B_0 \rfloor, \dots, \lfloor i_{d_{N-2}}/B_{N-2} \rfloor)`$:
+4. **Reconstruction & exact white-error encoder projection (`pinv`):** For any sample index whose non-channel coordinates fall in block $`\mathbf{g} = (\lfloor i_{d_0}/B_0 \rfloor, \dots, \lfloor i_{d_{N-2}}/B_{N-2} \rfloor)`$:
 
 ```math
-\hat{\mathbf{x}} = \mathbf{s}\,\mathbf{Q}_{\mathbf{g}} + \boldsymbol{\mu}_{\mathbf{g}} \qquad (\text{or } \mathbf{s}\,\mathbf{Q}_{\mathbf{g}} \text{ when uncentered}).
+\hat{\mathbf{x}} = \mathbf{s}\,\mathbf{B}_{\mathbf{g}} + \boldsymbol{\mu}_{\mathbf{g}} \qquad (\text{or } \mathbf{s}\,\mathbf{B}_{\mathbf{g}} \text{ when uncentered}).
 ```
+
+   *Important encoder invariant for uncorrelated white error:* Because `pca_basis` ($`\mathbf{B}_{\mathbf{g}}`$) is itself compressed at tight lossy tolerance (e.g. `1e-3`), $`\mathbf{B}_{\mathbf{g}}^\top \mathbf{B}_{\mathbf{g}}`$ deviates from $`\mathbf{I}`$ by $`O(10^{-3})`$. Encoders MUST compute `scores` against the **decoded** basis $`\mathbf{B}_{\mathbf{g}}`$ using its exact right-inverse / pseudoinverse $`\mathbf{s} = (\mathbf{x} - \boldsymbol{\mu}_{\mathbf{g}})\,\mathbf{B}_{\mathbf{g}}^{+}`$ rather than its transpose $`\mathbf{B}_{\mathbf{g}}^\top`$. At full rank ($`R = C`$), $`\mathbf{B}_{\mathbf{g}}^{+}\mathbf{B}_{\mathbf{g}} = \mathbf{I}`$ eliminates `100%` of deterministic basis-quantization leakage at zero extra byte or decode cost, keeping `16×16` (`M = 256`) spatial averaging at `1.004×` ideal $`1/\sqrt{M}`$ white decay.
 
 When `pca:shells` is present (e.g. `[4, 12, 16, 32, 64]`), $`\mathbf{Q}_{\mathbf{g}}`$ is block-diagonal across those contiguous channel shells, so reconstructing a leading prefix `:K` bounded by shell cumulative sum $`S_m \ge K`$ only needs `scores[..., :S_m, ...]` and `pca_basis[..., :S_m, :S_m]`.
 

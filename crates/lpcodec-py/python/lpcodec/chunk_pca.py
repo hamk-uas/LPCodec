@@ -227,15 +227,16 @@ def write_chunk_pca_zarr(
         if not np.any(valid_mask):
             continue
 
-        b_mat, a_ana, mu_vec = _fit_local_basis(flat[valid_mask], r_dim, shells_t, weights_arr)
-        # Quantize basis & mean through exact LPCodec2 round-trip so scores match decoder basis
+        b_mat, _, mu_vec = _fit_local_basis(flat[valid_mask], r_dim, shells_t, weights_arr)
+        # Quantize basis & mean through exact LPCodec2 round-trip and project with the exact
+        # (weighted) right-pseudoinverse of the quantized basis `b_enc` so `(x - mu) @ A @ b_enc == x - mu`
+        # at full rank (eliminating 100% of `1e-3` basis-quantization non-orthogonality drift!).
         b_enc, _ = _roundtrip_lpcodec(b_mat, tolerance=basis_tol)
         mu_enc, _ = _roundtrip_lpcodec(mu_vec, tolerance=Tolerance.lossless())
+        w_vec = np.ones((c_dim,), dtype=np.float64) if weights_arr is None else weights_arr
+        a_pinv = w_vec[:, None] * np.linalg.pinv(b_enc.astype(np.float64) * w_vec[None, :], rcond=1e-4)
+        proj_valid = (flat[valid_mask].astype(np.float64) - mu_enc.astype(np.float64)) @ a_pinv
 
-        if weights_arr is None:
-            proj_valid = (flat[valid_mask].astype(np.float64) - mu_enc.astype(np.float64)) @ b_enc.astype(np.float64).T
-        else:
-            proj_valid = (flat[valid_mask].astype(np.float64) - mu_enc.astype(np.float64)) @ a_ana
         if prune_inactive_rows and is_undith_abs and shells_t is None and tau_abs > 0.0:
             active_rows = np.any(np.abs(proj_valid) >= tau_abs, axis=0)
             r_act = int(np.max(np.where(active_rows)[0]) + 1) if np.any(active_rows) else 1
@@ -243,8 +244,12 @@ def write_chunk_pca_zarr(
                 b_mat_pruned = b_mat.copy()
                 b_mat_pruned[r_act:, :] = 0.0
                 b_enc, _ = _roundtrip_lpcodec(b_mat_pruned, tolerance=basis_tol, preserve_zero_in_lossy=True)
-                if weights_arr is None:
-                    proj_valid = (flat[valid_mask].astype(np.float64) - mu_enc.astype(np.float64)) @ b_enc.astype(np.float64).T
+                a_pinv_act = w_vec[:, None] * np.linalg.pinv(
+                    b_enc[:r_act].astype(np.float64) * w_vec[None, :], rcond=1e-4
+                )
+                proj_valid[:, :r_act] = (
+                    flat[valid_mask].astype(np.float64) - mu_enc.astype(np.float64)
+                ) @ a_pinv_act
                 proj_valid[:, r_act:] = 0.0
                 did_prune = True
 

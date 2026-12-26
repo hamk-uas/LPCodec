@@ -1189,7 +1189,7 @@ def build_portal_index(out_dir: Path, version: str) -> None:
         <div class="symbol-links">
           <a href="./spec/index.html">LPCodec2 Bitstream Spec</a>
           <a href="./verification/index.html">Verus Proofs &amp; TCB</a>
-          <a href="./conventions/chunk-pca/index.html">Chunk-PCA Zarr Convention (v0.1)</a>
+          <a href="./conventions/chunk-pca/index.html">Chunk-PCA Research Artifact (v0.1-exp)</a>
           <a href="./paper/main.pdf">Technical Paper (PDF)</a>
         </div>
       </div>
@@ -1321,7 +1321,7 @@ def main() -> None:
         shutil.copytree(conv_src, conv_dst, dirs_exist_ok=True)
         (conv_dst / "index.html").write_text(
             render_markdown_doc_page(
-                "Chunk-Local PCA Zarr v3 Convention (v0.1)",
+                "Chunk-Local PCA Zarr v3 Research Artifact (v0.1-exp)",
                 conv_src / "README.md",
                 version,
                 "spec",

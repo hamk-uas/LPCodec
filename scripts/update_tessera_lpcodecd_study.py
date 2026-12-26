@@ -131,16 +131,15 @@ def eval_store_pca_lpcodecd(
     e_max: float,
     dither: str = "auto",
     matryoshka_blocks: bool = False,
+    r_comp: int = 128,
     basis_emax: float = 1e-3,
 ) -> tuple[int, np.ndarray, dict[str, Any]]:
     """Composable Zarr v3 Group Chunk-Local PCA (`T_pca = 1` year, `S_pca = 128` px = 1.28x1.28 km)
     selected out-of-sample on the European Bavaria & Garda/Alps 4x1024x1024 search cubes.
 
-    Stores three LPCodec2-compressed Zarr arrays per `[1, 128, 128]` chunk:
-      1. `scores`: `[1, r_active, 128, 128]` (`[1, 16, 128, 128]` chunks, `[1, 1, 64, 64]` sub-chunks),
-      2. `pca_basis`: `[r_active, 128]` float32 eigenvectors (`Tolerance.absolute(basis_emax)`),
-      3. `pca_mean`: `[128]` float32 channel mean (lossless LPCodec2).
-    Counts 100% of `scores + pca_basis + pca_mean` bytes in `total_b`, `k16_1yr_bytes`, and `roi64_k32_bytes`.
+    Projects scores against the exact right-pseudoinverse `pinv(Q_dec)` of the decoded basis so
+    full-rank (`r_comp = 128`) subtractively dithered mode achieves zero basis-quantization drift
+    and `1.00x` white spatial field averaging.
     """
     T, H, W, D = emb_4d.shape
     water = ~np.isfinite(emb_4d[..., 0])
@@ -162,7 +161,10 @@ def eval_store_pca_lpcodecd(
         w_sub = water[t, r0:r1, c0:c1]
         pts = patch[~w_sub].astype(np.float64)
         mean_v = pts.mean(axis=0).astype(np.float32)
-        centered = pts - mean_v
+        mean_enc = lpcodec.encode(mean_v, num_threads=1)
+        mean_b = len(mean_enc)
+        mean_dec = lpcodec.decode(mean_enc, num_threads=1).astype(np.float64)
+        centered = pts - mean_dec
 
         if len(centered) >= 2:
             if matryoshka_blocks:
@@ -178,29 +180,8 @@ def eval_store_pca_lpcodecd(
         else:
             Q = np.eye(D, dtype=np.float32)
 
-        clean = np.where(w_sub[..., None], 0.0, patch - mean_v)
-        rot = (clean @ Q).astype(np.float32)
-        rot[w_sub] = np.nan
-        rot_bf = np.ascontiguousarray(rot.transpose(2, 0, 1))  # (128, hc, wc)
-
-        if dither == "none" and not matryoshka_blocks:
-            abs_mx = np.max(np.where(np.isfinite(rot_bf), np.abs(rot_bf), 0.0), axis=(1, 2))
-            nz = np.where(abs_mx >= e_max)[0]
-            r_act = int(nz[-1] + 1) if len(nz) > 0 else 0
-        else:
-            r_act = D
-
-        mean_enc = lpcodec.encode(mean_v, num_threads=1)
-        mean_b = len(mean_enc)
-
-        if r_act == 0:
-            rec_patch = np.where(w_sub[..., None], np.nan, mean_v).astype(np.float32)
-            k16_b = mean_b if t == 1 else 0
-            roi_b = mean_b if (t == 1 and r0 == 128 and c0 == 128) else 0
-            return t, r0, r1, c0, c1, 0, mean_b, 0, k16_b, roi_b, rec_patch
-
+        r_cap = D if matryoshka_blocks else min(int(r_comp), D)
         if matryoshka_blocks:
-            # Encode the 4 diagonal blocks ([16,16], [16,16], [32,32], [64,64]) separately so K=16/32 reads fetch only needed shells!
             Q_dec = np.zeros((D, D), dtype=np.float32)
             shell_basis_b = []
             for a, b in ((0, 16), (16, 32), (32, 64), (64, 128)):
@@ -211,13 +192,42 @@ def eval_store_pca_lpcodecd(
             basis_b = sum(shell_basis_b)
             basis_k16_b = shell_basis_b[0] + mean_b
             basis_k32_b = shell_basis_b[0] + shell_basis_b[1] + mean_b
+            r_act = D
+            Q_pinv = np.linalg.pinv(Q_dec.astype(np.float64), rcond=1e-4)
         else:
-            Q_rows = np.ascontiguousarray(Q[:, :r_act].T)  # (r_act, 128)
-            qe = lpcodec.encode(Q_rows, tolerance=tol_basis, dither="none", num_threads=1)
-            basis_b = len(qe)
+            Q_rows = np.ascontiguousarray(Q[:, :r_cap].T)  # (r_cap, 128)
+            qe = lpcodec.encode(Q_rows, tolerance=tol_basis, dither="none", preserve_zero_in_lossy=True, num_threads=1)
             Q_dec = lpcodec.decode(qe, num_threads=1)
+            Q_pinv = np.linalg.pinv(Q_dec.astype(np.float64), rcond=1e-4)
+            basis_b = len(qe)
+            r_act = r_cap
+
+            if dither == "none":
+                proj_pts = centered @ Q_pinv
+                abs_mx = np.max(np.abs(proj_pts), axis=0) if proj_pts.shape[0] > 0 else np.zeros((r_cap,))
+                nz = np.where(abs_mx >= e_max)[0]
+                r_act = int(nz[-1] + 1) if len(nz) > 0 else 0
+                if r_act == 0:
+                    rec_patch = np.where(w_sub[..., None], np.nan, mean_dec).astype(np.float32)
+                    k16_b = mean_b if t == 1 else 0
+                    roi_b = mean_b if (t == 1 and r0 == 128 and c0 == 128) else 0
+                    return t, r0, r1, c0, c1, 0, mean_b, 0, k16_b, roi_b, rec_patch
+                if r_act < r_cap:
+                    Q_pruned = Q_rows.copy()
+                    Q_pruned[r_act:, :] = 0.0
+                    qe = lpcodec.encode(
+                        Q_pruned, tolerance=tol_basis, dither="none", preserve_zero_in_lossy=True, num_threads=1
+                    )
+                    basis_b = len(qe)
+                    Q_dec = lpcodec.decode(qe, num_threads=1)[:r_act]
+                    Q_pinv = np.linalg.pinv(Q_dec.astype(np.float64), rcond=1e-4)
             basis_k16_b = basis_b + mean_b
             basis_k32_b = basis_b + mean_b
+
+        clean = np.where(w_sub[..., None], 0.0, patch.astype(np.float64) - mean_dec)
+        rot = (clean @ Q_pinv).astype(np.float32)
+        rot[w_sub] = np.nan
+        rot_bf = np.ascontiguousarray(rot.transpose(2, 0, 1))  # (r_act, hc, wc)
 
         score_b = 0
         k16_score_b = 0
@@ -238,7 +248,6 @@ def eval_store_pca_lpcodecd(
             )
             score_b += len(eb)
             dec_bf[b0:b1] = lpcodec.decode(eb, num_threads=1)[0]
-            # Without Matryoshka block structure, reconstructing K=16/32 unrotated channels requires all r_act components!
             if t == 1 and (not matryoshka_blocks or s_idx == 0):
                 k16_score_b += len(eb)
             if t == 1 and r0 == 128 and c0 == 128 and (not matryoshka_blocks or s_idx < 2):
@@ -249,7 +258,7 @@ def eval_store_pca_lpcodecd(
                 roi_score_b += sum(ln for _, ln in plan.tile_byte_ranges) + 128
 
         dec_clean = np.where(np.isfinite(dec_bf), dec_bf, 0.0)
-        rec_patch = (dec_clean.transpose(1, 2, 0) @ Q_dec + mean_v).astype(np.float32)
+        rec_patch = (dec_clean.transpose(1, 2, 0).astype(np.float64) @ Q_dec.astype(np.float64) + mean_dec).astype(np.float32)
         rec_patch[w_sub] = np.nan
         k16_tot_c = (k16_score_b + basis_k16_b) if t == 1 else 0
         roi_tot_c = (roi_score_b + basis_k32_b) if (t == 1 and r0 == 128 and c0 == 128) else 0
@@ -285,9 +294,11 @@ def fast_holistic_chunks_4d(
     *,
     e_max: float,
     dither: str = "auto",
+    k_prefix: int = 128,
 ) -> tuple[int, np.ndarray, dict[str, Any]]:
     """Parallel exact chunk encoder/decoder matching [1, 16, 128, 128] Zarr chunks with [1, 1, 64, 64] sub-chunks."""
     T, H, W, D = emb_4d.shape
+    k_cap = min(int(k_prefix), D)
     water = ~np.isfinite(emb_4d[..., 0])
     recon = np.full_like(emb_4d, np.nan, dtype=np.float32)
     tol = lpcodec.Tolerance.absolute(float(e_max))
@@ -301,13 +312,18 @@ def fast_holistic_chunks_4d(
 
     def _work(item: tuple[int, int, int]) -> tuple[int, int, int, int, int, int, np.ndarray]:
         t, r0, c0 = item
-        sub_bf = np.ascontiguousarray(emb_4d[t, r0 : r0 + 128, c0 : c0 + 128].transpose(2, 0, 1))
-        rec_bf = np.empty_like(sub_bf)
+        w_sub = water[t, r0 : r0 + 128, c0 : c0 + 128]
+        sub_bf = np.ascontiguousarray(emb_4d[t, r0 : r0 + 128, c0 : c0 + 128, :k_cap].transpose(2, 0, 1))
+        rec_bf = np.zeros((D, 128, 128), dtype=np.float32)
+        rec_bf[:, w_sub] = np.nan
         b_sum = 0
         k16_b = 0
         roi_b = 0
-        for s_idx in range(8):
-            blk = np.ascontiguousarray(sub_bf[s_idx * 16 : (s_idx + 1) * 16])[None, ...]
+        n_s = (k_cap + 15) // 16
+        for s_idx in range(n_s):
+            b0 = s_idx * 16
+            b1 = min(b0 + 16, k_cap)
+            blk = np.ascontiguousarray(sub_bf[b0:b1])[None, ...]
             eb = lpcodec.encode(
                 blk,
                 tolerance=tol,
@@ -317,11 +333,13 @@ def fast_holistic_chunks_4d(
                 num_threads=1,
             )
             b_sum += len(eb)
-            rec_bf[s_idx * 16 : (s_idx + 1) * 16] = lpcodec.decode(eb, num_threads=1)[0]
+            rec_bf[b0:b1] = lpcodec.decode(eb, num_threads=1)[0]
             if t == 1 and s_idx == 0:
                 k16_b += len(eb)
             if t == 1 and r0 == 128 and c0 == 128 and s_idx < 2:
-                plan = lpcodec.plan_box_partial_decode(lpcodec.parse_chunk_directory(eb), [0, 0, 0, 0], [1, 16, 64, 64])
+                plan = lpcodec.plan_box_partial_decode(
+                    lpcodec.parse_chunk_directory(eb), [0, 0, 0, 0], [1, b1 - b0, 64, 64]
+                )
                 roi_b += sum(ln for _, ln in plan.tile_byte_ranges) + 128
         return t, r0, c0, b_sum, k16_b, roi_b, rec_bf.transpose(1, 2, 0)
 
@@ -778,6 +796,7 @@ def _draw_overview_d(ax_d: plt.Axes, data: dict[str, Any], m_wi: dict, *, standa
     sp_items = [
         ("Int8+Scale\n(dClimate)", m_wi["Int8+Scale-Ref"]["terracing_pct"], m_wi["Int8+Scale-Ref"]["parcel_excess_256"]),
         ("LPCodec2 0.5σ\nDithered", m_wi["LPD-0.5sig-SubDith"]["terracing_pct"], m_wi["LPD-0.5sig-SubDith"]["parcel_pooling_excess_vs_iid"]["M_256_511"]),
+        ("Chunk-PCA 0.5σ\nDithered", m_wi["GlobalPCA+LPD-0.5sig-SubDith"]["terracing_pct"], m_wi["GlobalPCA+LPD-0.5sig-SubDith"]["parcel_pooling_excess_vs_iid"]["M_256_511"]),
         ("LPCodec2 0.5σ\nUndithered", m_wi["LPD-0.5sig-Undith"]["terracing_pct"], m_wi["LPD-0.5sig-Undith"]["parcel_pooling_excess_vs_iid"]["M_256_511"]),
         ("LPCodec2 1.0σ\nDithered", m_wi["LPD-1.0sig-SubDith"]["terracing_pct"], m_wi["LPD-1.0sig-SubDith"]["parcel_pooling_excess_vs_iid"]["M_256_511"]),
         ("LPCodec2 1.0σ\nUndithered", m_wi["LPD-1.0sig-Undith"]["terracing_pct"], m_wi["LPD-1.0sig-Undith"]["parcel_pooling_excess_vs_iid"]["M_256_511"]),
@@ -826,47 +845,47 @@ def _draw_crossover_panel(
         s_pts = sorted(pts, key=lambda d: d["land_bytes_per_px"])
         xs = [p["land_bytes_per_px"] for p in s_pts]
         ys = [p["rmse"] for p in s_pts] if metric == "rmse" else [p.get("recall_k128", p.get("k128_recall_at_10", 0.0)) for p in s_pts]
-        mfc = "white" if "undithered" in lbl else col
+        mfc = col if "White" in lbl else "white"
         (ln,) = ax.plot(xs, ys, ls=ls, marker=mk, ms=4.8 if standalone else 4.2, mfc=mfc, color=col, lw=lw, label=lbl)
         handles_all.append(ln)
         labels_all.append(lbl)
 
     ax.set_xscale("log")
-    ax.set_xlim(0.7, 95.0)
+    ax.set_xlim(0.18, 95.0)
     ax.grid(True, which="both", ls=":", lw=0.55, alpha=0.45, color="#94a3b8")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    ax.set_xticks([1, 2, 4, 8, 16, 32, 64])
-    ax.set_xticklabels(["1", "2", "4", "8", "16", "32", "64 B/px"], fontsize=8.8 if standalone else 7.8)
+    ax.set_xticks([0.25, 0.5, 1, 2, 4, 8, 16, 32, 64])
+    ax.set_xticklabels(["0.25", "0.5", "1", "2", "4", "8", "16", "32", "64 B/px"], fontsize=8.5 if standalone else 7.6)
     ax.set_xlabel("Storage bytes / valid land pixel (log scale; 16 B/px = 1 bit/element)", fontsize=9.4 if standalone else 8.5)
 
     if metric == "rmse":
         ax.set_yscale("log")
-        ax.set_ylim(0.006, 0.70)
+        ax.set_ylim(0.006, 0.55)
         ax.axhline(sigma_obs, color="#475569", ls=":", lw=1.0)
-        ax.text(0.82, sigma_obs * 1.08, "1.0σ revisit noise", fontsize=8.2 if standalone else 7.0, color="#334155")
+        ax.text(0.21, sigma_obs * 1.08, "1.0σ revisit noise", fontsize=8.1 if standalone else 7.0, color="#334155")
         ax.set_ylabel("Empirical 128-D RMSE vs. float32 ground truth (log scale)", fontsize=9.4 if standalone else 8.5)
         ax.set_title(
-            "TESSERA v2 Rate vs. Empirical 128-D RMSE (LPCodec2 vs. Vector Quantization)"
+            "TESSERA v2 Rate vs. 128-D RMSE Across Error-Statistical Regimes"
             if standalone
             else "(a) Rate vs. Empirical 128-D RMSE",
             fontweight="bold",
             fontsize=10.3 if standalone else 9.5,
         )
         if standalone:
-            ax.legend(loc="lower left", fontsize=7.6, framealpha=0.93)
+            ax.legend(loc="lower left", fontsize=7.1, framealpha=0.93)
     else:
         ax.set_ylim(0.0, 1.02)
         ax.set_ylabel("Non-local cosine similarity search Recall@10 (K=128)", fontsize=9.4 if standalone else 8.5)
         ax.set_title(
-            "TESSERA v2 Rate vs. Similarity-Search Recall@10 (LPCodec2 vs. Vector Quantization)"
+            "TESSERA v2 Rate vs. Similarity-Search Recall@10 Across Error-Statistical Regimes"
             if standalone
             else "(b) Rate vs. Non-Local Similarity Search Recall@10",
             fontweight="bold",
             fontsize=10.3 if standalone else 9.5,
         )
         if standalone:
-            ax.legend(loc="upper left", fontsize=7.6, framealpha=0.93)
+            ax.legend(loc="upper left", fontsize=7.1, framealpha=0.93)
     return handles_all, labels_all
 
 
@@ -902,22 +921,23 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
     print("Wrote 4 split tessera_v2_case_study light/dark PNG+SVG assets")
 
     # 2. Standalone split panels for crossover (light + dark PNGs & SVGs)
-    xo_wi = data["vq_crossover"]["wi_driftless"]
-    curves_to_plot = [
-        (wi["rd_sweep_dith"], "LPCodec2 (dithered, strict |e|≤τ, white error)", "#1d4ed8", "-", "o", 2.1),
-        (wi["rd_sweep_undith"], "LPCodec2 (undithered, strict |e|≤τ)", "#0284c7", "--", "o", 1.65),
-        (wi["pca_sweep_dith"], "Chunk-Local PCA 1×128×128 + LPCodec2 (dithered, Zarr Group)", "#059669", "-", "P", 1.75),
-        (wi["pca_sweep_undith"], "Chunk-Local PCA 1×128×128 + LPCodec2 (undithered, Zarr Group)", "#10b981", ":", "P", 1.5),
-        (xo_wi["rvq_multistage_sweep"], "Deep Multi-Stage RVQ (S=1..68, p=512)", "#e11d48", "--", "H", 1.65),
-        (xo_wi["pq_subspace_sweep"], "FAISS Product Quantizer (M=2..64 subspaces)", "#db2777", "-.", "d", 1.5),
-        (xo_wi["vq_2stage_tile_sweep"], "Tessera-VQ 2-Stage (p=512→32, k=20/256)", "#7c2d12", "-", "p", 1.7),
-    ]
-
     for stem, metric in [
         ("tessera_vq_crossover_a_rmse.png", "rmse"),
         ("tessera_vq_crossover_b_recall.png", "recall"),
     ]:
-        fp, ap = plt.subplots(figsize=(8.8, 5.4), dpi=180)
+        lpc_dist_curve = wi.get("rd_pareto_recall" if metric == "recall" else "rd_pareto_rmse", wi["rd_sweep_undith"])
+        pca_dist_curve = wi.get("pca_pareto_opt", wi["pca_sweep_undith"])
+        rvq_curve = wi.get("rvq_pareto_opt", data["vq_crossover"]["wi_driftless"]["rvq_multistage_sweep"])
+        pq_curve = wi.get("pq_pareto_opt", data["vq_crossover"]["wi_driftless"]["pq_subspace_sweep"])
+        curves_to_plot = [
+            (wi["rd_sweep_dith"], "[Regime 1: Indep. White] Direct LPCodec2 (K=128, dithered, 1 array)", "#1d4ed8", "-", "o", 2.15),
+            (wi["pca_sweep_dith"], "[Regime 2: Uncorr. White] Chunk-PCA 128² + LPCodec2 (R=128, dithered)", "#059669", "-", "P", 2.0),
+            (lpc_dist_curve, "[Regime 3: Dist.-Opt] Direct LPCodec2 (K, τ) Matryoshka (1 array)", "#0284c7", "--", "o", 1.55),
+            (pca_dist_curve, "[Regime 3: Dist.-Opt] Chunk-PCA 128² + LPCodec2 (R, τ) (3 arrays)", "#10b981", "--", "s", 1.75),
+            (rvq_curve, "[Regime 3: Dist.-Opt] Multi-Stage RVQ / Tessera-VQ (p, S, k₁)", "#e11d48", "-.", "H", 1.65),
+            (pq_curve, "[Regime 3: Dist.-Opt] FAISS Product Quantizer (p, M, k)", "#9333ea", ":", "d", 1.5),
+        ]
+        fp, ap = plt.subplots(figsize=(8.8, 5.5), dpi=180)
         _draw_crossover_panel(ap, curves_to_plot, metric, wi["sigma_obs"], standalone=True)
         save_light_and_dark_png(fp, IMG_CROSSOVER.with_name(stem))
         plt.close(fp)
@@ -1393,10 +1413,172 @@ def render_only_from_json() -> None:
     )
 
 
+def _eval_rvq_schedule_4d(emb_4d: np.ndarray, pre: Any, land_px: int, schedule: list[tuple[int, int, int]]) -> list[dict[str, Any]]:
+    """Evaluate out-of-sample locked `(tile_p, stages, k1)` RVQ schedule on a 3-year 4D cube."""
+    import io
+    T, H, W, D = emb_4d.shape
+    valid_3d = np.isfinite(emb_4d[..., 0])
+    out = []
+    # Group by (tile_p, k1) so multi-stage residuals are fitted incrementally once!
+    by_pk: dict[tuple[int, int], list[int]] = {}
+    for tp, stg, k1 in schedule:
+        by_pk.setdefault((tp, k1), []).append(stg)
+
+    for (tile_p, k1), stg_list in by_pk.items():
+        s_max = max(stg_list)
+        s_set = set(stg_list)
+        ny, nx = H // tile_p, W // tile_p
+        tiles_res = []
+        tiles_kw: list[dict[str, Any]] = []
+        for t in range(T):
+            for ty in range(ny):
+                for tx in range(nx):
+                    v = valid_3d[t, ty * tile_p : (ty + 1) * tile_p, tx * tile_p : (tx + 1) * tile_p]
+                    fv = emb_4d[t, ty * tile_p : (ty + 1) * tile_p, tx * tile_p : (tx + 1) * tile_p][v].copy()
+                    tiles_res.append((t, ty, tx, v, fv))
+                    tiles_kw.append({"v": np.packbits(v.ravel())} if not np.all(v) else {})
+
+        for si in range(s_max):
+            k = k1 if si == 0 else 256
+            for idx_t, (t, ty, tx, v, fv) in enumerate(tiles_res):
+                if fv.shape[0] == 0:
+                    continue
+                cb = bt.kmeans_fit(fv, min(k, fv.shape[0]), seed=42 + si, n_iter=18)
+                iv = bt.assign_blocked(fv, cb)
+                q, lo, hi = bt.quantize_codebook_uint8(cb[None])
+                cb_r = bt.dequantize_codebook_uint8(q, lo, hi)[0]
+                tiles_res[idx_t] = (t, ty, tx, v, (fv - cb_r[iv]).astype(np.float32))
+                idx_plane = np.zeros((tile_p, tile_p), dtype=np.uint8)
+                idx_plane[v] = iv.astype(np.uint8)
+                tiles_kw[idx_t][f"q{si}"], tiles_kw[idx_t][f"lo{si}"], tiles_kw[idx_t][f"hi{si}"] = q, lo, hi
+                tiles_kw[idx_t][f"i{si}"] = idx_plane
+
+            s_now = si + 1
+            if s_now in s_set:
+                tot_b = 0
+                rec_4d = np.full_like(emb_4d, np.nan)
+                for idx_t, (t, ty, tx, v, _) in enumerate(tiles_res):
+                    if not np.any(v):
+                        continue
+                    buf = io.BytesIO()
+                    np.savez_compressed(buf, **tiles_kw[idx_t])
+                    raw = buf.getvalue()
+                    tot_b += len(raw)
+                    z = np.load(io.BytesIO(raw))
+                    acc = np.zeros((tile_p, tile_p, D), dtype=np.float32)
+                    for sj in range(s_now):
+                        cj = bt.dequantize_codebook_uint8(z[f"q{sj}"], z[f"lo{sj}"], z[f"hi{sj}"])[0]
+                        acc += cj[z[f"i{sj}"]]
+                    if not np.all(v):
+                        acc = np.where(v[..., None], acc, np.float32(np.nan))
+                    rec_4d[t, ty * tile_p : (ty + 1) * tile_p, tx * tile_p : (tx + 1) * tile_p] = acc
+                ms = fast_rmse_and_recall(emb_4d, rec_4d, pre)
+                terr_s, ac1_s = spatial_terracing_and_ac1(rec_4d[1], emb_4d[1])
+                bpx_s = tot_b / land_px
+                out.append({
+                    "tile_p": tile_p,
+                    "stages": s_now,
+                    "k1": k1,
+                    "land_bytes_per_px": round(bpx_s, 3),
+                    "rmse": round(ms["rmse"], 4),
+                    "max_abs_err": round(ms["max_abs_err"], 4),
+                    "recall_k128": round(ms["recall_k128"], 4),
+                    "terracing_pct": round(terr_s, 3),
+                    "spatial_err_ac1": round(ac1_s, 4),
+                })
+                print(f"    RVQ (p={tile_p}, S={s_now}, k1={k1}): {bpx_s:6.2f} B/px | RMSE={ms['rmse']:.4f} | R@10={ms['recall_k128']:.3f}")
+    return sorted(out, key=lambda p: p["land_bytes_per_px"])
+
+
+def _eval_pq_schedule_4d(emb_4d: np.ndarray, pre: Any, land_px: int, schedule: list[tuple[int, int, int]]) -> list[dict[str, Any]]:
+    """Evaluate out-of-sample locked `(tile_p, M, k)` PQ schedule on a 3-year 4D cube."""
+    import io
+    T, H, W, D = emb_4d.shape
+    valid_3d = np.isfinite(emb_4d[..., 0])
+    out = []
+    for tile_p, m_sub, k in schedule:
+        d_sub = D // m_sub
+        ny, nx = H // tile_p, W // tile_p
+        tot_b = 0
+        rec_4d = np.full_like(emb_4d, np.nan)
+        for t in range(T):
+            for ty in range(ny):
+                for tx in range(nx):
+                    v = valid_3d[t, ty * tile_p : (ty + 1) * tile_p, tx * tile_p : (tx + 1) * tile_p]
+                    if not np.any(v):
+                        continue
+                    fv = emb_4d[t, ty * tile_p : (ty + 1) * tile_p, tx * tile_p : (tx + 1) * tile_p][v]
+                    k_eff = min(k, fv.shape[0])
+                    cbooks = np.zeros((m_sub, k_eff, d_sub), dtype=np.float32)
+                    ix = np.zeros((m_sub, tile_p, tile_p), dtype=np.uint8)
+                    rt = np.zeros((tile_p, tile_p, D), dtype=np.float32)
+                    for mi in range(m_sub):
+                        sub_v = np.ascontiguousarray(fv[:, mi * d_sub : (mi + 1) * d_sub])
+                        cb = bt.kmeans_fit(sub_v, k_eff, seed=100 + mi, n_iter=18)
+                        iv = bt.assign_blocked(sub_v, cb)
+                        cbooks[mi] = cb
+                        ix_m = np.zeros((tile_p, tile_p), dtype=np.uint8)
+                        ix_m[v] = iv.astype(np.uint8)
+                        ix[mi] = ix_m
+                    cq, clo, chi = bt.quantize_codebook_uint8(cbooks)
+                    kw: dict[str, Any] = {"cq": cq, "clo": clo, "chi": chi, "ix": ix}
+                    if not np.all(v):
+                        kw["v"] = np.packbits(v.ravel())
+                    buf = io.BytesIO()
+                    np.savez_compressed(buf, **kw)
+                    raw = buf.getvalue()
+                    tot_b += len(raw)
+                    for mi in range(m_sub):
+                        cm = bt.dequantize_codebook_uint8(cq[mi : mi + 1], clo[mi : mi + 1], chi[mi : mi + 1])[0]
+                        rt[:, :, mi * d_sub : (mi + 1) * d_sub] = cm[ix[mi]]
+                    if not np.all(v):
+                        rt = np.where(v[..., None], rt, np.float32(np.nan))
+                    rec_4d[t, ty * tile_p : (ty + 1) * tile_p, tx * tile_p : (tx + 1) * tile_p] = rt
+        ms = fast_rmse_and_recall(emb_4d, rec_4d, pre)
+        terr_s, ac1_s = spatial_terracing_and_ac1(rec_4d[1], emb_4d[1])
+        bpx_s = tot_b / land_px
+        out.append({
+            "tile_p": tile_p,
+            "M": m_sub,
+            "k": k,
+            "land_bytes_per_px": round(bpx_s, 3),
+            "rmse": round(ms["rmse"], 4),
+            "max_abs_err": round(ms["max_abs_err"], 4),
+            "recall_k128": round(ms["recall_k128"], 4),
+            "terracing_pct": round(terr_s, 3),
+            "spatial_err_ac1": round(ac1_s, 4),
+        })
+        print(f"    PQ (p={tile_p}, M={m_sub}, k={k}): {bpx_s:6.2f} B/px | RMSE={ms['rmse']:.4f} | R@10={ms['recall_k128']:.3f}")
+    return sorted(out, key=lambda p: p["land_bytes_per_px"])
+
+
 def update_pca_only_and_render() -> None:
-    """Recompute only the Composable Zarr Group Chunk-Local PCA (1x128x128) entries, sweeps, and crossovers on WI & CA, then render all figures."""
+    """Evaluate the out-of-sample Bavaria & Garda/Alps Pareto schedules across all 3 Error-Statistical Regimes on WI & CA, then render all figures."""
     t0 = time.perf_counter()
     data = json.loads(JSON_PATH.read_text())
+
+    # Out-of-sample consensus parameter schedules locked strictly on Bavaria & Garda/Alps (tessera_pareto_regimes.json)
+    DIRECT_RECALL_SCHEDULE = [
+        (8, 0.40), (8, 0.20), (16, 0.20), (16, 0.10), (24, 0.10),
+        (32, 0.10), (32, 0.048), (48, 0.048), (96, 0.075),
+        (128, 0.048), (128, 0.025), (128, 0.015),
+    ]
+    PCA_PARETO_SCHEDULE = [
+        (4, 5e-3, 0.90), (4, 3e-3, 0.45), (6, 3e-3, 0.45), (8, 5e-3, 0.32),
+        (12, 5e-3, 0.15), (16, 5e-3, 0.15), (24, 3e-3, 0.15), (32, 1e-3, 0.15),
+        (32, 1e-3, 0.10), (48, 1e-3, 0.06), (96, 1e-3, 0.06),
+        (128, 1e-3, 0.048), (128, 1e-3, 0.025),
+    ]
+    RVQ_PARETO_SCHEDULE = [
+        (512, 1, 20), (128, 1, 20), (512, 2, 20), (256, 2, 20), (256, 2, 256),
+        (512, 4, 256), (256, 4, 256), (512, 8, 256), (256, 8, 256),
+        (512, 16, 256), (256, 16, 256), (512, 32, 256), (256, 32, 256),
+    ]
+    PQ_PARETO_SCHEDULE = [
+        (512, 1, 64), (256, 1, 64), (512, 1, 256), (256, 1, 256),
+        (256, 2, 256), (256, 4, 256), (256, 8, 256), (256, 16, 256),
+        (256, 32, 64), (256, 32, 256), (256, 64, 64), (256, 64, 256),
+    ]
 
     site_configs = [
         ("wi_driftless", False, {1, 5, 24, 28, 36, 37}, {121, 141, 142, 143, 176, 190}),
@@ -1404,7 +1586,7 @@ def update_pca_only_and_render() -> None:
     ]
 
     for prefix, mask_w, ann_c, per_c in site_configs:
-        print(f"\n=== Updating Chunk-Local PCA (1x128x128, Zarr Group) on {prefix} ===")
+        print(f"\n=== Evaluating 3-Regime Out-of-Sample Pareto Schedules on {prefix} ===")
         emb_4d, cdl_3d, _odd20, _even20, sigma_obs = load_4d_site(prefix, mask_w)
         pre = bt.prepare_benchmark_ground_truth(emb_4d, cdl_3d, annual_crops=ann_c, perennials=per_c)
         land_px = int(np.sum(np.isfinite(emb_4d[..., 0])))
@@ -1414,6 +1596,7 @@ def update_pca_only_and_render() -> None:
         s_entry = data["lpcodecd_sites"][prefix]
         methods_out = s_entry["methods"]
 
+        # Update table methods with exact pinv(B_dec) white-error projection
         for mkey, mat_blk in [("Matryoshka-BlockKLT+LPD-0.5sig", True), ("GlobalPCA+LPD-0.5sig-SubDith", False)]:
             tot_b, rec_4d, meta = eval_store_pca_lpcodecd(emb_4d, e_max=e_050, dither="auto", matryoshka_blocks=mat_blk)
             m = bt.evaluate_downstream_tasks(emb_4d, rec_4d, cdl_3d, pre)
@@ -1428,47 +1611,129 @@ def update_pca_only_and_render() -> None:
                 **meta,
                 **m,
             }
-            print(f"  {mkey:32s}: {bpx:6.2f} B/px (basis={meta['basis_bytes']/land_px:.2f} B/px) | RMSE={m['rmse']:.4f} | R@10={m['prefixes']['K128']['recall_at_10']:.3f} | ROI64={meta['roi64_k32_bytes']/1000:.1f}kB")
+            print(
+                f"  {mkey:32s}: {bpx:6.2f} B/px | RMSE={m['rmse']:.4f} | R@10={m['prefixes']['K128']['recall_at_10']:.3f} | "
+                f"Pool256={m['parcel_pooling_excess_vs_iid']['M_256_511']:.2f}x | AC1={ac1:+.4f}"
+            )
 
+        # Regime 1: Direct LPCodec2 (K=128, dithered, independent bounded white error)
+        rd_dith = []
+        for em in (0.015, 0.025, e_050, 0.075, e_100, 0.14, 0.20, 0.28, 0.40, 0.55):
+            tb, r4, _ = fast_holistic_chunks_4d(emb_4d, e_max=em, dither="auto", k_prefix=128)
+            ms = fast_rmse_and_recall(emb_4d, r4, pre)
+            terr_s, ac1_s = spatial_terracing_and_ac1(r4[1], emb_4d[1])
+            rd_dith.append({
+                "K": 128, "e_max": round(em, 4), "land_bytes_per_px": round(tb / land_px, 3),
+                "rmse": round(ms["rmse"], 4), "max_abs_err": round(ms["max_abs_err"], 4),
+                "recall_k128": round(ms["recall_k128"], 4), "terracing_pct": round(terr_s, 3), "spatial_err_ac1": round(ac1_s, 4),
+            })
+
+        # Regime 2: Full-rank Chunk-PCA 1x128^2 + LPCodec2 (R=128, dithered + pinv, uncorrelated white error)
         pca_dith = []
-        pca_undith = []
-        for em in (0.025, e_050, e_100, 0.22, 0.32, 0.45, 0.70, 1.00):
-            for dmode, bucket in (("auto", pca_dith), ("none", pca_undith)):
-                if dmode == "auto" and em > 0.70:
-                    continue
-                pb_s, prec_s, pmeta_s = eval_store_pca_lpcodecd(emb_4d, e_max=em, dither=dmode, matryoshka_blocks=False)
-                ms = fast_rmse_and_recall(emb_4d, prec_s, pre)
-                terr_s, ac1_s = spatial_terracing_and_ac1(prec_s[1], emb_4d[1])
-                bpx_s = pb_s / land_px
-                bucket.append({
-                    "e_max": round(em, 4),
-                    "land_bytes_per_px": round(bpx_s, 2),
-                    "basis_bytes_per_px": round(pmeta_s["basis_bytes"] / land_px, 3),
-                    "mean_r_active": pmeta_s["mean_r_active"],
-                    "rmse": round(ms["rmse"], 4),
-                    "max_abs_err": round(ms["max_abs_err"], 4),
-                    "recall_k128": round(ms["recall_k128"], 4),
-                    "terracing_pct": round(terr_s, 3),
-                    "spatial_err_ac1": round(ac1_s, 4),
-                })
-                print(f"  sweep {dmode:4s} e={em:.4f}: {bpx_s:6.2f} B/px (bas {pmeta_s['basis_bytes']/land_px:.2f}B, r={pmeta_s['mean_r_active']:.0f}) | RMSE={ms['rmse']:.4f} | R@10={ms['recall_k128']:.3f}")
+        for em in (0.025, e_050, 0.075, e_100, 0.15, 0.22, 0.32, 0.45, 0.65):
+            pb_s, prec_s, pmeta_s = eval_store_pca_lpcodecd(emb_4d, e_max=em, dither="auto", r_comp=128, basis_emax=1e-3)
+            ms = fast_rmse_and_recall(emb_4d, prec_s, pre)
+            terr_s, ac1_s = spatial_terracing_and_ac1(prec_s[1], emb_4d[1])
+            pca_dith.append({
+                "R": 128, "basis_emax": 1e-3, "e_max": round(em, 4),
+                "land_bytes_per_px": round(pb_s / land_px, 3),
+                "basis_bytes_per_px": round(pmeta_s["basis_bytes"] / land_px, 3),
+                "mean_r_active": pmeta_s["mean_r_active"],
+                "rmse": round(ms["rmse"], 4), "max_abs_err": round(ms["max_abs_err"], 4),
+                "recall_k128": round(ms["recall_k128"], 4), "terracing_pct": round(terr_s, 3), "spatial_err_ac1": round(ac1_s, 4),
+            })
 
+        # Regime 3a: Direct LPCodec2 (K, tau) Matryoshka schedules (RMSE schedule & Recall@10 schedule)
+        rd_pareto_rmse = []
+        for em in (0.55, 0.40, 0.32, 0.22, 0.14, e_100, 0.075, e_050, 0.025, 0.015):
+            tb, r4, _ = fast_holistic_chunks_4d(emb_4d, e_max=em, dither="none", k_prefix=128)
+            ms = fast_rmse_and_recall(emb_4d, r4, pre)
+            terr_s, ac1_s = spatial_terracing_and_ac1(r4[1], emb_4d[1])
+            rd_pareto_rmse.append({
+                "K": 128, "e_max": round(em, 4), "land_bytes_per_px": round(tb / land_px, 3),
+                "rmse": round(ms["rmse"], 4), "max_abs_err": round(ms["max_abs_err"], 4),
+                "recall_k128": round(ms["recall_k128"], 4), "terracing_pct": round(terr_s, 3), "spatial_err_ac1": round(ac1_s, 4),
+            })
+
+        rd_pareto_recall = []
+        for kp, em in DIRECT_RECALL_SCHEDULE:
+            tb, r4, _ = fast_holistic_chunks_4d(emb_4d, e_max=em, dither="none", k_prefix=kp)
+            ms = fast_rmse_and_recall(emb_4d, r4, pre)
+            terr_s, ac1_s = spatial_terracing_and_ac1(r4[1], emb_4d[1])
+            rd_pareto_recall.append({
+                "K": kp, "e_max": round(em, 4), "land_bytes_per_px": round(tb / land_px, 3),
+                "rmse": round(ms["rmse"], 4), "max_abs_err": round(ms["max_abs_err"], 4),
+                "recall_k128": round(ms["recall_k128"], 4), "terracing_pct": round(terr_s, 3), "spatial_err_ac1": round(ac1_s, 4),
+            })
+
+        # Regime 3b: Chunk-PCA 1x128^2 + LPCodec2 (R, basis_tau, tau) schedule (plus e=0.22 R=128 for RGB panel)
+        pca_pareto = []
+        for rc, bt_e, em in [*PCA_PARETO_SCHEDULE, (128, 1e-3, 0.22)]:
+            pb_s, prec_s, pmeta_s = eval_store_pca_lpcodecd(emb_4d, e_max=em, dither="none", r_comp=rc, basis_emax=bt_e)
+            ms = fast_rmse_and_recall(emb_4d, prec_s, pre)
+            terr_s, ac1_s = spatial_terracing_and_ac1(prec_s[1], emb_4d[1])
+            pca_pareto.append({
+                "R": rc, "basis_emax": bt_e, "e_max": round(em, 4),
+                "land_bytes_per_px": round(pb_s / land_px, 3),
+                "basis_bytes_per_px": round(pmeta_s["basis_bytes"] / land_px, 3),
+                "mean_r_active": pmeta_s["mean_r_active"],
+                "rmse": round(ms["rmse"], 4), "max_abs_err": round(ms["max_abs_err"], 4),
+                "recall_k128": round(ms["recall_k128"], 4), "terracing_pct": round(terr_s, 3), "spatial_err_ac1": round(ac1_s, 4),
+            })
+        pca_sweep_undith_legacy = [p for p in pca_pareto if p["R"] == 128]
+        # Keep strict monotone Pareto envelope on WI/CA over the locked schedule points
+        pca_pareto_clean = []
+        best_r = 1e9
+        for pt in sorted([p for p in pca_pareto if not (p["R"] == 128 and abs(p["e_max"] - 0.22) < 1e-6)], key=lambda x: x["land_bytes_per_px"]):
+            if pt["rmse"] < best_r - 1e-4:
+                best_r = pt["rmse"]
+                pca_pareto_clean.append(pt)
+
+        # Regime 3c & 3d: RVQ / Tessera-VQ and FAISS PQ out-of-sample Pareto schedules (evaluated on WI; CA reuses cached VQ + LPCodec curves)
+        if prefix == "wi_driftless":
+            rvq_pareto = _eval_rvq_schedule_4d(emb_4d, pre, land_px, RVQ_PARETO_SCHEDULE)
+            pq_pareto = _eval_pq_schedule_4d(emb_4d, pre, land_px, PQ_PARETO_SCHEDULE)
+            s_entry["rvq_pareto_opt"] = rvq_pareto
+            s_entry["pq_pareto_opt"] = pq_pareto
+        else:
+            rvq_pareto = data["vq_crossover"][prefix]["rvq_multistage_sweep"]
+            pq_pareto = data["vq_crossover"][prefix]["pq_subspace_sweep"]
+
+        s_entry["rd_sweep_dith"] = rd_dith
+        s_entry["rd_sweep_undith"] = [p for p in rd_pareto_rmse if p["K"] == 128]
+        s_entry["rd_pareto_rmse"] = [p for p in rd_pareto_rmse if p["K"] == 128]
+        s_entry["rd_pareto_recall"] = rd_pareto_recall
         s_entry["pca_sweep_dith"] = pca_dith
-        s_entry["pca_sweep_undith"] = pca_undith
-        xo_src = data["vq_crossover"][prefix]
-        rd_dith = s_entry["rd_sweep_dith"]
-        rd_undith = s_entry["rd_sweep_undith"]
-        for fam_k in ("vq_2stage_tile_sweep", "pq_subspace_sweep", "rvq_multistage_sweep"):
-            s_entry["crossovers"][fam_k] = {
-                "dith_rmse": bt.interpolate_lograte_crossover(rd_dith, xo_src[fam_k], "rmse"),
-                "undith_rmse": bt.interpolate_lograte_crossover(rd_undith, xo_src[fam_k], "rmse"),
-                "dith_r10": bt.interpolate_lograte_crossover(rd_dith, xo_src[fam_k], "recall_k128"),
-                "undith_r10": bt.interpolate_lograte_crossover(rd_undith, xo_src[fam_k], "recall_k128"),
-                "pca_dith_rmse": bt.interpolate_lograte_crossover(pca_dith, xo_src[fam_k], "rmse"),
-                "pca_undith_rmse": bt.interpolate_lograte_crossover(pca_undith, xo_src[fam_k], "rmse"),
-                "pca_dith_r10": bt.interpolate_lograte_crossover(pca_dith, xo_src[fam_k], "recall_k128"),
-                "pca_undith_r10": bt.interpolate_lograte_crossover(pca_undith, xo_src[fam_k], "recall_k128"),
-            }
+        s_entry["pca_sweep_undith"] = pca_sweep_undith_legacy
+        s_entry["pca_pareto_opt"] = pca_pareto_clean
+
+        s_entry["pareto_crossovers"] = {
+            "rvq_vs_direct_white": {
+                "rmse": bt.interpolate_lograte_crossover(rd_dith, rvq_pareto, "rmse"),
+                "recall_k128": bt.interpolate_lograte_crossover(rd_dith, rvq_pareto, "recall_k128"),
+            },
+            "rvq_vs_pca_white": {
+                "rmse": bt.interpolate_lograte_crossover(pca_dith, rvq_pareto, "rmse"),
+                "recall_k128": bt.interpolate_lograte_crossover(pca_dith, rvq_pareto, "recall_k128"),
+            },
+            "rvq_vs_direct_dist": {
+                "rmse": bt.interpolate_lograte_crossover(s_entry["rd_pareto_rmse"], rvq_pareto, "rmse"),
+                "recall_k128": bt.interpolate_lograte_crossover(rd_pareto_recall, rvq_pareto, "recall_k128"),
+            },
+            "rvq_vs_pca_dist": {
+                "rmse": bt.interpolate_lograte_crossover(pca_pareto_clean, rvq_pareto, "rmse"),
+                "recall_k128": bt.interpolate_lograte_crossover(pca_pareto_clean, rvq_pareto, "recall_k128"),
+            },
+            "pq_vs_pca_white": {
+                "rmse": bt.interpolate_lograte_crossover(pca_dith, pq_pareto, "rmse"),
+                "recall_k128": bt.interpolate_lograte_crossover(pca_dith, pq_pareto, "recall_k128"),
+            },
+            "pq_vs_pca_dist": {
+                "rmse": bt.interpolate_lograte_crossover(pca_pareto_clean, pq_pareto, "rmse"),
+                "recall_k128": bt.interpolate_lograte_crossover(pca_pareto_clean, pq_pareto, "recall_k128"),
+            },
+        }
+        print(f"  [{prefix}] 3-Regime crossovers:", json.dumps(s_entry["pareto_crossovers"], indent=2))
 
     JSON_PATH.write_text(json.dumps(data, indent=2) + "\n")
     print(f"\nUpdated {JSON_PATH} in {time.perf_counter() - t0:.1f}s; rendering figures...")

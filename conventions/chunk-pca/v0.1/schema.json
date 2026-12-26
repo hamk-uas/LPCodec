@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hamk-uas.github.io/LPCodec/conventions/chunk-pca/v0.1/schema.json",
-  "title": "Chunk-Local PCA Convention (pca:)",
-  "description": "Draft Zarr v3 convention (`pca:`) for representing a multi-channel array (such as 128-channel geospatial foundation-model embeddings, hyperspectral cubes, or ensemble fields) as a composable Zarr v3 group of chunk-local Principal Component Analysis (PCA / Karhunen-Loeve) arrays: rotated component `scores`, per-block orthonormal eigenvectors `pca_basis`, and optional per-block channel means `pca_mean`.",
+  "title": "Chunk-Local PCA Research Artifact (pca:)",
+  "description": "Exploratory living research artifact (`pca:` `v0.1-exp`, not a finalized standard) investigating how a multi-channel array (such as 128-channel geospatial foundation-model embeddings, hyperspectral cubes, or ensemble fields) can be represented in standard Zarr v3 as a composable 3-array group of chunk-local Principal Component Analysis (PCA / Karhunen-Loeve) arrays: rotated component `scores`, per-block synthesis basis vectors `pca_basis`, and optional per-block channel means `pca_mean`.",
   "type": "object",
   "properties": {
     "zarr_format": {
