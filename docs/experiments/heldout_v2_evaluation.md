@@ -40,7 +40,6 @@ Following `earth-compress/benchmark` Section 8, each corpus's compression ratio 
 | `hdiff-zstd9` | **`1.971×`** | **`1.898×`** | `1.820×` | `0` |
 | `blosc-zstd3-bitshuffle` | **`1.792×`** | **`1.765×`** | `1.716×` | `0` |
 | `zstd-c3` | **`1.771×`** | **`1.651×`** | `1.525×` | `0` |
-| `falcons` (`Falcons 1.1` Lossless) | **`1.410×`** | **`1.389×`** | `1.377×` | `0` |
 
 **Key lossless takeaways:**
 - **Zero overfitting on unseen missions:** On the `14` strictly mission-disjoint corpora (`275` samples from sensors never seen during `LPCodec2` development), frozen `LPCodec2` ranks **`#1` (`2.458×` equal-corpus CR)** ahead of `LPCodec2-Fast` (`2.432×`), `GeoZL-MED-Entropy` (`2.365×`), `Pcodec` (`2.271×`), and `OpenZL-Generic` (`2.202×`).
@@ -121,7 +120,7 @@ On the 15 unseen non-Earth datasets, each continuous array is evaluated both **l
 
 ![Unseen non-Earth 8-stratum volume-weighted compression and 13-stratum 600-array lossless GLOBAL-VOL](../images/heldout_v2_nonearth_b_volume_cr-dark.png)
 
-*Figure 5: Archive-volume-weighted storage compression across the 8 non-Earth scientific strata (`38.5%` of worldwide regular-array volume), comparing lossless codecs (`Falcons 1.1`, `Zstd-3`, `Blosc-BitShf`, `LPCodec2`) alongside subtractively dithered `LPCodec2` at `±0.25σ` (`+1.0%` RMS noise), `±0.50σ` (`+4.1%`), `±1.00σ` (`+15.5%`), and `VQ Crossover` (`~1 bit/value`).*
+*Figure 5: Archive-volume-weighted storage compression across the 8 non-Earth scientific strata (`38.5%` of worldwide regular-array volume), comparing lossless codecs (`Zstd-3`, `Blosc-BitShf`, `LPCodec2`) alongside subtractively dithered `LPCodec2` at `±0.25σ` (`+1.0%` RMS noise), `±0.50σ` (`+4.1%`), `±1.00σ` (`+15.5%`), and `VQ Crossover` (`~1 bit/value`).*
 
 ### 3.1 Per-Dataset Compression & Error-Integrity Results
 

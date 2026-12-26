@@ -234,7 +234,6 @@ def _draw_ec_panel_a(ax1: plt.Axes, ec_summary: dict[str, Any], *, standalone: b
         ("HDiff-Zstd9", "hdiff-zstd9", "#d97706"),
         ("Blosc-BitShf", "blosc-zstd3-bitshuffle", "#64748b"),
         ("Zstd-3", "zstd-c3", "#94a3b8"),
-        ("Falcons 1.1", "falcons", "#059669"),
     ]
     x = np.arange(len(ll_items))
     w = 0.36
@@ -459,7 +458,6 @@ def _draw_ne_panel_b(ax2: plt.Axes, part_b: dict[str, Any], combined_13: dict[st
     agg_ll = part_b["aggregates"]["lossless"]
     agg_tr = part_b["aggregates"]["tiers_lpcodec2_dither"]
     bars = [
-        ("Falcons 1.1\nLossless", agg_ll.get("falcons", {}).get("non_earth_vol_cr", 0.0), "#059669"),
         ("Zstd-3\nLossless", agg_ll["zstd_3"]["non_earth_vol_cr"], "#94a3b8"),
         ("Blosc-BitShf\nLossless", agg_ll["blosc_zstd3_bitshf"]["non_earth_vol_cr"], "#64748b"),
         ("OpenZL-Gen\nLossless", agg_ll["openzl_generic"]["non_earth_vol_cr"] if agg_ll["openzl_generic"].get("complete") else 0.0, "#7c3aed"),
@@ -616,7 +614,6 @@ def write_markdown(full_json: dict[str, Any]) -> None:
         ("`hdiff-zstd9`", "hdiff-zstd9"),
         ("`blosc-zstd3-bitshuffle`", "blosc-zstd3-bitshuffle"),
         ("`zstd-c3`", "zstd-c3"),
-        ("`falcons` (`Falcons 1.1` Lossless)", "falcons"),
     ]
     for label, k in ll_table_order:
         d14 = ld14[k]
@@ -727,7 +724,7 @@ def write_markdown(full_json: dict[str, Any]) -> None:
             "Unseen non-Earth 8-stratum volume-weighted compression and 13-stratum 600-array lossless GLOBAL-VOL",
         ),
         "",
-        "*Figure 5: Archive-volume-weighted storage compression across the 8 non-Earth scientific strata (`38.5%` of worldwide regular-array volume), comparing lossless codecs (`Falcons 1.1`, `Zstd-3`, `Blosc-BitShf`, `LPCodec2`) alongside subtractively dithered `LPCodec2` at `±0.25σ` (`+1.0%` RMS noise), `±0.50σ` (`+4.1%`), `±1.00σ` (`+15.5%`), and `VQ Crossover` (`~1 bit/value`).*",
+        "*Figure 5: Archive-volume-weighted storage compression across the 8 non-Earth scientific strata (`38.5%` of worldwide regular-array volume), comparing lossless codecs (`Zstd-3`, `Blosc-BitShf`, `LPCodec2`) alongside subtractively dithered `LPCodec2` at `±0.25σ` (`+1.0%` RMS noise), `±0.50σ` (`+4.1%`), `±1.00σ` (`+15.5%`), and `VQ Crossover` (`~1 bit/value`).*",
         "",
         "### 3.1 Per-Dataset Compression & Error-Integrity Results",
         "",

@@ -120,7 +120,6 @@ def _draw_lossless_panel(
         ax.text(ext_ll["blosc-bitshf-1t"]["enc_mb_s"] * 1.07, ext_ll["blosc-bitshf-1t"]["gvol_cr"] - 0.01, "Blosc+BitShf (1 thread)", fontsize=fs_sm, color="#475569")
         ax.text(ext_ll["blosc-bitshf-mt"]["enc_mb_s"] * 0.92, ext_ll["blosc-bitshf-mt"]["gvol_cr"] - 0.085, "Blosc+BitShf (18 threads)", fontsize=fs_sm, ha="center", color="#475569")
         ax.text(ext_ll["zstd-3-mt"]["enc_mb_s"] * 1.08, ext_ll["zstd-3-mt"]["gvol_cr"] - 0.045, "Zstd-3 (1 & 18 threads)", fontsize=fs_sm, color="#64748b")
-        ax.text(ext_ll["falcons-1t"]["enc_mb_s"] * 1.07, ext_ll["falcons-1t"]["gvol_cr"] - 0.06, "Falcons 1.1* (72)", fontsize=fs_sm, color="#047857")
         ax.text(ext_ll["lerc-1t"]["enc_mb_s"] * 0.92, ext_ll["lerc-1t"]["gvol_cr"] - 0.06, "LERC* (42)", fontsize=fs_sm, ha="right", color="#92400e")
         ax.text(ext_ll["zfp-rev-1t"]["enc_mb_s"] * 1.12, ext_ll["zfp-rev-1t"]["gvol_cr"] + 0.045, "ZFP-Rev* (37, 1 & 18 threads)", fontsize=fs_sm, color="#15803d")
         _style_log_speed_axis(
@@ -146,7 +145,6 @@ def _draw_lossless_panel(
         ax.text(ext_ll["blosc-bitshf-1t"]["dec_mb_s"] * 1.07, ext_ll["blosc-bitshf-1t"]["gvol_cr"] - 0.02, "Blosc+BitShf (1 thread)", fontsize=fs_sm, color="#475569")
         ax.text(ext_ll["blosc-bitshf-mt"]["dec_mb_s"] * 0.95, ext_ll["blosc-bitshf-mt"]["gvol_cr"] - 0.095, "Blosc+BitShf (18 threads)", fontsize=fs_sm, ha="center", color="#475569")
         ax.text(ext_ll["zstd-3-1t"]["dec_mb_s"] * 1.06, ext_ll["zstd-3-1t"]["gvol_cr"] - 0.045, "Zstd-3", fontsize=fs_sm, color="#64748b")
-        ax.text(ext_ll["falcons-1t"]["dec_mb_s"] * 1.06, ext_ll["falcons-1t"]["gvol_cr"] - 0.05, "Falcons 1.1* (72)", fontsize=fs_sm, color="#047857")
         ax.text(ext_ll["lerc-1t"]["dec_mb_s"] * 0.92, ext_ll["lerc-1t"]["gvol_cr"] - 0.04, "LERC* (42)", fontsize=fs_sm, ha="right", color="#92400e")
         ax.text(ext_ll["zfp-rev-1t"]["dec_mb_s"] * 1.08, ext_ll["zfp-rev-1t"]["gvol_cr"] + 0.01, "ZFP-Rev* (37)", fontsize=fs_sm, color="#15803d")
         _style_log_speed_axis(
@@ -278,7 +276,6 @@ def main() -> None:
         ("Blosc+BitShf (18T)", "blosc-bitshf-mt", "#64748b", "D", "mt", True),
         ("Zstd-3 (1T)", "zstd-3-1t", "#94a3b8", "h", "1t", True),
         ("Zstd-3 (18T)", "zstd-3-mt", "#94a3b8", "h", "mt", True),
-        ("Falcons 1.1* (72, 1T)", "falcons-1t", "#059669", "<", "1t", False),
         ("LERC* (42)", "lerc-1t", "#b45309", "d", "1t", False),
         ("ZFP-Rev* (37, 1T)", "zfp-rev-1t", "#16a34a", "X", "1t", False),
         ("ZFP-Rev* (37, 18T)", "zfp-rev-mt", "#16a34a", "X", "mt", False),

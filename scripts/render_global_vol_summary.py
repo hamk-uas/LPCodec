@@ -127,11 +127,11 @@ def _draw_panel_a(
     )
     note_txt = (
         "Vertical tick | (and parenthetical ratio) shows lossless raw-sensor/clock pre-processing on 8 datasets.\n"
-        f"*Subset-restricted codecs: LPCodec2 achieves {gz_m:.2f}× on GeoZL's 60 arrays, {pco_m:.2f}× on Pcodec's 65, and {flc_m:.2f}× on Falcons's 72."
+        f"*Subset-restricted codecs: LPCodec2 achieves {gz_m:.2f}× on GeoZL's 60 arrays and {pco_m:.2f}× on Pcodec's 65."
         if standalone
         else (
             "Vertical tick | (parenthetical) = after lossless raw-sensor/clock pre-processing on 8 datasets.\n"
-            f"*Subset-restricted: LPCodec2 achieves {gz_m:.2f}× on GeoZL's 60, {pco_m:.2f}× on Pcodec's 65, and {flc_m:.2f}× on Falcons's 72."
+            f"*Subset-restricted: LPCodec2 achieves {gz_m:.2f}× on GeoZL's 60 and {pco_m:.2f}× on Pcodec's 65."
         )
     )
     ax1.text(
@@ -336,19 +336,11 @@ def main() -> None:
             ec_preproc_cr("zstd-c3", lambda a: zstd_c3.compress(a.tobytes())),
         ),
     ]
-    if "falcons-1t" in ls_sum:
-        n_f = int(ls_sum["falcons-1t"]["n_datasets"])
-        ll_bars.append((
-            f"Falcons 1.1* ({n_f}/73)",
-            float(ls_sum["falcons-1t"]["gvol_cr"]),
-            "#059669",
-            subset_cr("falcons", use_preproc=True),
-        ))
     ll_bars.sort(key=lambda t: t[1])
 
     gz_m = float(ls_sum["geozl-med-entropy"]["lpcodecd_matched_gvol_cr"])
     pco_m = float(ls_sum["pco-8"]["lpcodecd_matched_gvol_cr"])
-    flc_m = float(ls_sum["falcons-1t"]["lpcodecd_matched_gvol_cr"])
+    flc_m = 0.0
     gv_dith = tol_doc["global_vol_storage_lpcodecd_ratios"]
     gv_undith = tol_doc["global_vol_storage_lpcodecd_undith_ratios"]
     strata_rows = compute_per_stratum_ratios(rd_doc)
