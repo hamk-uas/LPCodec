@@ -93,6 +93,98 @@
         "pixel_ac1": -0.0031
       }
     ],
+    "chunk_pca_dith": [
+      {
+        "target_bpe": 0.7,
+        "achieved_bpe": 0.701,
+        "compression_ratio": 22.81,
+        "param": 835.8682,
+        "rmse": 457.41,
+        "srgb_rmse_255": 28.53,
+        "psnr_db": 24.86,
+        "chunk_seam_jump_ratio": 1.067,
+        "pixel_ac1": 0.0072
+      },
+      {
+        "target_bpe": 1.0,
+        "achieved_bpe": 1.0,
+        "compression_ratio": 16.0,
+        "param": 445.7595,
+        "rmse": 252.35,
+        "srgb_rmse_255": 16.46,
+        "psnr_db": 30.02,
+        "chunk_seam_jump_ratio": 1.03,
+        "pixel_ac1": 0.0041
+      },
+      {
+        "target_bpe": 2.0,
+        "achieved_bpe": 2.0,
+        "compression_ratio": 8.0,
+        "param": 108.9029,
+        "rmse": 62.87,
+        "srgb_rmse_255": 4.12,
+        "psnr_db": 42.09,
+        "chunk_seam_jump_ratio": 1.024,
+        "pixel_ac1": -0.0014
+      },
+      {
+        "target_bpe": 3.5,
+        "achieved_bpe": 3.5,
+        "compression_ratio": 4.57,
+        "param": 29.4304,
+        "rmse": 17.0,
+        "srgb_rmse_255": 1.09,
+        "psnr_db": 53.45,
+        "chunk_seam_jump_ratio": 0.972,
+        "pixel_ac1": -0.0008
+      }
+    ],
+    "chunk_pca_undith": [
+      {
+        "target_bpe": 0.7,
+        "achieved_bpe": 0.7,
+        "compression_ratio": 22.86,
+        "param": 395.5027,
+        "rmse": 182.37,
+        "srgb_rmse_255": 11.66,
+        "psnr_db": 32.84,
+        "chunk_seam_jump_ratio": 1.415,
+        "pixel_ac1": 0.311
+      },
+      {
+        "target_bpe": 1.0,
+        "achieved_bpe": 1.0,
+        "compression_ratio": 16.0,
+        "param": 251.0142,
+        "rmse": 125.81,
+        "srgb_rmse_255": 8.13,
+        "psnr_db": 36.07,
+        "chunk_seam_jump_ratio": 1.317,
+        "pixel_ac1": 0.2427
+      },
+      {
+        "target_bpe": 2.0,
+        "achieved_bpe": 2.0,
+        "compression_ratio": 8.0,
+        "param": 101.3228,
+        "rmse": 58.29,
+        "srgb_rmse_255": 3.94,
+        "psnr_db": 42.75,
+        "chunk_seam_jump_ratio": 1.047,
+        "pixel_ac1": 0.0487
+      },
+      {
+        "target_bpe": 3.5,
+        "achieved_bpe": 3.5,
+        "compression_ratio": 4.57,
+        "param": 28.9047,
+        "rmse": 16.68,
+        "srgb_rmse_255": 1.07,
+        "psnr_db": 53.62,
+        "chunk_seam_jump_ratio": 1.019,
+        "pixel_ac1": -0.0006
+      }
+    ],
     "dct5d_lpcodecd": [
       {
         "target_bpe": 0.7,

@@ -262,9 +262,61 @@ def main() -> None:
             return eb, dec
         return encode_decode_2x2_chunks(rgb, one)
 
+    def _run_chunk_pca(tau: float, *, dither_on: bool):
+        def one(sub: np.ndarray, cy: int, cx: int):
+            flat = np.moveaxis(sub, 0, -1).reshape(-1, 3).astype(np.float64)
+            mu = flat.mean(axis=0).astype(np.float32)
+            mu_b = lpcodec.encode(mu, num_threads=1)
+            mu_dec = lpcodec.decode(mu_b, num_threads=1).astype(np.float64)
+            _, _, vt = np.linalg.svd(flat - mu_dec, full_matrices=False)
+            vt_f32 = vt.astype(np.float32)
+            b_bytes = lpcodec.encode(
+                vt_f32, tolerance=Tolerance.absolute(1e-4), dither="none", preserve_zero_in_lossy=True, num_threads=1
+            )
+            b_dec = lpcodec.decode(b_bytes, num_threads=1).astype(np.float64)
+            b_pinv = np.linalg.pinv(b_dec, rcond=1e-4)
+            proj = (flat - mu_dec) @ b_pinv
+            r_act = 3
+            if not dither_on:
+                nz = np.where(np.max(np.abs(proj), axis=0) >= tau)[0]
+                r_act = int(nz[-1] + 1) if len(nz) > 0 else 1
+                if r_act < 3:
+                    vt_p = vt_f32.copy()
+                    vt_p[r_act:, :] = 0.0
+                    b_bytes = lpcodec.encode(
+                        vt_p, tolerance=Tolerance.absolute(1e-4), dither="none", preserve_zero_in_lossy=True, num_threads=1
+                    )
+                    b_dec = lpcodec.decode(b_bytes, num_threads=1)[:r_act].astype(np.float64)
+                    b_pinv = np.linalg.pinv(b_dec, rcond=1e-4)
+                    proj = (flat - mu_dec) @ b_pinv
+            scores = proj[:, :r_act].T.reshape(r_act, 128, 128).astype(np.float32)
+            if dither_on:
+                ck = lpcodec.derive_chunk_key(42, [cy, cx])
+                sc_b = lpcodec.encode(
+                    scores, tolerance=Tolerance.absolute(tau), dither=lpcodec.Dither.seeded(ck), num_threads=1
+                )
+            else:
+                sc_b = lpcodec.encode(scores, tolerance=Tolerance.absolute(tau), dither="none", num_threads=1)
+            sc_dec = lpcodec.decode(sc_b, num_threads=1).reshape(r_act, -1).T.astype(np.float64)
+            rec = np.clip(
+                np.rint(np.moveaxis((sc_dec @ b_dec[:r_act] + mu_dec).reshape(128, 128, 3), -1, 0)),
+                0,
+                65535,
+            ).astype(np.uint16)
+            return mu_b + b_bytes + sc_b, rec
+        return encode_decode_2x2_chunks(rgb, one)
+
+    def codec_chunk_pca_dith(tau: float):
+        return _run_chunk_pca(tau, dither_on=True)
+
+    def codec_chunk_pca_undith(tau: float):
+        return _run_chunk_pca(tau, dither_on=False)
+
     codec_specs = [
         ("LPCodec2\n(Pixel Dithered)", "lpcodecd", 1.0, 6500.0, True, codec_lpcodecd),
         ("LPCodec2\n(Pixel Undithered)", "lpcodecd_undith", 1.0, 6500.0, True, codec_lpcodecd_undith),
+        ("Chunk-PCA +\nLPCodec2 (Dith)", "chunk_pca_dith", 1.0, 9000.0, True, codec_chunk_pca_dith),
+        ("Chunk-PCA +\nLPCodec2 (Undith)", "chunk_pca_undith", 1.0, 9000.0, True, codec_chunk_pca_undith),
         ("DCT + LPCodec2\n(5D Dithered)", "dct5d_lpcodecd", 1.2, 7.0, True, codec_dct5d_lpcodecd),
         ("DCT + LPCodec2\n(5D Undithered)", "dct5d_undith", 0.2, 4.2, True, codec_dct5d_undith),
         ("GeoZL-Linear", "geozl_linear", 1.0, 4500.0, True, codec_geozl_linear),
@@ -332,9 +384,9 @@ def main() -> None:
     ncols = 1 + len(codec_specs)
     nrows = len(targets_bpe)
     cell_in = 2.05
-    gap_in = 0.24
-    left_in, right_in = 0.88, 0.10
-    bottom_in, top_in = 0.10, 1.16
+    gap_in = 0.28
+    left_in, right_in = 0.96, 0.12
+    bottom_in, top_in = 0.10, 1.28
     fig_w = left_in + ncols * cell_in + (ncols - 1) * gap_in + right_in
     fig_h = bottom_in + nrows * cell_in + (nrows - 1) * gap_in + top_in
     fig, axes = plt.subplots(nrows, ncols, figsize=(fig_w, fig_h), dpi=220)
@@ -349,7 +401,7 @@ def main() -> None:
     fig.suptitle(
         "Visual Reconstruction Across a 2×2 Independent Chunk Grid at Shared Average Bits / Element\n"
         "(1.3 m Urban Aerial True-Color RGB from hsi_paviau_3d; Outer Ticks Mark the 4-Chunk Seam Intersection)",
-        fontsize=12.0,
+        fontsize=13.5,
         fontweight="bold",
         y=0.985,
     )
@@ -369,18 +421,18 @@ def main() -> None:
             ax0.add_patch(rect)
             ax0.text(
                 0.5,
-                1.115,
+                1.135,
                 "Reference Scene\n(2×2 Chunks / Original)",
                 transform=ax0.transAxes,
                 ha="center",
                 va="bottom",
-                fontsize=8.4,
+                fontsize=9.4,
                 fontweight="bold",
             )
-            ax0.set_title("Full 256×256 · Red Box = Zoom", fontsize=7.5, fontweight="normal", pad=2.6)
+            ax0.set_title("Full 256×256 · Red = Zoom", fontsize=7.9, fontweight="normal", pad=2.8)
         else:
             ax0.imshow(orig_zoom, interpolation="nearest")
-            ax0.set_title("16.00b · RMSE 0 · Lossless", fontsize=7.5, fontweight="normal", pad=2.6)
+            ax0.set_title("16.00b · RMSE 0 · Exact", fontsize=7.9, fontweight="normal", pad=2.8)
         ax0.set_xticks([seam_pos - 0.5] if ri > 0 else [127.5])
         ax0.set_yticks([seam_pos - 0.5] if ri > 0 else [127.5])
         ax0.set_xticklabels([])
@@ -388,7 +440,7 @@ def main() -> None:
         ax0.tick_params(axis="both", which="both", length=3.2, width=1.1, color="#dc2626", top=True, right=True)
         ax0.set_ylabel(
             f"~{tbpe:.2f} bits/el\n(~{16.0/tbpe:.1f}×)",
-            fontsize=8.8,
+            fontsize=9.6,
             fontweight="bold",
             labelpad=6,
         )
@@ -407,19 +459,19 @@ def main() -> None:
             if ri == 0:
                 ax.text(
                     0.5,
-                    1.115,
+                    1.135,
                     lbl,
                     transform=ax.transAxes,
                     ha="center",
                     va="bottom",
-                    fontsize=8.4,
+                    fontsize=9.4,
                     fontweight="bold",
                 )
             ax.set_title(
                 f"{got_bpe:.2f}b · RMSE {rmse:.0f} · Seam {seam_r:.2f}×",
-                fontsize=7.5,
+                fontsize=7.3,
                 fontweight="normal",
-                pad=2.6,
+                pad=2.8,
             )
 
     fig.canvas.draw()

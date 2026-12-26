@@ -123,7 +123,7 @@ def _draw_lossless_panel(
         ax.text(ext_ll["zfp-rev-1t"]["enc_mb_s"] * 1.08, ext_ll["zfp-rev-1t"]["gvol_cr"] + 0.01, "ZFP-Rev* (37)", fontsize=fs_sm, color="#15803d")
         _style_log_speed_axis(
             ax, (8.0, 2600.0), (1.10, 2.74),
-            "Compression Throughput (MB/s, log scale — right is faster)",
+            "Compression Throughput (MB/s, log scale — right is better)",
             "Archive-Weighted Lossless Ratio (× — up is better)",
             "Lossless Compression Speed vs. Ratio (73 Scalar Arrays)" if standalone else "(a) Lossless Compression Speed vs. Ratio (73 Scalar Arrays)",
             standalone=standalone,
@@ -147,7 +147,7 @@ def _draw_lossless_panel(
         ax.text(ext_ll["zfp-rev-1t"]["dec_mb_s"] * 1.08, ext_ll["zfp-rev-1t"]["gvol_cr"] + 0.01, "ZFP-Rev* (37)", fontsize=fs_sm, color="#15803d")
         _style_log_speed_axis(
             ax, (70.0, 7500.0), (1.10, 2.74),
-            "Decompression Throughput (MB/s, log scale — right is faster)",
+            "Decompression Throughput (MB/s, log scale — right is better)",
             "Archive-Weighted Lossless Ratio (× — up is better)",
             "Lossless Decompression Speed vs. Ratio (73 Scalar Arrays)" if standalone else "(b) Lossless Decompression Speed vs. Ratio (73 Scalar Arrays)",
             standalone=standalone,
@@ -204,7 +204,7 @@ def _draw_lossy_panel(
         ax.text(ext_025["sg-sperr-1t"]["enc_mb_s"] * 1.12, ext_025["sg-sperr-1t"]["gvol_cr"] - 0.10, "Safeguard SPERR* (17)", fontsize=fs_sm, color="#7e22ce")
         _style_log_speed_axis(
             ax, (3.2, 1100.0), (2.4, 8.35),
-            "Compression Throughput (MB/s, log scale — right is faster)",
+            "Compression Throughput (MB/s, log scale — right is better)",
             "Archive-Weighted ±0.25σ Ratio (× — up is better)",
             "Calibrated ±0.25σ (+1% Noise) Compression Speed vs. Ratio" if standalone else "(c) Calibrated ±0.25σ (+1% Noise) Compression Speed vs. Ratio",
             standalone=standalone,
@@ -225,7 +225,7 @@ def _draw_lossy_panel(
         ax.text(ext_025["sg-sperr-1t"]["dec_mb_s"] * 1.08, ext_025["sg-sperr-1t"]["gvol_cr"] - 0.10, "Safeguard SPERR* (17)", fontsize=fs_sm, color="#7e22ce")
         _style_log_speed_axis(
             ax, (25.0, 2600.0), (2.4, 8.35),
-            "Decompression Throughput (MB/s, log scale — right is faster)",
+            "Decompression Throughput (MB/s, log scale — right is better)",
             "Archive-Weighted ±0.25σ Ratio (× — up is better)",
             "Calibrated ±0.25σ (+1% Noise) Decompression Speed vs. Ratio" if standalone else "(d) Calibrated ±0.25σ (+1% Noise) Decompression Speed vs. Ratio",
             standalone=standalone,

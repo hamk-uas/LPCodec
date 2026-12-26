@@ -337,8 +337,8 @@ def render_panel_b(d: dict, ox: float, oy: float, *, show_card: bool) -> str:
 % Axes Panel (b)
 \draw[-{{Stealth[length=4.5pt]}}, line width=0.75pt, lpink] ({x_lo:.3f}, {oy + 0.95:.3f}) -- ({x_hi + 0.15:.3f}, {oy + 0.95:.3f});
 \draw[-{{Stealth[length=4.5pt]}}, line width=0.75pt, lpink] ({x_lo:.3f}, {oy + 0.95:.3f}) -- ({x_lo:.3f}, {oy + 5.20:.3f});
-\node[text=lpink] at ({x_mid:.3f}, {oy + 0.32:.3f}) {{Compressed entropy rate $R$ (bits per sample — left is smaller)}};
-\node[text=lpink, rotate=90] at ({ox + 0.24:.3f}, {oy + 3.00:.3f}) {{Normalized MSE / $\sigma^2$ (log scale)}};
+\node[text=lpink] at ({x_mid:.3f}, {oy + 0.32:.3f}) {{Compressed entropy rate $R$ (bits per sample — left is better)}};
+\node[text=lpink, rotate=90] at ({ox + 0.24:.3f}, {oy + 3.00:.3f}) {{Normalized MSE / $\sigma^2$ (log scale — down is better)}};
 
 \foreach \rv in {{0, 0.5, 1.0, 1.5, 2.0}} {{
   \pgfmathsetmacro{{\xx}}{{{x_lo:.3f} + (\rv / 2.2) * {w:.3f}}}

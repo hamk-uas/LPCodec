@@ -783,7 +783,7 @@ def _draw_overview_c(ax_c: plt.Axes, data: dict[str, Any], m_wi: dict, *, standa
     for yi, (v1, v2) in enumerate(zip(b_k16, b_roi)):
         ax_c.text(v1 * 1.08, yi + h_bar / 2, f"{v1:,.0f} kB", va="center", fontsize=8.0 if standalone else 6.7, color="#1e3a8a")
         ax_c.text(v2 * 1.08, yi - h_bar / 2, f"{v2:,.1f} kB" if v2 < 100 else f"{v2:,.0f} kB", va="center", fontsize=8.0 if standalone else 6.7, color="#065f46")
-    ax_c.set_xlabel("Bytes fetched from Zarr store (log scale, smaller is better)", fontsize=9.4 if standalone else 8.5)
+    ax_c.set_xlabel("Bytes fetched from Zarr store (log scale — left is better)", fontsize=9.4 if standalone else 8.5)
     ax_c.set_title(
         "Selective Matryoshka Prefix & Parcel Byte-Range I/O (WI 100% Land)"
         if standalone

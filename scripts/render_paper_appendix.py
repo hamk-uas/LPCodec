@@ -33,7 +33,8 @@ import producer_guidance as pg  # noqa: E402
 RD_JSON = ROOT / "docs" / "experiments" / "corpus_appendix_rd.json"
 OUT_TEX = ROOT / "paper" / "appendix_corpus.tex"
 OUT_RD_DIR = ROOT / "paper" / "appendix_rd"
-PAPER_SAMPLES_LINK = ROOT / "paper" / "samples"
+PAPER_SAMPLES_DIR = ROOT / "tmp" / "paper_samples_jpg"
+PAPER_SAMPLES_LINK = ROOT / "paper" / "samples_pdf"
 
 Y_SIGMA_FLOOR = 1e-3
 
@@ -415,12 +416,12 @@ def _populate_sigma_log_axis(
 
     if show_xlabel:
         xlab = (
-            "Average bits / element (log — left is smaller)"
+            "Average bits / element (log — left is better)"
             if log_x
-            else "Average bits / element (left is smaller)"
+            else "Average bits / element (left is better)"
         )
         ax.set_xlabel(xlab, fontsize=7.4, labelpad=2.2)
-    ax.set_ylabel(f"{ylab} (down is lower)", fontsize=7.2, labelpad=2.8)
+    ax.set_ylabel(f"{ylab} (down is better)", fontsize=7.2, labelpad=2.8)
     ax.set_title(title, fontsize=7.9, fontweight="bold", pad=3.2)
     ax.tick_params(axis="x", labelsize=6.9)
     ax.grid(True, which="major", linestyle=":", linewidth=0.55, alpha=0.55)
@@ -466,7 +467,7 @@ def _attach_top_legend(
     )
 
 
-def render_lossless_bar_pdf(ds: dict[str, Any], out_pdf: Path, *, discrete_only: bool) -> None:
+def _draw_lossless_bar_axis(ax: Any, ds: dict[str, Any], *, discrete_only: bool, panel_tag: str = "") -> None:
     ll_map = ds["lossless"]
     pre_map = ds.get("lossless_preprocessed") or {}
     raw_bpe = dataset_raw_bpe(ds)
@@ -476,18 +477,12 @@ def render_lossless_bar_pdf(ds: dict[str, Any], out_pdf: Path, *, discrete_only:
             bars.append((k, disp, float(ll_map[k]["bpe"]), LL_BAR_COLORS.get(k, "#6b7280"), k == "lpcodecd"))
     bars.sort(key=lambda t: t[2], reverse=True)
 
-    fig_h = max(1.75, min(2.75, 0.22 * len(bars) + 0.66))
-    fig, ax = plt.subplots(figsize=(4.55, fig_h))
-    top_y = max(0.84, 1.0 - (0.28 / fig_h))
-    bot_y = min(0.24, 0.38 / fig_h)
-    fig.subplots_adjust(left=0.225, right=0.978, top=top_y, bottom=bot_y)
-
     y_pos = list(range(len(bars)))
     vals = [b[2] for b in bars]
     cols = [b[3] for b in bars]
-    ax.barh(y_pos, vals, color=cols, height=0.66, alpha=0.92)
+    ax.barh(y_pos, vals, color=cols, height=0.68, alpha=0.92)
     ax.set_yticks(y_pos)
-    ax.set_yticklabels([b[1] for b in bars], fontsize=6.9)
+    ax.set_yticklabels([b[1] for b in bars], fontsize=6.4)
     for tick_lbl, b_item in zip(ax.get_yticklabels(), bars):
         if b_item[4]:
             tick_lbl.set_fontweight("bold")
@@ -499,12 +494,12 @@ def render_lossless_bar_pdf(ds: dict[str, Any], out_pdf: Path, *, discrete_only:
             pv = float(pre_map[k]["bpe"])
             max_x_val = max(max_x_val, pv)
             if pv > _v:
-                ax.plot([_v, pv], [yp, yp], color="#111827", linestyle=":", linewidth=0.85, zorder=8)
+                ax.plot([_v, pv], [yp, yp], color="#111827", linestyle=":", linewidth=0.80, zorder=8)
             ax.plot(
                 [pv, pv],
                 [yp - 0.36, yp + 0.36],
                 color="#ffffff",
-                linewidth=2.8,
+                linewidth=2.5,
                 zorder=9,
                 solid_capstyle="butt",
             )
@@ -512,23 +507,23 @@ def render_lossless_bar_pdf(ds: dict[str, Any], out_pdf: Path, *, discrete_only:
                 [pv, pv],
                 [yp - 0.36, yp + 0.36],
                 color="#000000",
-                linewidth=1.55,
+                linewidth=1.45,
                 zorder=10,
                 solid_capstyle="butt",
             )
             has_pre_markers = True
 
-    xmax = max_x_val * (1.68 if has_pre_markers else 1.48)
+    xmax = max_x_val * (1.74 if has_pre_markers else 1.54)
     ax.set_xlim(0.0, xmax)
     for yp, (k, _, v, _, is_lpc) in zip(y_pos, bars):
         cr = raw_bpe / v if v > 0.0 else 0.0
         if k in pre_map and pre_map[k].get("bpe", 0.0) > 0.0:
             pv = float(pre_map[k]["bpe"])
             pcr = raw_bpe / pv
-            txt = f"{fmt_bpe(v)} b/el, {fmt_ratio_plain(cr)} ({fmt_ratio_plain(pcr)})"
+            txt = f"{fmt_bpe(v)}b, {fmt_ratio_plain(cr)} ({fmt_ratio_plain(pcr)})"
             txt_x = max(v, pv) + xmax * 0.015
         else:
-            txt = f"{fmt_bpe(v)} b/el, {fmt_ratio_plain(cr)}"
+            txt = f"{fmt_bpe(v)}b, {fmt_ratio_plain(cr)}"
             txt_x = v + xmax * 0.015
         ax.text(
             txt_x,
@@ -536,34 +531,38 @@ def render_lossless_bar_pdf(ds: dict[str, Any], out_pdf: Path, *, discrete_only:
             txt,
             va="center",
             ha="left",
-            fontsize=6.0 if has_pre_markers else 6.3,
+            fontsize=5.7 if has_pre_markers else 6.0,
             fontweight="bold" if is_lpc else "normal",
         )
 
-    ax.set_xlabel("Lossless bits / element (left is smaller)", fontsize=7.3, labelpad=2.2)
-    title_s = (
-        "Lossless Codec Comparison (Discrete / Clock)"
-        if discrete_only
-        else "Lossless Codec Comparison"
-    )
+    ax.set_xlabel("Lossless bits / el (left is better)", fontsize=7.0, labelpad=2.0)
+    title_s = f"{panel_tag}Lossless Codec Comparison"
     if has_pre_markers:
-        title_s += "  [ | = w/ pre-proc (CR) ]"
-    ax.set_title(title_s, fontsize=7.3 if has_pre_markers else 7.9, fontweight="bold", pad=3.2)
-    ax.tick_params(axis="x", labelsize=6.8)
-    ax.grid(True, which="major", linestyle=":", linewidth=0.55, alpha=0.55)
+        title_s += " [| = pre-proc]"
+    ax.set_title(title_s, fontsize=7.1 if has_pre_markers else 7.5, fontweight="bold", pad=3.0)
+    ax.tick_params(axis="x", labelsize=6.5)
+    ax.grid(True, which="major", linestyle=":", linewidth=0.50, alpha=0.55)
 
+
+def render_lossless_bar_pdf(ds: dict[str, Any], out_pdf: Path, *, discrete_only: bool) -> None:
+    ll_map = ds["lossless"]
+    n_bars = sum(1 for k, _ in LL_DISPLAY_NAMES if k in ll_map and ll_map[k].get("bpe", 0.0) > 0.0)
+    fig_h = max(1.55, min(2.25, 0.19 * n_bars + 0.58))
+    fig, ax = plt.subplots(figsize=(4.55, fig_h))
+    top_y = max(0.83, 1.0 - (0.26 / fig_h))
+    bot_y = min(0.25, 0.36 / fig_h)
+    fig.subplots_adjust(left=0.225, right=0.978, top=top_y, bottom=bot_y)
+    _draw_lossless_bar_axis(ax, ds, discrete_only=discrete_only, panel_tag="")
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_pdf, metadata={"CreationDate": None})
     plt.close(fig)
 
 
-def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path, out_ll_pdf: Path) -> None:
+def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path) -> None:
     has_lossy = ds["has_lossy"] and bool((ds.get("rd_curves") or {}).get("lpcodecd"))
     if not has_lossy:
         render_lossless_bar_pdf(ds, out_pdf, discrete_only=True)
         return
-
-    render_lossless_bar_pdf(ds, out_ll_pdf, discrete_only=False)
 
     curves = ds.get("rd_curves") or {}
     sig_cal = has_sigma_calibration(ds)
@@ -679,19 +678,28 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path, out_ll_pdf: Path
     leg_in = 0.19 * n_leg_rows + 0.14
 
     if sig_var:
-        # 2 x 2 full-width grid for all varying-sigma-map datasets (log_x on VQ datasets)
-        plot_h = 3.80
-        fig_h = plot_h + leg_in + 0.44
-        fig, axes_2d = plt.subplots(2, 2, figsize=(9.25, fig_h))
-        fig.subplots_adjust(
-            left=0.098,
+        # Unified 2 x 3 GridSpec: left 2x2 varying-sigma RD grid (a)-(d) + right tall (e) Lossless Bars
+        plot_h = 2.48
+        fig_h = plot_h + leg_in + 0.40
+        fig = plt.figure(figsize=(10.55, fig_h))
+        gs = fig.add_gridspec(
+            2,
+            3,
+            width_ratios=[1.0, 1.0, 1.06],
+            left=0.072,
             right=0.988,
-            top=1.0 - (leg_in + 0.10) / fig_h,
-            bottom=0.38 / fig_h,
-            hspace=0.33,
-            wspace=0.25,
+            top=1.0 - (leg_in + 0.09) / fig_h,
+            bottom=0.35 / fig_h,
+            hspace=0.36,
+            wspace=0.31,
         )
-        flat_axes = [axes_2d[0, 0], axes_2d[0, 1], axes_2d[1, 0], axes_2d[1, 1]]
+        flat_axes = [
+            fig.add_subplot(gs[0, 0]),
+            fig.add_subplot(gs[0, 1]),
+            fig.add_subplot(gs[1, 0]),
+            fig.add_subplot(gs[1, 1]),
+        ]
+        ax_ll = fig.add_subplot(gs[:, 2])
         hl_lists = []
         for idx, (ax, (p_keys, p_fn, yl, ti, grp)) in enumerate(zip(flat_axes, panel_specs)):
             hl_lists.append(
@@ -712,19 +720,26 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path, out_ll_pdf: Path
                     show_xlabel=(idx >= 2),
                 )
             )
-        _attach_top_legend(fig, hl_lists, lbl_ovr, ncol, x_center=0.544)
+        _draw_lossless_bar_axis(ax_ll, ds, discrete_only=False, panel_tag="(e) ")
+        _attach_top_legend(fig, hl_lists, lbl_ovr, ncol, x_center=0.38)
     else:
-        # 1 x 2 full-width grid for all scalar-sigma / uncalibrated continuous datasets (log_x on VQ datasets)
-        plot_h = 2.05
-        fig_h = plot_h + leg_in + 0.42
-        fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(9.25, fig_h))
-        fig.subplots_adjust(
-            left=0.098,
+        # Unified 1 x 3 GridSpec: (a) RMSE/σ | (b) max|E|/σ | (c) Lossless Bars
+        plot_h = 1.66
+        fig_h = plot_h + leg_in + 0.38
+        fig = plt.figure(figsize=(10.55, fig_h))
+        gs = fig.add_gridspec(
+            1,
+            3,
+            width_ratios=[1.0, 1.0, 1.06],
+            left=0.072,
             right=0.988,
-            top=1.0 - (leg_in + 0.10) / fig_h,
-            bottom=0.38 / fig_h,
-            wspace=0.25,
+            top=1.0 - (leg_in + 0.09) / fig_h,
+            bottom=0.35 / fig_h,
+            wspace=0.31,
         )
+        ax_a = fig.add_subplot(gs[0, 0])
+        ax_b = fig.add_subplot(gs[0, 1])
+        ax_ll = fig.add_subplot(gs[0, 2])
         hl_lists = []
         for ax, (p_keys, p_fn, yl, ti, grp) in zip((ax_a, ax_b), panel_specs):
             hl_lists.append(
@@ -745,7 +760,8 @@ def render_single_dataset_rd(ds: dict[str, Any], out_pdf: Path, out_ll_pdf: Path
                     show_xlabel=True,
                 )
             )
-        _attach_top_legend(fig, hl_lists, lbl_ovr, ncol, x_center=0.544)
+        _draw_lossless_bar_axis(ax_ll, ds, discrete_only=False, panel_tag="(c) ")
+        _attach_top_legend(fig, hl_lists, lbl_ovr, ncol, x_center=0.38)
 
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_pdf, metadata={"CreationDate": None})
@@ -778,8 +794,12 @@ def main() -> None:
         extra = set(pg.DATASET_GUIDANCE.keys()) - set(ds_by_name.keys())
         raise SystemExit(f"Dataset mismatch between JSON and producer_guidance: missing={missing}, extra={extra}")
 
-    if not PAPER_SAMPLES_LINK.exists():
-        os.symlink("../docs/images/samples", PAPER_SAMPLES_LINK)
+    from PIL import Image
+
+    PAPER_SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
+    if PAPER_SAMPLES_LINK.is_symlink() or PAPER_SAMPLES_LINK.exists():
+        PAPER_SAMPLES_LINK.unlink()
+    os.symlink("../tmp/paper_samples_jpg", PAPER_SAMPLES_LINK)
 
     OUT_RD_DIR.mkdir(parents=True, exist_ok=True)
     for ds in data["datasets"]:
@@ -787,10 +807,17 @@ def main() -> None:
         sample_png = ROOT / "docs" / "images" / "samples" / f"{nm}.png"
         if not sample_png.is_file():
             raise SystemExit(f"Missing sample diagnostic image: {sample_png}")
+        sample_jpg = PAPER_SAMPLES_DIR / f"{nm}.jpg"
+        with Image.open(sample_png) as im:
+            rgb_im = im.convert("RGB")
+            if rgb_im.width > 1280:
+                new_h = int(round(rgb_im.height * (1280.0 / rgb_im.width)))
+                rgb_im = rgb_im.resize((1280, new_h), Image.Resampling.LANCZOS)
+            rgb_im.save(sample_jpg, format="JPEG", quality=88, subsampling=0, optimize=True)
         ll_pdf = OUT_RD_DIR / f"{nm}_ll.pdf"
         if ll_pdf.exists():
             ll_pdf.unlink()
-        render_single_dataset_rd(ds, OUT_RD_DIR / f"{nm}.pdf", ll_pdf)
+        render_single_dataset_rd(ds, OUT_RD_DIR / f"{nm}.pdf")
     print(f"Rendered {len(data['datasets'])} per-dataset RD & lossless bar plots in {OUT_RD_DIR}")
 
     by_domain: dict[str, list[dict[str, Any]]] = {}
@@ -947,52 +974,45 @@ def main() -> None:
             if has_lossy:
                 lines.extend([
                     "\\noindent\\begin{minipage}{\\textwidth}",
-                    "\\vspace{3pt}",
-                    f"\\phantomsection\\label{{app:ds:{nm}}}\\textbf{{\\small \\codeid{{{tex_codeid_arg(nm)}}}}} "
-                    f"\\hfill {{\\scriptsize \\texttt{{{tex_escape(ds['dtype'])}}} {fmt_shape(ds['shape'])}{axes_part} $\\cdot$ ${mb_str}$}}\\par",
-                    "\\vspace{1.5pt}\\hrule height 0.4pt\\vspace{3pt}",
-                    f"{{\\centering\\includegraphics[width=0.99\\textwidth]{{samples/{nm}.png}}\\par}}",
                     "\\vspace{2pt}",
+                    f"\\phantomsection\\label{{app:ds:{nm}}}\\textbf{{\\footnotesize \\codeid{{{tex_codeid_arg(nm)}}}}} "
+                    f"\\hfill {{\\scriptsize \\texttt{{{tex_escape(ds['dtype'])}}} {fmt_shape(ds['shape'])}{axes_part} $\\cdot$ ${mb_str}$}}\\par",
+                    "\\vspace{1pt}\\hrule height 0.4pt\\vspace{2pt}",
+                    f"{{\\centering\\includegraphics[width=0.84\\textwidth]{{samples_pdf/{nm}.jpg}}\\par}}",
+                    "\\vspace{1.5pt}",
                     f"{{\\centering\\includegraphics[width=0.99\\textwidth]{{appendix_rd/{nm}.pdf}}\\par}}",
-                    "\\end{minipage}\\par\\nopagebreak[3]\\vspace{2.5pt}",
-                    "\\noindent\\begin{minipage}{\\textwidth}",
-                    "\\begin{minipage}[t]{0.455\\textwidth}",
-                    "\\vspace{0pt}",
-                    f"\\includegraphics[width=\\linewidth]{{appendix_rd/{nm}_ll.pdf}}",
-                    "\\end{minipage}\\hfill",
-                    "\\begin{minipage}[t]{0.525\\textwidth}",
-                    "\\vspace{1pt}\\scriptsize\\raggedright\\setlength{\\parskip}{2.0pt}",
-                    f"\\emph{{{tex_escape(g['summary'])}}} {credit_line}\\par",
-                    f"\\textbf{{Lossless bits/el (ratio):}} {', '.join(ll_parts)}.\\par",
+                    "\\vspace{1.5pt}",
+                    "{\\scriptsize\\raggedright\\setlength{\\parskip}{1.2pt}\\linespread{0.96}\\selectfont",
+                    f"\\emph{{{tex_escape(g['summary'])}}} {credit_line} ",
+                    f"\\textbf{{Lossless b/el (CR):}} {', '.join(ll_parts)}. ",
                     f"{tier_line}\\par",
-                    f"\\textbf{{Producer guidance:}} {tex_escape(g['guidance'])}\\par",
-                    "\\end{minipage}",
-                    "\\vspace{4pt}",
-                    "\\end{minipage}\\par\\medskip",
+                    f"\\textbf{{Producer guidance:}} {tex_escape(g['guidance'])}\\par}}",
+                    "\\vspace{2pt}",
+                    "\\end{minipage}\\par\\smallskip",
                     "",
                 ])
             else:
                 lines.extend([
                     "\\noindent\\begin{minipage}{\\textwidth}",
-                    "\\vspace{3pt}",
-                    f"\\phantomsection\\label{{app:ds:{nm}}}\\textbf{{\\small \\codeid{{{tex_codeid_arg(nm)}}}}} "
-                    f"\\hfill {{\\scriptsize \\texttt{{{tex_escape(ds['dtype'])}}} {fmt_shape(ds['shape'])}{axes_part} $\\cdot$ ${mb_str}$}}\\par",
-                    "\\vspace{1.5pt}\\hrule height 0.4pt\\vspace{3pt}",
-                    f"{{\\centering\\includegraphics[width=0.99\\textwidth]{{samples/{nm}.png}}\\par}}",
                     "\\vspace{2pt}",
-                    "\\begin{minipage}[t]{0.465\\textwidth}",
+                    f"\\phantomsection\\label{{app:ds:{nm}}}\\textbf{{\\footnotesize \\codeid{{{tex_codeid_arg(nm)}}}}} "
+                    f"\\hfill {{\\scriptsize \\texttt{{{tex_escape(ds['dtype'])}}} {fmt_shape(ds['shape'])}{axes_part} $\\cdot$ ${mb_str}$}}\\par",
+                    "\\vspace{1pt}\\hrule height 0.4pt\\vspace{2pt}",
+                    f"{{\\centering\\includegraphics[width=0.84\\textwidth]{{samples_pdf/{nm}.jpg}}\\par}}",
+                    "\\vspace{1.5pt}",
+                    "\\begin{minipage}[t]{0.445\\textwidth}",
                     "\\vspace{0pt}",
                     f"\\includegraphics[width=\\linewidth]{{appendix_rd/{nm}.pdf}}",
                     "\\end{minipage}\\hfill",
-                    "\\begin{minipage}[t]{0.515\\textwidth}",
-                    "\\vspace{1pt}\\scriptsize\\raggedright\\setlength{\\parskip}{2.2pt}",
+                    "\\begin{minipage}[t]{0.535\\textwidth}",
+                    "\\vspace{1pt}\\scriptsize\\raggedright\\setlength{\\parskip}{1.4pt}\\linespread{0.96}\\selectfont",
                     f"\\emph{{{tex_escape(g['summary'])}}} {credit_line}\\par",
-                    f"\\textbf{{Lossless bits/el (ratio):}} {', '.join(ll_parts)}.\\par",
+                    f"\\textbf{{Lossless b/el (CR):}} {', '.join(ll_parts)}.\\par",
                     f"{tier_line}\\par",
                     f"\\textbf{{Producer guidance:}} {tex_escape(g['guidance'])}\\par",
                     "\\end{minipage}",
-                    "\\vspace{4pt}",
-                    "\\end{minipage}\\par\\medskip",
+                    "\\vspace{2pt}",
+                    "\\end{minipage}\\par\\smallskip",
                     "",
                 ])
 

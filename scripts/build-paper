@@ -27,4 +27,44 @@ fi
 [ $# -eq 0 ] || { echo "usage: scripts/build-paper [--outdir DIR]" >&2; exit 2; }
 mkdir -p "$outdir"
 
+# Ensure print-resolution 4:4:4 JPEG banners exist in tmp/paper_samples_jpg for Appendix A
+python3 - "$repo" <<'PY'
+import os, sys
+from pathlib import Path
+
+repo = Path(sys.argv[1])
+src_dir = repo / "docs" / "images" / "samples"
+dst_dir = repo / "tmp" / "paper_samples_jpg"
+link_p = repo / "paper" / "samples_pdf"
+dst_dir.mkdir(parents=True, exist_ok=True)
+if not link_p.exists():
+    if link_p.is_symlink():
+        link_p.unlink()
+    os.symlink("../tmp/paper_samples_jpg", link_p)
+
+pngs = [p for p in sorted(src_dir.glob("*.png")) if not p.stem.endswith("-dark")]
+missing = [p for p in pngs if not (dst_dir / f"{p.stem}.jpg").is_file() or (dst_dir / f"{p.stem}.jpg").stat().st_mtime < p.stat().st_mtime]
+if missing:
+    py_candidates = [sys.executable, str(repo / "tmp" / "ec_venv" / "bin" / "python")]
+    from subprocess import run
+    for py in py_candidates:
+        if Path(py).exists() and run([py, "-c", "import PIL"], capture_output=True).returncode == 0:
+            run([
+                py, "-c",
+                "import sys; from pathlib import Path; from PIL import Image\n"
+                "src, dst = Path(sys.argv[1]), Path(sys.argv[2])\n"
+                "for p in sorted(src.glob('*.png')):\n"
+                "  if p.stem.endswith('-dark'): continue\n"
+                "  out = dst / f'{p.stem}.jpg'\n"
+                "  if out.is_file() and out.stat().st_mtime >= p.stat().st_mtime: continue\n"
+                "  with Image.open(p) as im:\n"
+                "    rgb = im.convert('RGB')\n"
+                "    if rgb.width > 1280:\n"
+                "      rgb = rgb.resize((1280, int(round(rgb.height * 1280.0 / rgb.width))), Image.Resampling.LANCZOS)\n"
+                "    rgb.save(out, format='JPEG', quality=88, subsampling=0, optimize=True)\n",
+                str(src_dir), str(dst_dir),
+            ], check=True)
+            break
+PY
+
 "$tectonic_bin" -X compile "$repo/paper/main.tex" --outdir "$outdir"
