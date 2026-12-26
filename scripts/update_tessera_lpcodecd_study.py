@@ -783,7 +783,7 @@ def _draw_overview_c(ax_c: plt.Axes, data: dict[str, Any], m_wi: dict, *, standa
     for yi, (v1, v2) in enumerate(zip(b_k16, b_roi)):
         ax_c.text(v1 * 1.08, yi + h_bar / 2, f"{v1:,.0f} kB", va="center", fontsize=8.0 if standalone else 6.7, color="#1e3a8a")
         ax_c.text(v2 * 1.08, yi - h_bar / 2, f"{v2:,.1f} kB" if v2 < 100 else f"{v2:,.0f} kB", va="center", fontsize=8.0 if standalone else 6.7, color="#065f46")
-    ax_c.set_xlabel("Bytes fetched from Zarr store (log scale — left is better)", fontsize=9.4 if standalone else 8.5)
+    ax_c.set_xlabel("Bytes fetched from Zarr store (log scale — lower is better)", fontsize=9.4 if standalone else 8.5)
     ax_c.set_title(
         "Selective Matryoshka Prefix & Parcel Byte-Range I/O (WI 100% Land)"
         if standalone
@@ -857,20 +857,20 @@ def _draw_crossover_panel(
         labels_all.append(lbl)
 
     ax.set_xscale("log")
-    ax.set_xlim(0.18, 112.0)
+    ax.set_xlim(0.08, 112.0)
     ax.grid(True, which="both", ls=":", lw=0.55, alpha=0.45, color="#94a3b8")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    ax.set_xticks([0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 96])
-    ax.set_xticklabels(["0.25", "0.5", "1", "2", "4", "8", "16", "32", "64", "96 B/px"], fontsize=8.3 if standalone else 7.4)
-    ax.set_xlabel("Storage bytes / valid land pixel (log scale; 16 B/px = 1 bit/element)", fontsize=9.4 if standalone else 8.5)
+    ax.set_xticks([0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 96])
+    ax.set_xticklabels(["0.1", "0.25", "0.5", "1", "2", "4", "8", "16", "32", "64", "96 B/px"], fontsize=8.3 if standalone else 7.4)
+    ax.set_xlabel("Storage bytes / valid land pixel (log scale — lower is better; 16 B/px = 1 bit/element)", fontsize=9.4 if standalone else 8.5)
 
     if metric == "rmse":
         ax.set_yscale("log")
         ax.set_ylim(0.0018, 0.55)
         ax.axhline(sigma_obs, color="#475569", ls=":", lw=1.0)
-        ax.text(0.21, sigma_obs * 1.08, "1.0σ revisit noise", fontsize=8.1 if standalone else 7.0, color="#334155")
-        ax.set_ylabel("Empirical 128-D RMSE vs. float32 ground truth (log scale)", fontsize=9.4 if standalone else 8.5)
+        ax.text(0.092, sigma_obs * 1.08, "1.0σ revisit noise", fontsize=8.1 if standalone else 7.0, color="#334155")
+        ax.set_ylabel("Empirical 128-D RMSE vs. float32 ground truth (log scale — lower is better)", fontsize=9.4 if standalone else 8.5)
         ax.set_title(
             "TESSERA v2 Rate vs. 128-D RMSE Across Error-Statistical Regimes"
             if standalone
@@ -882,7 +882,7 @@ def _draw_crossover_panel(
             ax.legend(loc="lower left", fontsize=7.1, framealpha=0.93)
     else:
         ax.set_ylim(0.0, 1.02)
-        ax.set_ylabel("Non-local cosine similarity search Recall@10 (K=128)", fontsize=9.4 if standalone else 8.5)
+        ax.set_ylabel("Non-local cosine similarity search Recall@10 (K=128 — higher is better)", fontsize=9.4 if standalone else 8.5)
         ax.set_title(
             "TESSERA v2 Rate vs. Similarity-Search Recall@10 Across Error-Statistical Regimes"
             if standalone
@@ -1570,7 +1570,10 @@ def update_pca_only_and_render() -> None:
         (128, 0.048), (128, 0.025), (128, 0.015), (128, 0.008), (128, 0.004),
     ]
     PCA_PARETO_SCHEDULE = [
-        (4, 5e-3, 0.90), (4, 3e-3, 0.45), (6, 3e-3, 0.45), (8, 5e-3, 0.32),
+        (1, 1e-2, 2.50), (1, 1e-2, 1.75), (1, 1e-2, 1.25),
+        (2, 1e-2, 1.25), (2, 5e-3, 0.90),
+        (3, 5e-3, 0.90), (3, 5e-3, 0.65),
+        (4, 5e-3, 0.65), (4, 3e-3, 0.45), (6, 3e-3, 0.45), (8, 5e-3, 0.32),
         (12, 5e-3, 0.15), (16, 5e-3, 0.15), (24, 3e-3, 0.15), (32, 1e-3, 0.15),
         (32, 1e-3, 0.10), (48, 1e-3, 0.06), (96, 1e-3, 0.06),
         (128, 1e-3, 0.048), (128, 1e-3, 0.025), (128, 1e-3, 0.015),
@@ -1697,15 +1700,11 @@ def update_pca_only_and_render() -> None:
                 best_r = pt["rmse"]
                 pca_pareto_clean.append(pt)
 
-        # Regime 3c & 3d: RVQ / Tessera-VQ and FAISS PQ out-of-sample Pareto schedules (reuse cached WI VQ curves when already present)
-        if prefix == "wi_driftless":
-            rvq_pareto = s_entry.get("rvq_pareto_opt") or _eval_rvq_schedule_4d(emb_4d, pre, land_px, RVQ_PARETO_SCHEDULE)
-            pq_pareto = s_entry.get("pq_pareto_opt") or _eval_pq_schedule_4d(emb_4d, pre, land_px, PQ_PARETO_SCHEDULE)
-            s_entry["rvq_pareto_opt"] = rvq_pareto
-            s_entry["pq_pareto_opt"] = pq_pareto
-        else:
-            rvq_pareto = data["vq_crossover"][prefix]["rvq_multistage_sweep"]
-            pq_pareto = data["vq_crossover"][prefix]["pq_subspace_sweep"]
+        # Regime 3c & 3d: RVQ / Tessera-VQ and FAISS PQ out-of-sample Pareto schedules (reuse cached VQ curves when already present)
+        rvq_pareto = s_entry.get("rvq_pareto_opt") or _eval_rvq_schedule_4d(emb_4d, pre, land_px, RVQ_PARETO_SCHEDULE)
+        pq_pareto = s_entry.get("pq_pareto_opt") or _eval_pq_schedule_4d(emb_4d, pre, land_px, PQ_PARETO_SCHEDULE)
+        s_entry["rvq_pareto_opt"] = rvq_pareto
+        s_entry["pq_pareto_opt"] = pq_pareto
 
         s_entry["rd_sweep_dith"] = rd_dith
         s_entry["rd_sweep_undith"] = [p for p in rd_pareto_rmse if p["K"] == 128]

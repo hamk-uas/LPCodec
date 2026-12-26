@@ -31,7 +31,7 @@ Following the [`zarr-conventions` specification](https://github.com/zarr-convent
 - **Codec-agnostic metadata:** Any standard Zarr v3 codec can compress the member arrays; low-level Zarr readers (`zarr-python`, `zarrs`, `zarrita.js`) read each array without custom filter plugins.
 - **Synergy with `LPCodec2` (`"lpcodec"`):**
     - **`scores` (`[T, R, Y, X]`):** Compressed with `LPCodec2` at user tolerance `τ` (either subtractively dithered `DitherMode::Auto` for isotropic white vector error $\mathbf{Q}(\frac{\Delta^2}{12}\mathbf{I})\mathbf{Q}^\top = \frac{\Delta^2}{12}\mathbf{I}$, or `DitherMode::None` at ultra-low bitrates to avoid dithering empty trailing components).
-    - **`pca_basis` (`[..., R, C]`):** Compressed with `LPCodec2` at `Tolerance.absolute(1e-3)` and `preserve_zero_in_lossy=True`. When trailing rows `[r_active:, :]` have identically zero quantized scores, zeroing those rows lets `LPCodec2` compress inactive basis sub-chunks to `1` byte each (`0.3–0.98 B/px` total basis overhead on `128 × 128` spatial blocks).
+    - **`pca_basis` (`[..., R, C]`):** Compressed with `LPCodec2` at `Tolerance.absolute(1e-3)` and `preserve_zero_in_lossy=True`. When trailing rows `[r_active:, :]` have identically zero quantized scores, zeroing those rows lets `LPCodec2` compress inactive basis sub-chunks to `1` byte each (`0.03–0.98 B/px` total basis overhead across `R = 1..128` on `128 × 128` spatial blocks).
     - **`pca_mean` (`[..., C]`):** Compressed losslessly with `LPCodec2` (`< 0.03 B/px` on `128 × 128` blocks).
 
 ---

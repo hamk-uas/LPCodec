@@ -116,7 +116,7 @@ def _draw_panel_a(
     ax1.set_yticklabels([b[0] for b in ll_bars], fontsize=fs_yt)
     ax1.get_yticklabels()[-1].set_fontweight("bold")
     ax1.set_xlim(0, max(max(vals_a), max((b[3] or 0.0) for b in ll_bars)) * 1.34)
-    ax1.set_xlabel("Archive-Volume-Weighted Lossless Ratio (× — right is better)", fontsize=9.2 if standalone else 8.5)
+    ax1.set_xlabel("Archive-Volume-Weighted Lossless Ratio (× — higher is better)", fontsize=9.2 if standalone else 8.5)
     ax1.set_title(
         "Scalar Lossless Archive-Weighted Ratio (73 Arrays)"
         if standalone
@@ -175,7 +175,7 @@ def _draw_panel_b(
     ax2.set_xticks(xt)
     ax2.set_xticklabels(tier_lbls, fontsize=8.4 if standalone else 7.0)
     ax2.set_ylim(0, max(gv_undith) * 1.19)
-    ax2.set_ylabel("13-Stratum Volume-Weighted Ratio (× — up is better)", fontsize=9.2 if standalone else 8.5)
+    ax2.set_ylabel("13-Stratum Volume-Weighted Ratio (× — higher is better)", fontsize=9.2 if standalone else 8.5)
     ax2.set_title(
         "All 77 Arrays Across Calibrated Error Tiers (Archive-Weighted)"
         if standalone
@@ -242,7 +242,7 @@ def _draw_panel_c(
         ]:
             ax3.text(val * 1.028, yi + off, _fmt_bar(val), va="center", ha="left", fontsize=fs_bar, color=col, fontweight="bold" if off > hs else "normal")
 
-    ax3.set_xlabel("Within-Stratum Storage Compression Ratio (×, log scale — right is better)", fontsize=9.2 if standalone else 8.5)
+    ax3.set_xlabel("Within-Stratum Storage Compression Ratio (×, log scale — higher is better)", fontsize=9.2 if standalone else 8.5)
     ax3.set_title(
         "Breakdown Across All 13 Worldwide Scientific Archive Strata (% Global Archive Share)"
         if standalone

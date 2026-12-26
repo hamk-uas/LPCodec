@@ -416,12 +416,12 @@ def _populate_sigma_log_axis(
 
     if show_xlabel:
         xlab = (
-            "Average bits / element (log — left is better)"
+            "Average bits / element (log — lower is better)"
             if log_x
-            else "Average bits / element (left is better)"
+            else "Average bits / element (lower is better)"
         )
         ax.set_xlabel(xlab, fontsize=7.4, labelpad=2.2)
-    ax.set_ylabel(f"{ylab} (down is better)", fontsize=7.2, labelpad=2.8)
+    ax.set_ylabel(f"{ylab} (lower is better)", fontsize=7.2, labelpad=2.8)
     ax.set_title(title, fontsize=7.9, fontweight="bold", pad=3.2)
     ax.tick_params(axis="x", labelsize=6.9)
     ax.grid(True, which="major", linestyle=":", linewidth=0.55, alpha=0.55)
@@ -535,7 +535,7 @@ def _draw_lossless_bar_axis(ax: Any, ds: dict[str, Any], *, discrete_only: bool,
             fontweight="bold" if is_lpc else "normal",
         )
 
-    ax.set_xlabel("Lossless bits / el (left is better)", fontsize=7.0, labelpad=2.0)
+    ax.set_xlabel("Lossless bits / el (lower is better)", fontsize=7.0, labelpad=2.0)
     title_s = f"{panel_tag}Lossless Codec Comparison"
     if has_pre_markers:
         title_s += " [| = pre-proc]"

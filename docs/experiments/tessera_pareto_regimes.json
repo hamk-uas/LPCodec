@@ -944,83 +944,110 @@
           {
             "R": 128,
             "basis_tau": 0.001,
-            "tau": 0.025,
+            "tau": 0.65,
             "dither": "auto",
-            "land_bytes_per_px": 37.361,
-            "rmse": 0.01443,
-            "recall_k128": 0.9076
-          },
-          {
-            "R": 128,
-            "basis_tau": 0.001,
-            "tau": 0.048,
-            "dither": "auto",
-            "land_bytes_per_px": 26.79,
-            "rmse": 0.02771,
-            "recall_k128": 0.8296
-          },
-          {
-            "R": 128,
-            "basis_tau": 0.001,
-            "tau": 0.075,
-            "dither": "auto",
-            "land_bytes_per_px": 20.805,
-            "rmse": 0.04331,
-            "recall_k128": 0.7472
-          },
-          {
-            "R": 128,
-            "basis_tau": 0.001,
-            "tau": 0.1,
-            "dither": "auto",
-            "land_bytes_per_px": 17.499,
-            "rmse": 0.05774,
-            "recall_k128": 0.6666
-          },
-          {
-            "R": 128,
-            "basis_tau": 0.001,
-            "tau": 0.15,
-            "dither": "auto",
-            "land_bytes_per_px": 13.564,
-            "rmse": 0.0866,
-            "recall_k128": 0.5236
-          },
-          {
-            "R": 128,
-            "basis_tau": 0.001,
-            "tau": 0.22,
-            "dither": "auto",
-            "land_bytes_per_px": 10.579,
-            "rmse": 0.12701,
-            "recall_k128": 0.3258
-          },
-          {
-            "R": 128,
-            "basis_tau": 0.001,
-            "tau": 0.32,
-            "dither": "auto",
-            "land_bytes_per_px": 8.238,
-            "rmse": 0.18476,
-            "recall_k128": 0.1578
+            "land_bytes_per_px": 5.152,
+            "rmse": 0.37526,
+            "recall_k128": 0.0188
           },
           {
             "R": 128,
             "basis_tau": 0.001,
             "tau": 0.45,
             "dither": "auto",
-            "land_bytes_per_px": 6.557,
-            "rmse": 0.25982,
-            "recall_k128": 0.0622
+            "land_bytes_per_px": 6.561,
+            "rmse": 0.2598,
+            "recall_k128": 0.066
           },
           {
             "R": 128,
             "basis_tau": 0.001,
-            "tau": 0.65,
+            "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 5.149,
-            "rmse": 0.37528,
-            "recall_k128": 0.0176
+            "land_bytes_per_px": 8.24,
+            "rmse": 0.18476,
+            "recall_k128": 0.1534
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.22,
+            "dither": "auto",
+            "land_bytes_per_px": 10.58,
+            "rmse": 0.12702,
+            "recall_k128": 0.326
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.15,
+            "dither": "auto",
+            "land_bytes_per_px": 13.556,
+            "rmse": 0.08661,
+            "recall_k128": 0.509
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.1,
+            "dither": "auto",
+            "land_bytes_per_px": 17.504,
+            "rmse": 0.05774,
+            "recall_k128": 0.6604
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.075,
+            "dither": "auto",
+            "land_bytes_per_px": 20.797,
+            "rmse": 0.04329,
+            "recall_k128": 0.746
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.048,
+            "dither": "auto",
+            "land_bytes_per_px": 26.795,
+            "rmse": 0.02772,
+            "recall_k128": 0.8312
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.025,
+            "dither": "auto",
+            "land_bytes_per_px": 37.35,
+            "rmse": 0.01443,
+            "recall_k128": 0.9062
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.015,
+            "dither": "auto",
+            "land_bytes_per_px": 46.845,
+            "rmse": 0.00866,
+            "recall_k128": 0.9396
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.008,
+            "dither": "auto",
+            "land_bytes_per_px": 59.518,
+            "rmse": 0.00462,
+            "recall_k128": 0.9644
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.0002,
+            "tau": 0.004,
+            "dither": "auto",
+            "land_bytes_per_px": 74.962,
+            "rmse": 0.00231,
+            "recall_k128": 0.982
           }
         ],
         "pca_dith_rmse": [
@@ -1030,260 +1057,260 @@
             "tau": 0.9,
             "dither": "auto",
             "land_bytes_per_px": 0.951,
-            "rmse": 0.18105,
-            "recall_k128": 0.0168
+            "rmse": 0.18104,
+            "recall_k128": 0.0136
           },
           {
             "R": 8,
             "basis_tau": 0.001,
             "tau": 0.9,
             "dither": "auto",
-            "land_bytes_per_px": 0.963,
-            "rmse": 0.18096,
-            "recall_k128": 0.0162
+            "land_bytes_per_px": 0.967,
+            "rmse": 0.18093,
+            "recall_k128": 0.0178
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.65,
             "dither": "auto",
-            "land_bytes_per_px": 1.165,
+            "land_bytes_per_px": 1.163,
             "rmse": 0.15714,
-            "recall_k128": 0.0314
+            "recall_k128": 0.0326
           },
           {
             "R": 8,
             "basis_tau": 0.001,
             "tau": 0.65,
             "dither": "auto",
-            "land_bytes_per_px": 1.177,
-            "rmse": 0.15705,
-            "recall_k128": 0.0322
+            "land_bytes_per_px": 1.179,
+            "rmse": 0.15706,
+            "recall_k128": 0.0358
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.45,
             "dither": "auto",
-            "land_bytes_per_px": 1.438,
+            "land_bytes_per_px": 1.44,
             "rmse": 0.14181,
-            "recall_k128": 0.0714
+            "recall_k128": 0.069
           },
           {
             "R": 8,
             "basis_tau": 0.001,
             "tau": 0.45,
             "dither": "auto",
-            "land_bytes_per_px": 1.452,
-            "rmse": 0.14174,
-            "recall_k128": 0.066
+            "land_bytes_per_px": 1.455,
+            "rmse": 0.14172,
+            "recall_k128": 0.067
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 1.69,
-            "rmse": 0.13425,
-            "recall_k128": 0.1032
+            "land_bytes_per_px": 1.689,
+            "rmse": 0.13426,
+            "recall_k128": 0.103
           },
           {
             "R": 8,
             "basis_tau": 0.001,
             "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 1.703,
-            "rmse": 0.13417,
-            "recall_k128": 0.0976
+            "land_bytes_per_px": 1.707,
+            "rmse": 0.13416,
+            "recall_k128": 0.1072
           },
           {
             "R": 12,
             "basis_tau": 0.003,
             "tau": 0.45,
             "dither": "auto",
-            "land_bytes_per_px": 1.976,
-            "rmse": 0.13041,
-            "recall_k128": 0.0988
+            "land_bytes_per_px": 1.974,
+            "rmse": 0.13036,
+            "recall_k128": 0.1054
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 1.991,
+            "land_bytes_per_px": 1.988,
             "rmse": 0.13,
-            "recall_k128": 0.1486
+            "recall_k128": 0.1534
           },
           {
             "R": 8,
             "basis_tau": 0.001,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 1.998,
+            "land_bytes_per_px": 2.004,
             "rmse": 0.12991,
-            "recall_k128": 0.1452
+            "recall_k128": 0.1484
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 2.329,
+            "land_bytes_per_px": 2.327,
             "rmse": 0.12791,
-            "recall_k128": 0.1756
+            "recall_k128": 0.188
           },
           {
             "R": 8,
             "basis_tau": 0.001,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 2.34,
+            "land_bytes_per_px": 2.343,
             "rmse": 0.12782,
-            "recall_k128": 0.1754
+            "recall_k128": 0.1786
           },
           {
             "R": 12,
             "basis_tau": 0.003,
             "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 2.372,
-            "rmse": 0.11777,
-            "recall_k128": 0.1524
+            "land_bytes_per_px": 2.367,
+            "rmse": 0.11775,
+            "recall_k128": 0.165
           },
           {
             "R": 12,
             "basis_tau": 0.001,
             "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 2.386,
+            "land_bytes_per_px": 2.39,
             "rmse": 0.11767,
-            "recall_k128": 0.1588
+            "recall_k128": 0.1608
           },
           {
             "R": 12,
             "basis_tau": 0.003,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 2.815,
-            "rmse": 0.11038,
-            "recall_k128": 0.236
+            "land_bytes_per_px": 2.814,
+            "rmse": 0.11037,
+            "recall_k128": 0.2314
           },
           {
             "R": 12,
             "basis_tau": 0.001,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 2.836,
+            "land_bytes_per_px": 2.841,
             "rmse": 0.11026,
-            "recall_k128": 0.2264
+            "recall_k128": 0.221
           },
           {
             "R": 16,
             "basis_tau": 0.003,
             "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 2.957,
-            "rmse": 0.10884,
-            "recall_k128": 0.198
+            "land_bytes_per_px": 2.951,
+            "rmse": 0.10883,
+            "recall_k128": 0.2002
           },
           {
             "R": 16,
             "basis_tau": 0.001,
             "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 2.986,
+            "land_bytes_per_px": 2.992,
             "rmse": 0.10872,
-            "recall_k128": 0.1854
+            "recall_k128": 0.1924
           },
           {
             "R": 12,
             "basis_tau": 0.003,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 3.314,
+            "land_bytes_per_px": 3.316,
             "rmse": 0.10664,
+            "recall_k128": 0.2872
+          },
+          {
+            "R": 12,
+            "basis_tau": 0.001,
+            "tau": 0.15,
+            "dither": "auto",
+            "land_bytes_per_px": 3.334,
+            "rmse": 0.10653,
             "recall_k128": 0.2846
           },
           {
-            "R": 12,
-            "basis_tau": 0.001,
-            "tau": 0.15,
-            "dither": "auto",
-            "land_bytes_per_px": 3.335,
-            "rmse": 0.10653,
-            "recall_k128": 0.2802
-          },
-          {
             "R": 16,
             "basis_tau": 0.003,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 3.566,
+            "land_bytes_per_px": 3.569,
             "rmse": 0.09796,
-            "recall_k128": 0.3014
+            "recall_k128": 0.308
           },
           {
             "R": 16,
             "basis_tau": 0.001,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 3.596,
-            "rmse": 0.09783,
-            "recall_k128": 0.3046
+            "land_bytes_per_px": 3.598,
+            "rmse": 0.09784,
+            "recall_k128": 0.2978
           },
           {
             "R": 16,
             "basis_tau": 0.003,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 4.222,
+            "land_bytes_per_px": 4.22,
             "rmse": 0.09228,
-            "recall_k128": 0.3776
+            "recall_k128": 0.3828
           },
           {
             "R": 16,
             "basis_tau": 0.001,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 4.248,
+            "land_bytes_per_px": 4.247,
             "rmse": 0.09215,
-            "recall_k128": 0.383
+            "recall_k128": 0.3846
           },
           {
             "R": 24,
             "basis_tau": 0.003,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 4.854,
-            "rmse": 0.08538,
-            "recall_k128": 0.3628
+            "land_bytes_per_px": 4.849,
+            "rmse": 0.08535,
+            "recall_k128": 0.3714
           },
           {
             "R": 24,
             "basis_tau": 0.001,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 4.891,
+            "land_bytes_per_px": 4.882,
             "rmse": 0.08522,
-            "recall_k128": 0.356
+            "recall_k128": 0.3696
           },
           {
             "R": 24,
             "basis_tau": 0.003,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 5.839,
-            "rmse": 0.07528,
-            "recall_k128": 0.4854
+            "land_bytes_per_px": 5.84,
+            "rmse": 0.07529,
+            "recall_k128": 0.4808
           },
           {
             "R": 24,
             "basis_tau": 0.001,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 5.882,
-            "rmse": 0.07513,
-            "recall_k128": 0.4918
+            "land_bytes_per_px": 5.871,
+            "rmse": 0.07512,
+            "recall_k128": 0.4938
           },
           {
             "R": 24,
@@ -1292,61 +1319,61 @@
             "dither": "auto",
             "land_bytes_per_px": 7.003,
             "rmse": 0.0699,
-            "recall_k128": 0.5822
+            "recall_k128": 0.5808
           },
           {
             "R": 24,
             "basis_tau": 0.001,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 7.043,
+            "land_bytes_per_px": 7.048,
             "rmse": 0.06973,
-            "recall_k128": 0.5784
+            "recall_k128": 0.5842
           },
           {
             "R": 32,
             "basis_tau": 0.003,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 7.197,
+            "land_bytes_per_px": 7.204,
             "rmse": 0.06689,
-            "recall_k128": 0.532
+            "recall_k128": 0.5326
           },
           {
             "R": 32,
             "basis_tau": 0.001,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 7.256,
+            "land_bytes_per_px": 7.254,
             "rmse": 0.06672,
-            "recall_k128": 0.5318
+            "recall_k128": 0.5306
           },
           {
             "R": 32,
             "basis_tau": 0.003,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 8.728,
+            "land_bytes_per_px": 8.727,
             "rmse": 0.05858,
-            "recall_k128": 0.651
+            "recall_k128": 0.6386
           },
           {
             "R": 32,
             "basis_tau": 0.001,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 8.776,
-            "rmse": 0.05839,
-            "recall_k128": 0.6404
+            "land_bytes_per_px": 8.775,
+            "rmse": 0.0584,
+            "recall_k128": 0.6386
           },
           {
             "R": 32,
             "basis_tau": 0.003,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 10.965,
+            "land_bytes_per_px": 10.964,
             "rmse": 0.05384,
-            "recall_k128": 0.7282
+            "recall_k128": 0.731
           },
           {
             "R": 32,
@@ -1355,106 +1382,133 @@
             "dither": "auto",
             "land_bytes_per_px": 11.015,
             "rmse": 0.05363,
-            "recall_k128": 0.7306
+            "recall_k128": 0.7354
           },
           {
             "R": 48,
             "basis_tau": 0.002,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 11.567,
+            "land_bytes_per_px": 11.569,
             "rmse": 0.04832,
-            "recall_k128": 0.6678
-          },
-          {
-            "R": 48,
-            "basis_tau": 0.001,
-            "tau": 0.1,
-            "dither": "auto",
-            "land_bytes_per_px": 11.612,
-            "rmse": 0.04824,
-            "recall_k128": 0.6708
-          },
-          {
-            "R": 64,
-            "basis_tau": 0.002,
-            "tau": 0.1,
-            "dither": "auto",
-            "land_bytes_per_px": 13.631,
-            "rmse": 0.04619,
             "recall_k128": 0.6748
           },
           {
+            "R": 48,
+            "basis_tau": 0.001,
+            "tau": 0.1,
+            "dither": "auto",
+            "land_bytes_per_px": 11.616,
+            "rmse": 0.04824,
+            "recall_k128": 0.6746
+          },
+          {
+            "R": 64,
+            "basis_tau": 0.002,
+            "tau": 0.1,
+            "dither": "auto",
+            "land_bytes_per_px": 13.632,
+            "rmse": 0.0462,
+            "recall_k128": 0.6772
+          },
+          {
             "R": 64,
             "basis_tau": 0.001,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 13.693,
-            "rmse": 0.04613,
-            "recall_k128": 0.6692
+            "land_bytes_per_px": 13.689,
+            "rmse": 0.04614,
+            "recall_k128": 0.6814
           },
           {
             "R": 48,
             "basis_tau": 0.002,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 14.713,
-            "rmse": 0.03916,
-            "recall_k128": 0.79
+            "land_bytes_per_px": 14.715,
+            "rmse": 0.03917,
+            "recall_k128": 0.7922
           },
           {
             "R": 48,
             "basis_tau": 0.001,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 14.764,
-            "rmse": 0.03907,
-            "recall_k128": 0.7842
+            "land_bytes_per_px": 14.762,
+            "rmse": 0.03908,
+            "recall_k128": 0.7848
           },
           {
             "R": 64,
             "basis_tau": 0.002,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 17.731,
-            "rmse": 0.03266,
-            "recall_k128": 0.7974
+            "land_bytes_per_px": 17.738,
+            "rmse": 0.03267,
+            "recall_k128": 0.7934
           },
           {
             "R": 64,
             "basis_tau": 0.001,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 17.795,
+            "land_bytes_per_px": 17.792,
             "rmse": 0.03258,
-            "recall_k128": 0.7976
+            "recall_k128": 0.7918
           },
           {
             "R": 96,
             "basis_tau": 0.001,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 21.804,
+            "land_bytes_per_px": 21.801,
             "rmse": 0.03112,
-            "recall_k128": 0.7962
+            "recall_k128": 0.7968
           },
           {
             "R": 128,
             "basis_tau": 0.001,
             "tau": 0.048,
             "dither": "auto",
-            "land_bytes_per_px": 26.79,
-            "rmse": 0.02771,
-            "recall_k128": 0.8296
+            "land_bytes_per_px": 26.795,
+            "rmse": 0.02772,
+            "recall_k128": 0.8312
           },
           {
             "R": 128,
             "basis_tau": 0.001,
             "tau": 0.025,
             "dither": "auto",
-            "land_bytes_per_px": 37.361,
+            "land_bytes_per_px": 37.35,
             "rmse": 0.01443,
-            "recall_k128": 0.9076
+            "recall_k128": 0.9062
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.015,
+            "dither": "auto",
+            "land_bytes_per_px": 46.845,
+            "rmse": 0.00866,
+            "recall_k128": 0.9396
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.008,
+            "dither": "auto",
+            "land_bytes_per_px": 59.518,
+            "rmse": 0.00462,
+            "recall_k128": 0.9644
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.004,
+            "dither": "auto",
+            "land_bytes_per_px": 74.709,
+            "rmse": 0.00231,
+            "recall_k128": 0.9838
           }
         ],
         "pca_dith_recall": [
@@ -1464,169 +1518,169 @@
             "tau": 0.9,
             "dither": "auto",
             "land_bytes_per_px": 0.951,
-            "rmse": 0.18105,
-            "recall_k128": 0.0168
+            "rmse": 0.18104,
+            "recall_k128": 0.0136
+          },
+          {
+            "R": 8,
+            "basis_tau": 0.001,
+            "tau": 0.9,
+            "dither": "auto",
+            "land_bytes_per_px": 0.967,
+            "rmse": 0.18093,
+            "recall_k128": 0.0178
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.65,
             "dither": "auto",
-            "land_bytes_per_px": 1.165,
+            "land_bytes_per_px": 1.163,
             "rmse": 0.15714,
-            "recall_k128": 0.0314
+            "recall_k128": 0.0326
           },
           {
             "R": 8,
             "basis_tau": 0.001,
             "tau": 0.65,
             "dither": "auto",
-            "land_bytes_per_px": 1.177,
-            "rmse": 0.15705,
-            "recall_k128": 0.0322
+            "land_bytes_per_px": 1.179,
+            "rmse": 0.15706,
+            "recall_k128": 0.0358
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.45,
             "dither": "auto",
-            "land_bytes_per_px": 1.438,
+            "land_bytes_per_px": 1.44,
             "rmse": 0.14181,
-            "recall_k128": 0.0714
+            "recall_k128": 0.069
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 1.69,
-            "rmse": 0.13425,
-            "recall_k128": 0.1032
+            "land_bytes_per_px": 1.689,
+            "rmse": 0.13426,
+            "recall_k128": 0.103
+          },
+          {
+            "R": 8,
+            "basis_tau": 0.001,
+            "tau": 0.32,
+            "dither": "auto",
+            "land_bytes_per_px": 1.707,
+            "rmse": 0.13416,
+            "recall_k128": 0.1072
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 1.991,
+            "land_bytes_per_px": 1.988,
             "rmse": 0.13,
-            "recall_k128": 0.1486
+            "recall_k128": 0.1534
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 2.329,
+            "land_bytes_per_px": 2.327,
             "rmse": 0.12791,
-            "recall_k128": 0.1756
+            "recall_k128": 0.188
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 2.793,
-            "rmse": 0.12688,
-            "recall_k128": 0.195
-          },
-          {
-            "R": 8,
-            "basis_tau": 0.001,
-            "tau": 0.1,
-            "dither": "auto",
-            "land_bytes_per_px": 2.807,
-            "rmse": 0.12679,
-            "recall_k128": 0.2012
+            "land_bytes_per_px": 2.794,
+            "rmse": 0.12689,
+            "recall_k128": 0.1982
           },
           {
             "R": 12,
             "basis_tau": 0.003,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 2.815,
-            "rmse": 0.11038,
-            "recall_k128": 0.236
+            "land_bytes_per_px": 2.814,
+            "rmse": 0.11037,
+            "recall_k128": 0.2314
           },
           {
             "R": 12,
             "basis_tau": 0.003,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 3.314,
+            "land_bytes_per_px": 3.316,
             "rmse": 0.10664,
-            "recall_k128": 0.2846
+            "recall_k128": 0.2872
           },
           {
             "R": 16,
             "basis_tau": 0.003,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 3.566,
+            "land_bytes_per_px": 3.569,
             "rmse": 0.09796,
-            "recall_k128": 0.3014
-          },
-          {
-            "R": 16,
-            "basis_tau": 0.001,
-            "tau": 0.22,
-            "dither": "auto",
-            "land_bytes_per_px": 3.596,
-            "rmse": 0.09783,
-            "recall_k128": 0.3046
+            "recall_k128": 0.308
           },
           {
             "R": 12,
             "basis_tau": 0.003,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 3.964,
+            "land_bytes_per_px": 3.966,
             "rmse": 0.10479,
-            "recall_k128": 0.3148
+            "recall_k128": 0.3216
           },
           {
             "R": 12,
             "basis_tau": 0.001,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 3.986,
+            "land_bytes_per_px": 3.985,
             "rmse": 0.10468,
-            "recall_k128": 0.3168
+            "recall_k128": 0.3228
           },
           {
             "R": 16,
             "basis_tau": 0.003,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 4.222,
+            "land_bytes_per_px": 4.22,
             "rmse": 0.09228,
-            "recall_k128": 0.3776
+            "recall_k128": 0.3828
           },
           {
             "R": 16,
             "basis_tau": 0.001,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 4.248,
+            "land_bytes_per_px": 4.247,
             "rmse": 0.09215,
-            "recall_k128": 0.383
+            "recall_k128": 0.3846
           },
           {
             "R": 16,
             "basis_tau": 0.003,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 5.043,
+            "land_bytes_per_px": 5.044,
             "rmse": 0.08941,
-            "recall_k128": 0.4402
+            "recall_k128": 0.4392
           },
           {
             "R": 16,
             "basis_tau": 0.001,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 5.073,
-            "rmse": 0.08927,
+            "land_bytes_per_px": 5.069,
+            "rmse": 0.08928,
             "recall_k128": 0.444
           },
           {
@@ -1634,18 +1688,18 @@
             "basis_tau": 0.003,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 5.839,
-            "rmse": 0.07528,
-            "recall_k128": 0.4854
+            "land_bytes_per_px": 5.84,
+            "rmse": 0.07529,
+            "recall_k128": 0.4808
           },
           {
             "R": 24,
             "basis_tau": 0.001,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 5.882,
-            "rmse": 0.07513,
-            "recall_k128": 0.4918
+            "land_bytes_per_px": 5.871,
+            "rmse": 0.07512,
+            "recall_k128": 0.4938
           },
           {
             "R": 24,
@@ -1654,34 +1708,52 @@
             "dither": "auto",
             "land_bytes_per_px": 7.003,
             "rmse": 0.0699,
-            "recall_k128": 0.5822
+            "recall_k128": 0.5808
+          },
+          {
+            "R": 24,
+            "basis_tau": 0.001,
+            "tau": 0.1,
+            "dither": "auto",
+            "land_bytes_per_px": 7.048,
+            "rmse": 0.06973,
+            "recall_k128": 0.5842
           },
           {
             "R": 32,
             "basis_tau": 0.003,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 8.728,
+            "land_bytes_per_px": 8.727,
             "rmse": 0.05858,
-            "recall_k128": 0.651
+            "recall_k128": 0.6386
+          },
+          {
+            "R": 24,
+            "basis_tau": 0.003,
+            "tau": 0.06,
+            "dither": "auto",
+            "land_bytes_per_px": 8.78,
+            "rmse": 0.06698,
+            "recall_k128": 0.6496
           },
           {
             "R": 24,
             "basis_tau": 0.001,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 8.818,
+            "land_bytes_per_px": 8.819,
             "rmse": 0.0668,
-            "recall_k128": 0.6538
+            "recall_k128": 0.6506
           },
           {
             "R": 32,
             "basis_tau": 0.003,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 10.965,
+            "land_bytes_per_px": 10.964,
             "rmse": 0.05384,
-            "recall_k128": 0.7282
+            "recall_k128": 0.731
           },
           {
             "R": 32,
@@ -1690,81 +1762,423 @@
             "dither": "auto",
             "land_bytes_per_px": 11.015,
             "rmse": 0.05363,
-            "recall_k128": 0.7306
+            "recall_k128": 0.7354
           },
           {
             "R": 48,
             "basis_tau": 0.002,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 14.713,
-            "rmse": 0.03916,
-            "recall_k128": 0.79
+            "land_bytes_per_px": 14.715,
+            "rmse": 0.03917,
+            "recall_k128": 0.7922
           },
           {
             "R": 64,
             "basis_tau": 0.002,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 17.731,
-            "rmse": 0.03266,
-            "recall_k128": 0.7974
+            "land_bytes_per_px": 17.738,
+            "rmse": 0.03267,
+            "recall_k128": 0.7934
           },
           {
-            "R": 64,
+            "R": 96,
             "basis_tau": 0.001,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 17.795,
-            "rmse": 0.03258,
-            "recall_k128": 0.7976
+            "land_bytes_per_px": 21.801,
+            "rmse": 0.03112,
+            "recall_k128": 0.7968
           },
           {
             "R": 128,
             "basis_tau": 0.001,
             "tau": 0.048,
             "dither": "auto",
-            "land_bytes_per_px": 26.79,
-            "rmse": 0.02771,
-            "recall_k128": 0.8296
+            "land_bytes_per_px": 26.795,
+            "rmse": 0.02772,
+            "recall_k128": 0.8312
           },
           {
             "R": 128,
             "basis_tau": 0.001,
             "tau": 0.025,
             "dither": "auto",
-            "land_bytes_per_px": 37.361,
+            "land_bytes_per_px": 37.35,
             "rmse": 0.01443,
-            "recall_k128": 0.9076
+            "recall_k128": 0.9062
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.015,
+            "dither": "auto",
+            "land_bytes_per_px": 46.845,
+            "rmse": 0.00866,
+            "recall_k128": 0.9396
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.008,
+            "dither": "auto",
+            "land_bytes_per_px": 59.518,
+            "rmse": 0.00462,
+            "recall_k128": 0.9644
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.004,
+            "dither": "auto",
+            "land_bytes_per_px": 74.709,
+            "rmse": 0.00231,
+            "recall_k128": 0.9838
           }
         ],
         "pca_undith_rmse": [
           {
-            "R": 4,
+            "R": 1,
+            "basis_tau": 0.01,
+            "tau": 2.5,
+            "dither": "none",
+            "land_bytes_per_px": 0.086,
+            "rmse": 0.26415,
+            "recall_k128": 0.0012
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.005,
+            "tau": 2.5,
+            "dither": "none",
+            "land_bytes_per_px": 0.087,
+            "rmse": 0.26358,
+            "recall_k128": 0.0012
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.01,
+            "tau": 1.75,
+            "dither": "none",
+            "land_bytes_per_px": 0.103,
+            "rmse": 0.24413,
+            "recall_k128": 0.001
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.005,
+            "tau": 1.75,
+            "dither": "none",
+            "land_bytes_per_px": 0.104,
+            "rmse": 0.24365,
+            "recall_k128": 0.002
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.003,
+            "tau": 1.75,
+            "dither": "none",
+            "land_bytes_per_px": 0.105,
+            "rmse": 0.24361,
+            "recall_k128": 0.0016
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.01,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.12,
+            "rmse": 0.23496,
+            "recall_k128": 0.0006
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.005,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.122,
+            "rmse": 0.23461,
+            "recall_k128": 0.0016
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.003,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.123,
+            "rmse": 0.23454,
+            "recall_k128": 0.0008
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.01,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.144,
+            "rmse": 0.23071,
+            "recall_k128": 0.0008
+          },
+          {
+            "R": 1,
             "basis_tau": 0.005,
             "tau": 0.9,
             "dither": "none",
-            "land_bytes_per_px": 0.449,
-            "rmse": 0.18597,
-            "recall_k128": 0.0114
+            "land_bytes_per_px": 0.146,
+            "rmse": 0.23039,
+            "recall_k128": 0.0002
           },
           {
-            "R": 4,
+            "R": 1,
             "basis_tau": 0.003,
             "tau": 0.9,
             "dither": "none",
-            "land_bytes_per_px": 0.451,
-            "rmse": 0.18584,
-            "recall_k128": 0.0128
+            "land_bytes_per_px": 0.147,
+            "rmse": 0.23034,
+            "recall_k128": 0.001
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.01,
+            "tau": 1.75,
+            "dither": "none",
+            "land_bytes_per_px": 0.154,
+            "rmse": 0.23001,
+            "recall_k128": 0.002
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.005,
+            "tau": 1.75,
+            "dither": "none",
+            "land_bytes_per_px": 0.157,
+            "rmse": 0.2294,
+            "recall_k128": 0.0012
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.003,
+            "tau": 1.75,
+            "dither": "none",
+            "land_bytes_per_px": 0.158,
+            "rmse": 0.22932,
+            "recall_k128": 0.0014
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.01,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.174,
+            "rmse": 0.22857,
+            "recall_k128": 0.0014
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.005,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.176,
+            "rmse": 0.22826,
+            "recall_k128": 0.0022
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.003,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.177,
+            "rmse": 0.22821,
+            "recall_k128": 0.0024
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.01,
+            "tau": 1.75,
+            "dither": "none",
+            "land_bytes_per_px": 0.182,
+            "rmse": 0.22748,
+            "recall_k128": 0.0032
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.005,
+            "tau": 1.75,
+            "dither": "none",
+            "land_bytes_per_px": 0.186,
+            "rmse": 0.22681,
+            "recall_k128": 0.002
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.003,
+            "tau": 1.75,
+            "dither": "none",
+            "land_bytes_per_px": 0.188,
+            "rmse": 0.22674,
+            "recall_k128": 0.0016
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.01,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.197,
+            "rmse": 0.21269,
+            "recall_k128": 0.0022
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.005,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.199,
+            "rmse": 0.2122,
+            "recall_k128": 0.0022
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.003,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.201,
+            "rmse": 0.21209,
+            "recall_k128": 0.003
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.01,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.241,
+            "rmse": 0.20293,
+            "recall_k128": 0.0058
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.005,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.244,
+            "rmse": 0.20244,
+            "recall_k128": 0.0068
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.003,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.245,
+            "rmse": 0.20235,
+            "recall_k128": 0.0036
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.01,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.302,
+            "rmse": 0.198,
+            "recall_k128": 0.0064
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.005,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.304,
+            "rmse": 0.19754,
+            "recall_k128": 0.0094
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.003,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.306,
+            "rmse": 0.19744,
+            "recall_k128": 0.0058
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.01,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.34,
+            "rmse": 0.19271,
+            "recall_k128": 0.0096
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.005,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.343,
+            "rmse": 0.19212,
+            "recall_k128": 0.0098
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.003,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.345,
+            "rmse": 0.19201,
+            "recall_k128": 0.0096
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.01,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.431,
+            "rmse": 0.18482,
+            "recall_k128": 0.0124
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.005,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.437,
+            "rmse": 0.18425,
+            "recall_k128": 0.0164
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.003,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.438,
+            "rmse": 0.18414,
+            "recall_k128": 0.0116
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.01,
+            "tau": 0.45,
+            "dither": "none",
+            "land_bytes_per_px": 0.536,
+            "rmse": 0.18004,
+            "recall_k128": 0.0172
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.003,
+            "tau": 0.45,
+            "dither": "none",
+            "land_bytes_per_px": 0.541,
+            "rmse": 0.17938,
+            "recall_k128": 0.0216
           },
           {
             "R": 4,
-            "basis_tau": 0.001,
-            "tau": 0.9,
+            "basis_tau": 0.01,
+            "tau": 0.65,
             "dither": "none",
-            "land_bytes_per_px": 0.458,
-            "rmse": 0.18579,
-            "recall_k128": 0.0128
+            "land_bytes_per_px": 0.575,
+            "rmse": 0.1758,
+            "recall_k128": 0.0222
           },
           {
             "R": 4,
@@ -1786,12 +2200,12 @@
           },
           {
             "R": 4,
-            "basis_tau": 0.001,
-            "tau": 0.65,
+            "basis_tau": 0.01,
+            "tau": 0.45,
             "dither": "none",
-            "land_bytes_per_px": 0.591,
-            "rmse": 0.17496,
-            "recall_k128": 0.0264
+            "land_bytes_per_px": 0.72,
+            "rmse": 0.16907,
+            "recall_k128": 0.0328
           },
           {
             "R": 4,
@@ -1810,15 +2224,6 @@
             "land_bytes_per_px": 0.726,
             "rmse": 0.16831,
             "recall_k128": 0.0286
-          },
-          {
-            "R": 4,
-            "basis_tau": 0.001,
-            "tau": 0.45,
-            "dither": "none",
-            "land_bytes_per_px": 0.734,
-            "rmse": 0.16825,
-            "recall_k128": 0.0324
           },
           {
             "R": 6,
@@ -2485,26 +2890,161 @@
             "land_bytes_per_px": 35.684,
             "rmse": 0.01391,
             "recall_k128": 0.9022
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.015,
+            "dither": "none",
+            "land_bytes_per_px": 46.123,
+            "rmse": 0.0086,
+            "recall_k128": 0.9402
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.008,
+            "dither": "none",
+            "land_bytes_per_px": 59.35,
+            "rmse": 0.00462,
+            "recall_k128": 0.9658
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.004,
+            "dither": "none",
+            "land_bytes_per_px": 74.662,
+            "rmse": 0.00231,
+            "recall_k128": 0.981
           }
         ],
         "pca_undith_recall": [
           {
-            "R": 4,
+            "R": 1,
+            "basis_tau": 0.01,
+            "tau": 2.5,
+            "dither": "none",
+            "land_bytes_per_px": 0.086,
+            "rmse": 0.26415,
+            "recall_k128": 0.0012
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.003,
+            "tau": 2.5,
+            "dither": "none",
+            "land_bytes_per_px": 0.088,
+            "rmse": 0.26357,
+            "recall_k128": 0.0024
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.01,
+            "tau": 1.75,
+            "dither": "none",
+            "land_bytes_per_px": 0.182,
+            "rmse": 0.22748,
+            "recall_k128": 0.0032
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.01,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.241,
+            "rmse": 0.20293,
+            "recall_k128": 0.0058
+          },
+          {
+            "R": 2,
             "basis_tau": 0.005,
             "tau": 0.9,
             "dither": "none",
-            "land_bytes_per_px": 0.449,
-            "rmse": 0.18597,
-            "recall_k128": 0.0114
+            "land_bytes_per_px": 0.244,
+            "rmse": 0.20244,
+            "recall_k128": 0.0068
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.005,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.304,
+            "rmse": 0.19754,
+            "recall_k128": 0.0094
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.01,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.34,
+            "rmse": 0.19271,
+            "recall_k128": 0.0096
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.005,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.343,
+            "rmse": 0.19212,
+            "recall_k128": 0.0098
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.005,
+            "tau": 0.45,
+            "dither": "none",
+            "land_bytes_per_px": 0.373,
+            "rmse": 0.1946,
+            "recall_k128": 0.0104
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.01,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.431,
+            "rmse": 0.18482,
+            "recall_k128": 0.0124
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.005,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.437,
+            "rmse": 0.18425,
+            "recall_k128": 0.0164
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.01,
+            "tau": 0.45,
+            "dither": "none",
+            "land_bytes_per_px": 0.536,
+            "rmse": 0.18004,
+            "recall_k128": 0.0172
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.003,
+            "tau": 0.45,
+            "dither": "none",
+            "land_bytes_per_px": 0.541,
+            "rmse": 0.17938,
+            "recall_k128": 0.0216
           },
           {
             "R": 4,
-            "basis_tau": 0.003,
-            "tau": 0.9,
+            "basis_tau": 0.01,
+            "tau": 0.65,
             "dither": "none",
-            "land_bytes_per_px": 0.451,
-            "rmse": 0.18584,
-            "recall_k128": 0.0128
+            "land_bytes_per_px": 0.575,
+            "rmse": 0.1758,
+            "recall_k128": 0.0222
           },
           {
             "R": 4,
@@ -2516,31 +3056,22 @@
             "recall_k128": 0.0244
           },
           {
-            "R": 4,
-            "basis_tau": 0.001,
-            "tau": 0.65,
+            "R": 8,
+            "basis_tau": 0.003,
+            "tau": 0.9,
             "dither": "none",
-            "land_bytes_per_px": 0.591,
-            "rmse": 0.17496,
-            "recall_k128": 0.0264
+            "land_bytes_per_px": 0.709,
+            "rmse": 0.1754,
+            "recall_k128": 0.025
           },
           {
             "R": 4,
-            "basis_tau": 0.005,
+            "basis_tau": 0.01,
             "tau": 0.45,
             "dither": "none",
-            "land_bytes_per_px": 0.723,
-            "rmse": 0.16844,
-            "recall_k128": 0.032
-          },
-          {
-            "R": 4,
-            "basis_tau": 0.001,
-            "tau": 0.45,
-            "dither": "none",
-            "land_bytes_per_px": 0.734,
-            "rmse": 0.16825,
-            "recall_k128": 0.0324
+            "land_bytes_per_px": 0.72,
+            "rmse": 0.16907,
+            "recall_k128": 0.0328
           },
           {
             "R": 6,
@@ -2550,15 +3081,6 @@
             "land_bytes_per_px": 0.817,
             "rmse": 0.16318,
             "recall_k128": 0.0432
-          },
-          {
-            "R": 4,
-            "basis_tau": 0.005,
-            "tau": 0.32,
-            "dither": "none",
-            "land_bytes_per_px": 0.858,
-            "rmse": 0.16531,
-            "recall_k128": 0.0474
           },
           {
             "R": 8,
@@ -2586,15 +3108,6 @@
             "land_bytes_per_px": 1.051,
             "rmse": 0.15228,
             "recall_k128": 0.057
-          },
-          {
-            "R": 4,
-            "basis_tau": 0.005,
-            "tau": 0.15,
-            "dither": "none",
-            "land_bytes_per_px": 1.212,
-            "rmse": 0.16278,
-            "recall_k128": 0.0654
           },
           {
             "R": 6,
@@ -2964,6 +3477,51 @@
             "land_bytes_per_px": 35.684,
             "rmse": 0.01391,
             "recall_k128": 0.9022
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.015,
+            "dither": "none",
+            "land_bytes_per_px": 46.123,
+            "rmse": 0.0086,
+            "recall_k128": 0.9402
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.0002,
+            "tau": 0.015,
+            "dither": "none",
+            "land_bytes_per_px": 46.352,
+            "rmse": 0.0086,
+            "recall_k128": 0.9416
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.008,
+            "dither": "none",
+            "land_bytes_per_px": 59.35,
+            "rmse": 0.00462,
+            "recall_k128": 0.9658
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.0002,
+            "tau": 0.008,
+            "dither": "none",
+            "land_bytes_per_px": 59.611,
+            "rmse": 0.00462,
+            "recall_k128": 0.9668
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.004,
+            "dither": "none",
+            "land_bytes_per_px": 74.662,
+            "rmse": 0.00231,
+            "recall_k128": 0.981
           }
         ],
         "rvq_rmse": [
@@ -4592,83 +5150,110 @@
           {
             "R": 128,
             "basis_tau": 0.001,
-            "tau": 0.025,
+            "tau": 0.65,
             "dither": "auto",
-            "land_bytes_per_px": 37.753,
-            "rmse": 0.01443,
-            "recall_k128": 0.9096
-          },
-          {
-            "R": 128,
-            "basis_tau": 0.001,
-            "tau": 0.048,
-            "dither": "auto",
-            "land_bytes_per_px": 27.299,
-            "rmse": 0.02771,
-            "recall_k128": 0.8304
-          },
-          {
-            "R": 128,
-            "basis_tau": 0.001,
-            "tau": 0.075,
-            "dither": "auto",
-            "land_bytes_per_px": 21.376,
-            "rmse": 0.0433,
-            "recall_k128": 0.7466
-          },
-          {
-            "R": 128,
-            "basis_tau": 0.001,
-            "tau": 0.1,
-            "dither": "auto",
-            "land_bytes_per_px": 18.123,
-            "rmse": 0.05775,
-            "recall_k128": 0.6776
-          },
-          {
-            "R": 128,
-            "basis_tau": 0.001,
-            "tau": 0.15,
-            "dither": "auto",
-            "land_bytes_per_px": 14.206,
-            "rmse": 0.08661,
-            "recall_k128": 0.5284
-          },
-          {
-            "R": 128,
-            "basis_tau": 0.001,
-            "tau": 0.22,
-            "dither": "auto",
-            "land_bytes_per_px": 11.215,
-            "rmse": 0.12703,
-            "recall_k128": 0.3476
-          },
-          {
-            "R": 128,
-            "basis_tau": 0.001,
-            "tau": 0.32,
-            "dither": "auto",
-            "land_bytes_per_px": 8.866,
-            "rmse": 0.18474,
-            "recall_k128": 0.1922
+            "land_bytes_per_px": 5.639,
+            "rmse": 0.37528,
+            "recall_k128": 0.0234
           },
           {
             "R": 128,
             "basis_tau": 0.001,
             "tau": 0.45,
             "dither": "auto",
-            "land_bytes_per_px": 7.127,
-            "rmse": 0.25983,
-            "recall_k128": 0.0844
+            "land_bytes_per_px": 7.117,
+            "rmse": 0.25982,
+            "recall_k128": 0.0894
           },
           {
             "R": 128,
             "basis_tau": 0.001,
-            "tau": 0.65,
+            "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 5.638,
-            "rmse": 0.37525,
-            "recall_k128": 0.0224
+            "land_bytes_per_px": 8.853,
+            "rmse": 0.18476,
+            "recall_k128": 0.1804
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.22,
+            "dither": "auto",
+            "land_bytes_per_px": 11.219,
+            "rmse": 0.12704,
+            "recall_k128": 0.3488
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.15,
+            "dither": "auto",
+            "land_bytes_per_px": 14.217,
+            "rmse": 0.08661,
+            "recall_k128": 0.5172
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.1,
+            "dither": "auto",
+            "land_bytes_per_px": 18.116,
+            "rmse": 0.05774,
+            "recall_k128": 0.6782
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.075,
+            "dither": "auto",
+            "land_bytes_per_px": 21.374,
+            "rmse": 0.0433,
+            "recall_k128": 0.7486
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.048,
+            "dither": "auto",
+            "land_bytes_per_px": 27.294,
+            "rmse": 0.02771,
+            "recall_k128": 0.8414
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.025,
+            "dither": "auto",
+            "land_bytes_per_px": 37.755,
+            "rmse": 0.01444,
+            "recall_k128": 0.9072
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.015,
+            "dither": "auto",
+            "land_bytes_per_px": 47.137,
+            "rmse": 0.00866,
+            "recall_k128": 0.9442
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.008,
+            "dither": "auto",
+            "land_bytes_per_px": 59.751,
+            "rmse": 0.00462,
+            "recall_k128": 0.9636
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.0002,
+            "tau": 0.004,
+            "dither": "auto",
+            "land_bytes_per_px": 75.181,
+            "rmse": 0.00231,
+            "recall_k128": 0.982
           }
         ],
         "pca_dith_rmse": [
@@ -4677,44 +5262,44 @@
             "basis_tau": 0.003,
             "tau": 0.9,
             "dither": "auto",
-            "land_bytes_per_px": 1.081,
-            "rmse": 0.19644,
-            "recall_k128": 0.016
+            "land_bytes_per_px": 1.08,
+            "rmse": 0.19636,
+            "recall_k128": 0.0182
           },
           {
             "R": 8,
             "basis_tau": 0.001,
             "tau": 0.9,
             "dither": "auto",
-            "land_bytes_per_px": 1.092,
+            "land_bytes_per_px": 1.093,
             "rmse": 0.19633,
-            "recall_k128": 0.0154
+            "recall_k128": 0.0132
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.65,
             "dither": "auto",
-            "land_bytes_per_px": 1.301,
-            "rmse": 0.17467,
-            "recall_k128": 0.028
+            "land_bytes_per_px": 1.303,
+            "rmse": 0.17464,
+            "recall_k128": 0.0342
           },
           {
             "R": 8,
             "basis_tau": 0.001,
             "tau": 0.65,
             "dither": "auto",
-            "land_bytes_per_px": 1.316,
+            "land_bytes_per_px": 1.315,
             "rmse": 0.17453,
-            "recall_k128": 0.0298
+            "recall_k128": 0.0302
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.45,
             "dither": "auto",
-            "land_bytes_per_px": 1.566,
-            "rmse": 0.161,
+            "land_bytes_per_px": 1.563,
+            "rmse": 0.16101,
             "recall_k128": 0.0614
           },
           {
@@ -4722,16 +5307,16 @@
             "basis_tau": 0.001,
             "tau": 0.45,
             "dither": "auto",
-            "land_bytes_per_px": 1.578,
-            "rmse": 0.16089,
-            "recall_k128": 0.058
+            "land_bytes_per_px": 1.583,
+            "rmse": 0.16088,
+            "recall_k128": 0.0582
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 1.818,
+            "land_bytes_per_px": 1.816,
             "rmse": 0.15438,
             "recall_k128": 0.0886
           },
@@ -4740,45 +5325,45 @@
             "basis_tau": 0.001,
             "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 1.828,
+            "land_bytes_per_px": 1.827,
             "rmse": 0.15427,
-            "recall_k128": 0.0958
+            "recall_k128": 0.0908
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 2.114,
+            "land_bytes_per_px": 2.115,
             "rmse": 0.15069,
-            "recall_k128": 0.126
+            "recall_k128": 0.1306
           },
           {
             "R": 8,
             "basis_tau": 0.001,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 2.13,
+            "land_bytes_per_px": 2.127,
             "rmse": 0.15058,
-            "recall_k128": 0.1284
+            "recall_k128": 0.1248
           },
           {
             "R": 12,
             "basis_tau": 0.003,
             "tau": 0.45,
             "dither": "auto",
-            "land_bytes_per_px": 2.148,
-            "rmse": 0.14421,
-            "recall_k128": 0.0884
+            "land_bytes_per_px": 2.15,
+            "rmse": 0.14422,
+            "recall_k128": 0.084
           },
           {
             "R": 12,
             "basis_tau": 0.001,
             "tau": 0.45,
             "dither": "auto",
-            "land_bytes_per_px": 2.17,
-            "rmse": 0.14411,
-            "recall_k128": 0.0916
+            "land_bytes_per_px": 2.166,
+            "rmse": 0.14409,
+            "recall_k128": 0.0952
           },
           {
             "R": 12,
@@ -4787,88 +5372,88 @@
             "dither": "auto",
             "land_bytes_per_px": 2.531,
             "rmse": 0.13293,
-            "recall_k128": 0.1448
+            "recall_k128": 0.1546
           },
           {
             "R": 12,
             "basis_tau": 0.001,
             "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 2.543,
-            "rmse": 0.13279,
-            "recall_k128": 0.1486
+            "land_bytes_per_px": 2.549,
+            "rmse": 0.13278,
+            "recall_k128": 0.1496
           },
           {
             "R": 12,
             "basis_tau": 0.003,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 2.971,
-            "rmse": 0.1264,
-            "recall_k128": 0.2112
+            "land_bytes_per_px": 2.969,
+            "rmse": 0.12641,
+            "recall_k128": 0.212
           },
           {
             "R": 12,
             "basis_tau": 0.001,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 2.991,
+            "land_bytes_per_px": 2.988,
             "rmse": 0.12628,
-            "recall_k128": 0.208
+            "recall_k128": 0.2096
           },
           {
             "R": 16,
             "basis_tau": 0.003,
             "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 3.155,
-            "rmse": 0.12015,
-            "recall_k128": 0.208
+            "land_bytes_per_px": 3.159,
+            "rmse": 0.12017,
+            "recall_k128": 0.1998
           },
           {
             "R": 16,
             "basis_tau": 0.001,
             "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 3.188,
-            "rmse": 0.12002,
-            "recall_k128": 0.2052
+            "land_bytes_per_px": 3.182,
+            "rmse": 0.12,
+            "recall_k128": 0.2068
           },
           {
             "R": 16,
             "basis_tau": 0.003,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 3.748,
+            "land_bytes_per_px": 3.749,
             "rmse": 0.11039,
-            "recall_k128": 0.2952
+            "recall_k128": 0.2996
           },
           {
             "R": 16,
             "basis_tau": 0.001,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 3.773,
-            "rmse": 0.11024,
-            "recall_k128": 0.297
+            "land_bytes_per_px": 3.772,
+            "rmse": 0.11023,
+            "recall_k128": 0.2986
           },
           {
             "R": 24,
             "basis_tau": 0.003,
             "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 4.205,
-            "rmse": 0.10948,
-            "recall_k128": 0.239
+            "land_bytes_per_px": 4.206,
+            "rmse": 0.1095,
+            "recall_k128": 0.2492
           },
           {
             "R": 24,
             "basis_tau": 0.001,
             "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 4.249,
-            "rmse": 0.10929,
-            "recall_k128": 0.236
+            "land_bytes_per_px": 4.246,
+            "rmse": 0.10931,
+            "recall_k128": 0.2392
           },
           {
             "R": 16,
@@ -4877,7 +5462,7 @@
             "dither": "auto",
             "land_bytes_per_px": 4.412,
             "rmse": 0.10539,
-            "recall_k128": 0.374
+            "recall_k128": 0.3736
           },
           {
             "R": 16,
@@ -4886,52 +5471,52 @@
             "dither": "auto",
             "land_bytes_per_px": 4.433,
             "rmse": 0.10522,
-            "recall_k128": 0.3814
+            "recall_k128": 0.375
           },
           {
             "R": 24,
             "basis_tau": 0.003,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 5.084,
-            "rmse": 0.09276,
-            "recall_k128": 0.3608
+            "land_bytes_per_px": 5.085,
+            "rmse": 0.09277,
+            "recall_k128": 0.3794
           },
           {
             "R": 24,
             "basis_tau": 0.001,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 5.123,
-            "rmse": 0.09256,
-            "recall_k128": 0.378
+            "land_bytes_per_px": 5.121,
+            "rmse": 0.09258,
+            "recall_k128": 0.372
           },
           {
             "R": 24,
             "basis_tau": 0.003,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 6.058,
+            "land_bytes_per_px": 6.062,
             "rmse": 0.08358,
-            "recall_k128": 0.4864
+            "recall_k128": 0.4848
           },
           {
             "R": 24,
             "basis_tau": 0.001,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 6.107,
+            "land_bytes_per_px": 6.105,
             "rmse": 0.08338,
-            "recall_k128": 0.4886
+            "recall_k128": 0.4858
           },
           {
             "R": 24,
             "basis_tau": 0.003,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 7.217,
+            "land_bytes_per_px": 7.22,
             "rmse": 0.07877,
-            "recall_k128": 0.5834
+            "recall_k128": 0.5754
           },
           {
             "R": 24,
@@ -4939,161 +5524,188 @@
             "tau": 0.1,
             "dither": "auto",
             "land_bytes_per_px": 7.256,
-            "rmse": 0.07855,
-            "recall_k128": 0.588
+            "rmse": 0.07856,
+            "recall_k128": 0.5758
           },
           {
             "R": 32,
             "basis_tau": 0.003,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 7.459,
-            "rmse": 0.07208,
-            "recall_k128": 0.538
+            "land_bytes_per_px": 7.461,
+            "rmse": 0.07209,
+            "recall_k128": 0.542
           },
           {
             "R": 32,
             "basis_tau": 0.001,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 7.504,
-            "rmse": 0.07186,
-            "recall_k128": 0.5386
+            "land_bytes_per_px": 7.515,
+            "rmse": 0.07187,
+            "recall_k128": 0.5304
           },
           {
             "R": 32,
             "basis_tau": 0.003,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 8.958,
+            "land_bytes_per_px": 8.955,
             "rmse": 0.06445,
-            "recall_k128": 0.637
+            "recall_k128": 0.6422
           },
           {
             "R": 32,
             "basis_tau": 0.001,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 9.007,
-            "rmse": 0.0642,
-            "recall_k128": 0.6458
+            "land_bytes_per_px": 9.01,
+            "rmse": 0.06421,
+            "recall_k128": 0.6462
           },
           {
             "R": 32,
             "basis_tau": 0.003,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 11.144,
+            "land_bytes_per_px": 11.143,
             "rmse": 0.06017,
-            "recall_k128": 0.7328
+            "recall_k128": 0.7356
           },
           {
             "R": 32,
             "basis_tau": 0.001,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 11.2,
+            "land_bytes_per_px": 11.197,
             "rmse": 0.05991,
-            "recall_k128": 0.7406
+            "recall_k128": 0.7298
           },
           {
             "R": 48,
             "basis_tau": 0.002,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 11.837,
-            "rmse": 0.05087,
-            "recall_k128": 0.6752
+            "land_bytes_per_px": 11.849,
+            "rmse": 0.05088,
+            "recall_k128": 0.6822
           },
           {
             "R": 48,
             "basis_tau": 0.001,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 11.891,
+            "land_bytes_per_px": 11.893,
             "rmse": 0.05078,
-            "recall_k128": 0.6706
+            "recall_k128": 0.6818
           },
           {
             "R": 64,
             "basis_tau": 0.002,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 14.024,
+            "land_bytes_per_px": 14.029,
             "rmse": 0.04709,
-            "recall_k128": 0.676
+            "recall_k128": 0.6746
           },
           {
             "R": 64,
             "basis_tau": 0.001,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 14.099,
-            "rmse": 0.04701,
-            "recall_k128": 0.6926
+            "land_bytes_per_px": 14.091,
+            "rmse": 0.04702,
+            "recall_k128": 0.6772
           },
           {
             "R": 48,
             "basis_tau": 0.002,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 14.915,
+            "land_bytes_per_px": 14.919,
             "rmse": 0.04228,
-            "recall_k128": 0.778
+            "recall_k128": 0.7796
           },
           {
             "R": 48,
             "basis_tau": 0.001,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 14.966,
+            "land_bytes_per_px": 14.965,
             "rmse": 0.04218,
-            "recall_k128": 0.7866
+            "recall_k128": 0.79
           },
           {
             "R": 64,
             "basis_tau": 0.002,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 17.978,
-            "rmse": 0.03392,
-            "recall_k128": 0.7864
+            "land_bytes_per_px": 17.979,
+            "rmse": 0.03393,
+            "recall_k128": 0.8002
           },
           {
             "R": 64,
             "basis_tau": 0.001,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 18.035,
+            "land_bytes_per_px": 18.034,
             "rmse": 0.03382,
-            "recall_k128": 0.7992
+            "recall_k128": 0.8012
           },
           {
             "R": 96,
             "basis_tau": 0.001,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 22.182,
+            "land_bytes_per_px": 22.179,
             "rmse": 0.03134,
-            "recall_k128": 0.7958
+            "recall_k128": 0.7936
           },
           {
             "R": 128,
             "basis_tau": 0.001,
             "tau": 0.048,
             "dither": "auto",
-            "land_bytes_per_px": 27.299,
+            "land_bytes_per_px": 27.294,
             "rmse": 0.02771,
-            "recall_k128": 0.8304
+            "recall_k128": 0.8414
           },
           {
             "R": 128,
             "basis_tau": 0.001,
             "tau": 0.025,
             "dither": "auto",
-            "land_bytes_per_px": 37.753,
-            "rmse": 0.01443,
-            "recall_k128": 0.9096
+            "land_bytes_per_px": 37.755,
+            "rmse": 0.01444,
+            "recall_k128": 0.9072
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.015,
+            "dither": "auto",
+            "land_bytes_per_px": 47.137,
+            "rmse": 0.00866,
+            "recall_k128": 0.9442
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.008,
+            "dither": "auto",
+            "land_bytes_per_px": 59.751,
+            "rmse": 0.00462,
+            "recall_k128": 0.9636
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.004,
+            "dither": "auto",
+            "land_bytes_per_px": 74.935,
+            "rmse": 0.00231,
+            "recall_k128": 0.9814
           }
         ],
         "pca_dith_recall": [
@@ -5102,35 +5714,26 @@
             "basis_tau": 0.003,
             "tau": 0.9,
             "dither": "auto",
-            "land_bytes_per_px": 1.081,
-            "rmse": 0.19644,
-            "recall_k128": 0.016
+            "land_bytes_per_px": 1.08,
+            "rmse": 0.19636,
+            "recall_k128": 0.0182
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.65,
             "dither": "auto",
-            "land_bytes_per_px": 1.301,
-            "rmse": 0.17467,
-            "recall_k128": 0.028
-          },
-          {
-            "R": 8,
-            "basis_tau": 0.001,
-            "tau": 0.65,
-            "dither": "auto",
-            "land_bytes_per_px": 1.316,
-            "rmse": 0.17453,
-            "recall_k128": 0.0298
+            "land_bytes_per_px": 1.303,
+            "rmse": 0.17464,
+            "recall_k128": 0.0342
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.45,
             "dither": "auto",
-            "land_bytes_per_px": 1.566,
-            "rmse": 0.161,
+            "land_bytes_per_px": 1.563,
+            "rmse": 0.16101,
             "recall_k128": 0.0614
           },
           {
@@ -5138,7 +5741,7 @@
             "basis_tau": 0.003,
             "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 1.818,
+            "land_bytes_per_px": 1.816,
             "rmse": 0.15438,
             "recall_k128": 0.0886
           },
@@ -5147,72 +5750,63 @@
             "basis_tau": 0.001,
             "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 1.828,
+            "land_bytes_per_px": 1.827,
             "rmse": 0.15427,
-            "recall_k128": 0.0958
+            "recall_k128": 0.0908
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 2.114,
+            "land_bytes_per_px": 2.115,
             "rmse": 0.15069,
-            "recall_k128": 0.126
-          },
-          {
-            "R": 8,
-            "basis_tau": 0.001,
-            "tau": 0.22,
-            "dither": "auto",
-            "land_bytes_per_px": 2.13,
-            "rmse": 0.15058,
-            "recall_k128": 0.1284
+            "recall_k128": 0.1306
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 2.487,
+            "land_bytes_per_px": 2.486,
             "rmse": 0.14888,
-            "recall_k128": 0.1454
-          },
-          {
-            "R": 8,
-            "basis_tau": 0.001,
-            "tau": 0.15,
-            "dither": "auto",
-            "land_bytes_per_px": 2.5,
-            "rmse": 0.14877,
-            "recall_k128": 0.1482
+            "recall_k128": 0.1452
           },
           {
             "R": 12,
-            "basis_tau": 0.001,
+            "basis_tau": 0.003,
             "tau": 0.32,
             "dither": "auto",
-            "land_bytes_per_px": 2.543,
-            "rmse": 0.13279,
-            "recall_k128": 0.1486
+            "land_bytes_per_px": 2.531,
+            "rmse": 0.13293,
+            "recall_k128": 0.1546
           },
           {
             "R": 8,
             "basis_tau": 0.003,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 2.943,
+            "land_bytes_per_px": 2.942,
             "rmse": 0.14801,
             "recall_k128": 0.1654
+          },
+          {
+            "R": 8,
+            "basis_tau": 0.001,
+            "tau": 0.1,
+            "dither": "auto",
+            "land_bytes_per_px": 2.957,
+            "rmse": 0.14789,
+            "recall_k128": 0.1662
           },
           {
             "R": 12,
             "basis_tau": 0.003,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 2.971,
-            "rmse": 0.1264,
-            "recall_k128": 0.2112
+            "land_bytes_per_px": 2.969,
+            "rmse": 0.12641,
+            "recall_k128": 0.212
           },
           {
             "R": 12,
@@ -5221,34 +5815,16 @@
             "dither": "auto",
             "land_bytes_per_px": 3.48,
             "rmse": 0.12317,
-            "recall_k128": 0.2486
-          },
-          {
-            "R": 12,
-            "basis_tau": 0.001,
-            "tau": 0.15,
-            "dither": "auto",
-            "land_bytes_per_px": 3.503,
-            "rmse": 0.12303,
-            "recall_k128": 0.2586
+            "recall_k128": 0.2552
           },
           {
             "R": 16,
             "basis_tau": 0.003,
             "tau": 0.22,
             "dither": "auto",
-            "land_bytes_per_px": 3.748,
+            "land_bytes_per_px": 3.749,
             "rmse": 0.11039,
-            "recall_k128": 0.2952
-          },
-          {
-            "R": 16,
-            "basis_tau": 0.001,
-            "tau": 0.22,
-            "dither": "auto",
-            "land_bytes_per_px": 3.773,
-            "rmse": 0.11024,
-            "recall_k128": 0.297
+            "recall_k128": 0.2996
           },
           {
             "R": 16,
@@ -5257,7 +5833,7 @@
             "dither": "auto",
             "land_bytes_per_px": 4.412,
             "rmse": 0.10539,
-            "recall_k128": 0.374
+            "recall_k128": 0.3736
           },
           {
             "R": 16,
@@ -5266,52 +5842,61 @@
             "dither": "auto",
             "land_bytes_per_px": 4.433,
             "rmse": 0.10522,
-            "recall_k128": 0.3814
+            "recall_k128": 0.375
+          },
+          {
+            "R": 24,
+            "basis_tau": 0.003,
+            "tau": 0.22,
+            "dither": "auto",
+            "land_bytes_per_px": 5.085,
+            "rmse": 0.09277,
+            "recall_k128": 0.3794
           },
           {
             "R": 16,
             "basis_tau": 0.003,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 5.238,
+            "land_bytes_per_px": 5.237,
             "rmse": 0.10289,
-            "recall_k128": 0.437
+            "recall_k128": 0.421
           },
           {
             "R": 16,
             "basis_tau": 0.001,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 5.264,
+            "land_bytes_per_px": 5.262,
             "rmse": 0.10272,
-            "recall_k128": 0.4412
+            "recall_k128": 0.435
           },
           {
             "R": 24,
             "basis_tau": 0.003,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 6.058,
+            "land_bytes_per_px": 6.062,
             "rmse": 0.08358,
-            "recall_k128": 0.4864
+            "recall_k128": 0.4848
           },
           {
             "R": 24,
             "basis_tau": 0.001,
             "tau": 0.15,
             "dither": "auto",
-            "land_bytes_per_px": 6.107,
+            "land_bytes_per_px": 6.105,
             "rmse": 0.08338,
-            "recall_k128": 0.4886
+            "recall_k128": 0.4858
           },
           {
             "R": 24,
             "basis_tau": 0.003,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 7.217,
+            "land_bytes_per_px": 7.22,
             "rmse": 0.07877,
-            "recall_k128": 0.5834
+            "recall_k128": 0.5754
           },
           {
             "R": 24,
@@ -5319,92 +5904,470 @@
             "tau": 0.1,
             "dither": "auto",
             "land_bytes_per_px": 7.256,
-            "rmse": 0.07855,
-            "recall_k128": 0.588
+            "rmse": 0.07856,
+            "recall_k128": 0.5758
           },
           {
             "R": 24,
             "basis_tau": 0.003,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 8.948,
+            "land_bytes_per_px": 8.949,
             "rmse": 0.07618,
             "recall_k128": 0.641
+          },
+          {
+            "R": 32,
+            "basis_tau": 0.003,
+            "tau": 0.1,
+            "dither": "auto",
+            "land_bytes_per_px": 8.955,
+            "rmse": 0.06445,
+            "recall_k128": 0.6422
           },
           {
             "R": 32,
             "basis_tau": 0.001,
             "tau": 0.1,
             "dither": "auto",
-            "land_bytes_per_px": 9.007,
-            "rmse": 0.0642,
-            "recall_k128": 0.6458
+            "land_bytes_per_px": 9.01,
+            "rmse": 0.06421,
+            "recall_k128": 0.6462
           },
           {
             "R": 32,
             "basis_tau": 0.003,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 11.144,
+            "land_bytes_per_px": 11.143,
             "rmse": 0.06017,
-            "recall_k128": 0.7328
-          },
-          {
-            "R": 32,
-            "basis_tau": 0.001,
-            "tau": 0.06,
-            "dither": "auto",
-            "land_bytes_per_px": 11.2,
-            "rmse": 0.05991,
-            "recall_k128": 0.7406
+            "recall_k128": 0.7356
           },
           {
             "R": 48,
             "basis_tau": 0.002,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 14.915,
+            "land_bytes_per_px": 14.919,
             "rmse": 0.04228,
-            "recall_k128": 0.778
+            "recall_k128": 0.7796
           },
           {
             "R": 48,
             "basis_tau": 0.001,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 14.966,
+            "land_bytes_per_px": 14.965,
             "rmse": 0.04218,
-            "recall_k128": 0.7866
+            "recall_k128": 0.79
+          },
+          {
+            "R": 64,
+            "basis_tau": 0.002,
+            "tau": 0.06,
+            "dither": "auto",
+            "land_bytes_per_px": 17.979,
+            "rmse": 0.03393,
+            "recall_k128": 0.8002
           },
           {
             "R": 64,
             "basis_tau": 0.001,
             "tau": 0.06,
             "dither": "auto",
-            "land_bytes_per_px": 18.035,
+            "land_bytes_per_px": 18.034,
             "rmse": 0.03382,
-            "recall_k128": 0.7992
+            "recall_k128": 0.8012
           },
           {
             "R": 128,
             "basis_tau": 0.001,
             "tau": 0.048,
             "dither": "auto",
-            "land_bytes_per_px": 27.299,
+            "land_bytes_per_px": 27.294,
             "rmse": 0.02771,
-            "recall_k128": 0.8304
+            "recall_k128": 0.8414
           },
           {
             "R": 128,
             "basis_tau": 0.001,
             "tau": 0.025,
             "dither": "auto",
-            "land_bytes_per_px": 37.753,
-            "rmse": 0.01443,
-            "recall_k128": 0.9096
+            "land_bytes_per_px": 37.755,
+            "rmse": 0.01444,
+            "recall_k128": 0.9072
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.015,
+            "dither": "auto",
+            "land_bytes_per_px": 47.137,
+            "rmse": 0.00866,
+            "recall_k128": 0.9442
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.008,
+            "dither": "auto",
+            "land_bytes_per_px": 59.751,
+            "rmse": 0.00462,
+            "recall_k128": 0.9636
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.0002,
+            "tau": 0.008,
+            "dither": "auto",
+            "land_bytes_per_px": 60.009,
+            "rmse": 0.00462,
+            "recall_k128": 0.968
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.004,
+            "dither": "auto",
+            "land_bytes_per_px": 74.935,
+            "rmse": 0.00231,
+            "recall_k128": 0.9814
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.0002,
+            "tau": 0.004,
+            "dither": "auto",
+            "land_bytes_per_px": 75.181,
+            "rmse": 0.00231,
+            "recall_k128": 0.982
           }
         ],
         "pca_undith_rmse": [
+          {
+            "R": 1,
+            "basis_tau": 0.01,
+            "tau": 2.5,
+            "dither": "none",
+            "land_bytes_per_px": 0.095,
+            "rmse": 0.29767,
+            "recall_k128": 0.0016
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.003,
+            "tau": 2.5,
+            "dither": "none",
+            "land_bytes_per_px": 0.096,
+            "rmse": 0.29727,
+            "recall_k128": 0.0006
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.01,
+            "tau": 1.75,
+            "dither": "none",
+            "land_bytes_per_px": 0.109,
+            "rmse": 0.28032,
+            "recall_k128": 0.0014
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.005,
+            "tau": 1.75,
+            "dither": "none",
+            "land_bytes_per_px": 0.11,
+            "rmse": 0.28001,
+            "recall_k128": 0.0014
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.003,
+            "tau": 1.75,
+            "dither": "none",
+            "land_bytes_per_px": 0.111,
+            "rmse": 0.27991,
+            "recall_k128": 0.0008
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.01,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.132,
+            "rmse": 0.27264,
+            "recall_k128": 0.0008
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.005,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.133,
+            "rmse": 0.27237,
+            "recall_k128": 0.0008
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.003,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.134,
+            "rmse": 0.27227,
+            "recall_k128": 0.0016
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.01,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.162,
+            "rmse": 0.2694,
+            "recall_k128": 0.0016
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.005,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.163,
+            "rmse": 0.2691,
+            "recall_k128": 0.0018
+          },
+          {
+            "R": 1,
+            "basis_tau": 0.003,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.164,
+            "rmse": 0.26902,
+            "recall_k128": 0.001
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.01,
+            "tau": 1.75,
+            "dither": "none",
+            "land_bytes_per_px": 0.169,
+            "rmse": 0.25604,
+            "recall_k128": 0.001
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.005,
+            "tau": 1.75,
+            "dither": "none",
+            "land_bytes_per_px": 0.17,
+            "rmse": 0.25562,
+            "recall_k128": 0.0014
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.003,
+            "tau": 1.75,
+            "dither": "none",
+            "land_bytes_per_px": 0.172,
+            "rmse": 0.25542,
+            "recall_k128": 0.001
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.01,
+            "tau": 1.75,
+            "dither": "none",
+            "land_bytes_per_px": 0.213,
+            "rmse": 0.24961,
+            "recall_k128": 0.0036
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.01,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.215,
+            "rmse": 0.24212,
+            "recall_k128": 0.0012
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.005,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.217,
+            "rmse": 0.24168,
+            "recall_k128": 0.0012
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.003,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.218,
+            "rmse": 0.24151,
+            "recall_k128": 0.0024
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.01,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.272,
+            "rmse": 0.23501,
+            "recall_k128": 0.0036
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.005,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.274,
+            "rmse": 0.23453,
+            "recall_k128": 0.0026
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.003,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.276,
+            "rmse": 0.23439,
+            "recall_k128": 0.0028
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.01,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.295,
+            "rmse": 0.23116,
+            "recall_k128": 0.0042
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.005,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.297,
+            "rmse": 0.23065,
+            "recall_k128": 0.0022
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.003,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.3,
+            "rmse": 0.23045,
+            "recall_k128": 0.0032
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.005,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.33,
+            "rmse": 0.23011,
+            "recall_k128": 0.0036
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.003,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.333,
+            "rmse": 0.23,
+            "recall_k128": 0.0022
+          },
+          {
+            "R": 4,
+            "basis_tau": 0.01,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.369,
+            "rmse": 0.22575,
+            "recall_k128": 0.005
+          },
+          {
+            "R": 4,
+            "basis_tau": 0.005,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.372,
+            "rmse": 0.22521,
+            "recall_k128": 0.0054
+          },
+          {
+            "R": 4,
+            "basis_tau": 0.003,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.375,
+            "rmse": 0.22499,
+            "recall_k128": 0.0032
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.01,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.388,
+            "rmse": 0.22018,
+            "recall_k128": 0.0056
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.005,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.391,
+            "rmse": 0.21961,
+            "recall_k128": 0.0054
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.003,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.393,
+            "rmse": 0.21943,
+            "recall_k128": 0.0082
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.01,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.476,
+            "rmse": 0.21315,
+            "recall_k128": 0.0114
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.005,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.479,
+            "rmse": 0.21255,
+            "recall_k128": 0.009
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.003,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.483,
+            "rmse": 0.21241,
+            "recall_k128": 0.012
+          },
+          {
+            "R": 4,
+            "basis_tau": 0.01,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.504,
+            "rmse": 0.2115,
+            "recall_k128": 0.009
+          },
           {
             "R": 4,
             "basis_tau": 0.005,
@@ -5424,13 +6387,40 @@
             "recall_k128": 0.0108
           },
           {
-            "R": 4,
-            "basis_tau": 0.001,
-            "tau": 0.9,
+            "R": 3,
+            "basis_tau": 0.01,
+            "tau": 0.45,
             "dither": "none",
-            "land_bytes_per_px": 0.519,
-            "rmse": 0.21062,
-            "recall_k128": 0.0116
+            "land_bytes_per_px": 0.582,
+            "rmse": 0.20909,
+            "recall_k128": 0.0146
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.005,
+            "tau": 0.45,
+            "dither": "none",
+            "land_bytes_per_px": 0.586,
+            "rmse": 0.20849,
+            "recall_k128": 0.0156
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.003,
+            "tau": 0.45,
+            "dither": "none",
+            "land_bytes_per_px": 0.588,
+            "rmse": 0.20835,
+            "recall_k128": 0.0168
+          },
+          {
+            "R": 4,
+            "basis_tau": 0.01,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.634,
+            "rmse": 0.20192,
+            "recall_k128": 0.0146
           },
           {
             "R": 4,
@@ -5449,15 +6439,6 @@
             "land_bytes_per_px": 0.641,
             "rmse": 0.20108,
             "recall_k128": 0.0166
-          },
-          {
-            "R": 4,
-            "basis_tau": 0.001,
-            "tau": 0.65,
-            "dither": "none",
-            "land_bytes_per_px": 0.648,
-            "rmse": 0.20101,
-            "recall_k128": 0.0148
           },
           {
             "R": 6,
@@ -5488,6 +6469,15 @@
           },
           {
             "R": 4,
+            "basis_tau": 0.01,
+            "tau": 0.45,
+            "dither": "none",
+            "land_bytes_per_px": 0.776,
+            "rmse": 0.19613,
+            "recall_k128": 0.0244
+          },
+          {
+            "R": 4,
             "basis_tau": 0.005,
             "tau": 0.45,
             "dither": "none",
@@ -5503,15 +6493,6 @@
             "land_bytes_per_px": 0.783,
             "rmse": 0.1953,
             "recall_k128": 0.0234
-          },
-          {
-            "R": 4,
-            "basis_tau": 0.001,
-            "tau": 0.45,
-            "dither": "none",
-            "land_bytes_per_px": 0.789,
-            "rmse": 0.19522,
-            "recall_k128": 0.0242
           },
           {
             "R": 8,
@@ -6358,44 +7339,161 @@
             "land_bytes_per_px": 36.12,
             "rmse": 0.01395,
             "recall_k128": 0.9086
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.015,
+            "dither": "none",
+            "land_bytes_per_px": 46.45,
+            "rmse": 0.00861,
+            "recall_k128": 0.9394
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.008,
+            "dither": "none",
+            "land_bytes_per_px": 59.595,
+            "rmse": 0.00462,
+            "recall_k128": 0.9686
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.004,
+            "dither": "none",
+            "land_bytes_per_px": 74.886,
+            "rmse": 0.00231,
+            "recall_k128": 0.9846
           }
         ],
         "pca_undith_recall": [
           {
-            "R": 4,
-            "basis_tau": 0.005,
-            "tau": 0.9,
+            "R": 1,
+            "basis_tau": 0.01,
+            "tau": 2.5,
             "dither": "none",
-            "land_bytes_per_px": 0.51,
-            "rmse": 0.21087,
-            "recall_k128": 0.0114
+            "land_bytes_per_px": 0.095,
+            "rmse": 0.29767,
+            "recall_k128": 0.0016
+          },
+          {
+            "R": 2,
+            "basis_tau": 0.01,
+            "tau": 2.5,
+            "dither": "none",
+            "land_bytes_per_px": 0.131,
+            "rmse": 0.2824,
+            "recall_k128": 0.0022
           },
           {
             "R": 4,
-            "basis_tau": 0.001,
-            "tau": 0.9,
-            "dither": "none",
-            "land_bytes_per_px": 0.519,
-            "rmse": 0.21062,
-            "recall_k128": 0.0116
-          },
-          {
-            "R": 4,
             "basis_tau": 0.005,
-            "tau": 0.65,
+            "tau": 2.5,
             "dither": "none",
-            "land_bytes_per_px": 0.637,
-            "rmse": 0.20123,
-            "recall_k128": 0.0154
+            "land_bytes_per_px": 0.167,
+            "rmse": 0.27899,
+            "recall_k128": 0.0024
           },
           {
             "R": 4,
             "basis_tau": 0.003,
+            "tau": 2.5,
+            "dither": "none",
+            "land_bytes_per_px": 0.17,
+            "rmse": 0.27865,
+            "recall_k128": 0.004
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.01,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.295,
+            "rmse": 0.23116,
+            "recall_k128": 0.0042
+          },
+          {
+            "R": 4,
+            "basis_tau": 0.01,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.369,
+            "rmse": 0.22575,
+            "recall_k128": 0.005
+          },
+          {
+            "R": 4,
+            "basis_tau": 0.005,
+            "tau": 1.25,
+            "dither": "none",
+            "land_bytes_per_px": 0.372,
+            "rmse": 0.22521,
+            "recall_k128": 0.0054
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.01,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.388,
+            "rmse": 0.22018,
+            "recall_k128": 0.0056
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.003,
+            "tau": 0.9,
+            "dither": "none",
+            "land_bytes_per_px": 0.393,
+            "rmse": 0.21943,
+            "recall_k128": 0.0082
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.01,
             "tau": 0.65,
             "dither": "none",
-            "land_bytes_per_px": 0.641,
-            "rmse": 0.20108,
-            "recall_k128": 0.0166
+            "land_bytes_per_px": 0.476,
+            "rmse": 0.21315,
+            "recall_k128": 0.0114
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.003,
+            "tau": 0.65,
+            "dither": "none",
+            "land_bytes_per_px": 0.483,
+            "rmse": 0.21241,
+            "recall_k128": 0.012
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.01,
+            "tau": 0.45,
+            "dither": "none",
+            "land_bytes_per_px": 0.582,
+            "rmse": 0.20909,
+            "recall_k128": 0.0146
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.005,
+            "tau": 0.45,
+            "dither": "none",
+            "land_bytes_per_px": 0.586,
+            "rmse": 0.20849,
+            "recall_k128": 0.0156
+          },
+          {
+            "R": 3,
+            "basis_tau": 0.003,
+            "tau": 0.45,
+            "dither": "none",
+            "land_bytes_per_px": 0.588,
+            "rmse": 0.20835,
+            "recall_k128": 0.0168
           },
           {
             "R": 6,
@@ -6417,30 +7515,12 @@
           },
           {
             "R": 4,
-            "basis_tau": 0.005,
+            "basis_tau": 0.01,
             "tau": 0.45,
             "dither": "none",
-            "land_bytes_per_px": 0.78,
-            "rmse": 0.19545,
-            "recall_k128": 0.0224
-          },
-          {
-            "R": 4,
-            "basis_tau": 0.003,
-            "tau": 0.45,
-            "dither": "none",
-            "land_bytes_per_px": 0.783,
-            "rmse": 0.1953,
-            "recall_k128": 0.0234
-          },
-          {
-            "R": 4,
-            "basis_tau": 0.001,
-            "tau": 0.45,
-            "dither": "none",
-            "land_bytes_per_px": 0.789,
-            "rmse": 0.19522,
-            "recall_k128": 0.0242
+            "land_bytes_per_px": 0.776,
+            "rmse": 0.19613,
+            "recall_k128": 0.0244
           },
           {
             "R": 8,
@@ -6470,33 +7550,6 @@
             "recall_k128": 0.0342
           },
           {
-            "R": 4,
-            "basis_tau": 0.005,
-            "tau": 0.32,
-            "dither": "none",
-            "land_bytes_per_px": 0.919,
-            "rmse": 0.19277,
-            "recall_k128": 0.0346
-          },
-          {
-            "R": 4,
-            "basis_tau": 0.005,
-            "tau": 0.22,
-            "dither": "none",
-            "land_bytes_per_px": 1.09,
-            "rmse": 0.1913,
-            "recall_k128": 0.0408
-          },
-          {
-            "R": 4,
-            "basis_tau": 0.001,
-            "tau": 0.22,
-            "dither": "none",
-            "land_bytes_per_px": 1.1,
-            "rmse": 0.19108,
-            "recall_k128": 0.041
-          },
-          {
             "R": 6,
             "basis_tau": 0.005,
             "tau": 0.45,
@@ -6522,15 +7575,6 @@
             "land_bytes_per_px": 1.139,
             "rmse": 0.17401,
             "recall_k128": 0.0454
-          },
-          {
-            "R": 4,
-            "basis_tau": 0.005,
-            "tau": 0.15,
-            "dither": "none",
-            "land_bytes_per_px": 1.289,
-            "rmse": 0.19059,
-            "recall_k128": 0.0458
           },
           {
             "R": 6,
@@ -6918,6 +7962,51 @@
             "land_bytes_per_px": 36.12,
             "rmse": 0.01395,
             "recall_k128": 0.9086
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.015,
+            "dither": "none",
+            "land_bytes_per_px": 46.45,
+            "rmse": 0.00861,
+            "recall_k128": 0.9394
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.0002,
+            "tau": 0.015,
+            "dither": "none",
+            "land_bytes_per_px": 46.671,
+            "rmse": 0.0086,
+            "recall_k128": 0.9406
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.008,
+            "dither": "none",
+            "land_bytes_per_px": 59.595,
+            "rmse": 0.00462,
+            "recall_k128": 0.9686
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.0002,
+            "tau": 0.008,
+            "dither": "none",
+            "land_bytes_per_px": 59.848,
+            "rmse": 0.00462,
+            "recall_k128": 0.9692
+          },
+          {
+            "R": 128,
+            "basis_tau": 0.001,
+            "tau": 0.004,
+            "dither": "none",
+            "land_bytes_per_px": 74.886,
+            "rmse": 0.00231,
+            "recall_k128": 0.9846
           }
         ],
         "rvq_rmse": [

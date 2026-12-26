@@ -6,6 +6,13 @@ On the `main` branch, `paper/main.tex` and `paper/main.pdf` are written **from s
 
 ---
 
+## v1.10 — Working Draft (`LPCodec v2.0.4`, Post-`v1.9` Updates)
+
+- **Extended TESSERA v2 Regime 3 undithered `Chunk-PCA 1×128² + LPCodec2` down to `0.094 B/px` (`R = 1..128`; `scripts/exp_tessera_pareto_regimes.py`, `scripts/update_tessera_lpcodecd_study.py`, `docs/experiments/tessera_v2_case_study.md`, `paper/main.tex` §8):**
+  - Extended the out-of-sample `Bavaria` and `Lake Garda / Alps` `Chunk-PCA 1×128²` search down to `R in {1, 2, 3}` (`basis_tau = 1e-2..2e-4`, `tau = 2.50..0.004`), keeping the exact `1 × 128 × 128` 3-array `pca:` Zarr Group (`pca_mean` lossless + `pca_basis` + `scores`, `0.033–0.049 B/px` basis+mean overhead at `R = 1..4`) unchanged so `Regime 3` spans `0.094–77.5 B/px` on `WI` (`0.118–77.3 B/px` on `CA`)—below `RVQ`'s `0.212 B/px` floor and `FAISS PQ`'s `0.340 B/px` floor—and evaluated locked `RVQ`/`PQ` Pareto schedules on `CA Delta` as well.
+
+---
+
 ## v1.9 — December 26, 2026 (`LPCodec v2.0.4`, Addressing Official Review `2388` on `v1.8`)
 
 - **Revisions addressing aiXiv Official Review `2388` (`v1.8`) & full-review PDF size/length compliance (`paper/main.tex`, `paper/appendix_corpus.tex`, `scripts/render_paper_appendix.py`):**

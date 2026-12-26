@@ -252,7 +252,7 @@ def _draw_ec_panel_a(ax1: plt.Axes, ec_summary: dict[str, Any], *, standalone: b
     ax1.set_xticks(x)
     ax1.set_xticklabels([lbl for lbl, _, _ in ll_items], rotation=26, ha="right", fontsize=8.8 if standalone else 7.9)
     ax1.set_ylim(0, max(max(dis_vals), max(all_vals)) * 1.24)
-    ax1.set_ylabel("Equal-Corpus Compression Ratio (× — up is better)", fontsize=9.3 if standalone else 8.8)
+    ax1.set_ylabel("Equal-Corpus Compression Ratio (× — higher is better)", fontsize=9.3 if standalone else 8.8)
     ax1.set_title(
         "External earth-compress/benchmark — Lossless Compression (0 Post-Freeze Tuning)"
         if standalone
@@ -295,7 +295,7 @@ def _draw_ec_panel_b(ax2: plt.Axes, ec_summary: dict[str, Any], *, standalone: b
     ax2.set_xticks(x2)
     ax2.set_xticklabels([lbl.replace("\n", " ") for lbl, _, _ in nl_items], rotation=26, ha="right", fontsize=8.5 if standalone else 7.4)
     ax2.set_ylim(0, max(max(v_dis), max(v_all)) * 1.27)
-    ax2.set_ylabel("Equal-Corpus Compression Ratio (× — up is better)", fontsize=9.3 if standalone else 8.8)
+    ax2.set_ylabel("Equal-Corpus Compression Ratio (× — higher is better)", fontsize=9.3 if standalone else 8.8)
     ax2.set_title(
         "External earth-compress/benchmark — Near-Lossless Matched Budget (Clean/Total)"
         if standalone
@@ -362,8 +362,8 @@ def _draw_ec_panel_c(ax3: plt.Axes, ec_summary: dict[str, Any], v_dis: list[floa
     ax3.axvline(0.0, color="#10b981", ls=":", lw=1.1)
     ax3.set_xlim(-0.008, 0.165)
     ax3.set_ylim(2.4, max(v_dis) * 1.18)
-    ax3.set_xlabel("Mean Spatial Error Autocorrelation |lag-1| (left → 0 = white)", fontsize=9.3 if standalone else 8.8)
-    ax3.set_ylabel("Mission-Disjoint Equal-Corpus Ratio (× — up is better)", fontsize=9.3 if standalone else 8.8)
+    ax3.set_xlabel("Mean Spatial Error Autocorrelation |lag-1| (closer to 0 = white)", fontsize=9.3 if standalone else 8.8)
+    ax3.set_ylabel("Mission-Disjoint Equal-Corpus Ratio (× — higher is better)", fontsize=9.3 if standalone else 8.8)
     ax3.set_title(
         "Error Autocorrelation vs. Ratio (* = breaks promise)"
         if standalone
@@ -430,7 +430,7 @@ def _draw_ne_panel_a(ax1: plt.Axes, part_b: dict[str, Any], *, standalone: bool 
     ax1.set_ylim(0.85, 240.0)
     ax1.set_xticks(x)
     ax1.set_xticklabels(short_names, rotation=32, ha="right", fontsize=8.4 if standalone else 7.6)
-    ax1.set_ylabel("Compression Ratio (log scale — up is better)", fontsize=9.3 if standalone else 8.7)
+    ax1.set_ylabel("Compression Ratio (log scale — higher is better)", fontsize=9.3 if standalone else 8.7)
     ax1.set_title(
         "Unseen Non-Earth Datasets: LPCodec2 Across Instrument-Noise Tiers (0 Violations)"
         if standalone
@@ -478,7 +478,7 @@ def _draw_ne_panel_b(ax2: plt.Axes, part_b: dict[str, Any], combined_13: dict[st
     ax2.set_xticks(xb)
     ax2.set_xticklabels([b[0] for b in bars], rotation=24, ha="right", fontsize=8.2 if standalone else 7.2)
     ax2.set_ylim(0, max(vb) * 1.18)
-    ax2.set_ylabel("8-Stratum Non-Earth Volume-Weighted CR (× — up is better)", fontsize=9.3 if standalone else 8.7)
+    ax2.set_ylabel("8-Stratum Non-Earth Volume-Weighted CR (× — higher is better)", fontsize=9.3 if standalone else 8.7)
     c_lpc = combined_13["lpcodec"]["global_vol_cr"]
     c_zst = combined_13["zstd_c3"]["global_vol_cr"]
     ax2.set_title(

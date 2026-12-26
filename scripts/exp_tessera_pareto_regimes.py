@@ -10,7 +10,7 @@ so that evaluation on `WI Driftless` and `CA Delta` has zero hyperparameter tuni
      - Joint `(K, tau)` Matryoshka-prefix + tolerance grid (`K in {8..128}`, `dither in {"auto", "none"}`)
   2. `Chunk-Local PCA 1x128x128 + LPCodec2` (`3`-array Zarr Group, exact `pinv(B_dec)`):
      - Strict full-rank uncorrelated white-error (`R=128`, `dither="auto"`)
-     - Joint `(R, basis_tau, tau)` rank + tolerance grid (`R in {4..128}`, `dither in {"auto", "none"}`)
+     - Joint `(R, basis_tau, tau)` rank + tolerance grid (`R in {1..128}`, `dither in {"auto", "none"}`)
   3. Vector Quantization (`RVQ / Tessera-VQ` and `FAISS PQ`):
      - `RVQ` over `(tile_p in {64, 128, 256, 512}, stages S in {1..44}, k1 in {20, 256})`
      - `PQ` over `(tile_p in {256, 512}, subspaces M in {1, 2, 4, 8, 16, 32, 64}, k in {64, 256})`
@@ -71,7 +71,7 @@ def eval_direct_grid(emb: np.ndarray, valid: np.ndarray, prep: Any) -> dict[str,
     for dmode in ("auto", "none"):
         for k_pre in (8, 12, 16, 24, 32, 48, 64, 96, 128):
             taus = (
-                (0.015, 0.025, 0.048, 0.075, 0.10, 0.14, 0.20, 0.28, 0.40, 0.55)
+                (0.004, 0.008, 0.015, 0.025, 0.048, 0.075, 0.10, 0.14, 0.20, 0.28, 0.40, 0.55)
                 if k_pre == 128
                 else (0.048, 0.075, 0.10, 0.14, 0.20, 0.28, 0.40)
             )
@@ -92,9 +92,10 @@ def eval_direct_grid(emb: np.ndarray, valid: np.ndarray, prep: Any) -> dict[str,
                             subchunk_shape=[1, 64, 64],
                             dither=dmode,
                             preserve_zero_in_lossy=False,
+                            num_threads=1,
                         )
                         tot += len(eb)
-                        rec[r0 : r0 + 128, c0 : c0 + 128, :k_pre] = lpcodec.decode(eb).transpose(1, 2, 0)
+                        rec[r0 : r0 + 128, c0 : c0 + 128, :k_pre] = lpcodec.decode(eb, num_threads=1).transpose(1, 2, 0)
                 diff = rec[valid] - emb[valid]
                 rmse = float(np.sqrt(np.mean(diff * diff)))
                 r10 = float(loc.eval_nonlocal_recall10(rec, prep))
@@ -133,100 +134,137 @@ def eval_pca_grid(emb: np.ndarray, valid: np.ndarray, prep: Any) -> dict[str, li
                 q_full = np.eye(D, dtype=np.float64)
             blocks.append((r0, c0, v_sub, fv, mu_d, len(mu_b), q_full.astype(np.float32)))
 
-    out: dict[str, list[dict[str, Any]]] = {"auto": [], "none": []}
+    from concurrent.futures import ThreadPoolExecutor
+
+    jobs: list[tuple[str, int, float]] = []
     for dmode in ("auto", "none"):
-        r_candidates = (8, 12, 16, 24, 32, 48, 64, 96, 128) if dmode == "auto" else (4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128)
+        r_candidates = (
+            (8, 12, 16, 24, 32, 48, 64, 96, 128)
+            if dmode == "auto"
+            else (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128)
+        )
         for r_comp in r_candidates:
-            btaus = (1e-3, 3e-3, 5e-3) if r_comp <= 32 else ((1e-3, 2e-3) if r_comp <= 64 else (1e-3,))
+            if r_comp <= 4:
+                btaus = (3e-3, 5e-3, 1e-2)
+            elif r_comp <= 32:
+                btaus = (1e-3, 3e-3, 5e-3)
+            elif r_comp <= 64:
+                btaus = (1e-3, 2e-3)
+            else:
+                btaus = (2e-4, 1e-3) if r_comp == 128 else (1e-3,)
             for btau in btaus:
                 if dmode == "auto" and btau > 3e-3:
                     continue
-                encoded_bases = []
-                for r0, c0, v_sub, fv, mu_d, mu_len, q_full in blocks:
-                    q_sub = q_full[:r_comp]
-                    bb = lpcodec.encode(
-                        q_sub,
+                jobs.append((dmode, r_comp, btau))
+
+    def _run_job(job: tuple[str, int, float]) -> tuple[str, list[dict[str, Any]]]:
+        dmode, r_comp, btau = job
+        encoded_bases = []
+        for r0, c0, v_sub, fv, mu_d, mu_len, q_full in blocks:
+            q_sub = q_full[:r_comp]
+            bb = lpcodec.encode(
+                q_sub,
+                tolerance=Tolerance.absolute(float(btau)),
+                dither=Dither.none(),
+                preserve_zero_in_lossy=True,
+                num_threads=1,
+            )
+            bd = lpcodec.decode(bb, num_threads=1).astype(np.float64)
+            binv = np.linalg.pinv(bd, rcond=1e-4)
+            proj_v = (fv - mu_d) @ binv
+            sc_blk = np.full((r_comp, 128, 128), np.nan, dtype=np.float32)
+            sc_blk[:, v_sub] = proj_v.T.astype(np.float32)
+            encoded_bases.append((r0, c0, v_sub, fv, mu_d, mu_len, q_sub, len(bb), bd, sc_blk))
+
+        if r_comp == 128:
+            taus = (0.004, 0.008, 0.015, 0.025, 0.048, 0.075, 0.10, 0.15, 0.22, 0.32, 0.45, 0.65)
+        elif r_comp <= 4:
+            taus = (0.45, 0.65, 0.90, 1.25, 1.75, 2.50)
+        else:
+            taus = (0.06, 0.10, 0.15, 0.22, 0.32, 0.45, 0.65, 0.90)
+
+        job_pts: list[dict[str, Any]] = []
+        for tau in taus:
+            if r_comp == 128 and btau < 1e-3 and tau > 0.015:
+                continue
+            tot = 0
+            rec = np.full_like(emb, np.nan)
+            for r0, c0, v_sub, fv, mu_d, mu_len, q_sub, b_len, bd, sc_blk in encoded_bases:
+                if dmode == "none":
+                    finite_sc = np.where(np.isfinite(sc_blk), np.abs(sc_blk), 0.0)
+                    act = np.any(finite_sc >= tau, axis=(1, 2))
+                    r_act = int(np.max(np.where(act)[0]) + 1) if np.any(act) else 0
+                else:
+                    r_act = r_comp
+
+                if r_act == 0:
+                    tot += mu_len
+                    blk_rec = np.full((128, 128, D), np.nan, dtype=np.float32)
+                    blk_rec[v_sub] = mu_d.astype(np.float32)
+                    rec[r0 : r0 + 128, c0 : c0 + 128] = blk_rec
+                    continue
+
+                if r_act < r_comp:
+                    q_pruned = q_sub.copy()
+                    q_pruned[r_act:, :] = 0.0
+                    bb_p = lpcodec.encode(
+                        q_pruned,
                         tolerance=Tolerance.absolute(float(btau)),
                         dither=Dither.none(),
                         preserve_zero_in_lossy=True,
+                        num_threads=1,
                     )
-                    bd = lpcodec.decode(bb).astype(np.float64)
-                    binv = np.linalg.pinv(bd, rcond=1e-4)
-                    proj_v = (fv - mu_d) @ binv
-                    sc_blk = np.full((r_comp, 128, 128), np.nan, dtype=np.float32)
-                    sc_blk[:, v_sub] = proj_v.T.astype(np.float32)
-                    encoded_bases.append((r0, c0, v_sub, fv, mu_d, mu_len, q_sub, len(bb), bd, sc_blk))
+                    bd_p = lpcodec.decode(bb_p, num_threads=1)[:r_act].astype(np.float64)
+                    binv_p = np.linalg.pinv(bd_p, rcond=1e-4)
+                    sc_act = np.full((r_act, 128, 128), np.nan, dtype=np.float32)
+                    sc_act[:, v_sub] = ((fv - mu_d) @ binv_p).T.astype(np.float32)
+                    b_used = len(bb_p)
+                    bd_used = bd_p
+                else:
+                    sc_act = sc_blk
+                    b_used = b_len
+                    bd_used = bd
 
-                taus = (
-                    (0.025, 0.048, 0.075, 0.10, 0.15, 0.22, 0.32, 0.45, 0.65)
-                    if r_comp == 128
-                    else (0.06, 0.10, 0.15, 0.22, 0.32, 0.45, 0.65, 0.90)
-                )
-                for tau in taus:
-                    tot = 0
-                    rec = np.full_like(emb, np.nan)
-                    for r0, c0, v_sub, fv, mu_d, mu_len, q_sub, b_len, bd, sc_blk in encoded_bases:
-                        if dmode == "none":
-                            finite_sc = np.where(np.isfinite(sc_blk), np.abs(sc_blk), 0.0)
-                            act = np.any(finite_sc >= tau, axis=(1, 2))
-                            r_act = int(np.max(np.where(act)[0]) + 1) if np.any(act) else 1
-                        else:
-                            r_act = r_comp
+                sc_b_tot = 0
+                sd_full = np.empty((r_act, 128, 128), dtype=np.float32)
+                for b0 in range(0, r_act, 16):
+                    b1 = min(r_act, b0 + 16)
+                    eb = lpcodec.encode(
+                        np.ascontiguousarray(sc_act[b0:b1]),
+                        tolerance=Tolerance.absolute(float(tau)),
+                        nodata="nan",
+                        subchunk_shape=[1, 64, 64],
+                        dither=dmode,
+                        preserve_zero_in_lossy=False,
+                        num_threads=1,
+                    )
+                    sc_b_tot += len(eb)
+                    sd_full[b0:b1] = lpcodec.decode(eb, num_threads=1)
 
-                        if r_act < r_comp:
-                            q_pruned = q_sub.copy()
-                            q_pruned[r_act:, :] = 0.0
-                            bb_p = lpcodec.encode(
-                                q_pruned,
-                                tolerance=Tolerance.absolute(float(btau)),
-                                dither=Dither.none(),
-                                preserve_zero_in_lossy=True,
-                            )
-                            bd_p = lpcodec.decode(bb_p)[:r_act].astype(np.float64)
-                            binv_p = np.linalg.pinv(bd_p, rcond=1e-4)
-                            sc_act = np.full((r_act, 128, 128), np.nan, dtype=np.float32)
-                            sc_act[:, v_sub] = ((fv - mu_d) @ binv_p).T.astype(np.float32)
-                            b_used = len(bb_p)
-                            bd_used = bd_p
-                        else:
-                            sc_act = sc_blk
-                            b_used = b_len
-                            bd_used = bd
+                tot += mu_len + b_used + sc_b_tot
+                sd_v = sd_full[:, v_sub].T.astype(np.float64)
+                blk_rec = np.full((128, 128, D), np.nan, dtype=np.float32)
+                blk_rec[v_sub] = (sd_v @ bd_used + mu_d).astype(np.float32)
+                rec[r0 : r0 + 128, c0 : c0 + 128] = blk_rec
 
-                        # Chunk scores in groups of 16 components just like Zarr [1, 16, 128, 128]
-                        sc_b_tot = 0
-                        sd_full = np.empty((r_act, 128, 128), dtype=np.float32)
-                        for b0 in range(0, r_act, 16):
-                            b1 = min(r_act, b0 + 16)
-                            eb = lpcodec.encode(
-                                np.ascontiguousarray(sc_act[b0:b1]),
-                                tolerance=Tolerance.absolute(float(tau)),
-                                nodata="nan",
-                                subchunk_shape=[1, 64, 64],
-                                dither=dmode,
-                                preserve_zero_in_lossy=False,
-                            )
-                            sc_b_tot += len(eb)
-                            sd_full[b0:b1] = lpcodec.decode(eb)
+            diff = rec[valid] - emb[valid]
+            rmse = float(np.sqrt(np.mean(diff * diff)))
+            r10 = float(loc.eval_nonlocal_recall10(rec, prep))
+            job_pts.append({
+                "R": r_comp,
+                "basis_tau": btau,
+                "tau": tau,
+                "dither": dmode,
+                "land_bytes_per_px": round(tot / land_px, 3),
+                "rmse": round(rmse, 5),
+                "recall_k128": round(r10, 4),
+            })
+        return dmode, job_pts
 
-                        tot += mu_len + b_used + sc_b_tot
-                        sd_v = sd_full[:, v_sub].T.astype(np.float64)
-                        blk_rec = np.full((128, 128, D), np.nan, dtype=np.float32)
-                        blk_rec[v_sub] = (sd_v @ bd_used + mu_d).astype(np.float32)
-                        rec[r0 : r0 + 128, c0 : c0 + 128] = blk_rec
-
-                    diff = rec[valid] - emb[valid]
-                    rmse = float(np.sqrt(np.mean(diff * diff)))
-                    r10 = float(loc.eval_nonlocal_recall10(rec, prep))
-                    out[dmode].append({
-                        "R": r_comp,
-                        "basis_tau": btau,
-                        "tau": tau,
-                        "dither": dmode,
-                        "land_bytes_per_px": round(tot / land_px, 3),
-                        "rmse": round(rmse, 5),
-                        "recall_k128": round(r10, 4),
-                    })
+    out: dict[str, list[dict[str, Any]]] = {"auto": [], "none": []}
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        for dmode, job_pts in pool.map(_run_job, jobs):
+            out[dmode].extend(job_pts)
     return out
 
 
@@ -357,7 +395,14 @@ def eval_vq_grids(emb: np.ndarray, valid: np.ndarray, prep: Any) -> dict[str, li
 
 
 def main() -> None:
+    import argparse
+
+    ap = argparse.ArgumentParser(description="Out-of-sample hyperparameter Pareto search on Bavaria & Garda/Alps.")
+    ap.add_argument("--pca-only", action="store_true", help="Recompute PCA frontiers while keeping cached Direct & VQ frontiers.")
+    args = ap.parse_args()
+
     t0 = time.perf_counter()
+    cached = json.loads(OUT_JSON.read_text()) if (args.pca_only and OUT_JSON.exists()) else None
     bav_4d, _ = loc.load_search_cube("bavaria_1024_2021_2024")
     gar_4d, _ = loc.load_search_cube("garda_alps_1024_2021_2024")
     sites = {
@@ -370,26 +415,51 @@ def main() -> None:
         ts = time.perf_counter()
         valid = np.isfinite(emb[..., 0])
         prep = loc.prepare_nonlocal_recall_queries(emb, n_queries=500, seed=20261226)
-        direct = eval_direct_grid(emb, valid, prep)
         pca = eval_pca_grid(emb, valid, prep)
-        vq = eval_vq_grids(emb, valid, prep)
 
-        frontiers = {
-            "direct_dith_white_k128": [p for p in direct["auto"] if p["K"] == 128],
-            "direct_dith_rmse": pareto_frontier(direct["auto"], "rmse", False),
-            "direct_dith_recall": pareto_frontier(direct["auto"], "recall_k128", True),
-            "direct_undith_rmse": pareto_frontier(direct["none"], "rmse", False),
-            "direct_undith_recall": pareto_frontier(direct["none"], "recall_k128", True),
-            "pca_dith_white_r128": [p for p in pca["auto"] if p["R"] == 128 and p["basis_tau"] == 1e-3],
-            "pca_dith_rmse": pareto_frontier(pca["auto"], "rmse", False),
-            "pca_dith_recall": pareto_frontier(pca["auto"], "recall_k128", True),
-            "pca_undith_rmse": pareto_frontier(pca["none"], "rmse", False),
-            "pca_undith_recall": pareto_frontier(pca["none"], "recall_k128", True),
-            "rvq_rmse": pareto_frontier(vq["rvq"], "rmse", False),
-            "rvq_recall": pareto_frontier(vq["rvq"], "recall_k128", True),
-            "pq_rmse": pareto_frontier(vq["pq"], "rmse", False),
-            "pq_recall": pareto_frontier(vq["pq"], "recall_k128", True),
-        }
+        if cached is not None and sname in cached.get("sites", {}):
+            prev_f = cached["sites"][sname]["frontiers"]
+            frontiers = {
+                **prev_f,
+                "pca_dith_white_r128": sorted(
+                    [
+                        p
+                        for p in pca["auto"]
+                        if p["R"] == 128 and (p["basis_tau"] == 2e-4 if p["tau"] <= 0.005 else p["basis_tau"] == 1e-3)
+                    ],
+                    key=lambda p: p["land_bytes_per_px"],
+                ),
+                "pca_dith_rmse": pareto_frontier(pca["auto"], "rmse", False),
+                "pca_dith_recall": pareto_frontier(pca["auto"], "recall_k128", True),
+                "pca_undith_rmse": pareto_frontier(pca["none"], "rmse", False),
+                "pca_undith_recall": pareto_frontier(pca["none"], "recall_k128", True),
+            }
+        else:
+            direct = eval_direct_grid(emb, valid, prep)
+            vq = eval_vq_grids(emb, valid, prep)
+            frontiers = {
+                "direct_dith_white_k128": [p for p in direct["auto"] if p["K"] == 128],
+                "direct_dith_rmse": pareto_frontier(direct["auto"], "rmse", False),
+                "direct_dith_recall": pareto_frontier(direct["auto"], "recall_k128", True),
+                "direct_undith_rmse": pareto_frontier(direct["none"], "rmse", False),
+                "direct_undith_recall": pareto_frontier(direct["none"], "recall_k128", True),
+                "pca_dith_white_r128": sorted(
+                    [
+                        p
+                        for p in pca["auto"]
+                        if p["R"] == 128 and (p["basis_tau"] == 2e-4 if p["tau"] <= 0.005 else p["basis_tau"] == 1e-3)
+                    ],
+                    key=lambda p: p["land_bytes_per_px"],
+                ),
+                "pca_dith_rmse": pareto_frontier(pca["auto"], "rmse", False),
+                "pca_dith_recall": pareto_frontier(pca["auto"], "recall_k128", True),
+                "pca_undith_rmse": pareto_frontier(pca["none"], "rmse", False),
+                "pca_undith_recall": pareto_frontier(pca["none"], "recall_k128", True),
+                "rvq_rmse": pareto_frontier(vq["rvq"], "rmse", False),
+                "rvq_recall": pareto_frontier(vq["rvq"], "recall_k128", True),
+                "pq_rmse": pareto_frontier(vq["pq"], "rmse", False),
+                "pq_recall": pareto_frontier(vq["pq"], "recall_k128", True),
+            }
         results["sites"][sname] = {"frontiers": frontiers}
         print(f"\n=== {sname} completed in {time.perf_counter() - ts:.1f}s ===")
         for fk in (
