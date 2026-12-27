@@ -27,16 +27,24 @@ def _hex_lower(color) -> str:
 
 def _map_series_or_text_color(color, *, is_text: bool = False):
     hx = _hex_lower(color)
-    if hx in ("#0b6e4f", "#065f46", "#047857", "#064e3b", "#15803d"):
+    if hx in ("#0b6e4f", "#065f46", "#047857", "#064e3b", "#15803d", "#059669"):
         return "#34d399" if is_text else "#10b981"
+    if hx == "#10b981":
+        return "#34d399" if is_text else "#10b981"
+    if hx in ("#14b8a6", "#0f766e"):
+        return "#2dd4bf" if is_text else "#14b8a6"
     if hx in ("#18324a", "#1e3a8a", "#1d4ed8", "#1f5aa6", "#1e40af", "#2563eb"):
         return "#60a5fa" if is_text else "#3b82f6"
-    if hx in ("#6b21a8", "#6d28d9", "#7e22ce", "#3730a3", "#4338ca"):
+    if hx == "#0284c7":
+        return "#38bdf8" if is_text else "#0284c7"
+    if hx in ("#6b21a8", "#6d28d9", "#7e22ce", "#3730a3", "#4338ca", "#9333ea"):
         return "#c084fc" if is_text else "#a855f7"
-    if hx in ("#9a3412", "#92400e", "#b45309", "#c2410c", "#a64d00"):
+    if hx in ("#9a3412", "#92400e", "#b45309", "#c2410c", "#a64d00", "#f59e0b"):
         return "#fbbf24" if is_text else "#f59e0b"
     if hx in ("#7c2d12", "#8c2d19", "#991b1b", "#b91c1c"):
         return "#f87171" if is_text else "#ef4444"
+    if hx == "#e11d48":
+        return "#fb7185" if is_text else "#f43f5e"
     lum = _luminance(color)
     if lum is None:
         return color
