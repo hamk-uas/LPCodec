@@ -211,6 +211,78 @@ def compute_v11_curves() -> dict[str, Any]:
     }
 
 
+GEORVQ_BASE_BPX = 1.251
+
+
+def compute_v11_hybrid_curves() -> dict[str, Any]:
+    t0 = time.perf_counter()
+    emb_v11, _cdl, pre, _comp_rms = load_wi_v11()
+    rec_g = np.load(CACHE_DIR / "wi_driftless_v11_georvq_20_13_12.npy").astype(np.float32)
+    res_v11 = (emb_v11 - rec_g).astype(np.float32)
+    land_px = int(np.sum(pre["valid_4d"]))
+    base_bytes = int(round(GEORVQ_BASE_BPX * land_px))
+
+    # Base endpoint (0 residual bytes = pure GeoRVQ 20-13-12)
+    base_pt = score_v11(emb_v11, rec_g, pre, base_bytes)
+    print(f"[Hybrid base] GeoRVQ (20-13-12): {base_pt['land_bytes_per_px']:.3f} B/px | relL2={base_pt['rel_l2']:.4f} | R@10={base_pt['recall_k128']:.3f}", flush=True)
+
+    # (a) GeoRVQ 1.25 B/px + Chunk-PCA 128² + LPCodec2 residual (R3: Dist.-Opt, undithered)
+    hyb_pca_schedule = [
+        (2, 5e-3, 1.0),
+        (4, 5e-3, 0.70),
+        (8, 3e-3, 0.45),
+        (12, 1e-3, 0.30),
+        (16, 1e-3, 0.22),
+        (24, 1e-3, 0.18),
+        (32, 1e-3, 0.14),
+        (48, 1e-3, 0.10),
+        (96, 1e-3, 0.075),
+        (128, 1e-3, 0.055),
+        (128, 1e-3, 0.032),
+        (128, 1e-3, 0.018),
+        (128, 2e-4, 0.010),
+    ]
+    hyb_pca_r3: list[dict[str, Any]] = [{**base_pt, "R": 0, "e_max": 0.0}]
+    for r_c, btau, tau in hyb_pca_schedule:
+        tb, rec_res, _ = up.eval_store_pca_lpcodecd(
+            res_v11, e_max=tau, dither="none", matryoshka_blocks=False, r_comp=r_c, basis_emax=btau
+        )
+        pt = score_v11(emb_v11, rec_g + rec_res, pre, base_bytes + tb)
+        pt.update({"R": r_c, "basis_tau": btau, "e_max": tau})
+        hyb_pca_r3.append(pt)
+        print(
+            f"  [Hyb PCA R3] R={r_c:3d} tau={tau:5.3f}: {pt['land_bytes_per_px']:6.2f} B/px | "
+            f"relL2={pt['rel_l2']:.4f} | R@10={pt['recall_k128']:.3f}",
+            flush=True,
+        )
+
+    # (b) GeoRVQ 1.25 B/px + Direct LPCodec2 residual (R3: undithered & R1: dithered)
+    hyb_dir_r3: list[dict[str, Any]] = [{**base_pt, "K": 128, "e_max": 0.0}]
+    hyb_dir_r1: list[dict[str, Any]] = []
+    for dmode, bucket, taus in (
+        ("none", hyb_dir_r3, (1.2, 0.75, 0.50, 0.32, 0.20, 0.12, 0.07, 0.04, 0.02)),
+        ("auto", hyb_dir_r1, (0.60, 0.35, 0.20, 0.12, 0.07, 0.04, 0.02)),
+    ):
+        for tau in taus:
+            tb, rec_res, _ = up.fast_holistic_chunks_4d(res_v11, e_max=tau, dither=dmode)
+            pt = score_v11(emb_v11, rec_g + rec_res, pre, base_bytes + tb)
+            pt.update({"K": 128, "e_max": tau})
+            bucket.append(pt)
+            print(
+                f"  [Hyb Dir {dmode:4s}] tau={tau:5.3f}: {pt['land_bytes_per_px']:6.2f} B/px | "
+                f"relL2={pt['rel_l2']:.4f} | R@10={pt['recall_k128']:.3f}",
+                flush=True,
+            )
+
+    print(f"Finished TESSERA v1.1 hybrid residual sweeps in {time.perf_counter() - t0:.1f}s", flush=True)
+    return {
+        "base_bpx": GEORVQ_BASE_BPX,
+        "georvq_plus_pca_r3": sorted(hyb_pca_r3, key=lambda p: p["land_bytes_per_px"]),
+        "georvq_plus_direct_r3": sorted(hyb_dir_r3, key=lambda p: p["land_bytes_per_px"]),
+        "georvq_plus_direct_r1": sorted(hyb_dir_r1, key=lambda p: p["land_bytes_per_px"]),
+    }
+
+
 def render_v11_figures(data: dict[str, Any]) -> None:
     plt.rcParams.update({
         "font.family": "DejaVu Sans",
@@ -230,25 +302,30 @@ def render_v11_figures(data: dict[str, Any]) -> None:
     dclim_bpx = next(b["land_bytes_per_px"] for b in g_wi["same_cube_baselines"] if "dClimate" in b["label"])
 
     series = [
-        (rungs, "payload_bytes_per_px", "[Trained v1.1 Neural] GeoRVQ (42 rungs, ceiling 1.25 B/px)", "#f59e0b", "-", "D", 2.3, True),
-        (tvq_2stg, "land_bytes_per_px", "[Zero-Shot 2-Stage VQ] Tessera-VQ (p=512..64, k=20/256)", "#fb7185", ":", "o", 1.6, False),
-        (curves["rvq_multistage"], "land_bytes_per_px", "[Zero-Shot Multi-Stage] Multi-Stage RVQ (p=512, S=1..32)", "#e11d48", "-.", "H", 1.7, False),
-        (curves["pca_r3_dist_opt"], "land_bytes_per_px", "[Regime 3: Dist.-Opt] Chunk-PCA 128² + LPCodec2 (R=1..128, τ)", "#10b981", "--", "s", 1.9, False),
-        (curves["pca_r2_uncorr"], "land_bytes_per_px", "[Regime 2: Uncorr. Error] Chunk-PCA 128² + LPCodec2 (R=128, dith)", "#059669", "-", "P", 2.0, True),
-        (curves["direct_r1_indep"], "land_bytes_per_px", "[Regime 1: Indep. Error] Direct LPCodec2 (K=128, dith)", "#1d4ed8", "-", "o", 1.85, True),
-        (curves["direct_r3_undith"], "land_bytes_per_px", "[Regime 3: Dist.-Opt] Direct LPCodec2 (K=128, undith)", "#0284c7", "--", "^", 1.45, False),
+        (rungs, "payload_bytes_per_px", "[Trained v1.1 Neural] GeoRVQ (42 rungs, ceiling 1.25 B/px)", "#f59e0b", "-", "D", 2.3, True, 1.0),
+        (tvq_2stg, "land_bytes_per_px", "[Zero-Shot 2-Stage VQ] Tessera-VQ (p=512..64, k=20/256)", "#fb7185", ":", "o", 1.6, False, 1.0),
+        (curves["rvq_multistage"], "land_bytes_per_px", "[Zero-Shot Multi-Stage] Multi-Stage RVQ (p=512, S=1..32)", "#e11d48", "-.", "H", 1.7, False, 1.0),
+        (curves["pca_r3_dist_opt"], "land_bytes_per_px", "[Regime 3: Dist.-Opt] Chunk-PCA 128² + LPCodec2 (R=1..128, τ)", "#10b981", "--", "s", 1.9, False, 1.0),
+        (curves["pca_r2_uncorr"], "land_bytes_per_px", "[Regime 2: Uncorr. Error] Chunk-PCA 128² + LPCodec2 (R=128, dith)", "#059669", "-", "P", 2.0, True, 1.0),
+        (curves["direct_r1_indep"], "land_bytes_per_px", "[Regime 1: Indep. Error] Direct LPCodec2 (K=128, dith)", "#1d4ed8", "-", "o", 1.85, True, 1.0),
+        (curves["direct_r3_undith"], "land_bytes_per_px", "[Regime 3: Dist.-Opt] Direct LPCodec2 (K=128, undith)", "#0284c7", "--", "^", 1.45, False, 1.0),
     ]
+    hyb = data["lpcodecd_v11"].get("wi_hybrid_curves")
+    if hyb:
+        series.append(
+            (hyb["georvq_plus_pca_r3"], "land_bytes_per_px", "[Hybrid] GeoRVQ 1.25 B + Chunk-PCA + LPCodec2 residual", "#14b8a6", "-", "v", 2.1, True, 0.5),
+        )
 
     for stem, metric in [
         ("tessera_v11_comparison_a_rell2.png", "rel_l2"),
         ("tessera_v11_comparison_b_recall.png", "recall_k128"),
     ]:
-        fig, ax = plt.subplots(figsize=(9.0, 5.5), dpi=180)
-        for pts, xk, lbl, col, ls, mk, lw, filled in series:
+        fig, ax = plt.subplots(figsize=(9.2, 5.7), dpi=180)
+        for pts, xk, lbl, col, ls, mk, lw, filled, alp in series:
             s_pts = sorted(pts, key=lambda p: p[xk])
             xs = [p[xk] for p in s_pts]
             ys = [p[metric] for p in s_pts]
-            ax.plot(xs, ys, ls=ls, marker=mk, ms=4.9, mfc=(col if filled else "white"), color=col, lw=lw, label=lbl)
+            ax.plot(xs, ys, ls=ls, marker=mk, ms=4.8, mfc=(col if filled else "white"), color=col, lw=lw, alpha=alp, label=lbl)
 
         # Mark GeoRVQ hard architectural ceiling at 1.25 B/px
         ax.axvline(1.251, color="#d97706", ls=":", lw=1.1, alpha=0.8)
@@ -278,7 +355,7 @@ def render_v11_figures(data: dict[str, Any]) -> None:
             ax.set_ylim(0.0, 1.04)
             ax.scatter([ll_bpx], [1.0], color="#7c3aed", marker="*", s=110, zorder=6, label=f"Lossless Int8+Scale + LPCodec2 ({ll_bpx:.1f} B/px)")
             ax.scatter([dclim_bpx], [1.0], color="#64748b", marker="X", s=65, zorder=6, label=f"Lossless dClimate v1.1 ({dclim_bpx:.1f} B/px)")
-            ax.text(1.36, 0.43, "GeoRVQ ceiling\n(1.25 B/px)", fontsize=7.6, color="#b45309", fontweight="bold")
+            ax.text(1.36, 0.36, "GeoRVQ ceiling\n(1.25 B/px)", fontsize=7.6, color="#b45309", fontweight="bold")
             ax.set_ylabel("Non-local cosine similarity search Recall@10 (K=128 — higher is better)")
             ax.set_title(
                 "TESSERA v1.1 (WI 100% Land): Trained GeoRVQ & Tessera-VQ vs. Chunk-PCA + LPCodec2 (Recall@10)",
@@ -294,8 +371,14 @@ def render_v11_figures(data: dict[str, Any]) -> None:
 
 def main() -> None:
     data = json.loads(JSON_PATH.read_text())
-    if "--render-only" not in sys.argv:
+    if "--hybrid-only" in sys.argv:
+        data["lpcodecd_v11"]["wi_hybrid_curves"] = compute_v11_hybrid_curves()
+        JSON_PATH.write_text(json.dumps(data, indent=2) + "\n")
+        print(f"Updated {JSON_PATH}", flush=True)
+    elif "--render-only" not in sys.argv:
         data["lpcodecd_v11"]["wi_curves"] = compute_v11_curves()
+        if (CACHE_DIR / "wi_driftless_v11_georvq_20_13_12.npy").exists():
+            data["lpcodecd_v11"]["wi_hybrid_curves"] = compute_v11_hybrid_curves()
         JSON_PATH.write_text(json.dumps(data, indent=2) + "\n")
         print(f"Updated {JSON_PATH}", flush=True)
     render_v11_figures(data)
