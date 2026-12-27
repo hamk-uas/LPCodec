@@ -113,7 +113,14 @@ def apply_dark_theme(fig: plt.Figure, *, dark_bad_color: str | None = None) -> N
                 bb.set_facecolor("#1f2937")
                 bb.set_edgecolor("#3b434f")
 
-    for ax in fig.axes:
+    def _iter_all_axes(axes_list):
+        for a in axes_list:
+            yield a
+            children = getattr(a, "child_axes", None)
+            if children:
+                yield from _iter_all_axes(children)
+
+    for ax in _iter_all_axes(fig.axes):
         has_img = len(ax.images) > 0
         ax.set_facecolor("#0d1117" if has_img or not ax.axison else "#161b22")
 
