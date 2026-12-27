@@ -591,7 +591,7 @@ def write_markdown(full_json: dict[str, Any]) -> None:
         "",
         "### 2.1 Lossless Compression Summary",
         "",
-        "Following `earth-compress/benchmark` Section 8, each corpus's compression ratio is total uncompressed bytes divided by total compressed bytes across all samples in that corpus. Across corpora, we report the **equal-corpus compression ratio** $(\\frac{1}{N}\\sum_{c=1}^N r_c^{-1})^{-1}$ (weighting each corpus equally regardless of tile dimensions) alongside the **Earth-stratum volume-weighted compression ratio** (`EARTH-VOL`, $(\\sum_s W_s \\bar{c}_s / \\sum_s W_s)^{-1}$ across the 5 Earth/embedding strata):",
+        "Following `earth-compress/benchmark` Section 8, each corpus's compression ratio is total uncompressed bytes divided by total compressed bytes across all samples in that corpus. Across corpora, we report the **equal-corpus compression ratio** $`(\\frac{1}{N}\\sum_{c=1}^N r_c^{-1})^{-1}`$ (weighting each corpus equally regardless of tile dimensions) alongside the **Earth-stratum volume-weighted compression ratio** (`EARTH-VOL`, $`(\\sum_s W_s \\bar{c}_s / \\sum_s W_s)^{-1}`$ across the 5 Earth/embedding strata):",
         "",
         picture_markdown(
             "../images/heldout_v2_earthcompress_a_lossless-dark.png",
@@ -633,7 +633,7 @@ def write_markdown(full_json: dict[str, Any]) -> None:
         "",
         "### 2.2 Near-Lossless (`|x̂ − x| ≤ τ`) & Statistical Error Integrity (`matched` Budget)",
         "",
-        "In `earth-compress/benchmark`, each budgeted corpus specifies a `matched` physical tolerance $\\tau$ in `TOLERANCE.md` (for example, half the instrument's radiometric noise or retrieval precision), and a **near-lossless** codec promises four machine-checked properties on every sample: (1) **deterministic encoding/decoding**, (2) **strict pointwise error** $|x_i - \\hat{x}_i| \\le \\tau$ in physical units on every valid value, (3) **missing-data (`sentinel`) preservation** with zero false missing pixels created, and (4) **exact physical zero preservation** (`x = 0` stays `0`, critical for zero-rainfall and calm-wind masks; enabled in `LPCodec2` via `preserve_zero_in_lossy=True`). In addition, `earthcompress` measures **`error_lag1`**—the correlation between errors on neighboring pixels (`0.00` = ideal independent white noise):",
+        "In `earth-compress/benchmark`, each budgeted corpus specifies a `matched` physical tolerance $`\\tau`$ in `TOLERANCE.md` (for example, half the instrument's radiometric noise or retrieval precision), and a **near-lossless** codec promises four machine-checked properties on every sample: (1) **deterministic encoding/decoding**, (2) **strict pointwise error** $`|x_i - \\hat{x}_i| \\le \\tau`$ in physical units on every valid value, (3) **missing-data (`sentinel`) preservation** with zero false missing pixels created, and (4) **exact physical zero preservation** (`x = 0` stays `0`, critical for zero-rainfall and calm-wind masks; enabled in `LPCodec2` via `preserve_zero_in_lossy=True`). In addition, `earthcompress` measures **`error_lag1`**—the correlation between errors on neighboring pixels (`0.00` = ideal independent white noise):",
         "",
         picture_markdown(
             "../images/heldout_v2_earthcompress_b_near_lossless-dark.png",
@@ -710,7 +710,7 @@ def write_markdown(full_json: dict[str, Any]) -> None:
         "",
         "## 3. Part B Results: `15` Unseen Non-Earth Scientific Datasets (`256.6 MB`)",
         "",
-        "On the 15 unseen non-Earth datasets, each continuous array is evaluated both **losslessly** and across four subtractively dithered (`DitherMode::Auto`, `Effort::Default`) error-bounded tiers calibrated to its measurement standard error $\\sigma_i$ (official archive $\\sigma$-maps on 4 datasets and statistical noise estimates on 10 datasets, while the discrete 3D brain atlas `holdout_brain_schaefer400_3d` stays strictly lossless at every tier): **`±0.25σ`** ($|\\hat{x}_i - x_i| \\le 0.25\\sigma_i$, `+1.04%` RMS noise), **`±0.50σ`** ($\\le 0.50\\sigma_i$, `+4.08%` noise), **`±1.00σ`** ($\\le 1.00\\sigma_i$, `+15.47%` noise), and **`VQ Crossover`** (`VQ-Xovr`, $e_{\\max,i} = \\max(2\\sigma_i,\\; 1.5\\,\\sigma_{\\text{innov}}\\cdot\\sigma_i/\\sigma_{\\text{med}}) \\approx 1\\text{ bit/value}$):",
+        "On the 15 unseen non-Earth datasets, each continuous array is evaluated both **losslessly** and across four subtractively dithered (`DitherMode::Auto`, `Effort::Default`) error-bounded tiers calibrated to its measurement standard error $`\\sigma_i`$ (official archive $`\\sigma`$-maps on 4 datasets and statistical noise estimates on 10 datasets, while the discrete 3D brain atlas `holdout_brain_schaefer400_3d` stays strictly lossless at every tier): **`±0.25σ`** ($`|\\hat{x}_i - x_i| \\le 0.25\\sigma_i`$, `+1.04%` RMS noise), **`±0.50σ`** ($`\\le 0.50\\sigma_i`$, `+4.08%` noise), **`±1.00σ`** ($`\\le 1.00\\sigma_i`$, `+15.47%` noise), and **`VQ Crossover`** (`VQ-Xovr`, $`e_{\\max,i} = \\max(2\\sigma_i,\\; 1.5\\,\\sigma_{\\text{innov}}\\cdot\\sigma_i/\\sigma_{\\text{med}}) \\approx 1\\text{ bit/value}`$):",
         "",
         picture_markdown(
             "../images/heldout_v2_nonearth_a_datasets-dark.png",

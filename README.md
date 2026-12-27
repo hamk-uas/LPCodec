@@ -1,5 +1,7 @@
 # LPCodec (`v2.0.4` — `LPCodec2`)
 
+**Paper:** *LPCodec: Multi-Dimensional Array Compression with Unbiased White Lossy Error and Machine-Checked Correctness* — [**aiXiv (`aixiv.261209.000004`)**](https://aixiv.science/abs/aixiv.261209.000004) · [**Paper PDF (aiXiv)**](https://aixiv.science/pdf/aixiv.261209.000004.pdf) · [**Latest Repo PDF (`paper/main.pdf`)**](paper/main.pdf)
+
 **LPCodec** (*Linear Prediction Codec*) is a compressor and decompressor (codec) for multi-dimensional numerical arrays — from 1D sensor time series and 2D images up to 3D, 4D, 5D, and beyond — stored in chunked formats such as [Zarr v3](https://zarr.dev/) or NumPy. It is designed for multidisciplinary scientific and engineering data across Earth observation, weather and climate modeling, oceanography, astronomy, medical and biological imaging, audio/telemetry streams, and machine-learning representations.
 
 LPCodec supports both **exact lossless compression** (recovering every bit of the original `1`–`64`-bit integers—including sub-byte machine-learning formats such as `int4`/`uint4`/`int2` and `10`–`24`-bit sensor integers—or `16`/`32`/`64`-bit IEEE 754 floating-point numbers) and **error-bounded lossy compression**, where every reconstructed value is guaranteed to stay within a user-specified accuracy tolerance (and optional physical `[min, max]`, non-negative `≥ 0`, or strictly positive `> 0` bounds) while the compression error behaves like clean, independent measurement noise rather than artificial smoothing or blocky artifacts.
@@ -317,7 +319,7 @@ Because `LPCodec2` (`b"LPCodec2"`) is defined strictly by its verified decoder s
 - **Research Roadmap & Design Trade-Offs:** [docs/lpcodec2_guidance.md](docs/lpcodec2_guidance.md)
 - **77-Dataset Corpus Guide & Global Volume Weighting:** [docs/sample_datasets.md](docs/sample_datasets.md)
 - **Post-Freeze 600-Array Unseen Holdout Evaluation (`lpcodec_heldout_v2`):** [docs/experiments/heldout_v2_evaluation.md](docs/experiments/heldout_v2_evaluation.md)
-- **Standalone Technical Paper Draft:** [paper/main.tex](paper/main.tex) ([paper/CHANGELOG.md](paper/CHANGELOG.md)) — written from scratch for a broad scientific and engineering readership, with zero exposition dependencies on the earlier `LPCodec1` report (`aixiv.261209.000004 v1.7`).
+- **Standalone Technical Paper:** [**aiXiv (`aixiv.261209.000004`)**](https://aixiv.science/abs/aixiv.261209.000004) · [**Paper PDF (aiXiv)**](https://aixiv.science/pdf/aixiv.261209.000004.pdf) · [**Latest Repo PDF (`paper/main.pdf`)**](paper/main.pdf) · [LaTeX source (`paper/main.tex`)](paper/main.tex) · [Changelog (`paper/CHANGELOG.md`)](paper/CHANGELOG.md) — written from scratch for a broad scientific and engineering readership, with zero exposition dependencies on the earlier `LPCodec1` report (`aixiv.261209.000004 v1.7`).
 
 ---
 
