@@ -18,6 +18,7 @@ from __future__ import annotations
 import io
 import math
 import os
+import pickle
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -44,15 +45,15 @@ from svg_theme import save_light_and_dark_png  # noqa: E402
 CACHE_DIR = ROOT / "tmp" / "tessera_case_study"
 OUT_DIR = ROOT / "docs" / "images"
 
-# 7 compression-method columns matching Figures 2(a) & 2(b) verbatim:
-METHOD_COLUMNS: list[tuple[str, str, str]] = [
-    ("rd_sweep_dith", "direct_dith", "Direct LPCodec2\n(R1: K=128 Indep.)"),
-    ("rd_pareto_rmse", "direct_undith", "Direct LPCodec2\n(R3: K=128 Undith)"),
-    ("rd_pareto_recall", "direct_matryoshka", "Direct LPCodec2\n(R3: Matryoshka K,τ)"),
-    ("pca_sweep_dith", "pca_dith", "Chunk-PCA 128² +\nLPCodec2 (R2: Uncorr.)"),
-    ("pca_pareto_opt", "pca_undith", "Chunk-PCA 128² +\nLPCodec2 (R3: R,τ)"),
-    ("rvq_pareto_opt", "rvq", "Multi-Stage RVQ\n(R3: Tessera-VQ)"),
-    ("pq_pareto_opt", "pq", "FAISS PQ\n(R3: Product Quant.)"),
+# 7 compression-method columns matching Figures 2(a) & 2(b) verbatim (with exact curve colors):
+METHOD_COLUMNS: list[tuple[str, str, str, str]] = [
+    ("rd_sweep_dith", "direct_dith", "Direct LPCodec2\n(R1: K=128 Indep.)", "#1d4ed8"),
+    ("rd_pareto_rmse", "direct_undith", "Direct LPCodec2\n(R3: K=128 Undith)", "#0284c7"),
+    ("rd_pareto_recall", "direct_matryoshka", "Direct LPCodec2\n(R3: Matryoshka K,τ)", "#0284c7"),
+    ("pca_sweep_dith", "pca_dith", "Chunk-PCA 128² +\nLPCodec2 (R2: Uncorr.)", "#059669"),
+    ("pca_pareto_opt", "pca_undith", "Chunk-PCA 128² +\nLPCodec2 (R3: R,τ)", "#10b981"),
+    ("rvq_pareto_opt", "rvq", "Multi-Stage RVQ\n(R3: Tessera-VQ)", "#e11d48"),
+    ("pq_pareto_opt", "pq", "FAISS PQ\n(R3: Product Quant.)", "#9333ea"),
 ]
 
 TARGET_ROWS_BPX: list[tuple[float, str]] = [
@@ -415,92 +416,100 @@ def render_site_table(
 
     bounds = compute_locked_rgb_bounds(emb20)
     r0, c0 = select_diverse_crop_origin(emb20, cdl20, crop_sz=128, want_water_frac=want_wf)
-    prep = loc.prepare_nonlocal_recall_queries(emb20, n_queries=500, seed=20261226)
+    cache_pkl = CACHE_DIR / f"{site_prefix}_v2_rgb_table_cache.pkl"
     print(f"\n=== Rendering {out_stem} ({site_prefix}, crop y={r0}..{r0+128}, x={c0}..{c0+128}) ===", flush=True)
 
-    pca_blocks = precompute_pca_blocks(emb20)
-    targets = [t for t, _ in TARGET_ROWS_BPX]
-    rvq_by_target = eval_rvq_targets(emb20, targets)
+    if "--render-only" in sys.argv and cache_pkl.exists():
+        cell_data = pickle.loads(cache_pkl.read_bytes())
+        print(f"Loaded cached cell data from {cache_pkl}", flush=True)
+    else:
+        prep = loc.prepare_nonlocal_recall_queries(emb20, n_queries=500, seed=20261226)
+        pca_blocks = precompute_pca_blocks(emb20)
+        targets = [t for t, _ in TARGET_ROWS_BPX]
+        rvq_by_target = eval_rvq_targets(emb20, targets)
 
-    cell_data: dict[tuple[int, int], Any] = {}
+        cell_data: dict[tuple[int, int], Any] = {}
 
-    def _score_and_store(ri: int, ci: int, kind: str, tbpx: float, bpx: float, rec: np.ndarray, note: str = "") -> None:
-        diff = rec[valid] - emb20[valid]
-        rmse = float(np.sqrt(np.mean(diff * diff)))
-        r10 = float(loc.eval_nonlocal_recall10(rec, prep))
-        terr = terracing_pct(rec, emb20)
-        cell_data[(ri, ci)] = (bpx, rmse, r10, terr, rec[r0 : r0 + 128, c0 : c0 + 128, :3].copy())
-        print(
-            f"  row={tbpx:4.0f} col={ci} ({kind:17s}): {bpx:5.2f} B/px ({bpx/16:5.2f} b/el) | "
-            f"RMSE={rmse:6.3f} | R@10={r10:.2f} | Terr={terr:5.2f}% {note}",
-            flush=True,
-        )
+        def _score_and_store(ri: int, ci: int, kind: str, tbpx: float, bpx: float, rec: np.ndarray, note: str = "") -> None:
+            diff = rec[valid] - emb20[valid]
+            rmse = float(np.sqrt(np.mean(diff * diff)))
+            r10 = float(loc.eval_nonlocal_recall10(rec, prep))
+            terr = terracing_pct(rec, emb20)
+            cell_data[(ri, ci)] = (bpx, rmse, r10, terr, rec[r0 : r0 + 128, c0 : c0 + 128, :3].copy())
+            print(
+                f"  row={tbpx:4.0f} col={ci} ({kind:17s}): {bpx:5.2f} B/px ({bpx/16:5.2f} b/el) | "
+                f"RMSE={rmse:6.3f} | R@10={r10:.2f} | Terr={terr:5.2f}% {note}",
+                flush=True,
+            )
 
-    for ci, (_sched_key, kind, _lbl) in enumerate(METHOD_COLUMNS):
-        for ri, (tbpx, _rlbl) in enumerate(TARGET_ROWS_BPX):
-            if kind == "direct_dith":
-                tau, got, rec = search_tau_for_target_bpx(
-                    tbpx, 0.01, 45.0, lambda t: eval_direct_2020(emb20, 128, t, "auto")
-                )
-                if tau is None:
-                    cell_data[(ri, ci)] = ("FLOOR", got)
-                    print(f"  row={tbpx:4.0f} col={ci} ({kind:17s}): FLOOR {got:.2f} B/px", flush=True)
-                else:
-                    assert rec is not None
-                    _score_and_store(ri, ci, kind, tbpx, got, rec, f"[tau={tau:.3f}]")
-            elif kind == "direct_undith":
-                tau, got, rec = search_tau_for_target_bpx(
-                    tbpx, 0.01, 8.0, lambda t: eval_direct_2020(emb20, 128, t, "none")
-                )
-                if tau is None:
-                    cell_data[(ri, ci)] = ("FLOOR", got)
-                    print(f"  row={tbpx:4.0f} col={ci} ({kind:17s}): FLOOR {got:.2f} B/px", flush=True)
-                else:
-                    assert rec is not None
-                    _score_and_store(ri, ci, kind, tbpx, got, rec, f"[tau={tau:.3f}]")
-            elif kind == "direct_matryoshka":
-                k_pre = MATRYOSHKA_K_BY_TARGET[tbpx]
-                tau, got, rec = search_tau_for_target_bpx(
-                    tbpx, 0.005, 4.0, lambda t, k=k_pre: eval_direct_2020(emb20, k, t, "none")
-                )
-                if tau is None:
-                    cell_data[(ri, ci)] = ("FLOOR", got)
-                    print(f"  row={tbpx:4.0f} col={ci} ({kind:17s}): FLOOR {got:.2f} B/px", flush=True)
-                else:
-                    assert rec is not None
-                    _score_and_store(ri, ci, kind, tbpx, got, rec, f"[K={k_pre},tau={tau:.3f}]")
-            elif kind == "pca_dith":
-                tau, got, rec = search_tau_for_target_bpx(
-                    tbpx, 0.005, 35.0, lambda t: eval_pca_2020(emb20, pca_blocks, 128, t, "auto", 1e-3)
-                )
-                if tau is None:
-                    cell_data[(ri, ci)] = ("FLOOR", got)
-                    print(f"  row={tbpx:4.0f} col={ci} ({kind:17s}): FLOOR {got:.2f} B/px", flush=True)
-                else:
-                    assert rec is not None
-                    _score_and_store(ri, ci, kind, tbpx, got, rec, f"[tau={tau:.3f}]")
-            elif kind == "pca_undith":
-                r_comp, btau = PCA_R_BY_TARGET[tbpx]
-                tau, got, rec = search_tau_for_target_bpx(
-                    tbpx, 0.005, 3.0, lambda t, rc=r_comp, bt_=btau: eval_pca_2020(emb20, pca_blocks, rc, t, "none", bt_)
-                )
-                if tau is None:
-                    cell_data[(ri, ci)] = ("FLOOR", got)
-                    print(f"  row={tbpx:4.0f} col={ci} ({kind:17s}): FLOOR {got:.2f} B/px", flush=True)
-                else:
-                    assert rec is not None
-                    _score_and_store(ri, ci, kind, tbpx, got, rec, f"[R={r_comp},tau={tau:.3f}]")
-            elif kind == "rvq":
-                bpx, rec, tag = rvq_by_target[tbpx]
-                _score_and_store(ri, ci, kind, tbpx, bpx, rec, f"[{tag}]")
-            elif kind == "pq":
-                best_pq = None
-                for tp, m_sub, k in PQ_CANDIDATES_BY_TARGET[tbpx]:
-                    bpx_c, rec_c = eval_pq_one(emb20, tp, m_sub, k)
-                    if best_pq is None or abs(bpx_c - tbpx) < abs(best_pq[0] - tbpx):
-                        best_pq = (bpx_c, rec_c, f"p{tp},M={m_sub},k={k}")
-                assert best_pq is not None
-                _score_and_store(ri, ci, kind, tbpx, best_pq[0], best_pq[1], f"[{best_pq[2]}]")
+        for ci, (_sched_key, kind, _lbl, _col_hex) in enumerate(METHOD_COLUMNS):
+            for ri, (tbpx, _rlbl) in enumerate(TARGET_ROWS_BPX):
+                if kind == "direct_dith":
+                    tau, got, rec = search_tau_for_target_bpx(
+                        tbpx, 0.01, 45.0, lambda t: eval_direct_2020(emb20, 128, t, "auto")
+                    )
+                    if tau is None:
+                        cell_data[(ri, ci)] = ("FLOOR", got)
+                        print(f"  row={tbpx:4.0f} col={ci} ({kind:17s}): FLOOR {got:.2f} B/px", flush=True)
+                    else:
+                        assert rec is not None
+                        _score_and_store(ri, ci, kind, tbpx, got, rec, f"[tau={tau:.3f}]")
+                elif kind == "direct_undith":
+                    tau, got, rec = search_tau_for_target_bpx(
+                        tbpx, 0.01, 8.0, lambda t: eval_direct_2020(emb20, 128, t, "none")
+                    )
+                    if tau is None:
+                        cell_data[(ri, ci)] = ("FLOOR", got)
+                        print(f"  row={tbpx:4.0f} col={ci} ({kind:17s}): FLOOR {got:.2f} B/px", flush=True)
+                    else:
+                        assert rec is not None
+                        _score_and_store(ri, ci, kind, tbpx, got, rec, f"[tau={tau:.3f}]")
+                elif kind == "direct_matryoshka":
+                    k_pre = MATRYOSHKA_K_BY_TARGET[tbpx]
+                    tau, got, rec = search_tau_for_target_bpx(
+                        tbpx, 0.005, 4.0, lambda t, k=k_pre: eval_direct_2020(emb20, k, t, "none")
+                    )
+                    if tau is None:
+                        cell_data[(ri, ci)] = ("FLOOR", got)
+                        print(f"  row={tbpx:4.0f} col={ci} ({kind:17s}): FLOOR {got:.2f} B/px", flush=True)
+                    else:
+                        assert rec is not None
+                        _score_and_store(ri, ci, kind, tbpx, got, rec, f"[K={k_pre},tau={tau:.3f}]")
+                elif kind == "pca_dith":
+                    tau, got, rec = search_tau_for_target_bpx(
+                        tbpx, 0.005, 35.0, lambda t: eval_pca_2020(emb20, pca_blocks, 128, t, "auto", 1e-3)
+                    )
+                    if tau is None:
+                        cell_data[(ri, ci)] = ("FLOOR", got)
+                        print(f"  row={tbpx:4.0f} col={ci} ({kind:17s}): FLOOR {got:.2f} B/px", flush=True)
+                    else:
+                        assert rec is not None
+                        _score_and_store(ri, ci, kind, tbpx, got, rec, f"[tau={tau:.3f}]")
+                elif kind == "pca_undith":
+                    r_comp, btau = PCA_R_BY_TARGET[tbpx]
+                    tau, got, rec = search_tau_for_target_bpx(
+                        tbpx, 0.005, 3.0, lambda t, rc=r_comp, bt_=btau: eval_pca_2020(emb20, pca_blocks, rc, t, "none", bt_)
+                    )
+                    if tau is None:
+                        cell_data[(ri, ci)] = ("FLOOR", got)
+                        print(f"  row={tbpx:4.0f} col={ci} ({kind:17s}): FLOOR {got:.2f} B/px", flush=True)
+                    else:
+                        assert rec is not None
+                        _score_and_store(ri, ci, kind, tbpx, got, rec, f"[R={r_comp},tau={tau:.3f}]")
+                elif kind == "rvq":
+                    bpx, rec, tag = rvq_by_target[tbpx]
+                    _score_and_store(ri, ci, kind, tbpx, bpx, rec, f"[{tag}]")
+                elif kind == "pq":
+                    best_pq = None
+                    for tp, m_sub, k in PQ_CANDIDATES_BY_TARGET[tbpx]:
+                        bpx_c, rec_c = eval_pq_one(emb20, tp, m_sub, k)
+                        if best_pq is None or abs(bpx_c - tbpx) < abs(best_pq[0] - tbpx):
+                            best_pq = (bpx_c, rec_c, f"p{tp},M={m_sub},k={k}")
+                    assert best_pq is not None
+                    _score_and_store(ri, ci, kind, tbpx, best_pq[0], best_pq[1], f"[{best_pq[2]}]")
+
+        cache_pkl.write_bytes(pickle.dumps(cell_data))
+        print(f"Saved cell cache to {cache_pkl}", flush=True)
 
     # Render square-cell grid with identical horizontal & vertical gaps (matching `visual_2x2_chunks.png`)
     ncols = 1 + len(METHOD_COLUMNS)
@@ -565,12 +574,13 @@ def render_site_table(
             sp.set_linewidth(0.8)
         ax0.set_ylabel(row_lbl, fontsize=8.7, fontweight="bold", labelpad=6)
 
-        for ci, (_sched_key, _kind, col_lbl) in enumerate(METHOD_COLUMNS):
+        for ci, (_sched_key, _kind, col_lbl, col_hex) in enumerate(METHOD_COLUMNS):
             ax = axes[ri, 1 + ci]
             if ri == 0:
                 ax.text(
                     0.5, 1.20, col_lbl,
                     transform=ax.transAxes, ha="center", va="bottom", fontsize=8.6, fontweight="bold",
+                    color=col_hex,
                 )
             entry = cell_data[(ri, ci)]
             if isinstance(entry, tuple) and entry[0] == "FLOOR":
@@ -606,6 +616,7 @@ def render_site_table(
                     fontsize=6.8,
                     pad=3.2,
                     linespacing=1.18,
+                    color=col_hex,
                 )
                 for sp in ax.spines.values():
                     sp.set_edgecolor("#94a3b8")
