@@ -851,7 +851,7 @@ def _draw_crossover_panel(
         s_pts = sorted(pts, key=lambda d: d["land_bytes_per_px"])
         xs = [p["land_bytes_per_px"] for p in s_pts]
         ys = [p["rmse"] for p in s_pts] if metric == "rmse" else [p.get("recall_k128", p.get("k128_recall_at_10", 0.0)) for p in s_pts]
-        mfc = col if "White" in lbl else "white"
+        mfc = col if ("Indep." in lbl or "Uncorr." in lbl) else "white"
         (ln,) = ax.plot(xs, ys, ls=ls, marker=mk, ms=4.8 if standalone else 4.2, mfc=mfc, color=col, lw=lw, label=lbl)
         handles_all.append(ln)
         labels_all.append(lbl)
@@ -867,7 +867,7 @@ def _draw_crossover_panel(
 
     if metric == "rmse":
         ax.set_yscale("log")
-        ax.set_ylim(0.0018, 0.55)
+        ax.set_ylim(0.0018, 2.5)
         ax.axhline(sigma_obs, color="#475569", ls=":", lw=1.0)
         ax.text(0.092, sigma_obs * 1.08, "1.0σ revisit noise", fontsize=8.1 if standalone else 7.0, color="#334155")
         ax.set_ylabel("Empirical 128-D RMSE vs. float32 ground truth (log scale — lower is better)", fontsize=9.4 if standalone else 8.5)
@@ -936,8 +936,8 @@ def render_overview_and_crossover_figures(data: dict[str, Any]) -> None:
         rvq_curve = wi.get("rvq_pareto_opt", data["vq_crossover"]["wi_driftless"]["rvq_multistage_sweep"])
         pq_curve = wi.get("pq_pareto_opt", data["vq_crossover"]["wi_driftless"]["pq_subspace_sweep"])
         curves_to_plot = [
-            (wi["rd_sweep_dith"], "[Regime 1: Indep. White] Direct LPCodec2 (K=128, dithered, 1 array)", "#1d4ed8", "-", "o", 2.15),
-            (wi["pca_sweep_dith"], "[Regime 2: Uncorr. White] Chunk-PCA 128² + LPCodec2 (R=128, dithered)", "#059669", "-", "P", 2.0),
+            (wi["rd_sweep_dith"], "[Regime 1: Indep. Error] Direct LPCodec2 (K=128, dithered, 1 array)", "#1d4ed8", "-", "o", 2.15),
+            (wi["pca_sweep_dith"], "[Regime 2: Uncorr. Error] Chunk-PCA 128² + LPCodec2 (R=128, dithered)", "#059669", "-", "P", 2.0),
             (lpc_dist_curve, "[Regime 3: Dist.-Opt] Direct LPCodec2 (K, τ) Matryoshka (1 array)", "#0284c7", "--", "o", 1.55),
             (pca_dist_curve, "[Regime 3: Dist.-Opt] Chunk-PCA 128² + LPCodec2 (R, τ) (3 arrays)", "#10b981", "--", "s", 1.75),
             (rvq_curve, "[Regime 3: Dist.-Opt] Multi-Stage RVQ / Tessera-VQ (p, S, k₁)", "#e11d48", "-.", "H", 1.65),
@@ -1257,166 +1257,17 @@ def main() -> None:
         for k, lbl in panel_order
     ]
 
-    render_rgb_comparison_figure(wi_panels, ca_panels, wi_bounds, ca_bounds, wi_rc, ca_rc)
     render_overview_and_crossover_figures(data)
+    import render_tessera_rgb_table  # noqa: E402
+    render_tessera_rgb_table.main()
 
 
 def render_only_from_json() -> None:
-    """Fast path: render overview, crossover, and 2020 RGB visual comparison figures from cached JSON + 2020 npz."""
+    """Fast path: render overview, crossover, and 2020 RGB visual comparison tables from cached JSON + 2020 npz."""
     data = json.loads(JSON_PATH.read_text())
     render_overview_and_crossover_figures(data)
-
-    panel_order = [
-        ("FP32-GroundTruth", "FP32 Ground Truth"),
-        ("dClimate-ADR031-v2", "dClimate ADR-031 v2 (int8+scale)"),
-        ("LPD-0.5sig-SubDith", "LPCodec2 0.5σ (Dithered)"),
-        ("LPD-Matryoshka-Graded", "LPCodec2 Matryoshka (Dithered)"),
-        ("LPD-1.0sig-SubDith", "LPCodec2 1.0σ (Dithered)"),
-        ("LPD-1.0sig-Undith", "LPCodec2 1.0σ (Undithered)"),
-        ("LPD-Coarse-Undith", "LPCodec2 Coarse (e=0.32, Undith)"),
-        ("GlobalPCA+LPD-LowRate", "Chunk PCA 128² + LPCodec2 (Undith)"),
-        ("Tessera-VQ-p128", "Tessera-VQ (p=128, k=20/256)"),
-        ("Tessera-VQ-p512", "Tessera-VQ (p=512, k=20/256)"),
-    ]
-
-    def fmt_sub(bpx: float, rmse: float, r10: float, terr: float, is_gt: bool = False) -> str:
-        bpe = bpx / 16.0
-        if is_gt:
-            return "512 B/px (32.0 b/el) · RMSE 0 · R@10 1.00"
-        t_s = f"{terr:.2f}%" if terr < 1.0 else f"{terr:.1f}%"
-        return f"{bpx:.1f} B/px ({bpe:.2f} b/el) · RMSE {rmse:.3f}\nR@10 {r10:.2f} · Terrace {t_s}"
-
-    site_panels: dict[str, list[tuple[str, str, np.ndarray]]] = {}
-    site_bounds: dict[str, list[tuple[float, float]]] = {}
-    site_rcs: dict[str, tuple[int, int]] = {}
-
-    for prefix, mask_w, want_wf in [
-        ("wi_driftless", False, (0.0, 0.01)),
-        ("ca_delta", True, (0.15, 0.40)),
-    ]:
-        z20 = np.load(CACHE_DIR / f"{prefix}_2020_raw_and_emb.npz")
-        cdl20 = z20["cdl"].copy()
-        emb20 = z20["emb_large"].astype(np.float32, copy=True)
-        if mask_w:
-            emb20[cdl20 == 111] = np.nan
-        emb_1 = emb20[None, ...]
-        site_bounds[prefix] = compute_locked_rgb_bounds(emb20)
-        site_rcs[prefix] = select_diverse_crop_origin(emb20, cdl20, crop_sz=128, want_water_frac=want_wf)
-
-        s_info = data["lpcodecd_sites"][prefix]
-        sigma_obs = float(s_info["sigma_obs"])
-        e_050 = round(0.50 * sigma_obs, 4)
-        e_100 = round(1.00 * sigma_obs, 4)
-        graded = (
-            round(0.32 * sigma_obs, 4),
-            round(0.45 * sigma_obs, 4),
-            round(0.60 * sigma_obs, 4),
-            round(0.85 * sigma_obs, 4),
-        )
-        m_s = s_info["methods"]
-        orig_m = data["wi_driftless"]["methods"] if prefix == "wi_driftless" else data["methods"]
-
-        # Reconstruct only the single 2020 year for each of the 10 visual panels
-        water20 = ~np.isfinite(emb20[..., 0])
-        clean20 = np.where(water20[..., None], 0.0, emb20)
-        q_dc, scl_dc = bt.quantize(clean20)
-        rec_dc = bt.dequantize(q_dc, np.where(water20, np.float32(np.nan), scl_dc)).astype(np.float32)
-
-        _, rec_050_d, _ = fast_holistic_chunks_4d(emb_1, e_max=e_050, dither="auto")
-        _, rec_mat, _ = eval_matryoshka_lpcodecd(emb_1, graded, dither="auto")
-        _, rec_100_d, _ = fast_holistic_chunks_4d(emb_1, e_max=e_100, dither="auto")
-        _, rec_100_u, _ = fast_holistic_chunks_4d(emb_1, e_max=e_100, dither="none")
-        _, rec_coarse, _ = fast_holistic_chunks_4d(emb_1, e_max=0.32, dither="none")
-        _, rec_pca, _ = eval_store_pca_lpcodecd(emb_1, e_max=0.22, dither="none", matryoshka_blocks=False)
-        _, rec_vq128, _ = bt.eval_tessera_vq_rvq(emb_1, tile_p=128, k1=20, k2=256, seed=42)
-        _, rec_vq512, _ = bt.eval_tessera_vq_rvq(emb_1, tile_p=512, k1=20, k2=256, seed=42)
-
-        coarse_pt = min(s_info["rd_sweep_undith"], key=lambda p: abs(p["e_max"] - 0.32))
-        pca_pt = min(s_info["pca_sweep_undith"], key=lambda p: abs(p["e_max"] - 0.22))
-        dc_orig = orig_m["dClimate-ADR031-v2-Zstd1"]
-        vq128_orig = orig_m["Tessera-VQ-RVQ-p128"]
-        vq512_orig = orig_m["Tessera-VQ-RVQ-p512"]
-        sp_orig = (data["wi_driftless"] if prefix == "wi_driftless" else data)["cross_revisit_and_spatial_stats"]["codecs"]
-
-        by_key = {
-            "FP32-GroundTruth": (512.0, 0.0, 1.0, 0.0, emb20),
-            "dClimate-ADR031-v2": (
-                dc_orig["land_bytes_per_px"],
-                dc_orig["rmse"],
-                dc_orig["prefixes"]["K128"]["recall_at_10"],
-                m_s["Int8+Scale-Ref"]["terracing_pct"],
-                rec_dc,
-            ),
-            "LPD-0.5sig-SubDith": (
-                m_s["LPD-0.5sig-SubDith"]["land_bytes_per_px"],
-                m_s["LPD-0.5sig-SubDith"]["rmse"],
-                m_s["LPD-0.5sig-SubDith"]["prefixes"]["K128"]["recall_at_10"],
-                m_s["LPD-0.5sig-SubDith"]["terracing_pct"],
-                rec_050_d[0],
-            ),
-            "LPD-Matryoshka-Graded": (
-                m_s["LPD-Matryoshka-Graded"]["land_bytes_per_px"],
-                m_s["LPD-Matryoshka-Graded"]["rmse"],
-                m_s["LPD-Matryoshka-Graded"]["prefixes"]["K128"]["recall_at_10"],
-                m_s["LPD-Matryoshka-Graded"]["terracing_pct"],
-                rec_mat[0],
-            ),
-            "LPD-1.0sig-SubDith": (
-                m_s["LPD-1.0sig-SubDith"]["land_bytes_per_px"],
-                m_s["LPD-1.0sig-SubDith"]["rmse"],
-                m_s["LPD-1.0sig-SubDith"]["prefixes"]["K128"]["recall_at_10"],
-                m_s["LPD-1.0sig-SubDith"]["terracing_pct"],
-                rec_100_d[0],
-            ),
-            "LPD-1.0sig-Undith": (
-                m_s["LPD-1.0sig-Undith"]["land_bytes_per_px"],
-                m_s["LPD-1.0sig-Undith"]["rmse"],
-                m_s["LPD-1.0sig-Undith"]["prefixes"]["K128"]["recall_at_10"],
-                m_s["LPD-1.0sig-Undith"]["terracing_pct"],
-                rec_100_u[0],
-            ),
-            "LPD-Coarse-Undith": (
-                coarse_pt["land_bytes_per_px"],
-                coarse_pt["rmse"],
-                coarse_pt["recall_k128"],
-                coarse_pt["terracing_pct"],
-                rec_coarse[0],
-            ),
-            "GlobalPCA+LPD-LowRate": (
-                pca_pt["land_bytes_per_px"],
-                pca_pt["rmse"],
-                pca_pt["recall_k128"],
-                pca_pt["terracing_pct"],
-                rec_pca[0],
-            ),
-            "Tessera-VQ-p128": (
-                vq128_orig["land_bytes_per_px"],
-                vq128_orig["rmse"],
-                vq128_orig["prefixes"]["K128"]["recall_at_10"],
-                sp_orig["Tessera-VQ-RVQ-p128"]["terracing_pct"],
-                rec_vq128[0],
-            ),
-            "Tessera-VQ-p512": (
-                vq512_orig["land_bytes_per_px"],
-                vq512_orig["rmse"],
-                vq512_orig["prefixes"]["K128"]["recall_at_10"],
-                sp_orig["Tessera-VQ-RVQ-p512"]["terracing_pct"],
-                rec_vq512[0],
-            ),
-        }
-        site_panels[prefix] = [
-            (lbl, fmt_sub(*by_key[k][:4], is_gt=(k == "FP32-GroundTruth")), by_key[k][4])
-            for k, lbl in panel_order
-        ]
-
-    render_rgb_comparison_figure(
-        site_panels["wi_driftless"],
-        site_panels["ca_delta"],
-        site_bounds["wi_driftless"],
-        site_bounds["ca_delta"],
-        site_rcs["wi_driftless"],
-        site_rcs["ca_delta"],
-    )
+    import render_tessera_rgb_table  # noqa: E402
+    render_tessera_rgb_table.main()
 
 
 def _eval_rvq_schedule_4d(emb_4d: np.ndarray, pre: Any, land_px: int, schedule: list[tuple[int, int, int]]) -> list[dict[str, Any]]:
