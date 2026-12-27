@@ -351,11 +351,12 @@ class LpcodecCodec(ArrayBytesCodec, ArrayBytesCodecPartialDecodeMixin):
 
     Cross-chunk dithering in Zarr v3:
         - With `dither="auto"` (the default), the Rust encoder generates each Zarr chunk's 128-bit
-          `chunk_key` independently of the input data via `Threefry-4x32-12` over a per-process OS
-          CSPRNG key and a strictly monotonic atomic `CHUNK_NONCE`, storing `chunk_key` once in the
-          chunk header and indexing `Threefry-4x32-12` by each element's chunk-global flat index.
-          Every encoded chunk — even two byte-identical constant chunks — receives a statistically
-          independent keystream, preventing cross-chunk error correlation in regional/temporal means.
+          `chunk_key` independently of the input data via a fork-safe per-chunk OS CSPRNG draw
+          whitened with `Threefry-4x32-12` over `(nonce, pid, domain)`, storing `chunk_key` once
+          in the chunk header and indexing `Threefry-4x32-12` by each element's chunk-global flat
+          index. Every encoded chunk — even two byte-identical constant chunks or chunks encoded
+          across forked worker processes — receives a statistically independent keystream,
+          preventing cross-chunk error correlation in regional/temporal means.
         - Because Zarr-Python v3's `ArrayBytesCodec._encode_sync(chunk_array, chunk_spec)` signature
           does not pass chunk grid coordinates to codecs, deterministic coordinate-indexed seeding
           uses `lpcodec.derive_chunk_key(dataset_seed, chunk_coords)` when encoding chunks directly
@@ -1375,7 +1376,7 @@ class LpcodecZarrView:
             nodata_to_nan=nodata_to_nan,
             bfloat16_as_uint16=bfloat16_as_uint16,
             allow_complex=is_complex,
-            ensure_stochastic_seed=True,
+            ensure_stochastic_seed=False,
         )
         if is_complex and bf16_u16:
             raise ValueError("bfloat16_as_uint16 is not applicable to complex Zarr arrays")
@@ -1391,7 +1392,7 @@ class LpcodecZarrView:
             stored_dtype,
             out_dtype=eff_lp_dt,
             rounding=rnd,
-            rounding_seed=rnd_seed,
+            rounding_seed=(0 if rnd == "stochastic" and rnd_seed is None else rnd_seed),
             saturate_overflow=sat,
             nodata_to_nan=nd_nan,
         )
@@ -1498,6 +1499,11 @@ class LpcodecZarrView:
         if total == 0:
             return np.empty(out_squeezed_shape, dtype=self._dtype)
 
+        call_seed = (
+            int.from_bytes(os.urandom(16), "little")
+            if (self._rounding == "stochastic" and self._rounding_seed is None)
+            else self._rounding_seed
+        )
         fill_scalar = _compute_cast_fill_scalar(
             self._stored_dtype,
             self._is_complex,
@@ -1506,7 +1512,7 @@ class LpcodecZarrView:
             self._eff_lp_out_dtype,
             self._dtype,
             self._rounding,
-            self._rounding_seed,
+            call_seed,
             self._saturate_overflow,
             self._nodata_to_nan,
             self._bfloat16_as_uint16,
@@ -1538,7 +1544,7 @@ class LpcodecZarrView:
                     threads,
                     self._eff_lp_out_dtype,
                     self._rounding,
-                    self._rounding_seed,
+                    call_seed,
                     self._saturate_overflow,
                     self._nodata_to_nan,
                 )
@@ -1556,7 +1562,7 @@ class LpcodecZarrView:
                     num_threads=threads,
                     out_dtype=self._eff_lp_out_dtype,
                     rounding=self._rounding,
-                    rounding_seed=self._rounding_seed,
+                    rounding_seed=call_seed,
                     saturate_overflow=self._saturate_overflow,
                     nodata_to_nan=self._nodata_to_nan,
                 )

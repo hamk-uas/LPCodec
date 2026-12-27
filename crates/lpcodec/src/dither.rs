@@ -23,7 +23,7 @@ pub enum DitherMode {
     None,
     /// Default: 128-bit `Threefry-4x32-12` subtractive RPDF dithering on `Tolerance::Absolute`
     /// (leaving `Relative` trailing-zero clean unless `AutoWithRelative` is chosen), generating
-    /// a fresh data-independent 128-bit chunk key via OS CSPRNG + atomic chunk nonce.
+    /// a fresh fork-safe, data-independent 128-bit chunk key per chunk via the OS CSPRNG.
     Auto,
     /// Deterministic 128-bit base key `[u32; 4]` on `Tolerance::Absolute` (reproducible pipelines/tests).
     Seeded([u32; 4]),
@@ -40,39 +40,116 @@ impl Default for DitherMode {
     }
 }
 
-fn auto_dither_key_outside(_data: &[u8]) -> [u32; 4] {
+fn try_read_dev_urandom_16() -> Option<[u32; 4]> {
+    use std::fs::File;
+    use std::io::Read;
+    use std::sync::OnceLock;
+
+    static HAS_DEV_URANDOM: OnceLock<bool> = OnceLock::new();
+    if !*HAS_DEV_URANDOM.get_or_init(|| File::open("/dev/urandom").is_ok()) {
+        return None;
+    }
+    let mut f = File::open("/dev/urandom").ok()?;
+    let mut buf = [0u8; 16];
+    f.read_exact(&mut buf).ok()?;
+    Some([
+        u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]),
+        u32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]),
+        u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]),
+        u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]),
+    ])
+}
+
+fn current_pid_safe() -> u32 {
+    use std::sync::OnceLock;
+
+    static CAN_GET_PID: OnceLock<bool> = OnceLock::new();
+    if *CAN_GET_PID.get_or_init(|| std::panic::catch_unwind(std::process::id).is_ok()) {
+        std::process::id()
+    } else {
+        0
+    }
+}
+
+pub(crate) fn fallback_seed_for_pid(pid: u32, nonce: u64) -> [u32; 4] {
     use std::collections::hash_map::RandomState;
     use std::hash::{BuildHasher, Hasher};
-    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    static BASE_KEY: OnceLock<[u64; 2]> = OnceLock::new();
+    static FALLBACK_PID_TAG: AtomicU64 = AtomicU64::new(0);
+    static FALLBACK_KEY_LO: AtomicU64 = AtomicU64::new(0);
+    static FALLBACK_KEY_HI: AtomicU64 = AtomicU64::new(0);
+
+    let tag = (pid as u64) | (1u64 << 63);
+    let (lo, hi) = if FALLBACK_PID_TAG.load(Ordering::Acquire) == tag {
+        (
+            FALLBACK_KEY_LO.load(Ordering::Relaxed),
+            FALLBACK_KEY_HI.load(Ordering::Relaxed),
+        )
+    } else {
+        // Spawn a one-shot OS thread so Rust std's `RandomState` thread_local! is
+        // uninitialized and draws directly from the kernel CSPRNG (`getrandom(2)` /
+        // `BCryptGenRandom`), bypassing any thread-local state inherited across `fork()`.
+        let spawned = std::thread::Builder::new()
+            .spawn(|| {
+                let mut h0 = RandomState::new().build_hasher();
+                h0.write_u64(0x517C_C1B7_2722_0A95);
+                let mut h1 = RandomState::new().build_hasher();
+                h1.write_u64(0x9E37_79B9_7F4A_7C15);
+                (h0.finish(), h1.finish())
+            })
+            .ok()
+            .and_then(|jh| jh.join().ok());
+        let (lo, hi) = match spawned {
+            Some(pair) => pair,
+            None => {
+                let stack_addr = std::ptr::from_ref(&tag) as usize as u64;
+                let mut h0 = RandomState::new().build_hasher();
+                h0.write_u64(0x517C_C1B7_2722_0A95 ^ stack_addr ^ nonce);
+                let mut h1 = RandomState::new().build_hasher();
+                h1.write_u64(
+                    0x9E37_79B9_7F4A_7C15 ^ stack_addr.rotate_left(17) ^ nonce.rotate_left(31),
+                );
+                (h0.finish(), h1.finish())
+            }
+        };
+        FALLBACK_KEY_LO.store(lo, Ordering::Relaxed);
+        FALLBACK_KEY_HI.store(hi, Ordering::Relaxed);
+        FALLBACK_PID_TAG.store(tag, Ordering::Release);
+        (lo, hi)
+    };
+    [lo as u32, (lo >> 32) as u32, hi as u32, (hi >> 32) as u32]
+}
+
+/// Generate a fork-safe, data-independent 128-bit `chunk_key` from the OS CSPRNG
+/// (required by Schuchman's theorem / Crypto-Lemma).
+pub(crate) fn auto_chunk_key_independent() -> [u32; 4] {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    const AUX_KEY: [u32; 4] = [0x243F_6A88, 0x85A3_08D3, 0x1319_8A2E, 0x0370_7344];
+    const DOMAIN_DITHER: u32 = 0x4449_5448;
     static CHUNK_NONCE: AtomicU64 = AtomicU64::new(1);
 
-    let base = *BASE_KEY.get_or_init(|| {
-        let s0 = RandomState::new();
-        let s1 = RandomState::new();
-        let mut h0 = s0.build_hasher();
-        h0.write_u64(0x517C_C1B7_2722_0A95);
-        let mut h1 = s1.build_hasher();
-        h1.write_u64(0x9E37_79B9_7F4A_7C15);
-        [h0.finish(), h1.finish()]
-    });
     let nonce = CHUNK_NONCE.fetch_add(1, Ordering::Relaxed);
+    let pid = current_pid_safe();
+    let ctr = [nonce as u32, (nonce >> 32) as u32, pid, DOMAIN_DITHER];
 
-    let k_in = [
-        base[0] as u32,
-        (base[0] >> 32) as u32,
-        base[1] as u32,
-        (base[1] >> 32) as u32,
-    ];
-    let ctr = [
-        nonce as u32,
-        (nonce >> 32) as u32,
-        0x4449_5448,
-        0x4C50_4344,
-    ];
-    threefry4x32_12(k_in, ctr)
+    if let Some(os_words) = try_read_dev_urandom_16() {
+        let mask = threefry4x32_12(AUX_KEY, ctr);
+        [
+            os_words[0] ^ mask[0],
+            os_words[1] ^ mask[1],
+            os_words[2] ^ mask[2],
+            os_words[3] ^ mask[3],
+        ]
+    } else {
+        let base = fallback_seed_for_pid(pid, nonce);
+        threefry4x32_12(base, ctr)
+    }
+}
+
+fn auto_dither_key_outside(_data: &[u8]) -> [u32; 4] {
+    auto_chunk_key_independent()
 }
 
 verus! {

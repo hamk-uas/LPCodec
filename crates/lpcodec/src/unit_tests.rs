@@ -600,3 +600,24 @@ fn strict_canonical_framing_rejects_padding_and_trailing_bytes() {
         Err(LpcodecError::InvalidHeader(_))
     ));
 }
+
+#[test]
+fn fallback_seed_for_pid_reseeds_on_pid_change() {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+
+    // Warm current thread's `RandomState` TLS first:
+    let mut h = RandomState::new().build_hasher();
+    h.write_u64(0x1234_5678_9ABC_DEF0);
+    let _ = h.finish();
+
+    let s100_a = crate::dither::fallback_seed_for_pid(100, 1);
+    let s100_b = crate::dither::fallback_seed_for_pid(100, 2);
+    assert_eq!(s100_a, s100_b, "same PID must reuse cached base key on fast path");
+
+    let s101 = crate::dither::fallback_seed_for_pid(101, 3);
+    let s102 = crate::dither::fallback_seed_for_pid(102, 4);
+    assert_ne!(s100_a, s101, "PID change must trigger fresh OS CSPRNG re-seed");
+    assert_ne!(s101, s102, "subsequent PID change must trigger fresh OS CSPRNG re-seed");
+    assert_ne!(s100_a, s102);
+}

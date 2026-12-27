@@ -835,3 +835,197 @@ def test_adversarial_option_data_combinations_core() -> None:
         )
 
 
+def test_fork_safe_auto_dither_and_stochastic_rounding_warm_parent(tmp_path) -> None:
+    """Layer 1 fork-safety: warm parent initializes all dither/stochastic paths and Zarr view before os.fork()."""
+    import os
+    import subprocess
+    import sys
+
+    if not hasattr(os, "fork"):
+        pytest.skip("os.fork() is unavailable on this platform")
+
+    import zarr
+
+    # Create the Zarr store outside the fork-testing subprocess so the child process can clean up
+    # Zarr's background I/O thread before calling `os.fork()` (zero multi-threaded fork warnings).
+    halfway_f32 = np.full((256,), np.float32(1.0 + 2.0**-11), dtype=np.float32)
+    store_path = tmp_path / "fork_stoch.zarr"
+    zarr_arr = zarr.create_array(
+        store=str(store_path),
+        shape=halfway_f32.shape,
+        chunks=halfway_f32.shape,
+        dtype="float32",
+        serializer=lpcodec.LpcodecCodec(),
+        compressors=None,
+    )
+    zarr_arr[:] = halfway_f32
+
+    script = f"""
+import json, os, threading, traceback
+import numpy as np
+import zarr
+import zarr.core.sync as zcs
+import lpcodec
+
+const_f32 = np.full((64,), 2.5, dtype=np.float32)
+halfway_f32 = np.full((256,), np.float32(1.0 + 2.0**-11), dtype=np.float32)
+enc_halfway = lpcodec.encode(halfway_f32)
+
+# Warm parent paths before forking:
+_, st_warm_abs = lpcodec.encode_with_stats(const_f32, tolerance=lpcodec.Tolerance.absolute(0.05), dither="auto")
+_, st_warm_rel = lpcodec.encode_with_stats(
+    const_f32, tolerance=lpcodec.Tolerance.relative_keepbits(8), dither="auto_with_relative"
+)
+assert st_warm_abs.dither_chunk_key is not None
+assert st_warm_rel.dither_chunk_key is not None
+_ = lpcodec.decode(enc_halfway, out_dtype=np.float16, rounding="stochastic")
+
+# Construct an unseeded stochastic `zarr_view` in the parent BEFORE fork (PyTorch DataLoader pattern),
+# then shut down Zarr's async I/O thread and asyncio default executor so the process is strictly
+# single-threaded at `os.fork()`.
+zarr_arr = zarr.open_array(store={str(store_path)!r}, mode="r")
+view = lpcodec.zarr_view(zarr_arr, out_dtype=np.float16, rounding="stochastic")
+assert view._rounding_seed is None
+zcs.sync(zcs._get_loop().shutdown_default_executor())
+zcs.cleanup_resources()
+assert threading.active_count() == 1, f"expected single thread before fork, got {{threading.enumerate()}}"
+
+n_workers = 4
+n_chunks = 8
+pipes = [os.pipe() for _ in range(n_workers)]
+pids = []
+for w in range(n_workers):
+    r_fd, w_fd = pipes[w]
+    pid = os.fork()
+    if pid == 0:
+        os.close(r_fd)
+        try:
+            abs_keys = []
+            rel_keys = []
+            first_errs = []
+            for c in range(n_chunks):
+                enc_a, st_a = lpcodec.encode_with_stats(
+                    const_f32, tolerance=lpcodec.Tolerance.absolute(0.05), dither="auto"
+                )
+                _, st_r = lpcodec.encode_with_stats(
+                    const_f32, tolerance=lpcodec.Tolerance.relative_keepbits(8), dither="auto_with_relative"
+                )
+                assert st_a.dither_chunk_key is not None
+                assert st_r.dither_chunk_key is not None
+                abs_keys.append(st_a.dither_chunk_key)
+                rel_keys.append(st_r.dither_chunk_key)
+                if c == 0:
+                    first_errs = (lpcodec.decode(enc_a) - const_f32).astype(np.float64).tolist()
+            dec_stoch = lpcodec.decode(enc_halfway, out_dtype=np.float16, rounding="stochastic").view(np.uint16).tolist()
+            view_stoch = view[:].view(np.uint16).tolist()
+            payload = json.dumps(
+                {{
+                    "abs_keys": abs_keys,
+                    "rel_keys": rel_keys,
+                    "first_errs": first_errs,
+                    "dec_stoch": dec_stoch,
+                    "view_stoch": view_stoch,
+                }}
+            ).encode("utf-8")
+            with os.fdopen(w_fd, "wb") as wf:
+                wf.write(payload)
+            os._exit(0)
+        except BaseException:
+            traceback.print_exc()
+            os._exit(1)
+    else:
+        os.close(w_fd)
+        pids.append(pid)
+
+results = []
+for w, pid in enumerate(pids):
+    r_fd, _ = pipes[w]
+    with os.fdopen(r_fd, "rb") as rf:
+        raw = rf.read()
+    _, status = os.waitpid(pid, 0)
+    assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, f"worker {{w}} failed with status {{status}}"
+    results.append(json.loads(raw.decode("utf-8")))
+
+all_abs_keys = [k for r in results for k in r["abs_keys"]]
+all_rel_keys = [k for r in results for k in r["rel_keys"]]
+assert len(set(all_abs_keys)) == n_workers * n_chunks, "duplicate auto dither keys across forked workers!"
+assert len(set(all_rel_keys)) == n_workers * n_chunks, "duplicate auto_with_relative keys across forked workers!"
+
+err_vecs = [np.array(r["first_errs"], dtype=np.float64) for r in results]
+for i in range(n_workers):
+    for j in range(i + 1, n_workers):
+        assert not np.array_equal(err_vecs[i], err_vecs[j])
+        corr = float(np.corrcoef(err_vecs[i], err_vecs[j])[0, 1])
+        assert abs(corr) < 0.6, f"suspicious cross-worker error correlation {{corr:.3f}}"
+
+dec_outputs = {{tuple(r["dec_stoch"]) for r in results}}
+view_outputs = {{tuple(r["view_stoch"]) for r in results}}
+assert len(dec_outputs) == n_workers, "duplicate unseeded stochastic decode outputs across forked workers!"
+assert len(view_outputs) == n_workers, "duplicate unseeded zarr_view stochastic outputs across forked workers!"
+"""
+    proc = subprocess.run([sys.executable, "-W", "error", "-c", script], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"warm-fork subprocess failed:\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+
+
+def test_fork_safe_auto_dither_and_stochastic_rounding_cold_import() -> None:
+    """Layer 2 fork-safety: cold lpcodec import (never called before fork) still produces distinct keys across workers."""
+    import os
+    import subprocess
+    import sys
+
+    if not hasattr(os, "fork"):
+        pytest.skip("os.fork() is unavailable on this platform")
+
+    script = r"""
+import json, os, traceback
+import numpy as np
+import lpcodec
+
+# Prepare inputs without ever calling `lpcodec.encode` or `lpcodec.decode` in the parent.
+# Construct an unencoded `halfway` array; each child encodes+decodes on its very first call.
+const_f32 = np.full((64,), 2.5, dtype=np.float32)
+halfway_f32 = np.full((256,), np.float32(1.0 + 2.0**-11), dtype=np.float32)
+
+n_workers = 4
+pipes = [os.pipe() for _ in range(n_workers)]
+pids = []
+for w in range(n_workers):
+    r_fd, w_fd = pipes[w]
+    pid = os.fork()
+    if pid == 0:
+        os.close(r_fd)
+        try:
+            _, st = lpcodec.encode_with_stats(
+                const_f32, tolerance=lpcodec.Tolerance.absolute(0.05), dither="auto"
+            )
+            enc_h = lpcodec.encode(halfway_f32)
+            dec_h = lpcodec.decode(enc_h, out_dtype=np.float16, rounding="stochastic").view(np.uint16).tolist()
+            with os.fdopen(w_fd, "wb") as wf:
+                wf.write(json.dumps({"key": st.dither_chunk_key, "dec": dec_h}).encode("utf-8"))
+            os._exit(0)
+        except BaseException:
+            traceback.print_exc()
+            os._exit(1)
+    else:
+        os.close(w_fd)
+        pids.append(pid)
+
+keys = []
+decs = []
+for w, pid in enumerate(pids):
+    r_fd, _ = pipes[w]
+    with os.fdopen(r_fd, "rb") as rf:
+        data = json.loads(rf.read().decode("utf-8"))
+    _, status = os.waitpid(pid, 0)
+    assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+    keys.append(data["key"])
+    decs.append(tuple(data["dec"]))
+
+assert len(set(keys)) == n_workers, f"duplicate cold-fork dither keys: {keys}"
+assert len(set(decs)) == n_workers, "duplicate cold-fork stochastic decode outputs!"
+"""
+    proc = subprocess.run([sys.executable, "-W", "error", "-c", script], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"cold-fork subprocess failed:\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+
+
+

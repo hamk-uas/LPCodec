@@ -1338,20 +1338,107 @@ fn read_prefix_directory_from_file(
     }
 }
 
-fn fresh_stochastic_seed() -> [u32; 4] {
+fn try_read_dev_urandom_16() -> Option<[u32; 4]> {
+    use std::fs::File;
+    use std::io::Read;
+    use std::sync::OnceLock;
+
+    static HAS_DEV_URANDOM: OnceLock<bool> = OnceLock::new();
+    if !*HAS_DEV_URANDOM.get_or_init(|| File::open("/dev/urandom").is_ok()) {
+        return None;
+    }
+    let mut f = File::open("/dev/urandom").ok()?;
+    let mut buf = [0u8; 16];
+    f.read_exact(&mut buf).ok()?;
+    Some([
+        u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]),
+        u32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]),
+        u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]),
+        u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]),
+    ])
+}
+
+fn current_pid_safe() -> u32 {
+    use std::sync::OnceLock;
+
+    static CAN_GET_PID: OnceLock<bool> = OnceLock::new();
+    if *CAN_GET_PID.get_or_init(|| std::panic::catch_unwind(std::process::id).is_ok()) {
+        std::process::id()
+    } else {
+        0
+    }
+}
+
+fn fallback_stochastic_base_for_pid(pid: u32, nonce: u64) -> [u32; 4] {
     use std::collections::hash_map::RandomState;
     use std::hash::{BuildHasher, Hasher};
     use std::sync::atomic::{AtomicU64, Ordering};
 
+    static FALLBACK_PID_TAG: AtomicU64 = AtomicU64::new(0);
+    static FALLBACK_KEY_LO: AtomicU64 = AtomicU64::new(0);
+    static FALLBACK_KEY_HI: AtomicU64 = AtomicU64::new(0);
+
+    let tag = (pid as u64) | (1u64 << 63);
+    let (lo, hi) = if FALLBACK_PID_TAG.load(Ordering::Acquire) == tag {
+        (
+            FALLBACK_KEY_LO.load(Ordering::Relaxed),
+            FALLBACK_KEY_HI.load(Ordering::Relaxed),
+        )
+    } else {
+        let spawned = std::thread::Builder::new()
+            .spawn(|| {
+                let mut h0 = RandomState::new().build_hasher();
+                h0.write_u64(0x9E37_79B9_7F4A_7C15);
+                let mut h1 = RandomState::new().build_hasher();
+                h1.write_u64(0x517C_C1B7_2722_0A95);
+                (h0.finish(), h1.finish())
+            })
+            .ok()
+            .and_then(|jh| jh.join().ok());
+        let (lo, hi) = match spawned {
+            Some(pair) => pair,
+            None => {
+                let stack_addr = std::ptr::from_ref(&tag) as usize as u64;
+                let mut h0 = RandomState::new().build_hasher();
+                h0.write_u64(0x9E37_79B9_7F4A_7C15 ^ stack_addr ^ nonce);
+                let mut h1 = RandomState::new().build_hasher();
+                h1.write_u64(
+                    0x517C_C1B7_2722_0A95 ^ stack_addr.rotate_left(17) ^ nonce.rotate_left(31),
+                );
+                (h0.finish(), h1.finish())
+            }
+        };
+        FALLBACK_KEY_LO.store(lo, Ordering::Relaxed);
+        FALLBACK_KEY_HI.store(hi, Ordering::Relaxed);
+        FALLBACK_PID_TAG.store(tag, Ordering::Release);
+        (lo, hi)
+    };
+    [lo as u32, (lo >> 32) as u32, hi as u32, (hi >> 32) as u32]
+}
+
+fn fresh_stochastic_seed() -> [u32; 4] {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    const AUX_KEY: [u32; 4] = [0x243F_6A88, 0x85A3_08D3, 0x1319_8A2E, 0x0370_7344];
+    const DOMAIN_STOCH_ROUND: u32 = 0x5352_4E44;
     static NONCE: AtomicU64 = AtomicU64::new(1);
-    let n = NONCE.fetch_add(1, Ordering::Relaxed);
-    let mut h0 = RandomState::new().build_hasher();
-    h0.write_u64(0x9E37_79B9_7F4A_7C15 ^ n);
-    let mut h1 = RandomState::new().build_hasher();
-    h1.write_u64(0x517C_C1B7_2722_0A95 ^ n.rotate_left(32));
-    let w0 = h0.finish();
-    let w1 = h1.finish();
-    [w0 as u32, (w0 >> 32) as u32, w1 as u32, (w1 >> 32) as u32]
+
+    let nonce = NONCE.fetch_add(1, Ordering::Relaxed);
+    let pid = current_pid_safe();
+    let ctr = [nonce as u32, (nonce >> 32) as u32, pid, DOMAIN_STOCH_ROUND];
+
+    if let Some(os_words) = try_read_dev_urandom_16() {
+        let mask = lpcodec::threefry4x32_12(AUX_KEY, ctr);
+        [
+            os_words[0] ^ mask[0],
+            os_words[1] ^ mask[1],
+            os_words[2] ^ mask[2],
+            os_words[3] ^ mask[3],
+        ]
+    } else {
+        let base = fallback_stochastic_base_for_pid(pid, nonce);
+        lpcodec::threefry4x32_12(base, ctr)
+    }
 }
 
 fn parse_rounding_arg(s: &str) -> Result<RoundingMode, String> {

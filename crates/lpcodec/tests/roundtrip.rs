@@ -3487,5 +3487,69 @@ fn constructive_lossless_reports_exact_mode_stats_and_exact_chunk_raw_bypass() {
     assert_eq!(decode_array(&enc_r, 512).unwrap().data, rnd_u8);
 }
 
+#[test]
+fn auto_dither_keys_are_pairwise_distinct_sequential_and_multithreaded() {
+    use lpcodec::DitherMode;
+    use std::collections::HashSet;
+
+    let const_f32: Vec<u8> = std::iter::repeat_n(2.5f32, 64)
+        .flat_map(|v| v.to_bits().to_le_bytes())
+        .collect();
+
+    // 1. Sequential encodes with `DitherMode::Auto` and `DitherMode::AutoWithRelative`:
+    let mut seq_keys = HashSet::new();
+    for _ in 0..16 {
+        let cfg_abs = EncodeConfig {
+            tolerance: Tolerance::Absolute { max_error: 0.05 },
+            dither: DitherMode::Auto,
+            ..EncodeConfig::default()
+        };
+        let (_, st_abs) = encode_array(&const_f32, Dtype::F32, &[64], &cfg_abs).unwrap();
+        let k_abs = st_abs.dither_chunk_key.expect("Auto must emit a chunk key");
+        assert!(seq_keys.insert(k_abs), "duplicate sequential Auto key: {k_abs:?}");
+
+        let cfg_rel = EncodeConfig {
+            tolerance: Tolerance::Relative { keepbits: 8 },
+            dither: DitherMode::AutoWithRelative,
+            ..EncodeConfig::default()
+        };
+        let (_, st_rel) = encode_array(&const_f32, Dtype::F32, &[64], &cfg_rel).unwrap();
+        let k_rel = st_rel
+            .dither_chunk_key
+            .expect("AutoWithRelative must emit a chunk key");
+        assert!(seq_keys.insert(k_rel), "duplicate sequential AutoWithRelative key: {k_rel:?}");
+    }
+
+    // 2. Concurrent multi-threaded encodes via `std::thread::scope`:
+    let mt_keys: Vec<[u32; 4]> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let data_ref = &const_f32;
+                s.spawn(move || {
+                    let cfg = EncodeConfig {
+                        tolerance: Tolerance::Absolute { max_error: 0.05 },
+                        dither: DitherMode::Auto,
+                        num_threads: 1,
+                        ..EncodeConfig::default()
+                    };
+                    (0..8)
+                        .map(|_| {
+                            let (_, st) = encode_array(data_ref, Dtype::F32, &[64], &cfg).unwrap();
+                            st.dither_chunk_key.expect("Auto must emit a chunk key")
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap())
+            .collect()
+    });
+    let mt_set: HashSet<[u32; 4]> = mt_keys.iter().copied().collect();
+    assert_eq!(mt_set.len(), 32, "expected 32 distinct multi-threaded Auto keys");
+}
+
+
 
 

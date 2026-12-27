@@ -3123,33 +3123,10 @@ pub(crate) mod dither {
         }
     }
 
-    /// Generate a fresh 128-bit `chunk_key` from OS-seeded `RandomState` + monotonic atomic nonce,
-    /// **strictly independent of the input array `data`** (required by Schuchman's theorem / Crypto-Lemma).
+    /// Generate a fork-safe, data-independent 128-bit `chunk_key` from the OS CSPRNG
+    /// (required by Schuchman's theorem / Crypto-Lemma).
     pub(crate) fn auto_chunk_key_independent() -> [u32; 4] {
-        use std::collections::hash_map::RandomState;
-        use std::hash::{BuildHasher, Hasher};
-        use std::sync::OnceLock;
-        use std::sync::atomic::{AtomicU64, Ordering};
-
-        static BASE_KEY: OnceLock<[u32; 4]> = OnceLock::new();
-        static CHUNK_NONCE: AtomicU64 = AtomicU64::new(1);
-
-        let base = *BASE_KEY.get_or_init(|| {
-            let mut words = [0u32; 4];
-            for (i, slot) in words.iter_mut().enumerate() {
-                let rs = RandomState::new();
-                let mut h = rs.build_hasher();
-                h.write_u64((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15u64));
-                let v = h.finish();
-                *slot = (v as u32) ^ ((v >> 32) as u32);
-            }
-            words
-        });
-        let nonce = CHUNK_NONCE.fetch_add(1, Ordering::Relaxed);
-        threefry4x32_12(
-            base,
-            [nonce as u32, (nonce >> 32) as u32, 0x4449_5448, 0x4C50_4344],
-        )
+        crate::dither::auto_chunk_key_independent()
     }
 
     /// Deterministically derive a unique 128-bit `chunk_key` from `(dataset_seed, chunk_coords)`
