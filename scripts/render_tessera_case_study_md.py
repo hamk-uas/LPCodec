@@ -123,7 +123,7 @@ def main() -> None:
     lines: list[str] = [
         "# Case Study: Holistic Zarr v3 Storage & Compression of TESSERA v2 Geospatial Embeddings with `LPCodecD`",
         "",
-        "*Reproducibly generated from [`docs/experiments/tessera_v2_case_study.json`](./tessera_v2_case_study.json) via [`scripts/update_tessera_lpcodecd_study.py`](../../scripts/update_tessera_lpcodecd_study.py) and [`scripts/render_tessera_case_study_md.py`](../../scripts/render_tessera_case_study_md.py) using formally verified `LPCodecD` (`crates/lpcodec` v0.6.0, `4,105` Verus-verified items).* ",
+        "*Reproducibly generated from [`docs/experiments/tessera_v2_case_study.json`](./tessera_v2_case_study.json) via [`scripts/update_tessera_lpcodecd_study.py`](../../scripts/update_tessera_lpcodecd_study.py) and [`scripts/render_tessera_case_study_md.py`](../../scripts/render_tessera_case_study_md.py) using formally verified `LPCodecD` (`crates/lpcodec` v2.0.4, `4,591` Verus-verified items).* ",
         "",
         "---",
         "",
@@ -395,7 +395,7 @@ def main() -> None:
         .replace("FP32-Lossless-LPCodecD", "__KEY_FP32_LPD__")
         .replace("update_tessera_lpcodecd_study.py", "__SCRIPT_LPD__")
         .replace("LPCodecD", "LPCodec2")
-        .replace("v0.6.0", "v2.0.0")
+        .replace("v0.6.0", "v2.0.4")
         .replace("__KEY_I8_LPD__", "TESSERA-Int8+Scale-LPCodecD")
         .replace("__KEY_FP32_LPD__", "FP32-Lossless-LPCodecD")
         .replace("__SCRIPT_LPD__", "update_tessera_lpcodecd_study.py"),
