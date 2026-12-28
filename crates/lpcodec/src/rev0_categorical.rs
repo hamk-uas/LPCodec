@@ -1153,6 +1153,143 @@ pub open spec fn decode_gray_to_sym_loop_spec(
 }
 
 #[verifier::opaque]
+pub open spec fn decode_neighbor_match_step_spec(
+    bb: Seq<nat>,
+    pos: int,
+    valid: Seq<bool>,
+    same_left: Seq<bool>,
+    k_sym: usize,
+    m: usize,
+    inner_len: usize,
+    row_stride: usize,
+    plane_stride: usize,
+    vol_stride: usize,
+    use_dual_coder: bool,
+    has_any_rank: bool,
+    is_rice: bool,
+    rank_k: u32,
+    rank_width: u32,
+    i: nat,
+    sym_idx: Seq<usize>,
+) -> Option<(usize, int)> {
+    let iu = i as usize;
+    if !valid[iu as int] {
+        Some((0usize, pos))
+    } else {
+        let col: usize = if m >= 1 && inner_len > 0 { cat_mod(i, inner_len as nat) as usize } else { 0 };
+        let has_left = col > 0 && iu >= 1 && valid[(iu - 1) as int];
+        if has_left && same_left[iu as int] {
+            Some((sym_idx[(iu - 1) as int], pos))
+        } else {
+            let left_sym: Option<usize> = if has_left { Some(sym_idx[(iu - 1) as int]) } else { None };
+            let above_sym: Option<usize> = if m >= 2
+                && plane_stride > 0
+                && row_stride > 0
+                && (cat_mod(i, plane_stride as nat) as usize) >= row_stride
+                && iu >= row_stride
+                && valid[(iu - row_stride) as int]
+            {
+                let a = sym_idx[(iu - row_stride) as int];
+                if Some(a) != left_sym { Some(a) } else { None }
+            } else {
+                None
+            };
+            let prev_sym: Option<usize> = if m >= 3
+                && vol_stride > 0
+                && plane_stride > 0
+                && (cat_mod(i, vol_stride as nat) as usize) >= plane_stride
+                && iu >= plane_stride
+                && valid[(iu - plane_stride) as int]
+            {
+                let p = sym_idx[(iu - plane_stride) as int];
+                if Some(p) != left_sym && Some(p) != above_sym { Some(p) } else { None }
+            } else {
+                None
+            };
+
+            let after_above: Option<(Option<usize>, int)> = match above_sym {
+                None => Some((None, pos)),
+                Some(ab) => {
+                    if pos < 0 || pos + 1 > bb.len() {
+                        None
+                    } else if bb[pos] != 0 {
+                        Some((Some(ab), pos + 1))
+                    } else {
+                        Some((None, pos + 1))
+                    }
+                }
+            };
+            match after_above {
+                None => None,
+                Some((Some(ab), p_ab)) => Some((ab, p_ab)),
+                Some((None, p_ab)) => {
+                    let after_prev: Option<(Option<usize>, int)> = match prev_sym {
+                        None => Some((None, p_ab)),
+                        Some(pr) => {
+                            if p_ab < 0 || p_ab + 1 > bb.len() {
+                                None
+                            } else if bb[p_ab] != 0 {
+                                Some((Some(pr), p_ab + 1))
+                            } else {
+                                Some((None, p_ab + 1))
+                            }
+                        }
+                    };
+                    match after_prev {
+                        None => None,
+                        Some((Some(pr), p_pr)) => Some((pr, p_pr)),
+                        Some((None, p_pr)) => {
+                            let n_excl: usize = ((if left_sym.is_some() { 1usize } else { 0usize })
+                                + (if above_sym.is_some() { 1usize } else { 0usize })
+                                + (if prev_sym.is_some() { 1usize } else { 0usize })) as usize;
+                            if n_excl >= k_sym {
+                                None
+                            } else {
+                                let rem_alpha: usize = (k_sym - n_excl) as usize;
+                                let rank_opt: Option<(usize, int)> = if rem_alpha == 1 {
+                                    Some((0usize, p_pr))
+                                } else if !use_dual_coder {
+                                    decode_truncated_binary_spec(bb, p_pr, rem_alpha)
+                                } else if !has_any_rank {
+                                    None
+                                } else {
+                                    let rv_opt = if is_rice {
+                                        decode_unsigned_rice_esc16_spec(bb, p_pr, rank_k, rank_width)
+                                    } else {
+                                        decode_unsigned_subexp_spec(bb, p_pr, rank_k, rank_width)
+                                    };
+                                    match rv_opt {
+                                        None => None,
+                                        Some((rv_u64, p_rk)) => {
+                                            if rv_u64 >= (rem_alpha as u64) {
+                                                None
+                                            } else {
+                                                Some((rv_u64 as usize, p_rk))
+                                            }
+                                        }
+                                    }
+                                };
+                                match rank_opt {
+                                    None => None,
+                                    Some((rank, p_rk)) => {
+                                        match resolve_excl_rank_from_spec(
+                                            left_sym, above_sym, prev_sym, k_sym, rank, 0nat, 0usize,
+                                        ) {
+                                            None => None,
+                                            Some(chosen) => Some((chosen, p_rk)),
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[verifier::opaque]
 pub open spec fn decode_neighbor_match_loop_spec(
     bb: Seq<nat>,
     pos: int,
@@ -1178,137 +1315,16 @@ pub open spec fn decode_neighbor_match_loop_spec(
     if i >= (n as nat) {
         Some((sym_idx, pos))
     } else {
-        let iu = i as usize;
-        if !valid[iu as int] {
-            decode_neighbor_match_loop_spec(
-                bb, pos, valid, same_left, k_sym, m, inner_len, row_stride, plane_stride, vol_stride,
-                use_dual_coder, has_any_rank, is_rice, rank_k, rank_width, i + 1, n, sym_idx.push(0usize),
-            )
-        } else {
-            let col: usize = if m >= 1 && inner_len > 0 { iu % inner_len } else { 0 };
-            let has_left = col > 0 && iu >= 1 && valid[(iu - 1) as int];
-            if has_left && same_left[iu as int] {
-                let v = sym_idx[(iu - 1) as int];
-                decode_neighbor_match_loop_spec(
-                    bb, pos, valid, same_left, k_sym, m, inner_len, row_stride, plane_stride, vol_stride,
-                    use_dual_coder, has_any_rank, is_rice, rank_k, rank_width, i + 1, n, sym_idx.push(v),
-                )
-            } else {
-                let left_sym: Option<usize> = if has_left { Some(sym_idx[(iu - 1) as int]) } else { None };
-                let above_sym: Option<usize> = if m >= 2
-                    && plane_stride > 0
-                    && row_stride > 0
-                    && (iu % plane_stride) >= row_stride
-                    && iu >= row_stride
-                    && valid[(iu - row_stride) as int]
-                {
-                    let a = sym_idx[(iu - row_stride) as int];
-                    if Some(a) != left_sym { Some(a) } else { None }
-                } else {
-                    None
-                };
-                let prev_sym: Option<usize> = if m >= 3
-                    && vol_stride > 0
-                    && plane_stride > 0
-                    && (iu % vol_stride) >= plane_stride
-                    && iu >= plane_stride
-                    && valid[(iu - plane_stride) as int]
-                {
-                    let p = sym_idx[(iu - plane_stride) as int];
-                    if Some(p) != left_sym && Some(p) != above_sym { Some(p) } else { None }
-                } else {
-                    None
-                };
-
-                let after_above: Option<(Option<usize>, int)> = match above_sym {
-                    None => Some((None, pos)),
-                    Some(ab) => {
-                        if pos < 0 || pos + 1 > bb.len() {
-                            None
-                        } else if bb[pos] != 0 {
-                            Some((Some(ab), pos + 1))
-                        } else {
-                            Some((None, pos + 1))
-                        }
-                    }
-                };
-                match after_above {
-                    None => None,
-                    Some((Some(ab), p_ab)) => decode_neighbor_match_loop_spec(
-                        bb, p_ab, valid, same_left, k_sym, m, inner_len, row_stride, plane_stride, vol_stride,
-                        use_dual_coder, has_any_rank, is_rice, rank_k, rank_width, i + 1, n, sym_idx.push(ab),
-                    ),
-                    Some((None, p_ab)) => {
-                        let after_prev: Option<(Option<usize>, int)> = match prev_sym {
-                            None => Some((None, p_ab)),
-                            Some(pr) => {
-                                if p_ab < 0 || p_ab + 1 > bb.len() {
-                                    None
-                                } else if bb[p_ab] != 0 {
-                                    Some((Some(pr), p_ab + 1))
-                                } else {
-                                    Some((None, p_ab + 1))
-                                }
-                            }
-                        };
-                        match after_prev {
-                            None => None,
-                            Some((Some(pr), p_pr)) => decode_neighbor_match_loop_spec(
-                                bb, p_pr, valid, same_left, k_sym, m, inner_len, row_stride, plane_stride, vol_stride,
-                                use_dual_coder, has_any_rank, is_rice, rank_k, rank_width, i + 1, n, sym_idx.push(pr),
-                            ),
-                            Some((None, p_pr)) => {
-                                let n_excl: usize = ((if left_sym.is_some() { 1usize } else { 0usize })
-                                    + (if above_sym.is_some() { 1usize } else { 0usize })
-                                    + (if prev_sym.is_some() { 1usize } else { 0usize })) as usize;
-                                if n_excl >= k_sym {
-                                    None
-                                } else {
-                                    let rem_alpha: usize = (k_sym - n_excl) as usize;
-                                    let rank_opt: Option<(usize, int)> = if rem_alpha == 1 {
-                                        Some((0usize, p_pr))
-                                    } else if !use_dual_coder {
-                                        decode_truncated_binary_spec(bb, p_pr, rem_alpha)
-                                    } else if !has_any_rank {
-                                        None
-                                    } else {
-                                        let rv_opt = if is_rice {
-                                            decode_unsigned_rice_esc16_spec(bb, p_pr, rank_k, rank_width)
-                                        } else {
-                                            decode_unsigned_subexp_spec(bb, p_pr, rank_k, rank_width)
-                                        };
-                                        match rv_opt {
-                                            None => None,
-                                            Some((rv_u64, p_rk)) => {
-                                                if rv_u64 >= (rem_alpha as u64) {
-                                                    None
-                                                } else {
-                                                    Some((rv_u64 as usize, p_rk))
-                                                }
-                                            }
-                                        }
-                                    };
-                                    match rank_opt {
-                                        None => None,
-                                        Some((rank, p_rk)) => {
-                                            match resolve_excl_rank_from_spec(
-                                                left_sym, above_sym, prev_sym, k_sym, rank, 0nat, 0usize,
-                                            ) {
-                                                None => None,
-                                                Some(chosen) => decode_neighbor_match_loop_spec(
-                                                    bb, p_rk, valid, same_left, k_sym, m, inner_len, row_stride,
-                                                    plane_stride, vol_stride, use_dual_coder, has_any_rank, is_rice,
-                                                    rank_k, rank_width, i + 1, n, sym_idx.push(chosen),
-                                                ),
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        match decode_neighbor_match_step_spec(
+            bb, pos, valid, same_left, k_sym, m, inner_len, row_stride, plane_stride, vol_stride,
+            use_dual_coder, has_any_rank, is_rice, rank_k, rank_width, i, sym_idx,
+        ) {
+            None => None,
+            Some((chosen, next_pos)) => decode_neighbor_match_loop_spec(
+                bb, next_pos, valid, same_left, k_sym, m, inner_len, row_stride, plane_stride,
+                vol_stride, use_dual_coder, has_any_rank, is_rice, rank_k, rank_width,
+                i + 1, n, sym_idx.push(chosen),
+            ),
         }
     }
 }
@@ -1403,6 +1419,435 @@ pub open spec fn decode_nd_index_grid_spec(
             }
         },
     }
+}
+
+#[verifier::opaque]
+pub open spec fn cat_mod(i: nat, d: nat) -> nat {
+    i % d
+}
+
+proof fn lemma_cat_mod_zero(d: nat)
+    requires d > 0,
+    ensures cat_mod(0nat, d) == 0nat,
+{
+    reveal(cat_mod);
+}
+
+proof fn lemma_cat_mod_open(i: usize, d: usize)
+    ensures d > 0 ==> cat_mod(i as nat, d as nat) == ((i % d) as nat),
+{
+    if d > 0 {
+        reveal(cat_mod);
+    }
+}
+
+proof fn lemma_mod_step(prev_i: int, d: int)
+    requires
+        prev_i >= 0,
+        d > 0,
+    ensures
+        cat_mod((prev_i + 1) as nat, d as nat) == (if cat_mod(prev_i as nat, d as nat) + 1 == d as nat { 0nat } else { cat_mod(prev_i as nat, d as nat) + 1 }),
+{
+    reveal(cat_mod);
+    let q = prev_i / d;
+    let r = prev_i % d;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(prev_i, d);
+    if r + 1 == d {
+        assert(prev_i + 1 == (q + 1) * d + 0) by (nonlinear_arith)
+            requires prev_i == d * q + r, r + 1 == d;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(prev_i + 1, d, q + 1, 0);
+    } else {
+        assert(prev_i + 1 == q * d + (r + 1)) by (nonlinear_arith)
+            requires prev_i == d * q + r;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(prev_i + 1, d, q, r + 1);
+    }
+}
+
+#[inline(always)]
+fn inc_mod_counter(c: usize, d: usize, Ghost(prev_i): Ghost<int>) -> (res: usize)
+    requires
+        prev_i >= 0,
+        d > 0 ==> (c as nat) == cat_mod(prev_i as nat, d as nat) && c < d,
+        d == 0 ==> c == 0,
+    ensures
+        d > 0 ==> (res as nat) == cat_mod((prev_i + 1) as nat, d as nat) && res < d,
+        d == 0 ==> res == 0,
+{
+    if d == 0 {
+        0
+    } else {
+        proof { lemma_mod_step(prev_i, d as int); }
+        let nxt = c + 1;
+        if nxt == d { 0 } else { nxt }
+    }
+}
+
+#[verifier::opaque]
+spec fn nm_init_spec(
+    bb: Seq<nat>,
+    pos: int,
+    valid: Seq<bool>,
+    same_left: Seq<bool>,
+    k_sym: usize,
+    m: usize,
+    inner_len: usize,
+    row_stride: usize,
+    plane_stride: usize,
+    vol_stride: usize,
+    use_dual_coder: bool,
+    has_any_rank: bool,
+    is_rice: bool,
+    rank_k: u32,
+    rank_width: u32,
+    n: usize,
+) -> Option<(Seq<usize>, int)> {
+    decode_neighbor_match_loop_spec(
+        bb, pos, valid, same_left, k_sym, m, inner_len, row_stride, plane_stride, vol_stride,
+        use_dual_coder, has_any_rank, is_rice, rank_k, rank_width, 0nat, n, Seq::empty(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(verus_only, verifier::spinoff_prover)]
+#[cfg_attr(verus_only, verifier::rlimit(80))]
+#[inline(always)]
+fn decode_neighbor_match_step_exec(
+    reader: &mut BitReader<'_>,
+    sym_idx: &mut Vec<usize>,
+    valid: &[bool],
+    same_left: &[bool],
+    i: usize,
+    n: usize,
+    k_sym: usize,
+    m: usize,
+    inner_len: usize,
+    row_stride: usize,
+    plane_stride: usize,
+    vol_stride: usize,
+    use_dual_coder: bool,
+    has_any_rank: bool,
+    is_rice: bool,
+    rank_k: u32,
+    rank_width: u32,
+    cur_col: usize,
+    cur_pp: usize,
+    cur_vp: usize,
+) -> (res: Result<(), LpcodecError>)
+    requires
+        old(reader).wf(),
+        old(sym_idx)@.len() == i,
+        i < n,
+        valid@.len() == n,
+        same_left@.len() == n,
+        2 <= k_sym <= MAX_TILE_PALETTE + 1,
+        1 <= rank_width <= 9,
+        has_any_rank && use_dual_coder ==> rank_k < rank_width,
+        forall|j: int| 0 <= j < i ==> #[trigger] old(sym_idx)@[j] < k_sym,
+        cur_col == (if m >= 1 && inner_len > 0 { cat_mod(i as nat, inner_len as nat) as usize } else { 0usize }),
+        plane_stride > 0 ==> cur_pp == (cat_mod(i as nat, plane_stride as nat) as usize),
+        vol_stride > 0 ==> cur_vp == (cat_mod(i as nat, vol_stride as nat) as usize),
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(()) => {
+                final(sym_idx)@.len() == i + 1
+                && (forall|j: int| 0 <= j < i + 1 ==> #[trigger] final(sym_idx)@[j] < k_sym)
+                && final(sym_idx)@.subrange(0, i as int) =~= old(sym_idx)@
+                && decode_neighbor_match_step_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    valid@,
+                    same_left@,
+                    k_sym,
+                    m,
+                    inner_len,
+                    row_stride,
+                    plane_stride,
+                    vol_stride,
+                    use_dual_coder,
+                    has_any_rank,
+                    is_rice,
+                    rank_k,
+                    rank_width,
+                    i as nat,
+                    old(sym_idx)@,
+                ) == Some((final(sym_idx)@[i as int], final(reader).pos() as int))
+            }
+            Err(_) => {
+                decode_neighbor_match_step_spec(
+                    bytes_bits(old(reader).data_spec()),
+                    old(reader).pos() as int,
+                    valid@,
+                    same_left@,
+                    k_sym,
+                    m,
+                    inner_len,
+                    row_stride,
+                    plane_stride,
+                    vol_stride,
+                    use_dual_coder,
+                    has_any_rank,
+                    is_rice,
+                    rank_k,
+                    rank_width,
+                    i as nat,
+                    old(sym_idx)@,
+                ).is_none()
+            }
+        },
+{
+    proof {
+        lemma_bytes_bits(reader.data_spec());
+        reveal(decode_neighbor_match_step_spec);
+    }
+    if !valid[i] {
+        sym_idx.push(0);
+        return Ok(());
+    }
+    let has_left = cur_col > 0 && i >= 1 && valid[i - 1];
+    if has_left && same_left[i] {
+        let v = sym_idx[i - 1];
+        sym_idx.push(v);
+        return Ok(());
+    }
+
+    let left_sym: Option<usize> = if has_left {
+        Some(sym_idx[i - 1])
+    } else {
+        None
+    };
+    let above_sym: Option<usize> = if m >= 2
+        && plane_stride > 0
+        && row_stride > 0
+        && cur_pp >= row_stride
+        && i >= row_stride
+        && valid[i - row_stride]
+    {
+        let a = sym_idx[i - row_stride];
+        if Some(a) != left_sym { Some(a) } else { None }
+    } else {
+        None
+    };
+    let prev_sym: Option<usize> = if m >= 3
+        && vol_stride > 0
+        && plane_stride > 0
+        && cur_vp >= plane_stride
+        && i >= plane_stride
+        && valid[i - plane_stride]
+    {
+        let p = sym_idx[i - plane_stride];
+        if Some(p) != left_sym && Some(p) != above_sym {
+            Some(p)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if let Some(ab) = above_sym {
+        if reader.read_bit()? {
+            sym_idx.push(ab);
+            return Ok(());
+        }
+    }
+    if let Some(pr) = prev_sym {
+        if reader.read_bit()? {
+            sym_idx.push(pr);
+            return Ok(());
+        }
+    }
+
+    let n_excl: usize = (if left_sym.is_some() { 1 } else { 0 })
+        + (if above_sym.is_some() { 1 } else { 0 })
+        + (if prev_sym.is_some() { 1 } else { 0 });
+    if n_excl >= k_sym {
+        return Err(LpcodecError::InvalidHeader(
+            "categorical remaining alphabet empty",
+        ));
+    }
+    let rem_alpha: usize = k_sym - n_excl;
+    let rank: usize = if rem_alpha == 1 {
+        0
+    } else if !use_dual_coder {
+        read_truncated_binary(reader, rem_alpha)?
+    } else {
+        if !has_any_rank {
+            return Err(LpcodecError::InvalidHeader(
+                "categorical mismatch rank required when has_any_rank is false",
+            ));
+        }
+        let rv_u64 = if is_rice {
+            read_unsigned_rice_esc16(reader, rank_k, rank_width)?
+        } else {
+            read_unsigned_subexp(reader, rank_k, rank_width)?
+        };
+        if rv_u64 >= rem_alpha as u64 {
+            return Err(LpcodecError::InvalidHeader(
+                "categorical rank exceeds remaining alphabet",
+            ));
+        }
+        rv_u64 as usize
+    };
+
+    let chosen = match resolve_excl_rank_exec(left_sym, above_sym, prev_sym, k_sym, rank) {
+        Some(v) => v,
+        None => {
+            return Err(LpcodecError::InvalidHeader(
+                "categorical rank failed to resolve symbol",
+            ));
+        }
+    };
+    sym_idx.push(chosen);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decode_neighbor_match_loop_exec(
+    reader: &mut BitReader<'_>,
+    valid: &[bool],
+    same_left: &[bool],
+    n: usize,
+    k_sym: usize,
+    m: usize,
+    inner_len: usize,
+    row_stride: usize,
+    plane_stride: usize,
+    vol_stride: usize,
+    use_dual_coder: bool,
+    has_any_rank: bool,
+    is_rice: bool,
+    rank_k: u32,
+    rank_width: u32,
+    Ghost(target): Ghost<Option<(Seq<usize>, int)>>,
+) -> (res: Result<Vec<usize>, LpcodecError>)
+    requires
+        old(reader).wf(),
+        valid@.len() == n,
+        same_left@.len() == n,
+        2 <= k_sym <= MAX_TILE_PALETTE + 1,
+        1 <= rank_width <= 9,
+        has_any_rank && use_dual_coder ==> rank_k < rank_width,
+        target == nm_init_spec(
+            bytes_bits(old(reader).data_spec()),
+            old(reader).pos() as int,
+            valid@,
+            same_left@,
+            k_sym,
+            m,
+            inner_len,
+            row_stride,
+            plane_stride,
+            vol_stride,
+            use_dual_coder,
+            has_any_rank,
+            is_rice,
+            rank_k,
+            rank_width,
+            n,
+        ),
+    ensures
+        final(reader).wf(),
+        final(reader).data_spec() == old(reader).data_spec(),
+        match res {
+            Ok(sym_idx) => {
+                sym_idx@.len() == n
+                && (forall|j: int| 0 <= j < n ==> #[trigger] sym_idx@[j] < k_sym)
+                && target == Some((sym_idx@, final(reader).pos() as int))
+            }
+            Err(_) => {
+                target.is_none()
+            }
+        },
+{
+    let ghost bb = bytes_bits(reader.data_spec());
+    let ghost p0 = reader.pos() as int;
+    proof {
+        lemma_bytes_bits(reader.data_spec());
+        assert(target == decode_neighbor_match_loop_spec(
+            bb, p0, valid@, same_left@, k_sym, m, inner_len, row_stride, plane_stride,
+            vol_stride, use_dual_coder, has_any_rank, is_rice, rank_k, rank_width,
+            0nat, n, Seq::empty(),
+        )) by {
+            reveal(nm_init_spec);
+        };
+    }
+    let mut sym_idx: Vec<usize> = Vec::with_capacity(n);
+    let mut i: usize = 0;
+    let mut col: usize = 0;
+    let mut plane_pos: usize = 0;
+    let mut vol_pos: usize = 0;
+    proof {
+        if inner_len > 0 { lemma_cat_mod_zero(inner_len as nat); }
+        if plane_stride > 0 { lemma_cat_mod_zero(plane_stride as nat); }
+        if vol_stride > 0 { lemma_cat_mod_zero(vol_stride as nat); }
+    }
+    while i < n
+        invariant
+            reader.wf(),
+            reader.data_spec() == old(reader).data_spec(),
+            bb == bytes_bits(old(reader).data_spec()),
+            bb.len() == 8 * old(reader).data_spec().len(),
+            p0 == old(reader).pos() as int,
+            valid@.len() == n,
+            same_left@.len() == n,
+            2 <= k_sym <= MAX_TILE_PALETTE + 1,
+            1 <= rank_width <= 9,
+            has_any_rank && use_dual_coder ==> rank_k < rank_width,
+            0 <= i <= n,
+            inner_len > 0 ==> (col as nat) == cat_mod(i as nat, inner_len as nat) && col < inner_len,
+            inner_len == 0 ==> col == 0,
+            plane_stride > 0 ==> (plane_pos as nat) == cat_mod(i as nat, plane_stride as nat) && plane_pos < plane_stride,
+            plane_stride == 0 ==> plane_pos == 0,
+            vol_stride > 0 ==> (vol_pos as nat) == cat_mod(i as nat, vol_stride as nat) && vol_pos < vol_stride,
+            vol_stride == 0 ==> vol_pos == 0,
+            sym_idx@.len() == i,
+            forall|j: int| 0 <= j < i ==> #[trigger] sym_idx@[j] < k_sym,
+            target == decode_neighbor_match_loop_spec(
+                bb, reader.pos() as int, valid@, same_left@, k_sym, m, inner_len, row_stride,
+                plane_stride, vol_stride, use_dual_coder, has_any_rank, is_rice, rank_k,
+                rank_width, i as nat, n, sym_idx@,
+            ),
+        decreases n - i,
+    {
+        let cur_col: usize = if m >= 1 && inner_len > 0 { col } else { 0 };
+        let cur_pp: usize = plane_pos;
+        let cur_vp: usize = vol_pos;
+        let ghost pre_sym = sym_idx@;
+        proof { reveal(decode_neighbor_match_loop_spec); }
+        decode_neighbor_match_step_exec(
+            reader,
+            &mut sym_idx,
+            valid,
+            same_left,
+            i,
+            n,
+            k_sym,
+            m,
+            inner_len,
+            row_stride,
+            plane_stride,
+            vol_stride,
+            use_dual_coder,
+            has_any_rank,
+            is_rice,
+            rank_k,
+            rank_width,
+            cur_col,
+            cur_pp,
+            cur_vp,
+        )?;
+        proof {
+            assert(sym_idx@ =~= pre_sym.push(sym_idx@[i as int]));
+        }
+        col = inc_mod_counter(col, inner_len, Ghost(i as int));
+        plane_pos = inc_mod_counter(plane_pos, plane_stride, Ghost(i as int));
+        vol_pos = inc_mod_counter(vol_pos, vol_stride, Ghost(i as int));
+        i += 1;
+    }
+    proof { reveal(decode_neighbor_match_loop_spec); }
+    Ok(sym_idx)
 }
 
 /// Decode an `n`-element categorical index grid (`2 <= k_sym <= 257`), proving every valid index `< k_sym`
@@ -1648,160 +2093,25 @@ pub(crate) fn decode_nd_index_grid(
         0
     };
 
-    let mut sym_idx: Vec<usize> = Vec::with_capacity(n);
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            reader.wf(),
-            reader.data_spec() == old(reader).data_spec(),
-            bb == bytes_bits(old(reader).data_spec()),
-            bb.len() == 8 * old(reader).data_spec().len(),
-            p_entry == old(reader).pos() as int,
-            valid@.len() == n,
-            same_left@.len() == n,
-            2 <= k_sym <= MAX_TILE_PALETTE + 1,
-            1 <= rank_width <= 9,
-            has_any_rank && use_dual_coder ==> rank_k < rank_width,
-            0 <= i <= n,
-            sym_idx@.len() == i,
-            forall|j: int| 0 <= j < i ==> #[trigger] sym_idx@[j] < k_sym,
-            decode_nd_index_grid_spec(bb, p_entry, n, valid@, k_sym, eff_shape@)
-                == decode_neighbor_match_loop_spec(
-                    bb,
-                    reader.pos() as int,
-                    valid@,
-                    same_left@,
-                    k_sym,
-                    m,
-                    inner_len,
-                    row_stride,
-                    plane_stride,
-                    vol_stride,
-                    use_dual_coder,
-                    has_any_rank,
-                    is_rice,
-                    rank_k,
-                    rank_width,
-                    i as nat,
-                    n,
-                    sym_idx@,
-                ),
-        decreases n - i,
-    {
-        proof { reveal(decode_neighbor_match_loop_spec); }
-        if !valid[i] {
-            sym_idx.push(0);
-            i += 1;
-            continue;
-        }
-        let col: usize = if m >= 1 && inner_len > 0 {
-            i % inner_len
-        } else {
-            0
-        };
-        let has_left = col > 0 && i >= 1 && valid[i - 1];
-        if has_left && same_left[i] {
-            let v = sym_idx[i - 1];
-            sym_idx.push(v);
-            i += 1;
-            continue;
-        }
-
-        let left_sym: Option<usize> = if has_left {
-            Some(sym_idx[i - 1])
-        } else {
-            None
-        };
-        let above_sym: Option<usize> = if m >= 2
-            && plane_stride > 0
-            && row_stride > 0
-            && (i % plane_stride) >= row_stride
-            && i >= row_stride
-            && valid[i - row_stride]
-        {
-            let a = sym_idx[i - row_stride];
-            if Some(a) != left_sym { Some(a) } else { None }
-        } else {
-            None
-        };
-        let prev_sym: Option<usize> = if m >= 3
-            && vol_stride > 0
-            && plane_stride > 0
-            && (i % vol_stride) >= plane_stride
-            && i >= plane_stride
-            && valid[i - plane_stride]
-        {
-            let p = sym_idx[i - plane_stride];
-            if Some(p) != left_sym && Some(p) != above_sym {
-                Some(p)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        if let Some(ab) = above_sym {
-            if reader.read_bit()? {
-                sym_idx.push(ab);
-                i += 1;
-                continue;
-            }
-        }
-        if let Some(pr) = prev_sym {
-            if reader.read_bit()? {
-                sym_idx.push(pr);
-                i += 1;
-                continue;
-            }
-        }
-
-        let n_excl: usize = (if left_sym.is_some() { 1 } else { 0 })
-            + (if above_sym.is_some() { 1 } else { 0 })
-            + (if prev_sym.is_some() { 1 } else { 0 });
-        if n_excl >= k_sym {
-            return Err(LpcodecError::InvalidHeader(
-                "categorical remaining alphabet empty",
-            ));
-        }
-        let rem_alpha: usize = k_sym - n_excl;
-        let rank: usize = if rem_alpha == 1 {
-            0
-        } else if !use_dual_coder {
-            read_truncated_binary(reader, rem_alpha)?
-        } else {
-            if !has_any_rank {
-                return Err(LpcodecError::InvalidHeader(
-                    "categorical mismatch rank required when has_any_rank is false",
-                ));
-            }
-            let rv_u64 = if is_rice {
-                read_unsigned_rice_esc16(reader, rank_k, rank_width)?
-            } else {
-                read_unsigned_subexp(reader, rank_k, rank_width)?
-            };
-            if rv_u64 >= rem_alpha as u64 {
-                return Err(LpcodecError::InvalidHeader(
-                    "categorical rank exceeds remaining alphabet",
-                ));
-            }
-            rv_u64 as usize
-        };
-
-        let chosen = match resolve_excl_rank_exec(left_sym, above_sym, prev_sym, k_sym, rank) {
-            Some(v) => v,
-            None => {
-                return Err(LpcodecError::InvalidHeader(
-                    "categorical rank failed to resolve symbol",
-                ));
-            }
-        };
-        sym_idx.push(chosen);
-        i += 1;
-    }
-    proof { reveal(decode_neighbor_match_loop_spec); }
-
-    Ok(sym_idx)
+    proof { reveal(nm_init_spec); }
+    decode_neighbor_match_loop_exec(
+        reader,
+        valid,
+        same_left.as_slice(),
+        n,
+        k_sym,
+        m,
+        inner_len,
+        row_stride,
+        plane_stride,
+        vol_stride,
+        use_dual_coder,
+        has_any_rank,
+        is_rice,
+        rank_k,
+        rank_width,
+        Ghost(decode_nd_index_grid_spec(bb, p_entry, n, valid@, k_sym, eff_shape@)),
+    )
 }
 
 #[verifier::opaque]
@@ -1960,14 +2270,14 @@ pub(crate) fn decode_semantic_cat_overlay_rev0(
             invariant
                 0 <= i <= n,
                 empty@.len() == i,
-                forall|k: int| 0 <= k < i ==> #[trigger] empty@[k].is_none(),
+                forall|k: int| 0 <= k < i ==> #[trigger] empty@[k] == None::<u64>,
             decreases n - i,
         {
             empty.push(None);
             i += 1;
         }
         proof {
-            assert(empty@ =~= Seq::new(n as nat, |_k: int| None));
+            assert(empty@ =~= Seq::new(n as nat, |_k: int| None::<u64>));
         }
         return Ok(empty);
     }

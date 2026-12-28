@@ -1599,20 +1599,41 @@ pub(crate) mod categorical {
 
         // Carry forward `same_left` across don't-care positions (`!valid[i] || col == 0 || !valid[i - 1]`)
         // so row starts and `nodata` spans never inject artificial run-breaking transitions!
-        let first_sl = (0..n)
-            .find_map(|i| {
-                let col = if m >= 1 { i % inner_len } else { 0 };
-                (valid[i] && col > 0 && valid[i - 1]).then(|| sym_idx[i] == sym_idx[i - 1])
-            })
-            .unwrap_or(false);
+        let first_sl = {
+            let mut found = false;
+            let mut col = 0usize;
+            for i in 0..n {
+                let c = if m >= 1 { col } else { 0 };
+                if valid[i] && c > 0 && valid[i - 1] {
+                    found = sym_idx[i] == sym_idx[i - 1];
+                    break;
+                }
+                if inner_len > 0 {
+                    col += 1;
+                    if col == inner_len {
+                        col = 0;
+                    }
+                }
+            }
+            found
+        };
         let mut same_left = vec![false; n];
         let mut prev_sl = first_sl;
-        for i in 0..n {
-            let col = if m >= 1 { i % inner_len } else { 0 };
-            if valid[i] && col > 0 && valid[i - 1] {
-                prev_sl = sym_idx[i] == sym_idx[i - 1];
+        {
+            let mut col = 0usize;
+            for i in 0..n {
+                let c = if m >= 1 { col } else { 0 };
+                if valid[i] && c > 0 && valid[i - 1] {
+                    prev_sl = sym_idx[i] == sym_idx[i - 1];
+                }
+                same_left[i] = prev_sl;
+                if inner_len > 0 {
+                    col += 1;
+                    if col == inner_len {
+                        col = 0;
+                    }
+                }
             }
-            same_left[i] = prev_sl;
         }
 
         // Dry pass to collect mismatch ranks (`rem_alpha > 1`) when `k_sym > 4` (`k_sym <= 4` uses truncated binary directly):
@@ -1622,20 +1643,43 @@ pub(crate) mod categorical {
         let use_dual_coder = k_sym > 4;
         let mut dry_ranks: Vec<usize> = Vec::new();
         if use_dual_coder {
+            let mut col = 0usize;
+            let mut plane_pos = 0usize;
+            let mut vol_pos = 0usize;
             for i in 0..n {
+                let cur_col = if m >= 1 { col } else { 0 };
+                let cur_pp = plane_pos;
+                let cur_vp = vol_pos;
+                if inner_len > 0 {
+                    col += 1;
+                    if col == inner_len {
+                        col = 0;
+                    }
+                }
+                if plane_stride > 0 {
+                    plane_pos += 1;
+                    if plane_pos == plane_stride {
+                        plane_pos = 0;
+                    }
+                }
+                if vol_stride > 0 {
+                    vol_pos += 1;
+                    if vol_pos == vol_stride {
+                        vol_pos = 0;
+                    }
+                }
                 if !valid[i] {
                     continue;
                 }
-                let col = if m >= 1 { i % inner_len } else { 0 };
-                let has_left = col > 0 && valid[i - 1];
+                let has_left = cur_col > 0 && valid[i - 1];
                 if has_left && same_left[i] {
                     continue;
                 }
                 let left_sym = has_left.then(|| sym_idx[i - 1]);
-                let above_sym = (m >= 2 && (i % plane_stride) >= row_stride && valid[i - row_stride])
+                let above_sym = (m >= 2 && cur_pp >= row_stride && valid[i - row_stride])
                     .then(|| sym_idx[i - row_stride])
                     .filter(|&a| Some(a) != left_sym);
-                let prev_sym = (m >= 3 && (i % vol_stride) >= plane_stride && valid[i - plane_stride])
+                let prev_sym = (m >= 3 && cur_vp >= plane_stride && valid[i - plane_stride])
                     .then(|| sym_idx[i - plane_stride])
                     .filter(|&p| Some(p) != left_sym && Some(p) != above_sym);
 
@@ -1643,18 +1687,15 @@ pub(crate) mod categorical {
                 if above_sym == Some(cur) || prev_sym == Some(cur) {
                     continue;
                 }
-                let mut rank = 0usize;
-                let mut rem_alpha = 0usize;
-                for s in 0..k_sym {
-                    if Some(s) == left_sym || Some(s) == above_sym || Some(s) == prev_sym {
-                        continue;
-                    }
-                    if s < cur {
-                        rank += 1;
-                    }
-                    rem_alpha += 1;
-                }
+                let n_excl = left_sym.is_some() as usize
+                    + above_sym.is_some() as usize
+                    + prev_sym.is_some() as usize;
+                let rem_alpha = k_sym - n_excl;
                 if rem_alpha > 1 {
+                    let rank = cur
+                        - left_sym.map_or(0, |l| usize::from(l < cur))
+                        - above_sym.map_or(0, |a| usize::from(a < cur))
+                        - prev_sym.map_or(0, |p| usize::from(p < cur));
                     dry_ranks.push(rank);
                 }
             }
@@ -1680,20 +1721,43 @@ pub(crate) mod categorical {
             }
         }
 
+        let mut col = 0usize;
+        let mut plane_pos = 0usize;
+        let mut vol_pos = 0usize;
         for i in 0..n {
+            let cur_col = if m >= 1 { col } else { 0 };
+            let cur_pp = plane_pos;
+            let cur_vp = vol_pos;
+            if inner_len > 0 {
+                col += 1;
+                if col == inner_len {
+                    col = 0;
+                }
+            }
+            if plane_stride > 0 {
+                plane_pos += 1;
+                if plane_pos == plane_stride {
+                    plane_pos = 0;
+                }
+            }
+            if vol_stride > 0 {
+                vol_pos += 1;
+                if vol_pos == vol_stride {
+                    vol_pos = 0;
+                }
+            }
             if !valid[i] {
                 continue;
             }
-            let col = if m >= 1 { i % inner_len } else { 0 };
-            let has_left = col > 0 && valid[i - 1];
+            let has_left = cur_col > 0 && valid[i - 1];
             if has_left && same_left[i] {
                 continue;
             }
             let left_sym = has_left.then(|| sym_idx[i - 1]);
-            let above_sym = (m >= 2 && (i % plane_stride) >= row_stride && valid[i - row_stride])
+            let above_sym = (m >= 2 && cur_pp >= row_stride && valid[i - row_stride])
                 .then(|| sym_idx[i - row_stride])
                 .filter(|&a| Some(a) != left_sym);
-            let prev_sym = (m >= 3 && (i % vol_stride) >= plane_stride && valid[i - plane_stride])
+            let prev_sym = (m >= 3 && cur_vp >= plane_stride && valid[i - plane_stride])
                 .then(|| sym_idx[i - plane_stride])
                 .filter(|&p| Some(p) != left_sym && Some(p) != above_sym);
 
@@ -1713,18 +1777,15 @@ pub(crate) mod categorical {
                 nm_w.write_bit(false);
             }
 
-            let mut rank = 0usize;
-            let mut rem_alpha = 0usize;
-            for s in 0..k_sym {
-                if Some(s) == left_sym || Some(s) == above_sym || Some(s) == prev_sym {
-                    continue;
-                }
-                if s < cur {
-                    rank += 1;
-                }
-                rem_alpha += 1;
-            }
+            let n_excl = left_sym.is_some() as usize
+                + above_sym.is_some() as usize
+                + prev_sym.is_some() as usize;
+            let rem_alpha = k_sym - n_excl;
             if rem_alpha > 1 {
+                let rank = cur
+                    - left_sym.map_or(0, |l| usize::from(l < cur))
+                    - above_sym.map_or(0, |a| usize::from(a < cur))
+                    - prev_sym.map_or(0, |p| usize::from(p < cur));
                 if !use_dual_coder {
                     write_truncated_binary(&mut nm_w, rank, rem_alpha);
                 } else if is_rice {

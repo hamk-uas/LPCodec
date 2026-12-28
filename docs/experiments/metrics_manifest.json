@@ -398,100 +398,100 @@
       "tex": "238.6"
     },
     "spd77.025.def1t.dec": {
-      "md": "64.6",
-      "tex": "64.6"
+      "md": "68.8",
+      "tex": "68.8"
     },
     "spd77.025.def1t.enc": {
-      "md": "8.3",
-      "tex": "8.3"
+      "md": "8.4",
+      "tex": "8.4"
     },
     "spd77.025.defmt.dec": {
-      "md": "433.2",
-      "tex": "433.2"
+      "md": "449.9",
+      "tex": "449.9"
     },
     "spd77.025.defmt.enc": {
-      "md": "56.9",
-      "tex": "56.9"
+      "md": "57.2",
+      "tex": "57.2"
     },
     "spd77.025.fast1t.dec": {
-      "md": "56.7",
-      "tex": "56.7"
+      "md": "59.0",
+      "tex": "59.0"
     },
     "spd77.025.fast1t.enc": {
       "md": "12.6",
       "tex": "12.6"
     },
     "spd77.025.fastmt.dec": {
-      "md": "397.5",
-      "tex": "397.5"
+      "md": "415.0",
+      "tex": "415.0"
     },
     "spd77.025.fastmt.enc": {
-      "md": "82.6",
-      "tex": "82.6"
+      "md": "83.5",
+      "tex": "83.5"
     },
     "spd77.025u.def1t.dec": {
-      "md": "73.8",
-      "tex": "73.8"
+      "md": "78.5",
+      "tex": "78.5"
     },
     "spd77.025u.def1t.enc": {
-      "md": "9.2",
-      "tex": "9.2"
+      "md": "9.3",
+      "tex": "9.3"
     },
     "spd77.025u.defmt.dec": {
-      "md": "512.3",
-      "tex": "512.3"
+      "md": "514.4",
+      "tex": "514.4"
     },
     "spd77.025u.defmt.enc": {
-      "md": "62.7",
-      "tex": "62.7"
+      "md": "63.1",
+      "tex": "63.1"
     },
     "spd77.025u.fast1t.dec": {
-      "md": "99.0",
-      "tex": "99.0"
+      "md": "110.3",
+      "tex": "110.3"
     },
     "spd77.025u.fast1t.enc": {
-      "md": "15.5",
-      "tex": "15.5"
+      "md": "15.6",
+      "tex": "15.6"
     },
     "spd77.025u.fastmt.dec": {
-      "md": "633.3",
-      "tex": "633.3"
+      "md": "684.1",
+      "tex": "684.1"
     },
     "spd77.025u.fastmt.enc": {
-      "md": "99.6",
-      "tex": "99.6"
+      "md": "101.3",
+      "tex": "101.3"
     },
     "spd77.ll.def1t.dec": {
-      "md": "162.2",
-      "tex": "162.2"
+      "md": "186.2",
+      "tex": "186.2"
     },
     "spd77.ll.def1t.enc": {
-      "md": "24.2",
-      "tex": "24.2"
+      "md": "24.9",
+      "tex": "24.9"
     },
     "spd77.ll.defmt.dec": {
-      "md": "884.4",
-      "tex": "884.4"
+      "md": "969.1",
+      "tex": "969.1"
     },
     "spd77.ll.defmt.enc": {
-      "md": "163.4",
-      "tex": "163.4"
+      "md": "167.2",
+      "tex": "167.2"
     },
     "spd77.ll.fast1t.dec": {
-      "md": "166.6",
-      "tex": "166.6"
+      "md": "188.0",
+      "tex": "188.0"
     },
     "spd77.ll.fast1t.enc": {
-      "md": "32.1",
-      "tex": "32.1"
+      "md": "33.1",
+      "tex": "33.1"
     },
     "spd77.ll.fastmt.dec": {
-      "md": "872.8",
-      "tex": "872.8"
+      "md": "944.7",
+      "tex": "944.7"
     },
     "spd77.ll.fastmt.enc": {
-      "md": "214.9",
-      "tex": "214.9"
+      "md": "218.1",
+      "tex": "218.1"
     },
     "spd77.rust_mt.ll.dec": {
       "md": "889.9",
@@ -510,18 +510,18 @@
       "tex": "19"
     },
     "verus.verified": {
-      "md": "4,591",
-      "tex": "4{,}591"
+      "md": "4,634",
+      "tex": "4{,}634"
     },
     "verus.verified_plain": {
-      "md": "4,591",
-      "tex": "4,591"
+      "md": "4,634",
+      "tex": "4,634"
     }
   },
   "source_sha256": {
     "docs/experiments/corpus_appendix_rd.json": "46c724c9425e3b05964d8a640fc0ea7084af7eef036f7153f2d9c5c0959f3617",
     "docs/experiments/corpus_tolerance_results.json": "949c28a661f2d17cc4baf4fd25c56e1d69471475a1c2198fa0fa14714ef9028e",
-    "docs/experiments/dev_speed_pareto.json": "46a95bacc03628698aac6f8ebd532fd3aa1ad8c3e3089797d61ae43187714c80",
+    "docs/experiments/dev_speed_pareto.json": "1cede5f32f672777b6d8671dc5fd727c330fe12f293dda59ecb42b1f315bdc25",
     "docs/experiments/earthcompress_and_hpc_codecs.json": "cc6b2cfacfe4c3746121ea70e1c6075bcdb8d67e02466225711243ca4a74227d",
     "docs/experiments/heldout_v2_results.json": "09edfaac2987c91a8d07325d212b0ea7a26f4f2cb9ff8938d4d0c9551480277c",
     "docs/experiments/lpcodec_micro_results.json": "84d4f7919b2837a439eba52393cea87a1bacfb118222c503a130a966597becb4"

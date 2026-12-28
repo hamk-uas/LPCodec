@@ -846,6 +846,158 @@ pub(crate) fn int_dither_recon_rev0(dt: Rev0Dtype, q: i64, step: u64, d: i64) ->
     }
 }
 
+pub open spec fn int_dither_step_qcap_rev0_spec(dt: Rev0Dtype, step: u64) -> u64 {
+    if step <= 1 || dt.bit_width_spec() > 32 || step > 0xFFFF_FFFFu64 {
+        0u64
+    } else if dt.is_unsigned_int_spec() {
+        let wm = dt.width_mask_spec();
+        (((wm as int) + ((step / 2u64) as int)) / (step as int)) as u64
+    } else {
+        let w1: u32 = (dt.bit_width_spec() - 1) as u32;
+        ((1u64 << w1) / step) as u64
+    }
+}
+
+/// Precompute the division quotient `max_qu` (unsigned) or `hq` (signed) once per tile/slice
+/// for `<= 32`-bit integers (`2 <= step <= 0xFFFF_FFFF`), eliminating per-pixel hardware divisions.
+#[inline]
+pub(crate) fn int_dither_step_qcap_rev0(dt: Rev0Dtype, step: u64) -> (qcap: u64)
+    requires
+        dt.is_canonical_spec(),
+        !dt.is_float_spec(),
+    ensures
+        qcap == int_dither_step_qcap_rev0_spec(dt, step),
+{
+    let w = dt.bit_width();
+    if step <= 1 || w > 32 || step > 0xFFFF_FFFFu64 {
+        return 0u64;
+    }
+    if dt.is_unsigned_int() {
+        let wm = dt.width_mask();
+        proof {
+            assert(wm <= 0xFFFF_FFFFu64) by (bit_vector)
+                requires 1 <= w <= 32, wm == sub(1u64 << w, 1u64);
+        }
+        (wm + (step / 2)) / step
+    } else {
+        let w1: u32 = w - 1;
+        proof {
+            assert((1u64 << w1) <= 0x8000_0000u64) by (bit_vector)
+                requires w1 <= 31u32;
+        }
+        (1u64 << w1) / step
+    }
+}
+
+/// Division-free, pure-`i64` integer odd-step subtractive dither reconstruction for `<= 32`-bit
+/// integers using a hoisted `qcap = int_dither_step_qcap_rev0(dt, step)`.
+#[inline(always)]
+pub(crate) fn int_dither_recon_precomp_rev0(
+    dt: Rev0Dtype,
+    q: i64,
+    step: u64,
+    d: i64,
+    qcap: u64,
+) -> (res: u64)
+    requires
+        dt.is_canonical_spec(),
+        !dt.is_float_spec(),
+        dt.bit_width_spec() <= 32,
+        2 <= step <= 0xFFFF_FFFFu64,
+        -0x1_0000_0000i64 <= d <= 0x1_0000_0000i64,
+        qcap == int_dither_step_qcap_rev0_spec(dt, step),
+    ensures
+        (res & dt.width_mask_spec()) == res,
+        res == int_dither_recon_rev0_spec(dt, q, step, d),
+{
+    proof {
+        reveal(int_dither_recon_rev0_spec);
+        reveal(int_dither_recon_wide_rev0_spec);
+    }
+    let w = dt.bit_width();
+    let wm = dt.width_mask();
+    let s64: i64 = step as i64;
+    if dt.is_unsigned_int() {
+        proof {
+            assert(wm <= 0xFFFF_FFFFu64) by (bit_vector)
+                requires 1 <= w <= 32, wm == sub(1u64 << w, 1u64);
+            assert(qcap <= 0xFFFF_FFFFu64 && (qcap as int) * (step as int) <= (wm as int) + (step as int))
+                by (nonlinear_arith)
+                requires wm <= 0xFFFF_FFFFu64, 2 <= step <= 0xFFFF_FFFFu64,
+                         qcap as int == ((wm as int) + ((step / 2u64) as int)) / (step as int);
+            assert((qcap >> 1u32) == qcap / 2u64 && ((qcap as u128) / 2u128) == ((qcap / 2u64) as u128))
+                by (bit_vector);
+        }
+        let mid: i64 = (qcap >> 1u32) as i64;
+        let hi_q: i64 = (qcap as i64) + 2;
+        let lo_in: i64 = -2 - mid;
+        let hi_in: i64 = hi_q - mid;
+        let qu: i64 = if q < lo_in {
+            -2
+        } else if q > hi_in {
+            hi_q
+        } else {
+            q + mid
+        };
+        proof {
+            assert(-0x2_0000_0000i64 <= qu * s64 && qu * s64 <= 0x4_0000_0000i64) by (nonlinear_arith)
+                requires -2 <= qu <= hi_q, hi_q == (qcap as i64) + 2,
+                         (qcap as int) * (s64 as int) <= 0x2_0000_0000int,
+                         2 <= s64 <= 0xFFFF_FFFFi64;
+        }
+        let v64: i64 = qu * s64 - d;
+        let wm64: i64 = wm as i64;
+        let clamped_u: u64 = if v64 <= 0 {
+            0u64
+        } else if v64 >= wm64 {
+            wm
+        } else {
+            (v64 as u64) & wm
+        };
+        proof {
+            assert((0u64 & wm) == 0u64 && (wm & wm) == wm && (((v64 as u64) & wm) & wm) == ((v64 as u64) & wm))
+                by (bit_vector);
+        }
+        clamped_u
+    } else {
+        let w1: u32 = w - 1;
+        proof {
+            assert((1u64 << w1) >= 1u64 && (1u64 << w1) <= 0x8000_0000u64
+                && ((1u64 << w1) as u128) == (1u128 << w1)) by (bit_vector)
+                requires w1 <= 31u32;
+            assert(qcap <= 0x4000_0000u64 && (qcap as int) * (step as int) <= 0x8000_0000int)
+                by (nonlinear_arith)
+                requires 2 <= step <= 0xFFFF_FFFFu64, qcap == (1u64 << w1) / step, (1u64 << w1) <= 0x8000_0000u64;
+        }
+        let q_cap: i64 = (qcap as i64) + 2;
+        let qc: i64 = if q < -q_cap {
+            -q_cap
+        } else if q > q_cap {
+            q_cap
+        } else {
+            q
+        };
+        proof {
+            assert(-0x3_0000_0000i64 <= qc * s64 && qc * s64 <= 0x3_0000_0000i64) by (nonlinear_arith)
+                requires -q_cap <= qc <= q_cap, q_cap == (qcap as i64) + 2,
+                         (qcap as int) * (s64 as int) <= 0x8000_0000int,
+                         2 <= s64 <= 0xFFFF_FFFFi64;
+        }
+        let v64: i64 = qc * s64 - d;
+        let half: i64 = (1u64 << w1) as i64;
+        let lo_s: i64 = -half;
+        let hi_s: i64 = half - 1;
+        let clamped_s: i64 = if v64 <= lo_s {
+            lo_s
+        } else if v64 >= hi_s {
+            hi_s
+        } else {
+            v64
+        };
+        int_signed_to_raw_rev0(dt, clamped_s)
+    }
+}
+
 pub open spec fn round_div_odd_i128_rev0_spec(num: int, odd_step: int) -> int {
     let half = odd_step / 2;
     if num >= 0 {

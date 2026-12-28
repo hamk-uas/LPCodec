@@ -50,13 +50,13 @@ use crate::rev0_categorical::{
     decode_semantic_cat_overlay_rev0_spec, Rev0CategoricalDictView,
 };
 use crate::rev0_dither_cond::{
-    decode_dither_cond_rev0, decode_dither_cond_uniform_rev0, int_dither_recon_rev0,
-    int_dither_recon_wide_rev0, Rev0DitherScale,
+    decode_dither_cond_rev0, decode_dither_cond_uniform_rev0, int_dither_recon_precomp_rev0,
+    int_dither_recon_rev0, int_dither_step_qcap_rev0, int_dither_recon_wide_rev0, Rev0DitherScale,
 };
 #[cfg(verus_only)]
 use crate::rev0_dither_cond::{
     decode_dither_cond_rev0_spec, int_dither_recon_rev0_spec, int_dither_recon_wide_rev0_spec,
-    u_q8_i16_to_i64_seq, Rev0DitherScaleSpec,
+    int_dither_step_qcap_rev0_spec, u_q8_i16_to_i64_seq, Rev0DitherScaleSpec,
 };
 use crate::rev0_lp_cascade::{
     checked_shape_product_rev0, decode_lp_cascade_rev0, invert_int_gcd_scale_rev0,
@@ -6143,6 +6143,113 @@ pub(crate) fn decode_lossless_lp_subchunk_rev0(
         }
         None => None,
     };
+    let w = dt.bit_width();
+    let wm = dt.width_mask();
+    let has_bg = reader.read_bit()?;
+    if !has_nodata && cat_overlay_opt.is_none() && !has_bg && !dt.is_float() {
+        let ghost all_true_seq = nodata_valid@;
+        proof {
+            reveal(decode_lossless_float_hdr_rev0_spec);
+            let none_co = Seq::new(n as nat, |_k: int| None::<u64>);
+            assert(!has_any_some_loop_spec(none_co, 0)) by {
+                reveal(has_any_some_loop_spec);
+            };
+            assert(all_true_seq =~= Seq::new(n as nat, |k: int| all_true_seq[k] && none_co[k].is_none()));
+        }
+        let gcd_meta = read_lossless_int_gcd_rev0_exec(
+            reader,
+            false,
+            w,
+            chunk_int_mult,
+        )?;
+        let eff_width: u32 = match gcd_meta {
+            Some((_, _, qw)) => qw,
+            None => w,
+        };
+        let skip_zero_corner = gcd_meta.is_some() && n > 0;
+        let mut recon_vals = decode_lp_cascade_rev0(
+            reader,
+            eff_shape,
+            nodata_valid,
+            eff_width,
+            false,
+            skip_zero_corner,
+        )?;
+        if let Some((base, mult, _)) = gcd_meta {
+            let all_v = make_bool_vec(n, true);
+            proof { assert(all_v@ =~= all_true_seq); }
+            invert_int_gcd_scale_rev0(
+                &mut recon_vals,
+                all_v.as_slice(),
+                base,
+                mult,
+                w,
+            );
+        }
+        let xor_sign: u64 = if dt.is_unsigned_int() {
+            1u64 << (w - 1)
+        } else {
+            0u64
+        };
+        proof {
+            assert((1u64 << 63u32) == 0x8000_0000_0000_0000u64) by (bit_vector);
+        }
+        let mut out: Vec<u64> = Vec::with_capacity(n);
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                0 <= i <= n,
+                dt.is_canonical_spec(),
+                !dt.is_float_spec(),
+                w == dt.bit_width_spec(),
+                wm == dt.width_mask_spec(),
+                xor_sign == (if dt.is_unsigned_int_spec() {
+                    if w >= 64 { 0x8000_0000_0000_0000u64 } else { 1u64 << ((w - 1) as u32) }
+                } else {
+                    0u64
+                }),
+                recon_vals@.len() == n,
+                out@.len() == i,
+                forall|k: int| 0 <= k < i ==> (#[trigger] out@[k] & wm) == out@[k],
+                forall|k: int| 0 <= k < i ==>
+                    #[trigger] out@[k] == int_signed_to_raw_rev0_spec(dt, recon_vals@[k]),
+            decreases n - i,
+        {
+            let rv = recon_vals[i];
+            #[cfg_attr(verus_only, verifier::truncate)]
+            let u: u64 = rv as u64;
+            let v = (u ^ xor_sign) & wm;
+            proof {
+                assert(((u ^ xor_sign) & wm) & wm == ((u ^ xor_sign) & wm)) by (bit_vector);
+                if !dt.is_unsigned_int_spec() {
+                    assert((u ^ 0u64) == u) by (bit_vector);
+                }
+            }
+            out.push(v);
+            i += 1;
+        }
+        proof {
+            let none_co = Seq::new(n as nat, |_k: int| None::<u64>);
+            let default_nd = default_nodata_bits_rev0_spec(dt, nodata);
+            assert(out@ =~= Seq::new(n as nat, |k: int| {
+                if !all_true_seq[k] {
+                    default_nd & wm
+                } else {
+                    match none_co[k] {
+                        Some(cr) => cr & wm,
+                        None => {
+                            if !all_true_seq[k] {
+                                default_nd & wm
+                            } else {
+                                int_signed_to_raw_rev0_spec(dt, recon_vals@[k])
+                            }
+                        }
+                    }
+                }
+            }));
+        }
+        return Ok(out);
+    }
     let (has_any_cat, cont_valid): (bool, Vec<bool>) = match &cat_overlay_opt {
         Some(co) => derive_cont_valid_exec(nodata_valid.as_slice(), co.as_slice()),
         None => {
@@ -6158,9 +6265,6 @@ pub(crate) fn decode_lossless_lp_subchunk_rev0(
         }
     };
 
-    let w = dt.bit_width();
-    let wm = dt.width_mask();
-    let has_bg = reader.read_bit()?;
     let mut bg_raw: Option<u64> = None;
     let valid: Vec<bool> = if has_bg {
         let bg = reader.read_bits(w)? & wm;
@@ -6689,22 +6793,15 @@ pub(crate) fn float_abs_dither_recon_rev0(dt: Dtype, q: i64, sbits: u64, bb: u32
     let u_odd = dither_dyadic_odd_rev0(r64, bb);
     let sh: u32 = bb + 1;
     proof {
+        assert((1u64 << bb) <= 65536u64) by (bit_vector)
+            requires 1 <= bb <= 16;
         assert(-0x1000_0000_0000i64 <= qc && qc <= 0x1000_0000_0000i64 && 2u32 <= sh && sh <= 17u32
-            ==> -0x2000_0000_0000_0000i128 <= ((qc as i128) << sh)
-                && ((qc as i128) << sh) <= 0x2000_0000_0000_0000i128)
+            ==> -0x2000_0000_0000_0000i64 <= (qc << sh)
+                && (qc << sh) <= 0x2000_0000_0000_0000i64
+                && ((qc << sh) as i128) == ((qc as i128) << sh))
             by (bit_vector);
     }
-    let shifted128: i128 = (qc as i128) << sh;
-    let diff128: i128 = shifted128 - (u_odd as i128);
-    let num64: i64 = if diff128 < (i64::MIN as i128) {
-        i64::MIN
-    } else if diff128 > (i64::MAX as i128) {
-        i64::MAX
-    } else {
-        #[cfg_attr(verus_only, verifier::truncate)]
-        let v = diff128 as i64;
-        v
-    };
+    let num64: i64 = (qc << sh) - u_odd;
     soft_ieee_mul_i64(num64, sbits, dt)
 }
 
@@ -6745,13 +6842,12 @@ fn float_abs_no_dither_recon_rev0(dt: Dtype, q: i64, sbits: u64, bb: u32) -> (re
     let sh: u32 = bb + 1;
     proof {
         assert(-0x1000_0000_0000i64 <= qc && qc <= 0x1000_0000_0000i64 && 2u32 <= sh && sh <= 17u32
-            ==> -0x2000_0000_0000_0000i128 <= ((qc as i128) << sh)
-                && ((qc as i128) << sh) <= 0x2000_0000_0000_0000i128)
+            ==> -0x2000_0000_0000_0000i64 <= (qc << sh)
+                && (qc << sh) <= 0x2000_0000_0000_0000i64
+                && ((qc << sh) as i128) == ((qc as i128) << sh))
             by (bit_vector);
     }
-    let num128: i128 = (qc as i128) << sh;
-    #[cfg_attr(verus_only, verifier::truncate)]
-    let num64: i64 = num128 as i64;
+    let num64: i64 = qc << sh;
     soft_ieee_mul_i64(num64, sbits, dt)
 }
 
@@ -9360,6 +9456,8 @@ fn decode_lossy_int_uniform_fg_ext_exec(
         Rev0DitherScale::Uniform,
     )?;
     let has_r64 = r64_perm_opt.is_some();
+    let use_precomp = dt.bit_width() <= 32 && step >= 2 && step <= 0xFFFF_FFFFu64;
+    let qcap_uni = int_dither_step_qcap_rev0(dt, step);
     let fg_recon_raw: Vec<u64> = match r64_perm_opt {
         Some(mut rv) => {
             let mut i: usize = 0;
@@ -9368,6 +9466,8 @@ fn decode_lossy_int_uniform_fg_ext_exec(
                     0 <= i <= n,
                     dt.is_canonical_spec(),
                     !dt.is_float_spec(),
+                    use_precomp == (dt.bit_width_spec() <= 32 && step >= 2 && step <= 0xFFFF_FFFFu64),
+                    qcap_uni == int_dither_step_qcap_rev0_spec(dt, step),
                     q_perm@.len() == n,
                     d_vec@.len() == n,
                     rv@.len() == n,
@@ -9379,7 +9479,13 @@ fn decode_lossy_int_uniform_fg_ext_exec(
                     ),
                 decreases n - i,
             {
-                rv.set(i, int_dither_recon_rev0(dt, q_perm[i], step, d_vec[i]));
+                let di = d_vec[i];
+                let r = if use_precomp && -0x1_0000_0000i64 <= di && di <= 0x1_0000_0000i64 {
+                    int_dither_recon_precomp_rev0(dt, q_perm[i], step, di, qcap_uni)
+                } else {
+                    int_dither_recon_rev0(dt, q_perm[i], step, di)
+                };
+                rv.set(i, r);
                 i += 1;
             }
             rv
@@ -9392,6 +9498,8 @@ fn decode_lossy_int_uniform_fg_ext_exec(
                     0 <= i <= n,
                     dt.is_canonical_spec(),
                     !dt.is_float_spec(),
+                    use_precomp == (dt.bit_width_spec() <= 32 && step >= 2 && step <= 0xFFFF_FFFFu64),
+                    qcap_uni == int_dither_step_qcap_rev0_spec(dt, step),
                     q_perm@.len() == n,
                     d_vec@.len() == n,
                     out@.len() == i,
@@ -9403,7 +9511,13 @@ fn decode_lossy_int_uniform_fg_ext_exec(
                     ),
                 decreases n - i,
             {
-                out.push(int_dither_recon_rev0(dt, q_perm[i], step, d_vec[i]));
+                let di = d_vec[i];
+                let r = if use_precomp && -0x1_0000_0000i64 <= di && di <= 0x1_0000_0000i64 {
+                    int_dither_recon_precomp_rev0(dt, q_perm[i], step, di, qcap_uni)
+                } else {
+                    int_dither_recon_rev0(dt, q_perm[i], step, di)
+                };
+                out.push(r);
                 i += 1;
             }
             out
@@ -10772,11 +10886,15 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
     let perm_gidx = gather_perm_slice_gidx_rev0(origin, clipped, perm, axis, steps.len(), n)?;
     let elem_steps = map_gidx_to_steps_exec(perm_gidx.as_slice(), steps, n)?;
     let mut step_inv40: Vec<u64> = Vec::with_capacity(steps.len());
+    let mut step_qcap: Vec<u64> = Vec::with_capacity(steps.len());
     let mut si: usize = 0;
     while si < steps.len()
         invariant
             0 <= si <= steps@.len(),
+            dt.is_canonical_spec(),
+            !dt.is_float_spec(),
             step_inv40@.len() == si,
+            step_qcap@.len() == si,
             forall|k: int| #![trigger step_inv40@[k]] 0 <= k < si ==> ({
                 let st = steps@[k];
                 let iv = step_inv40@[k];
@@ -10785,9 +10903,12 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
                     && (iv as nat) * (st as nat) < 0x100_0000_0000nat + (st as nat)
                 ))
             }),
+            forall|k: int| #![trigger step_qcap@[k]] 0 <= k < si ==>
+                step_qcap@[k] == int_dither_step_qcap_rev0_spec(dt, steps@[k]),
         decreases steps@.len() - si,
     {
         step_inv40.push(inv40_for_step_rev0(steps[si]));
+        step_qcap.push(int_dither_step_qcap_rev0(dt, steps[si]));
         si += 1;
     }
     let ghost opt_r64 = match &r64_perm_opt {
@@ -10895,6 +11016,7 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
         Rev0DitherScale::Uniform,
     )?;
     let has_r64 = r64_perm_opt.is_some();
+    let w_le_32 = dt.bit_width() <= 32;
     let fg_recon_raw: Vec<u64> = match r64_perm_opt {
         Some(mut rv) => {
             let mut i: usize = 0;
@@ -10903,6 +11025,11 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
                     0 <= i <= n,
                     dt.is_canonical_spec(),
                     !dt.is_float_spec(),
+                    w_le_32 == (dt.bit_width_spec() <= 32),
+                    perm_gidx@.len() == n,
+                    step_qcap@.len() == steps@.len(),
+                    forall|k: int| #![trigger step_qcap@[k]] 0 <= k < steps@.len() ==>
+                        step_qcap@[k] == int_dither_step_qcap_rev0_spec(dt, steps@[k]),
                     q_perm@.len() == n,
                     elem_steps@.len() == n,
                     d_vec@.len() == n,
@@ -10921,7 +11048,20 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
                 if st <= 1 {
                     rv.set(i, int_signed_to_raw_rev0(dt, q_perm[i]));
                 } else {
-                    rv.set(i, int_dither_recon_rev0(dt, q_perm[i], st, d_vec[i]));
+                    let di = d_vec[i];
+                    let gi = perm_gidx[i];
+                    let r = if w_le_32
+                        && st <= 0xFFFF_FFFFu64
+                        && -0x1_0000_0000i64 <= di
+                        && di <= 0x1_0000_0000i64
+                        && gi < (step_qcap.len() as u64)
+                        && steps[gi as usize] == st
+                    {
+                        int_dither_recon_precomp_rev0(dt, q_perm[i], st, di, step_qcap[gi as usize])
+                    } else {
+                        int_dither_recon_rev0(dt, q_perm[i], st, di)
+                    };
+                    rv.set(i, r);
                 }
                 i += 1;
             }
@@ -10935,6 +11075,11 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
                     0 <= i <= n,
                     dt.is_canonical_spec(),
                     !dt.is_float_spec(),
+                    w_le_32 == (dt.bit_width_spec() <= 32),
+                    perm_gidx@.len() == n,
+                    step_qcap@.len() == steps@.len(),
+                    forall|k: int| #![trigger step_qcap@[k]] 0 <= k < steps@.len() ==>
+                        step_qcap@[k] == int_dither_step_qcap_rev0_spec(dt, steps@[k]),
                     q_perm@.len() == n,
                     elem_steps@.len() == n,
                     d_vec@.len() == n,
@@ -10953,7 +11098,20 @@ fn decode_lossy_exact_slices_int_fg_ext_exec(
                 if st <= 1 {
                     out.push(int_signed_to_raw_rev0(dt, q_perm[i]));
                 } else {
-                    out.push(int_dither_recon_rev0(dt, q_perm[i], st, d_vec[i]));
+                    let di = d_vec[i];
+                    let gi = perm_gidx[i];
+                    let r = if w_le_32
+                        && st <= 0xFFFF_FFFFu64
+                        && -0x1_0000_0000i64 <= di
+                        && di <= 0x1_0000_0000i64
+                        && gi < (step_qcap.len() as u64)
+                        && steps[gi as usize] == st
+                    {
+                        int_dither_recon_precomp_rev0(dt, q_perm[i], st, di, step_qcap[gi as usize])
+                    } else {
+                        int_dither_recon_rev0(dt, q_perm[i], st, di)
+                    };
+                    out.push(r);
                 }
                 i += 1;
             }

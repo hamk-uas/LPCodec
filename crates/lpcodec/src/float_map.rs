@@ -492,12 +492,12 @@ pub fn soft_ieee_mul_i64(q: i64, scale_bits: u64, dtype: Dtype) -> (res: u64)
             requires s_sign == ((scale_bits >> ((w - 1) as u32)) & 1u64),
                      out_sign == ((if q < 0i64 { 1u64 } else { 0u64 }) ^ s_sign);
     }
-    let aq: u128 = if q == i64::MIN {
-        0x8000_0000_0000_0000u128
+    let aq64: u64 = if q == i64::MIN {
+        0x8000_0000_0000_0000u64
     } else if q < 0 {
-        (-q) as u128
+        (-q) as u64
     } else {
-        q as u128
+        q as u64
     };
     let mant_mask: u64 = if m == 7 {
         0x7Fu64
@@ -516,89 +516,163 @@ pub fn soft_ieee_mul_i64(q: i64, scale_bits: u64, dtype: Dtype) -> (res: u64)
                   || (m == 52 && mant_mask == 0x000F_FFFF_FFFF_FFFFu64);
     }
     let s_mant: u64 = scale_bits & mant_mask;
-    let m_s: u128 = ((1u64 << m) | s_mant) as u128;
+    let m_s64: u64 = (1u64 << m) | s_mant;
 
-    proof {
-        assert(1u128 <= aq && aq <= 0x8000_0000_0000_0000u128);
-        assert((1u128 << (m as u128)) <= m_s && m_s < (1u128 << ((m + 1) as u128))) by (bit_vector)
-            requires (m == 7 || m == 10 || m == 23 || m == 52),
-                     mant_mask == ((1u64 << m) - 1) as u64,
-                     s_mant == (scale_bits & mant_mask),
-                     m_s == (((1u64 << m) | s_mant) as u128);
-        assert(m_s <= 0x001F_FFFF_FFFF_FFFFu128) by (bit_vector)
-            requires (m == 7 || m == 10 || m == 23 || m == 52),
-                     mant_mask == ((1u64 << m) - 1) as u64,
-                     s_mant == (scale_bits & mant_mask),
-                     m_s == (((1u64 << m) | s_mant) as u128);
-        assert(aq * m_s <= 0x8000_0000_0000_0000u128 * 0x001F_FFFF_FFFF_FFFFu128) by (nonlinear_arith)
-            requires aq <= 0x8000_0000_0000_0000u128, m_s <= 0x001F_FFFF_FFFF_FFFFu128;
-    }
-
-    let prod: u128 = aq * m_s;
-    let lz = u128_leading_zeros(prod);
-    proof {
-        // prod >= 1 * 2^m => top = 127 - lz >= m.
-        // prod <= 2^63 * (2^(m+1) - 1) < 2^(64 + m) => top <= 63 + m => sh = top - m <= 63.
-        assert(prod >= (1u128 << (m as u128))) by (nonlinear_arith)
-            requires aq >= 1, m_s >= (1u128 << (m as u128)), prod == aq * m_s;
-        let bound_k: u32 = (64 + m) as u32;
-        assert(bound_k < 128);
-        assert((1u128 << (bound_k as u128)) == 0x8000_0000_0000_0000u128 * (1u128 << ((m + 1) as u128))) by (bit_vector)
-            requires (m == 7 || m == 10 || m == 23 || m == 52), bound_k == (64 + m) as u32;
-        assert(prod < (1u128 << (bound_k as u128))) by (nonlinear_arith)
-            requires aq <= 0x8000_0000_0000_0000u128,
-                     m_s < (1u128 << ((m + 1) as u128)),
-                     prod == aq * m_s,
-                     (1u128 << (bound_k as u128)) == 0x8000_0000_0000_0000u128 * (1u128 << ((m + 1) as u128));
-        assert((1u128 << (m as u128)) >= 1u128) by (bit_vector)
-            requires (m == 7 || m == 10 || m == 23 || m == 52);
-        assert(prod > 0);
-        assert((127 - lz) >= m);
-        assert((127 - lz) < bound_k);
-        lemma_u128_lz_eq_bit_depth(prod, lz);
-    }
-    let top: u32 = 127 - lz;
-    let sh: u32 = top - m;
-    let mut e_out: i32 = s_exp + (sh as i32);
-
-    let mut mant_full: u64 = if sh == 0 {
+    let (sh, mut mant_full): (u32, u64) = if m <= 23 && aq64 < 0x100_0000_0000u64 {
         proof {
-            assert(prod < (1u128 << ((m + 1) as u128))) by {
-                assert((127 - lz) < (m + 1) as u32);
-                // If prod >= 2^(m+1), then 127 - lz >= m + 1, contradiction!
-            };
-            assert(prod < 0x1_0000_0000_0000_0000u128) by (bit_vector)
-                requires (m == 7 || m == 10 || m == 23 || m == 52), prod < (1u128 << ((m + 1) as u128));
+            assert((1u64 << m) <= m_s64 && m_s64 < (1u64 << ((m + 1) as u32)) && m_s64 <= 0x00FF_FFFFu64)
+                by (bit_vector)
+                requires (m == 7 || m == 10 || m == 23),
+                         mant_mask == ((1u64 << m) - 1) as u64,
+                         s_mant == (scale_bits & mant_mask),
+                         m_s64 == ((1u64 << m) | s_mant);
+            assert((aq64 as nat) * (m_s64 as nat) <= (0x00FF_FFFF_FFFFu64 as nat) * (0x00FF_FFFFu64 as nat))
+                by (nonlinear_arith)
+                requires aq64 < 0x100_0000_0000u64, m_s64 <= 0x00FF_FFFFu64;
         }
-        prod as u64
-    } else {
-        let q_part: u128 = prod >> (sh as u128);
+        let prod64: u64 = aq64 * m_s64;
+        let lz64: u32 = prod64.leading_zeros();
+        let ghost prod: u128 = prod64 as u128;
+        let ghost lz128: u32 = (lz64 + 64) as u32;
         proof {
-            assert((1u128 << (sh as u128)) >= 1u128) by (bit_vector)
-                requires 1 <= sh <= 63;
-        }
-        let rem: u128 = prod & ((1u128 << (sh as u128)) - 1);
-        let half: u128 = 1u128 << ((sh - 1) as u128);
-        let round_up: bool = rem > half || (rem == half && (q_part & 1) == 1);
-        proof {
-            let top1: u32 = (top + 1) as u32;
-            assert(top1 < 128);
-            // prod < 2^(top + 1) => q_part = prod >> sh < 2^(m + 1) <= 2^53.
-            assert(prod < (1u128 << (top1 as u128))) by {
-                // Contrapositive of u128_leading_zeros ensures!
-            };
+            vstd::std_specs::bits::axiom_u64_leading_zeros(prod64);
+            assert(prod == (aq64 as u128) * (m_s64 as u128));
+            assert(prod64 >= (1u64 << m)) by (nonlinear_arith)
+                requires aq64 >= 1, m_s64 >= (1u64 << m), prod64 == aq64 * m_s64;
+            assert((1u64 << m) >= 1u64) by (bit_vector)
+                requires (m == 7 || m == 10 || m == 23);
+            assert(prod64 > 0);
             assert(
-                (prod < (1u128 << (top1 as u128)))
-                ==> ((prod >> (sh as u128)) < (1u128 << ((m + 1) as u128)))
+                lz64 < 64u32
+                && ((prod64 >> sub(63u32, lz64)) & 1u64) != 0u64
+                && (lz64 == 0u32 || (prod64 >> sub(64u32, lz64)) == 0u64)
+                ==> (1u128 << sub(127u128, (lz64 + 64) as u128)) <= (prod64 as u128)
+                    && (prod64 as u128) < (1u128 << sub(128u128, (lz64 + 64) as u128))
+                    && (1u64 << sub(63u32, lz64)) <= prod64
+                    && (lz64 == 0u32 || prod64 < (1u64 << sub(64u32, lz64)))
+            ) by (bit_vector);
+            assert(
+                prod64 >= (1u64 << m)
+                && (lz64 == 0u32 || prod64 < (1u64 << sub(64u32, lz64)))
+                ==> sub(63u32, lz64) >= m
             ) by (bit_vector)
-                requires (m == 7 || m == 10 || m == 23 || m == 52),
-                         1 <= sh <= 63, top == (m + sh) as u32, top1 == (top + 1) as u32;
-            assert(q_part + 1 <= (1u128 << ((m + 1) as u128)));
-            assert((1u128 << ((m + 1) as u128)) <= 0x0020_0000_0000_0000u128) by (bit_vector)
-                requires (m == 7 || m == 10 || m == 23 || m == 52);
+                requires (m == 7 || m == 10 || m == 23), lz64 < 64u32;
+            lemma_u128_lz_eq_bit_depth(prod, lz128);
         }
-        (q_part + (if round_up { 1u128 } else { 0u128 })) as u64
+        let top64: u32 = 63 - lz64;
+        let sh64: u32 = top64 - m;
+        let mf64: u64 = if sh64 == 0 {
+            prod64
+        } else {
+            let q_part: u64 = prod64 >> sh64;
+            proof {
+                assert((1u64 << sh64) >= 1u64) by (bit_vector)
+                    requires 1 <= sh64 && sh64 <= 63;
+            }
+            let rem: u64 = prod64 & ((1u64 << sh64) - 1);
+            let half: u64 = 1u64 << (sh64 - 1);
+            let round_up: bool = rem > half || (rem == half && (q_part & 1) == 1);
+            proof {
+                assert(
+                    ((prod64 as u128) >> (sh64 as u128)) == (q_part as u128)
+                    && ((prod64 as u128) & sub(1u128 << (sh64 as u128), 1u128)) == (rem as u128)
+                    && (1u128 << (sub(sh64, 1u32) as u128)) == (half as u128)
+                    && ((q_part as u128) & 1u128) == ((q_part & 1u64) as u128)
+                    && q_part < 0x100_0000u64
+                ) by (bit_vector)
+                    requires (m == 7 || m == 10 || m == 23),
+                             1 <= sh64 && sh64 <= 63 - m,
+                             lz64 < 64u32,
+                             sh64 == sub(sub(63u32, lz64), m),
+                             lz64 == 0u32 || prod64 < (1u64 << sub(64u32, lz64)),
+                             q_part == (prod64 >> sh64),
+                             rem == (prod64 & sub(1u64 << sh64, 1u64)),
+                             half == (1u64 << sub(sh64, 1u32));
+            }
+            q_part + (if round_up { 1u64 } else { 0u64 })
+        };
+        (sh64, mf64)
+    } else {
+        let aq: u128 = aq64 as u128;
+        let m_s: u128 = m_s64 as u128;
+
+        proof {
+            assert(1u128 <= aq && aq <= 0x8000_0000_0000_0000u128);
+            assert((1u128 << (m as u128)) <= m_s && m_s < (1u128 << ((m + 1) as u128))) by (bit_vector)
+                requires (m == 7 || m == 10 || m == 23 || m == 52),
+                         mant_mask == ((1u64 << m) - 1) as u64,
+                         s_mant == (scale_bits & mant_mask),
+                         m_s == (((1u64 << m) | s_mant) as u128);
+            assert(m_s <= 0x001F_FFFF_FFFF_FFFFu128) by (bit_vector)
+                requires (m == 7 || m == 10 || m == 23 || m == 52),
+                         mant_mask == ((1u64 << m) - 1) as u64,
+                         s_mant == (scale_bits & mant_mask),
+                         m_s == (((1u64 << m) | s_mant) as u128);
+            assert(aq * m_s <= 0x8000_0000_0000_0000u128 * 0x001F_FFFF_FFFF_FFFFu128) by (nonlinear_arith)
+                requires aq <= 0x8000_0000_0000_0000u128, m_s <= 0x001F_FFFF_FFFF_FFFFu128;
+        }
+
+        let prod: u128 = aq * m_s;
+        let lz = u128_leading_zeros(prod);
+        proof {
+            assert(prod >= (1u128 << (m as u128))) by (nonlinear_arith)
+                requires aq >= 1, m_s >= (1u128 << (m as u128)), prod == aq * m_s;
+            let bound_k: u32 = (64 + m) as u32;
+            assert(bound_k < 128);
+            assert((1u128 << (bound_k as u128)) == 0x8000_0000_0000_0000u128 * (1u128 << ((m + 1) as u128))) by (bit_vector)
+                requires (m == 7 || m == 10 || m == 23 || m == 52), bound_k == (64 + m) as u32;
+            assert(prod < (1u128 << (bound_k as u128))) by (nonlinear_arith)
+                requires aq <= 0x8000_0000_0000_0000u128,
+                         m_s < (1u128 << ((m + 1) as u128)),
+                         prod == aq * m_s,
+                         (1u128 << (bound_k as u128)) == 0x8000_0000_0000_0000u128 * (1u128 << ((m + 1) as u128));
+            assert((1u128 << (m as u128)) >= 1u128) by (bit_vector)
+                requires (m == 7 || m == 10 || m == 23 || m == 52);
+            assert(prod > 0);
+            assert((127 - lz) >= m);
+            assert((127 - lz) < bound_k);
+            lemma_u128_lz_eq_bit_depth(prod, lz);
+        }
+        let top: u32 = 127 - lz;
+        let sh128: u32 = top - m;
+
+        let mf128: u64 = if sh128 == 0 {
+            proof {
+                assert(prod < (1u128 << ((m + 1) as u128))) by {
+                    assert((127 - lz) < (m + 1) as u32);
+                };
+                assert(prod < 0x1_0000_0000_0000_0000u128) by (bit_vector)
+                    requires (m == 7 || m == 10 || m == 23 || m == 52), prod < (1u128 << ((m + 1) as u128));
+            }
+            prod as u64
+        } else {
+            let q_part: u128 = prod >> (sh128 as u128);
+            proof {
+                assert((1u128 << (sh128 as u128)) >= 1u128) by (bit_vector)
+                    requires 1 <= sh128 <= 63;
+            }
+            let rem: u128 = prod & ((1u128 << (sh128 as u128)) - 1);
+            let half: u128 = 1u128 << ((sh128 - 1) as u128);
+            let round_up: bool = rem > half || (rem == half && (q_part & 1) == 1);
+            proof {
+                let top1: u32 = (top + 1) as u32;
+                assert(top1 < 128);
+                assert(prod < (1u128 << (top1 as u128)));
+                assert(
+                    (prod < (1u128 << (top1 as u128)))
+                    ==> ((prod >> (sh128 as u128)) < (1u128 << ((m + 1) as u128)))
+                ) by (bit_vector)
+                    requires (m == 7 || m == 10 || m == 23 || m == 52),
+                             1 <= sh128 <= 63, top == (m + sh128) as u32, top1 == (top + 1) as u32;
+                assert(q_part + 1 <= (1u128 << ((m + 1) as u128)));
+                assert((1u128 << ((m + 1) as u128)) <= 0x0020_0000_0000_0000u128) by (bit_vector)
+                    requires (m == 7 || m == 10 || m == 23 || m == 52);
+            }
+            (q_part + (if round_up { 1u128 } else { 0u128 })) as u64
+        };
+        (sh128, mf128)
     };
+    let mut e_out: i32 = s_exp + (sh as i32);
 
     if mant_full >= (1u64 << (m + 1)) {
         mant_full >>= 1;
