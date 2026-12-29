@@ -23,7 +23,10 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 
-import faiss  # type: ignore
+try:
+    import faiss  # type: ignore
+except ImportError:
+    faiss = None  # type: ignore
 import lpcodec
 import matplotlib
 matplotlib.use("Agg")
