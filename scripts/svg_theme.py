@@ -41,6 +41,8 @@ def _map_series_or_text_color(color, *, is_text: bool = False):
         return "#c084fc" if is_text else "#a855f7"
     if hx in ("#c026d3", "#a21caf", "#d946ef"):
         return "#e879f9" if is_text else "#d946ef"
+    if hx == "#ea580c":
+        return "#fb923c" if is_text else "#fb923c"
     if hx in ("#9a3412", "#92400e", "#b45309", "#c2410c", "#a64d00", "#f59e0b"):
         return "#fbbf24" if is_text else "#f59e0b"
     if hx in ("#7c2d12", "#8c2d19", "#991b1b", "#b91c1c"):

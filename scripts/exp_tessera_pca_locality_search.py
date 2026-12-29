@@ -40,10 +40,106 @@ ROOT = Path(__file__).resolve().parent.parent
 SEARCH_DIR = ROOT / "tmp" / "tessera_pca_search"
 OUT_JSON = ROOT / "docs" / "experiments" / "tessera_pca_locality_search.json"
 
+SOURCE_COOP_V2_BUCKET = (
+    "https://s3.us-west-2.amazonaws.com/us-west-2.opendata.source.coop/tessera/tessera/zarr/v2-2B-L~beta2"
+)
+SEARCH_CUBE_SPECS: dict[str, tuple[str, int, int, int, int]] = {
+    "bavaria_1024_2021_2024": ("utm32", 0, 0, 32, 32),
+    "garda_alps_1024_2021_2024": ("utm32", 4, 1, 32, 32),
+}
+
+
+def ensure_search_cube(name: str) -> Path:
+    """Ensure out-of-sample European TESSERA v2 (`v2-2B-L~beta2`) 4x1024x1024x128 cube is cached locally."""
+    out_p = SEARCH_DIR / f"{name}.npz"
+    if out_p.exists():
+        return out_p
+    if name not in SEARCH_CUBE_SPECS:
+        raise KeyError(f"Unknown search cube {name!r}; expected one of {sorted(SEARCH_CUBE_SPECS)}")
+    import urllib.request
+    import numcodecs
+
+    SEARCH_DIR.mkdir(parents=True, exist_ok=True)
+    zone, ry, rx, rin0, cin0 = SEARCH_CUBE_SPECS[name]
+    blosc_i8 = numcodecs.Blosc.from_config({"cname": "zstd", "clevel": 3, "shuffle": 2})
+    blosc_f4 = numcodecs.Blosc.from_config({"cname": "zstd", "clevel": 3, "shuffle": 1})
+
+    def _http_range(url: str, start: int, end: int | None) -> bytes:
+        hdr = f"bytes={start}-{end}" if end is not None else f"bytes={start}"
+        for att in range(4):
+            try:
+                req = urllib.request.Request(url, headers={"Range": hdr})
+                with urllib.request.urlopen(req, timeout=45) as r:
+                    return r.read()
+            except Exception:
+                if att == 3:
+                    raise
+                time.sleep(0.8 * (att + 1))
+        raise RuntimeError("unreachable")
+
+    def _fetch_coalesced(url: str, items: list[tuple[int, int, int, int]]) -> list[tuple[int, int, bytes]]:
+        if not items:
+            return []
+        items = sorted(items, key=lambda x: x[0])
+        batches = []
+        cur = [items[0]]
+        cur_lo, cur_hi = items[0][0], items[0][0] + items[0][1]
+        for it in items[1:]:
+            off, ln = it[0], it[1]
+            if off - cur_hi <= 65536 and (off + ln - cur_lo) <= 8_388_608:
+                cur.append(it)
+                cur_hi = max(cur_hi, off + ln)
+            else:
+                batches.append((cur_lo, cur_hi - 1, cur))
+                cur = [it]
+                cur_lo, cur_hi = off, off + ln
+        batches.append((cur_lo, cur_hi - 1, cur))
+
+        def _one(b: tuple[int, int, list[tuple[int, int, int, int]]]) -> list[tuple[int, int, bytes]]:
+            lo, hi, sub = b
+            buf = _http_range(url, lo, hi)
+            return [(dr, dc, buf[off - lo : off - lo + ln]) for off, ln, dr, dc in sub]
+
+        out: list[tuple[int, int, bytes]] = []
+        with ThreadPoolExecutor(max_workers=24) as ex:
+            for res in ex.map(_one, batches):
+                out.extend(res)
+        return out
+
+    print(f"Downloading out-of-sample TESSERA v2 cube {name} from Source Cooperative...", flush=True)
+    idx_nbytes = 128 * 128 * 16 + 4
+    n_in = 32
+    qs, ss = [], []
+    for ti in (4, 5, 6, 7):  # 2021..2024
+        emb_url = f"{SOURCE_COOP_V2_BUCKET}/{zone}/embeddings/c/{ti}/0/{ry}/{rx}"
+        scl_url = f"{SOURCE_COOP_V2_BUCKET}/{zone}/scales/c/{ti}/{ry}/{rx}"
+        e_idx = np.frombuffer(_http_range(emb_url, -idx_nbytes, None)[:-4], dtype="<u8").reshape(128, 128, 2)
+        s_idx = np.frombuffer(_http_range(scl_url, -idx_nbytes, None)[:-4], dtype="<u8").reshape(128, 128, 2)
+        q_out = np.zeros((128, 1024, 1024), dtype=np.int8)
+        s_out = np.full((1024, 1024), np.nan, dtype=np.float32)
+        s_items, e_items = [], []
+        for dr in range(n_in):
+            for dc in range(n_in):
+                so, sl = int(s_idx[rin0 + dr, cin0 + dc, 0]), int(s_idx[rin0 + dr, cin0 + dc, 1])
+                if so != 0xFFFFFFFFFFFFFFFF and sl > 0:
+                    s_items.append((so, sl, dr, dc))
+                eo, el = int(e_idx[rin0 + dr, cin0 + dc, 0]), int(e_idx[rin0 + dr, cin0 + dc, 1])
+                if eo != 0xFFFFFFFFFFFFFFFF and el > 0:
+                    e_items.append((eo, el, dr, dc))
+        for dr, dc, raw in _fetch_coalesced(scl_url, s_items):
+            blk = np.frombuffer(blosc_f4.decode(raw), dtype="<f4").reshape(32, 32)
+            s_out[dr * 32 : (dr + 1) * 32, dc * 32 : (dc + 1) * 32] = np.where(np.isfinite(blk) & (blk > 0), blk, np.nan)
+        for dr, dc, raw in _fetch_coalesced(emb_url, e_items):
+            q_out[:, dr * 32 : (dr + 1) * 32, dc * 32 : (dc + 1) * 32] = np.frombuffer(blosc_i8.decode(raw), dtype=np.int8).reshape(128, 32, 32)
+        qs.append(q_out)
+        ss.append(s_out)
+    np.savez(out_p, q=np.stack(qs, axis=0), scale=np.stack(ss, axis=0), years=np.array([2021, 2022, 2023, 2024]))
+    return out_p
+
 
 def load_search_cube(name: str) -> tuple[np.ndarray, int]:
     """Load `(4, 1024, 1024, 128)` float32 cube (`NaN` on water) from cached `int8 + scale`."""
-    z = np.load(SEARCH_DIR / f"{name}.npz")
+    z = np.load(ensure_search_cube(name))
     q = z["q"]          # (T, 128, H, W) int8
     scl = z["scale"]    # (T, H, W) float32, NaN on water
     T, D, H, W = q.shape

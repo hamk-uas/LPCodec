@@ -46,8 +46,6 @@ GEORVQ_BASE_BPX = 1.251
 
 METHOD_COLUMNS: list[tuple[str, str, str]] = [
     ("georvq_hybrid", "GeoRVQ (≤1.25 B)\n+ Chunk-PCA res.", "#f59e0b"),
-    ("chunk_dct_128", "Chunk-DCT 128² +\nPCA + LPCodec2", "#c026d3"),
-    ("prog_dct_pca_128", "Prog. (DCT ⊗ PCA)\n+ Chunk-PCA+LPCodec2", "#a855f7"),
     ("rvq", "Multi-Stage RVQ\n(Tessera-VQ @ 1 B)", "#e11d48"),
     ("pca_undith", "Chunk-PCA 128² +\nLPCodec2 (R3: R,τ)", "#10b981"),
     ("pca_dith", "Chunk-PCA 128² +\nLPCodec2 (R2: Uncorr.)", "#059669"),
@@ -140,7 +138,9 @@ def eval_prog_dct_pca_targets_2020(
     """Evaluate the single-archive 28-packet BFOS progressive `(DCT ⊗ PCA)` base (`<= 1.17 B/px`)
     plus `+ Chunk-PCA 128² + LPCodec2` residual (`>= 4 B/px`, identical residual schedule to GeoRVQ)."""
     jdata = json.loads(JSON_PATH.read_text())
-    atoms_json = jdata["lpcodecd_v11"]["wi_dct_pca_curves"]["prog_interleaved_128"]["all_atoms"]
+    v11_j = jdata["lpcodecd_v11"]
+    add_j = v11_j.get("wi_additional_experiments") or v11_j["wi_dct_pca_curves"]
+    atoms_json = add_j["prog_interleaved_128"]["all_atoms"]
     r_blocks = rv11.PROG_R_BLOCKS
     f_shells = rv11.PROG_F_SHELLS
     sched = [(r_blocks.index(tuple(a["pca_block"])), f_shells.index(tuple(a["dct_shell"]))) for a in atoms_json]
@@ -302,22 +302,40 @@ def eval_chunk_dct_128_target_2020(
 
 def main() -> None:
     t0 = time.perf_counter()
+    cache_pkl = CACHE_DIR / "wi_v11_rgb_table_cache.pkl"
+    if not ("--render-only" in sys.argv and cache_pkl.exists()):
+        import render_tessera_v11_additional_experiments as r_add
+        r_add.ensure_v11_georvq_artifacts()
     v11 = np.load(CACHE_DIR / "wi_driftless_v11_2019_2021.npz")
     q20 = v11["q"][1]
     s20 = v11["s"][1]
     emb20 = (q20.astype(np.float32) * s20[None, :, :]).transpose(1, 2, 0)  # (512, 512, 128)
-    g_rungs = np.load(CACHE_DIR / "wi_driftless_v11_2020_georvq_rungs.npz")
-    rec_g_base = g_rungs["20-13-12"].astype(np.float32)
-    res20 = (emb20 - rec_g_base).astype(np.float32)
 
     # Same 128x128 Wisconsin crop origin as Fig. 3(a) for direct visual consistency
     r0, c0 = 160, 32
     bounds = rt.compute_locked_rgb_bounds(emb20)
-    cache_pkl = CACHE_DIR / "wi_v11_rgb_table_cache.pkl"
 
     if "--render-only" in sys.argv and cache_pkl.exists():
-        cell_data = pickle.loads(cache_pkl.read_bytes())
-        print(f"Loaded cached cell data from {cache_pkl}", flush=True)
+        raw_cells = pickle.loads(cache_pkl.read_bytes())
+        max_ci = max(ci for _, ci in raw_cells.keys())
+        if max_ci == 7:
+            # Map 8-col cache back to the 6 baseline columns (dropping ci=1,2)
+            cell_data = {}
+            for (ri, oci), val in raw_cells.items():
+                if oci == 0:
+                    cell_data[(ri, 0)] = val
+                elif oci >= 3:
+                    cell_data[(ri, oci - 2)] = val
+        elif max_ci == 6:
+            cell_data = {}
+            for (ri, oci), val in raw_cells.items():
+                if oci == 0:
+                    cell_data[(ri, 0)] = val
+                elif oci >= 2:
+                    cell_data[(ri, oci - 1)] = val
+        else:
+            cell_data = raw_cells
+        print(f"Loaded cached baseline cell data from {cache_pkl}", flush=True)
     elif "--dct-only" in sys.argv and cache_pkl.exists():
         old_cells = pickle.loads(cache_pkl.read_bytes())
         max_old_ci = max(ci for _, ci in old_cells.keys())
@@ -358,6 +376,9 @@ def main() -> None:
         cache_pkl.write_bytes(pickle.dumps(cell_data))
         print(f"Updated cell cache (preserving all 6 non-DCT columns) at {cache_pkl}", flush=True)
     else:
+        g_rungs = np.load(CACHE_DIR / "wi_driftless_v11_2020_georvq_rungs.npz")
+        rec_g_base = g_rungs["20-13-12"].astype(np.float32)
+        res20 = (emb20 - rec_g_base).astype(np.float32)
         prep = loc.prepare_nonlocal_recall_queries(emb20, n_queries=500, seed=20261226)
         src_norms = np.maximum(np.linalg.norm(emb20.reshape(-1, 128).astype(np.float64), axis=-1), 1e-6)
 

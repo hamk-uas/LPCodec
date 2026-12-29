@@ -44,10 +44,26 @@ OUT_DIR = ROOT / "docs" / "images"
 
 
 def load_wi_v11() -> tuple[np.ndarray, np.ndarray, dict[str, Any], float]:
-    v11 = np.load(CACHE_DIR / "wi_driftless_v11_2019_2021.npz")
+    v11_p = CACHE_DIR / "wi_driftless_v11_2019_2021.npz"
+    if not v11_p.exists():
+        import render_tessera_v11_additional_experiments as r_add
+        r_add.ensure_v11_georvq_artifacts()
+    v11 = np.load(v11_p)
     q_all = v11["q"]  # (3, 128, 512, 512) int8
     s_all = v11["s"]  # (3, 512, 512) float32
-    cdls = [np.load(CACHE_DIR / f"wi_driftless_{yr}_raw_and_emb.npz")["cdl"] for yr in (2019, 2020, 2021)]
+    cdl_cache = CACHE_DIR / "wi_driftless_cdl_2019_2021.npy"
+    raw_embs = [CACHE_DIR / f"wi_driftless_{yr}_raw_and_emb.npz" for yr in (2019, 2020, 2021)]
+    if all(p.exists() for p in raw_embs):
+        cdls = [np.load(p)["cdl"] for p in raw_embs]
+    elif cdl_cache.exists():
+        cdls = list(np.load(cdl_cache))
+    else:
+        import prepare_tessera_v2_case_study as prep_v2
+        cdls = [
+            prep_v2.fetch_cdl_year("EPSG:32615", (670000.0, 4824000.0, 675120.0, 4829120.0), 512, 512, yr)
+            for yr in (2019, 2020, 2021)
+        ]
+        np.save(cdl_cache, np.stack(cdls, 0))
     cdl_3d = np.where(np.isin(np.stack(cdls, 0), [122, 123, 124]), np.uint8(121), np.stack(cdls, 0))
     emb_v11 = np.where(
         np.isfinite(s_all)[:, None, :, :],
@@ -601,10 +617,11 @@ def compute_progressive_interleaved_128_v11(emb_v11: np.ndarray, pre: dict[str, 
             "arec": arec,
         }
 
+    import exp_tessera_pca_locality_search as loc
+
     train_c = []
-    search_dir = ROOT / "tmp" / "tessera_pca_search"
     for name in ("bavaria_1024_2021_2024", "garda_alps_1024_2021_2024"):
-        z = np.load(search_dir / f"{name}.npz")
+        z = np.load(loc.ensure_search_cube(name))
         emb_tr = (z["q"][1, :, :512, :512].astype(np.float32) * z["scale"][1, :512, :512][None]).transpose(1, 2, 0)
         subs = [emb_tr[r0 : r0 + 128, c0 : c0 + 128] for r0 in range(0, 512, 128) for c0 in range(0, 512, 128)]
         with ThreadPoolExecutor(max_workers=16) as pool:
@@ -861,15 +878,6 @@ def render_v11_figures(data: dict[str, Any]) -> None:
         series.append(
             (hyb["georvq_plus_pca_r3"], "land_bytes_per_px", "[Hybrid] GeoRVQ 1.25 B + Chunk-PCA + LPCodec2 residual", "#14b8a6", "-", "v", 2.1, True, 0.55),
         )
-    dct_c = data["lpcodecd_v11"].get("wi_dct_pca_curves")
-    if dct_c:
-        series.append(
-            (dct_c["chunk_dct_128_r3"], "land_bytes_per_px", "[Regime 3: Dist.-Opt] Chunk-DCT 128² + PCA + LPCodec2 (R, N_dct, τ)", "#c026d3", "-", "p", 2.1, True, 0.96),
-        )
-        if "prog_interleaved_128" in dct_c:
-            series.append(
-                (dct_c["prog_interleaved_128"]["progressive_curve"], "land_bytes_per_px", "[Progressive Hybrid] Interleaved (DCT ⊗ PCA) 128² + Chunk-PCA + LPCodec2", "#a855f7", "-", ">", 1.9, True, 0.58),
-            )
 
     for stem, metric in [
         ("tessera_v11_comparison_a_rell2.png", "rel_l2"),
@@ -902,7 +910,7 @@ def render_v11_figures(data: dict[str, Any]) -> None:
             ax.text(ll_bpx * 1.07, 0.014, f"Lossless\nLPCodec2\n({ll_bpx:.1f} B)", fontsize=7.4, color="#6d28d9", ha="left")
             ax.set_ylabel("Mean relative L₂ error ||x̂ − x||₂ / ||x||₂ (log scale — lower is better)")
             ax.set_title(
-                "TESSERA v1.1 (WI 100% Land): Trained GeoRVQ vs. DCT + PCA & Chunk-PCA + LPCodec2 (Relative L₂)",
+                "TESSERA v1.1 (WI 100% Land): Trained GeoRVQ vs. Zero-Shot Chunk-PCA & LPCodec2 (Relative L₂)",
                 fontweight="bold",
             )
             ax.legend(loc="lower left", framealpha=0.93)
@@ -913,7 +921,7 @@ def render_v11_figures(data: dict[str, Any]) -> None:
             ax.text(1.19, 0.465, "GeoRVQ ceiling\n(1.25 B/px)", fontsize=7.6, color="#b45309", fontweight="bold", ha="right")
             ax.set_ylabel("Non-local cosine similarity search Recall@10 (K=128 — higher is better)")
             ax.set_title(
-                "TESSERA v1.1 (WI 100% Land): Trained GeoRVQ vs. DCT + PCA & Chunk-PCA + LPCodec2 (Recall@10)",
+                "TESSERA v1.1 (WI 100% Land): Trained GeoRVQ vs. Zero-Shot Chunk-PCA & LPCodec2 (Recall@10)",
                 fontweight="bold",
             )
             ax.legend(loc="upper left", framealpha=0.93)
