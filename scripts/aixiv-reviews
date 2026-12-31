@@ -29,11 +29,11 @@ def curl_json(args: list[str]) -> object | None:
 
 
 def list_reviews(aixiv_id: str) -> list[tuple[str, int, list[int]]]:
+    """aiXiv increments paper versions in 0.1 steps and rolls x.9 -> (x+1).0."""
     found: list[tuple[str, int, list[int]]] = []
-    for major in (1, 2, 3):
-        empty_streak = 0
-        major_had_any = False
-        for minor in range(0, 30):
+    empty_streak = 0
+    for major in range(1, 20):
+        for minor in range(0, 10):
             ver = f"{major}.{minor}"
             data = curl_json(
                 [
@@ -49,12 +49,9 @@ def list_reviews(aixiv_id: str) -> list[tuple[str, int, list[int]]]:
             rlist = data.get("review_list", []) if isinstance(data, dict) else []
             if not rlist:
                 empty_streak += 1
-                if (major == 1 and minor >= 10 and empty_streak >= 6) or (
-                    major > 1 and empty_streak >= 6
-                ):
-                    break
+                if (major > 1 or minor >= 9) and empty_streak >= 6:
+                    return found
                 continue
-            major_had_any = True
             empty_streak = 0
             for rev in rlist:
                 rid = int(rev["id"])
@@ -65,8 +62,6 @@ def list_reviews(aixiv_id: str) -> list[tuple[str, int, list[int]]]:
                     else (reps_raw.get("replies", []) if isinstance(reps_raw, dict) else [])
                 )
                 found.append((ver, rid, [int(r["id"]) for r in reps if "id" in r]))
-        if major >= 2 and not major_had_any:
-            break
     return found
 
 
