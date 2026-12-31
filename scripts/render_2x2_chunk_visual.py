@@ -315,10 +315,10 @@ def main() -> None:
     codec_specs = [
         ("LPCodec2\n(Pixel Dithered)", "lpcodecd", 1.0, 6500.0, True, codec_lpcodecd),
         ("LPCodec2\n(Pixel Undithered)", "lpcodecd_undith", 1.0, 6500.0, True, codec_lpcodecd_undith),
-        ("Chunk-PCA +\nLPCodec2 (Dith)", "chunk_pca_dith", 1.0, 9000.0, True, codec_chunk_pca_dith),
-        ("Chunk-PCA +\nLPCodec2 (Undith)", "chunk_pca_undith", 1.0, 9000.0, True, codec_chunk_pca_undith),
-        ("DCT + LPCodec2\n(5D Dithered)", "dct5d_lpcodecd", 1.2, 7.0, True, codec_dct5d_lpcodecd),
-        ("DCT + LPCodec2\n(5D Undithered)", "dct5d_undith", 0.2, 4.2, True, codec_dct5d_undith),
+        ("[Expl.] Chunk-PCA\n+ LPCodec2 (Dith)", "chunk_pca_dith", 1.0, 9000.0, True, codec_chunk_pca_dith),
+        ("[Expl.] Chunk-PCA\n+ LPCodec2 (Undith)", "chunk_pca_undith", 1.0, 9000.0, True, codec_chunk_pca_undith),
+        ("[Expl.] DCT + LP2\n(5D Dithered)", "dct5d_lpcodecd", 1.2, 7.0, True, codec_dct5d_lpcodecd),
+        ("[Expl.] DCT + LP2\n(5D Undithered)", "dct5d_undith", 0.2, 4.2, True, codec_dct5d_undith),
         ("GeoZL-Linear", "geozl_linear", 1.0, 4500.0, True, codec_geozl_linear),
         ("SPERR 3D\n(Wavelet)", "sperr", 0.08, 6.0, False, codec_sperr),
         ("ZFP 3D\n(4x4x4 Transform)", "zfp", 0.20, 3.50, False, codec_zfp),
@@ -379,109 +379,111 @@ def main() -> None:
                 f"RMSE={rmse:6.1f} DN (PSNR={psnr:5.1f} dB) | SeamRatio={seam_ratio:.2f}x | px_AC1={px_ac1:+.3f}"
             )
 
-    # Render figure with exact square subplot boxes (`cell_in x cell_in`) and identical
-    # row-to-row and column-to-column gaps (`gap_in == 0.24 in`).
-    ncols = 1 + len(codec_specs)
-    nrows = len(targets_bpe)
-    cell_in = 2.05
-    gap_in = 0.28
-    left_in, right_in = 0.96, 0.12
-    bottom_in, top_in = 0.10, 1.28
-    fig_w = left_in + ncols * cell_in + (ncols - 1) * gap_in + right_in
-    fig_h = bottom_in + nrows * cell_in + (nrows - 1) * gap_in + top_in
-    fig, axes = plt.subplots(nrows, ncols, figsize=(fig_w, fig_h), dpi=220)
-    fig.subplots_adjust(
-        left=left_in / fig_w,
-        right=1.0 - right_in / fig_w,
-        bottom=bottom_in / fig_h,
-        top=1.0 - top_in / fig_h,
-        wspace=gap_in / cell_in,
-        hspace=gap_in / cell_in,
-    )
-    fig.suptitle(
-        "Visual Reconstruction Across a 2×2 Independent Chunk Grid at Shared Average Bits / Element\n"
-        "(1.3 m Urban Aerial True-Color RGB from hsi_paviau_3d; Outer Ticks Mark the 4-Chunk Seam Intersection)",
-        fontsize=13.5,
-        fontweight="bold",
-        y=0.985,
-    )
-
+    # Render figure as two stacked 4-row x 6-column blocks (`fig_w ~ 9.0 in, fig_h ~ 11.9 in`,
+    # aspect ~0.75 matching a full portrait A4 page) so every 128x128 thumbnail is >3x larger
+    # in area and every metric label stays >= 6.2 pt when printed without zooming.
     orig_zoom = to_display_srgb(rgb[:, zy0 : zy0 + zsz, zx0 : zx0 + zsz], disp_lo, disp_hi)
+    full_srgb = to_display_srgb(rgb, disp_lo, disp_hi)
     seam_pos = 128 - zy0  # = 64 (exact center of the 128x128 zoom!)
 
-    for ri, tbpe in enumerate(targets_bpe):
-        # Column 0: Ground-truth reference (row 0 = full 256x256 showing the 2x2 chunks & zoom box; rows 1..3 = 128x128 exact reference zoom)
-        ax0 = axes[ri, 0]
-        if ri == 0:
-            full_srgb = to_display_srgb(rgb, disp_lo, disp_hi)
-            ax0.imshow(full_srgb, interpolation="nearest")
-            ax0.axvline(127.5, color="#facc15", linestyle="--", linewidth=0.9, alpha=0.85)
-            ax0.axhline(127.5, color="#facc15", linestyle="--", linewidth=0.9, alpha=0.85)
-            rect = plt.Rectangle((zx0 - 0.5, zy0 - 0.5), zsz, zsz, fill=False, edgecolor="#ef4444", linewidth=1.3)
-            ax0.add_patch(rect)
-            ax0.text(
-                0.5,
-                1.135,
-                "Reference Scene\n(2×2 Chunks / Original)",
-                transform=ax0.transAxes,
-                ha="center",
-                va="bottom",
-                fontsize=9.4,
-                fontweight="bold",
-            )
-            ax0.set_title("Full 256×256 · Red = Zoom", fontsize=7.9, fontweight="normal", pad=2.8)
+    half = len(codec_specs) // 2  # 5 codecs in top block, 5 codecs in bottom block
+    blocks = [codec_specs[:half], codec_specs[half:]]
+    ncols = 1 + half  # Reference + 5 codecs
+    nrows_blk = len(targets_bpe)  # 4 bitrates
+
+    cell_in = 1.24
+    gap_x = 0.14
+    gap_y = 0.22
+    mid_gap_in = 0.72
+    left_in, right_in = 0.90, 0.10
+    bottom_in, top_in = 0.10, 1.38
+    fig_w = left_in + ncols * cell_in + (ncols - 1) * gap_x + right_in
+    blk_h = nrows_blk * cell_in + (nrows_blk - 1) * gap_y
+    fig_h = bottom_in + 2 * blk_h + mid_gap_in + top_in
+
+    fig = plt.figure(figsize=(fig_w, fig_h), dpi=220)
+    fig.suptitle(
+        "Visual Reconstruction Across a 2×2 Independent Chunk Grid at Shared Average Bits / Element\n"
+        "(1.3 m Aerial RGB from hsi_paviau_3d; Red Ticks = 4-Chunk Seam;\n"
+        "[Expl.] = Exploratory External Transform + LPCodec2)",
+        fontsize=9.6,
+        fontweight="bold",
+        y=0.992,
+    )
+
+    for bi, blk_codecs in enumerate(blocks):
+        if bi == 0:
+            y_top_blk = fig_h - top_in
         else:
-            ax0.imshow(orig_zoom, interpolation="nearest")
-            ax0.set_title("16.00b · RMSE 0 · Exact", fontsize=7.9, fontweight="normal", pad=2.8)
-        ax0.set_xticks([seam_pos - 0.5] if ri > 0 else [127.5])
-        ax0.set_yticks([seam_pos - 0.5] if ri > 0 else [127.5])
-        ax0.set_xticklabels([])
-        ax0.set_yticklabels([])
-        ax0.tick_params(axis="both", which="both", length=3.2, width=1.1, color="#dc2626", top=True, right=True)
-        ax0.set_ylabel(
-            f"~{tbpe:.2f} bits/el\n(~{16.0/tbpe:.1f}×)",
-            fontsize=9.6,
-            fontweight="bold",
-            labelpad=6,
-        )
+            y_top_blk = fig_h - top_in - blk_h - mid_gap_in
+        for ri, tbpe in enumerate(targets_bpe):
+            y0_in = y_top_blk - (ri + 1) * cell_in - ri * gap_y
+            for ci_tot in range(ncols):
+                x0_in = left_in + ci_tot * (cell_in + gap_x)
+                ax = fig.add_axes([x0_in / fig_w, y0_in / fig_h, cell_in / fig_w, cell_in / fig_h])
+                if ci_tot == 0:
+                    if bi == 0 and ri == 0:
+                        ax.imshow(full_srgb, interpolation="nearest")
+                        ax.axvline(127.5, color="#facc15", linestyle="--", linewidth=0.9, alpha=0.85)
+                        ax.axhline(127.5, color="#facc15", linestyle="--", linewidth=0.9, alpha=0.85)
+                        rect = plt.Rectangle((zx0 - 0.5, zy0 - 0.5), zsz, zsz, fill=False, edgecolor="#ef4444", linewidth=1.3)
+                        ax.add_patch(rect)
+                        ax.set_title("Full 256×256 · Zoom", fontsize=7.6, fontweight="normal", pad=2.5)
+                        ax.set_xticks([127.5])
+                        ax.set_yticks([127.5])
+                    else:
+                        ax.imshow(orig_zoom, interpolation="nearest")
+                        ax.set_title("16.00b · RMSE 0", fontsize=7.6, fontweight="normal", pad=2.5)
+                        ax.set_xticks([seam_pos - 0.5])
+                        ax.set_yticks([seam_pos - 0.5])
+                    ax.set_xticklabels([])
+                    ax.set_yticklabels([])
+                    ax.tick_params(axis="both", which="both", length=2.8, width=1.0, color="#dc2626", top=True, right=True)
+                    if ri == 0:
+                        ax.text(
+                            0.5,
+                            1.16,
+                            "Reference\n(Original)" if bi == 1 else "Reference Scene\n(2×2 / Original)",
+                            transform=ax.transAxes,
+                            ha="center",
+                            va="bottom",
+                            fontsize=8.4,
+                            fontweight="bold",
+                        )
+                    ax.set_ylabel(
+                        f"~{tbpe:.2f} b/el\n(~{16.0/tbpe:.1f}×)",
+                        fontsize=8.4,
+                        fontweight="bold",
+                        labelpad=5,
+                    )
+                else:
+                    lbl, cid, *_rest = blk_codecs[ci_tot - 1]
+                    rec, got_bpe, rmse, seam_r = grid_images[(cid, ri)]
+                    zoom_srgb = to_display_srgb(rec[:, zy0 : zy0 + zsz, zx0 : zx0 + zsz], disp_lo, disp_hi)
+                    ax.imshow(zoom_srgb, interpolation="nearest")
+                    ax.set_xticks([seam_pos - 0.5])
+                    ax.set_yticks([seam_pos - 0.5])
+                    ax.set_xticklabels([])
+                    ax.set_yticklabels([])
+                    ax.tick_params(axis="both", which="both", length=2.8, width=1.0, color="#dc2626", top=True, right=True)
+                    if ri == 0:
+                        ax.text(
+                            0.5,
+                            1.16,
+                            lbl,
+                            transform=ax.transAxes,
+                            ha="center",
+                            va="bottom",
+                            fontsize=8.4,
+                            fontweight="bold",
+                        )
+                    ax.set_title(
+                        f"{got_bpe:.2f}b · R{rmse:.0f} · S{seam_r:.2f}×",
+                        fontsize=7.3,
+                        fontweight="normal",
+                        pad=2.5,
+                    )
 
-        for ci, (lbl, cid, *_rest) in enumerate(codec_specs):
-            ax = axes[ri, 1 + ci]
-            rec, got_bpe, rmse, seam_r = grid_images[(cid, ri)]
-            zoom_srgb = to_display_srgb(rec[:, zy0 : zy0 + zsz, zx0 : zx0 + zsz], disp_lo, disp_hi)
-            ax.imshow(zoom_srgb, interpolation="nearest")
-            # Mark chunk seam ONLY via outer red ticks on all 4 frame borders so interior pixels are 100% unobscured!
-            ax.set_xticks([seam_pos - 0.5])
-            ax.set_yticks([seam_pos - 0.5])
-            ax.set_xticklabels([])
-            ax.set_yticklabels([])
-            ax.tick_params(axis="both", which="both", length=3.2, width=1.1, color="#dc2626", top=True, right=True)
-            if ri == 0:
-                ax.text(
-                    0.5,
-                    1.135,
-                    lbl,
-                    transform=ax.transAxes,
-                    ha="center",
-                    va="bottom",
-                    fontsize=9.4,
-                    fontweight="bold",
-                )
-            ax.set_title(
-                f"{got_bpe:.2f}b · RMSE {rmse:.0f} · Seam {seam_r:.2f}×",
-                fontsize=7.3,
-                fontweight="normal",
-                pad=2.8,
-            )
-
-    fig.canvas.draw()
-    b00 = axes[0, 0].get_position()
-    b01 = axes[0, 1].get_position()
-    b10 = axes[1, 0].get_position()
-    col_gap_actual = (b01.x0 - b00.x1) * fig_w
-    row_gap_actual = (b00.y0 - b10.y1) * fig_h
-    assert abs(col_gap_actual - row_gap_actual) < 1e-3, (col_gap_actual, row_gap_actual)
-    print(f"Verified equal spacing: col_gap={col_gap_actual:.4f} in, row_gap={row_gap_actual:.4f} in")
     OUT_PDF.parent.mkdir(parents=True, exist_ok=True)
     OUT_PNG.parent.mkdir(parents=True, exist_ok=True)
     OUT_JSON.parent.mkdir(parents=True, exist_ok=True)

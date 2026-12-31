@@ -82,15 +82,15 @@ X = \begin{bmatrix} 200 & 204 & 209 & 212 \\ 210 & 214 & 218 & 223 \\ 221 & 225 
 Applying **Pass 0** along rows $x$ with $(c_1, c_2) = (16, 0)$ yields the left anchor column $A$ and zero-centered row residuals $R^{(0)}$:
 
 ```math
-A = \begin{bmatrix} 200 \\ 210 \\ 221 \\ 230 \end{bmatrix},\qquad R^{(0)} = \begin{bmatrix} 4 & +1 & -1 \\ 4 & 0 & +1 \\ 4 & 0 & -1 \\ 4 & 0 & 0 \end{bmatrix}.
+A = \begin{bmatrix} 200 \\ 210 \\ 221 \\ 230 \end{bmatrix},\qquad R^{(0)} = \begin{bmatrix} 4 & +1 & -2 \\ 4 & 0 & +1 \\ 4 & 0 & 0 \\ 4 & 0 & 0 \end{bmatrix}.
 ```
 
 Now **Pass 1** runs vertically along columns $y$:
 1. **Left anchor column $A[0..3]$ (still raw signal levels):** Pass 1 keeps the single top-left corner $X[0, 0] = 200$, takes first differences $d^A = [10, 11, 9]^\top$, and predicts vertically ($c_1 = 16, c_2 = 0$), leaving edge residuals $r^A = [10, +1, -2]^\top$.
-2. **Interior body $R^{(0)}[0..3, 1..3]$ (already zero-centered from Pass 0):** Notice that column $x = 1$ of $R^{(0)}$ is `[4, 4, 4, 4]` (the constant horizontal slope `4` at the left edge!). Predicting $R^{(0)}[y, x]$ from $R^{(0)}[y-1, x]$ with $c_1 = 15, c_2 = 0$ (**without** taking a second difference) reduces $R^{(0)}$ to:
+2. **Interior body $R^{(0)}[0..3, 1..3]$ (already zero-centered from Pass 0):** Notice that column $x = 1$ of $R^{(0)}$ is `[4, 4, 4, 4]` (the constant horizontal slope `4` at the left edge!). Predicting $R^{(0)}[y, x]$ from $R^{(0)}[y-1, x]$ with strict interior weight $c_1 = 14, c_2 = 0$ (**without** taking a second difference; e.g., $`\lfloor (14 \cdot (-2) + 8)/16 \rfloor = -2`$ at row 1, col 3) reduces $R^{(0)}$ to:
 
 ```math
-R^{(1)} = \begin{bmatrix} 4 & +1 & -1 \\ 0 & -1 & +2 \\ 0 & 0 & -2 \\ 0 & 0 & +1 \end{bmatrix}.
+R^{(1)} = \begin{bmatrix} 4 & +1 & -2 \\ 0 & -1 & +3 \\ 0 & 0 & -1 \\ 0 & 0 & 0 \end{bmatrix}.
 ```
 
 Out of 16 pixels, only **one** raw corner value (`200`) remains unpredicted; every smooth horizontal and vertical slope has canceled out!
@@ -99,7 +99,7 @@ Out of 16 pixels, only **one** raw corner value (`200`) remains unpredicted; eve
 Suppose $X[y, x] = \mu + w[y, x]$ is a flat background plus independent measurement noise $w[y, x]$ of variance $\sigma_w^2$:
 - Taking **one** horizontal difference produces $w[y, x] - w[y, x-1]$, which has variance $2\sigma_w^2$.
 - If Pass 1 blindly took a **second** difference vertically, it would form $(w[y,x] - w[y,x-1]) - (w[y-1,x] - w[y-1,x-1])$, doubling variance again to **$4\sigma_w^2$** — and to **$2^n \sigma_w^2$** across an $n$-dimensional cube!
-- By predicting $R^{(0)}$ with fitted weights $(c_1, c_2) \in [-31, 31] \times [-15, 15]$ *without* forced differencing, the encoder automatically picks $(c_1, c_2) \approx (0, 0)$ when residuals are uncorrelated noise (zero amplification), while on smooth 2D surfaces cascading $(1 - A_x)(1 - A_y) = 1 - A_x - A_y + A_x A_y$ automatically supplies diagonal neighbor coupling (such as $X[y-1, x-1]$) — extending to a $3^n - 1$ causal neighborhood in $n$ dimensions using only $2n$ integer weights and leaving **at most one scalar corner** per sub-chunk.
+- By predicting $R^{(0)}$ with fitted weights $(c_1, c_2) \in [-31, 31] \times [-15, 15]$ *without* forced differencing, the encoder automatically picks $(c_1, c_2) \approx (0, 0)$ when residuals are uncorrelated noise (zero amplification), while on smooth 2D surfaces cascading $(1 - z_0^{-1})(1 - A_0)(1 - A_1)$ automatically supplies diagonal neighbor coupling (such as $X[y-1, x-1]$) — spanning $4 \cdot 3^{n-1} - 1$ causal neighbors in $n$ dimensions when Pass 0 applies first-order differencing ($3^n - 1$ for non-differenced `AR(2)` cascades) using only $2n$ integer weights and leaving **at most one scalar corner** per sub-chunk.
 
 ![Sub-chunk directory and partial HTTP byte-range reads](images/lpcodec_2d_cascade_partial_reads-dark.png)
 

@@ -21,6 +21,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator
 import numpy as np
 
 
@@ -300,6 +301,7 @@ def plot_dist_and_rho(
             nuniq = stats["unique_approx"]
             bins = min(50, max(12, nuniq)) if nuniq < 50 else 50
             ax_top.hist(clipped, bins=bins, color="#3b6ea5", alpha=0.85, edgecolor="none")
+            ax_top.xaxis.set_major_locator(MaxNLocator(nbins=4))
             ax_top.ticklabel_format(axis="x", style="sci", scilimits=(-3, 4))
 
     ax_top.set_yticks([])
@@ -334,8 +336,8 @@ def plot_dist_and_rho(
 def add_header(fig: plt.Figure, stats: Dict[str, Any]) -> None:
     shape_str = " × ".join(f"{n}" for n in stats["shape"])
     axes_str = ", ".join(stats["axes"])
-    mb = stats["nbytes"] / (1024 * 1024)
-    size_str = f"{mb:.2f} MB" if mb >= 0.5 else f"{stats['nbytes'] / 1024:.0f} KB"
+    mb = stats["nbytes"] / 1e6
+    size_str = f"{mb:.2f} MB" if mb >= 0.1 else f"{stats['nbytes'] / 1e3:.0f} KB"
     nd_str = f"nodata={stats['nodata']}" if stats["nodata"] is not None else "no nodata"
     fig.suptitle(
         f"{stats['name']}  |  {stats['ndim']}D ({shape_str}) [{axes_str}]  |  {stats['dtype']} ({size_str})  |  {nd_str}",
@@ -852,6 +854,7 @@ def plot_2d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
         plot_dist_and_rho(ax2, arr, valid, stats)
 
     else:  # tropomi_co_2d, tropomi_co_qa_2d
+        fig.subplots_adjust(left=0.055, right=0.98, bottom=0.14, top=0.84, wspace=0.35)
         vmin, vmax = robust_vmin_vmax(f)
         im = ax0.imshow(f, origin="upper", aspect="auto", cmap=make_cmap("plasma"), vmin=vmin, vmax=vmax)
         fig.colorbar(im, ax=ax0, fraction=0.046, pad=0.03, label="mol/m²")

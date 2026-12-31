@@ -53,12 +53,12 @@ SHORT_STRATUM_LABELS: dict[str, str] = {
 }
 
 
-def compute_per_stratum_ratios(rd_doc: dict) -> list[dict]:
+def compute_per_stratum_ratios(tol_doc: dict) -> list[dict]:
     manifest_by_name = {
         d["name"]: d["global_volume"]["stratum_id"]
         for d in json.loads((ROOT / "tmp" / "sample_data" / "manifest.json").read_text(encoding="utf-8"))["datasets"]
     }
-    rd_by_name = {d["name"]: d for d in rd_doc["datasets"]}
+    tol_by_name = {d["name"]: d for d in tol_doc["datasets"]}
 
     out = []
     for st in vw.VOLUME_STRATA:
@@ -69,7 +69,7 @@ def compute_per_stratum_ratios(rd_doc: dict) -> list[dict]:
         # Tier indices: 0=lossless, 1=0.25sigma, 2=0.50sigma, 3=1.00sigma, 4=vq_xovr
         dith_crs = []
         for ti in range(5):
-            frac = sum(1.0 / float(rd_by_name[nm]["tolerance_tiers"]["lpcodecd_ratios"][ti]) for nm in sub_names) / n_s
+            frac = sum(1.0 / float(tol_by_name[nm]["lpcodecd_ratios"][ti]) for nm in sub_names) / n_s
             dith_crs.append(1.0 / frac)
         out.append({
             "id": sid,
@@ -189,8 +189,8 @@ def _draw_panel_b(
         ax2.text(
             0.0,
             -0.17,
-            "Lossy settings (Effort::Default): ±c·σ bounds per-sample error |x̂_i − x_i| ≤ c·σ_i relative to calibrated standard error σ_i\n"
-            "(10 discrete/categorical/clock arrays stay strictly lossless); VQ Crossover sets e_max,i = max(2σ_i, 1.5 σ_innov·σ_i/σ_med).",
+            r"Lossy settings (Effort::Default): $\pm c\cdot\sigma$ bounds per-sample error $|\hat{x}_i - x_i| \leq c\cdot\sigma_i$ relative to calibrated standard error $\sigma_i$" + "\n"
+            r"(10 discrete/categorical/clock arrays stay strictly lossless); VQ Crossover sets $e_{\max,i} = \max(2\sigma_i, 1.5\,\sigma_{\mathrm{innov}}\cdot\sigma_i/\sigma_{\mathrm{med}})$.",
             transform=ax2.transAxes,
             va="top",
             fontsize=7.4,
@@ -217,8 +217,8 @@ def _draw_panel_c(
     c_vq = [r["dith_crs"][4] for r in strata_rows]
 
     ax3.barh(ys - 1.5 * hs, c_ll, height=hs * 0.94, color="#64748b", label=f"Lossless (0% added noise — {gv_dith[0]:.2f}× weighted global)")
-    ax3.barh(ys - 0.5 * hs, c_025, height=hs * 0.94, color="#2563eb", label=f"±0.25σ dithered (|x̂−x|≤0.25σ, +1.0% noise — {gv_dith[1]:.2f}× global)")
-    ax3.barh(ys + 0.5 * hs, c_100, height=hs * 1.0 * 0.94, color="#10b981", label=f"±1.00σ dithered (|x̂−x|≤1.00σ, +15.5% noise — {gv_dith[3]:.2f}× global)")
+    ax3.barh(ys - 0.5 * hs, c_025, height=hs * 0.94, color="#2563eb", label=rf"$\pm 0.25\sigma$ dithered ($|\hat{{x}}-x|\leq 0.25\sigma$, +1.0% noise — {gv_dith[1]:.2f}× global)")
+    ax3.barh(ys + 0.5 * hs, c_100, height=hs * 1.0 * 0.94, color="#10b981", label=rf"$\pm 1.00\sigma$ dithered ($|\hat{{x}}-x|\leq 1.00\sigma$, +15.5% noise — {gv_dith[3]:.2f}× global)")
     ax3.barh(ys + 1.5 * hs, c_vq, height=hs * 0.94, color="#d97706", label=f"VQ crossover dithered (~1 b/val, ≥±2σ, med +112% noise — {gv_dith[4]:.2f}× global)")
     ax3.set_xscale("log")
     ax3.set_yticks(ys)
@@ -343,7 +343,7 @@ def main() -> None:
     flc_m = 0.0
     gv_dith = tol_doc["global_vol_storage_lpcodecd_ratios"]
     gv_undith = tol_doc["global_vol_storage_lpcodecd_undith_ratios"]
-    strata_rows = compute_per_stratum_ratios(rd_doc)
+    strata_rows = compute_per_stratum_ratios(tol_doc)
 
     # Combined 3-panel figure for the paper PDF & full PNG/SVGs
     fig = plt.figure(figsize=(15.4, 13.0), dpi=180)

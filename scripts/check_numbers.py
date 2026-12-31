@@ -20,6 +20,7 @@ from typing import Any
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
 import verify_verus_report as vvr  # noqa: E402
+import volume_weights as vw  # noqa: E402
 
 MANIFEST_PATH = REPO / "docs" / "experiments" / "metrics_manifest.json"
 
@@ -30,6 +31,7 @@ SOURCE_JSONS: list[str] = [
     "docs/experiments/earthcompress_and_hpc_codecs.json",
     "docs/experiments/heldout_v2_results.json",
     "docs/experiments/lpcodec_micro_results.json",
+    "docs/experiments/paper_supplementary_benchmarks.json",
 ]
 
 
@@ -194,6 +196,122 @@ def compute_canonical_metrics() -> dict[str, dict[str, str]]:
     reg_cr("hv2.comb13.zstd", float(c13["zstd_c3"]["global_vol_cr"]))
     reg_cr("hv2.comb13.falcons", float(c13["falcons"]["global_vol_cr"]))
 
+    # 7. Table 4 per-stratum cells (from corpus_tolerance_results.json)
+    tol_by = {d["name"]: d for d in tol["datasets"]}
+    ds_stratum = {
+        d["name"]: d["global_volume"]["stratum_id"]
+        for d in json.loads((REPO / "tmp/sample_data/manifest.json").read_text(encoding="utf-8"))["datasets"]
+    }
+    stratum_short = {
+        "nwp_climate_ocean_grids": "nwp",
+        "sar_backscatter_slc": "sar",
+        "optical_geostationary_eo": "eo",
+        "medical_radiology_tomography": "med",
+        "radio_interferometry": "radio",
+        "hpc_pde_simulations": "dns",
+        "bioimaging_em_xfel": "bio",
+        "hyperspectral_sounders": "hsi",
+        "optical_ir_solar_astro": "astro",
+        "seismology_das_radar_acoustics": "geo",
+        "bioacoustics_pam_audio": "audio",
+        "geospatial_embeddings": "emb",
+        "environmental_sensor_tables": "tab",
+    }
+    for st in vw.VOLUME_STRATA:
+        sid = st["id"]
+        sk = stratum_short[sid]
+        s_names = [nm for nm, s in ds_stratum.items() if s == sid]
+        n_s = len(s_names)
+        for col_sfx, arr_key, ti in [
+            ("ll_d", "lpcodecd_ratios", 0),
+            ("ll_1", "lpcodec1_ratios", 0),
+            ("025_d", "lpcodecd_ratios", 1),
+            ("025_u", "lpcodecd_undith_ratios", 1),
+            ("025_1", "lpcodec1_ratios", 1),
+            ("100_d", "lpcodecd_ratios", 3),
+            ("100_u", "lpcodecd_undith_ratios", 3),
+            ("vq_d", "lpcodecd_ratios", 4),
+            ("vq_u", "lpcodecd_undith_ratios", 4),
+            ("vq_1", "lpcodec1_ratios", 4),
+        ]:
+            val = n_s / sum(1.0 / float(tol_by[nm][arr_key][ti]) for nm in s_names)
+            reg_cr(f"tab4.{sk}.{col_sfx}", val)
+
+    # 8. Supplementary paper benchmarks (Blosc77, Table 5 matched subsets, CCSDS 123, FITS fpack, partial/mux, sensitivity)
+    sup = json.loads((REPO / "docs/experiments/paper_supplementary_benchmarks.json").read_text(encoding="utf-8"))
+    b77 = sup["blosc77_lossless"]
+    reg_cr("blosc77.byteshuf.cr", float(b77["byteshuf_zstd3"]["gvol_cr"]))
+    reg_cr("blosc77.bitshuf.cr", float(b77["bitshuf_zstd3"]["gvol_cr"]))
+    reg_pct("blosc77.saved_min_pct", float(b77["byteshuf_zstd3"]["lp2_savings_over_baseline_pct"]))
+    reg_pct("blosc77.saved_max_pct", float(b77["bitshuf_zstd3"]["lp2_savings_over_baseline_pct"]))
+
+    for k, row in sup["matched_subsets"]["lossless_73"].items():
+        reg_cr(f"tab5.ll.{k}.ext_cr", float(row["ext_1t_cr"]))
+        reg_cr(f"tab5.ll.{k}.lp2_cr", float(row["lp2_matched_cr"]))
+    for k, row in sup["matched_subsets"]["lossy_025_sigma_69"].items():
+        reg_cr(f"tab5.lo.{k}.ext1_cr", float(row["ext_1t_cr"]))
+        if row["ext_mt_cr"] is not None:
+            reg_cr(f"tab5.lo.{k}.extm_cr", float(row["ext_mt_cr"]))
+        reg_cr(f"tab5.lo.{k}.lp2_cr", float(row["lp2_matched_cr"]))
+
+    for sk, dname in [
+        ("cuprite", "aviris_cuprite_3d"),
+        ("indian", "hsi_indian_pines_3d"),
+        ("paviau", "hsi_paviau_3d"),
+        ("salinas", "hsi_salinas_3d"),
+    ]:
+        crow = sup["ccsds123_hsi_3d"][dname]
+        reg_cr(f"ccsds.{sk}.cr", float(crow["ccsds_cr"]))
+        reg_cr(f"ccsds.{sk}.lp2_cr", float(crow["lpcodec2_cr"]))
+
+    for sk, dname in [
+        ("smacs", "jwst_smacs0723_nircam_3d"),
+        ("quintet", "jwst_stephans_quintet_ifu_3d"),
+        ("sdo", "sdo_hmi_bvec_4d"),
+        ("wmap", "wmap_cmb_healpix_1d"),
+        ("chime", "chime_frb_waterfall_2d"),
+        ("desi", "desi_galaxy_spectra_2d"),
+    ]:
+        frow = sup["fits_fpack"]["astro_025_sigma_scalar"][dname]
+        reg_cr(f"fpack.{sk}.row_cr", float(frow["fpack_row_cr"]))
+        reg_cr(f"fpack.{sk}.t2d_cr", float(frow["fpack_2d_cr"]))
+        reg_cr(f"fpack.{sk}.lp2_cr", float(frow["lpcodec2_scalar_025_cr"]))
+    fmg = sup["fits_fpack"]["multigen_10_era5_sst_3d"]
+    reg_cr("fpack.multigen.peak_x", float(fmg["fpack_gen10_peak_over_emax"]))
+    reg_pct("fpack.multigen.viol_pct", float(fmg["fpack_gen10_viol_pct"]))
+
+    pq = sup["partial_reads_and_mux"]["queries"]
+    reg("part.era5.chunk_kib", f"{pq['era5_1d_drill']['lpcodec2_chunk_kib']:,.1f}".replace(",", "{,}"))
+    for qk, qsrc in [("era5_1d", "era5_1d_drill"), ("era5_2d", "era5_2d_crop"), ("s2", "s2_band_slice")]:
+        qr = pq[qsrc]
+        reg(f"part.{qk}.reqs", str(int(qr["coalesced_requests"])))
+        reg(f"part.{qk}.kib", f"{qr['lpcodec2_fetched_kib']:,.1f}".replace(",", "{,}"))
+        reg(f"part.{qk}.ms", f"{qr['lpcodec2_ms']:.2f}")
+        if qr["lpcodec2_f16_ms"] is not None:
+            reg(f"part.{qk}.f16_ms", f"{qr['lpcodec2_f16_ms']:.2f}")
+        reg(f"part.{qk}.blosc_kib", f"{qr['blosc2_fetched_kib']:,.1f}".replace(",", "{,}"))
+        reg(f"part.{qk}.blosc_ms", f"{qr['blosc2_ms']:.2f}")
+        reg(f"part.{qk}.pco_kib", f"{qr['pcodec_fetched_kib']:,.1f}".replace(",", "{,}"))
+        reg(f"part.{qk}.pco_ms", f"{qr['pcodec_ms']:.2f}")
+    mx = sup["partial_reads_and_mux"]["mux_era5_sst_32_frames"]
+    reg("mux.era5.ms", f"{mx['mux_ms']:.2f}")
+    reg("mux.era5.mbs", f"{mx['mux_mbs']:,.1f}".replace(",", "{,}"))
+    reg("mux.era5.trans_ms", f"{mx['transcode_1t_ms']:,.1f}".replace(",", "{,}"))
+    reg("mux.era5.saved_b", f"{int(mx['header_bytes_saved']):,}".replace(",", "{,}"))
+
+    ws = sup["weight_sensitivity"]
+    for idx, sfx in enumerate(["ll", "025", "vq"]):
+        reg_cr(f"wsens.lp2.eq_str.{sfx}", float(ws["lpcodec2"]["equal_stratum_ll_025_vq"][idx]))
+        reg_cr(f"wsens.lp2.eq_arr.{sfx}", float(ws["lpcodec2"]["equal_array_ll_025_vq"][idx]))
+    reg_cr("wsens.lp2.loo_ll.lo", float(ws["lpcodec2_ll_leave_one_stratum_out"][0]))
+    reg_cr("wsens.lp2.loo_ll.hi", float(ws["lpcodec2_ll_leave_one_stratum_out"][1]))
+    reg_cr("wsens.lp2.loo_025.lo", float(ws["lpcodec2_025s_leave_one_stratum_out"][0]))
+    reg_cr("wsens.lp2.loo_025.hi", float(ws["lpcodec2_025s_leave_one_stratum_out"][1]))
+    reg_cr("wsens.lp2.dbl_ll.lo", float(ws["lpcodec2_ll_double_one_stratum"][0]))
+    reg_cr("wsens.lp2.dbl_ll.hi", float(ws["lpcodec2_ll_double_one_stratum"][1]))
+    reg_cr("wsens.lp2.dbl_025.lo", float(ws["lpcodec2_025s_double_one_stratum"][0]))
+    reg_cr("wsens.lp2.dbl_025.hi", float(ws["lpcodec2_025s_double_one_stratum"][1]))
+
     return m
 
 
@@ -243,17 +361,22 @@ def verify_all(*, write_manifest: bool = False) -> tuple[int, int]:
                 )
 
     errors: list[str] = []
-    tex_path = REPO / "paper" / "main.tex"
-    tex_tags = _extract_mvals_tex(tex_path.read_text(encoding="utf-8"))
-    for key, actual, line_no in tex_tags:
-        if key not in metrics:
-            errors.append(f"paper/main.tex:{line_no}: unknown metric key \\mval{{{key}}}{{{actual}}}")
+    total_tex_tags = 0
+    for rel_tex in ["paper/main.tex", "paper/appendix_corpus.tex"]:
+        tex_path = REPO / rel_tex
+        if not tex_path.is_file():
             continue
-        expected = metrics[key]["tex"]
-        if actual != expected:
-            errors.append(
-                f"paper/main.tex:{line_no}: stale \\mval{{{key}}}: found {actual!r}, expected {expected!r}"
-            )
+        tex_tags = _extract_mvals_tex(tex_path.read_text(encoding="utf-8"))
+        total_tex_tags += len(tex_tags)
+        for key, actual, line_no in tex_tags:
+            if key not in metrics:
+                errors.append(f"{rel_tex}:{line_no}: unknown metric key \\mval{{{key}}}{{{actual}}}")
+                continue
+            expected = metrics[key]["tex"]
+            if actual != expected:
+                errors.append(
+                    f"{rel_tex}:{line_no}: stale \\mval{{{key}}}: found {actual!r}, expected {expected!r}"
+                )
 
     md_path = REPO / "README.md"
     md_tags = _extract_mvals_md(md_path.read_text(encoding="utf-8"))
@@ -270,7 +393,7 @@ def verify_all(*, write_manifest: bool = False) -> tuple[int, int]:
     if errors:
         raise RuntimeError("Metric tag verification failed:\n  " + "\n  ".join(errors))
 
-    return len(tex_tags), len(md_tags)
+    return total_tex_tags, len(md_tags)
 
 
 def main() -> None:

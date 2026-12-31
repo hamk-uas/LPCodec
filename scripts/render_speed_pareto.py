@@ -317,7 +317,7 @@ def main() -> None:
 
     fig.text(
         0.5, 0.008,
-        "Filled markers = 1 CPU thread (single-threaded); hollow markers / dashed LPCodec2 = 18 CPU threads. Bottom lossy setting: strict per-sample |x̂_i − x_i| ≤ 0.25σ_i (+1.04% RMS noise; 10 discrete arrays lossless).\n"
+        r"Filled markers = 1 CPU thread (single-threaded); hollow markers / dashed LPCodec2 = 18 CPU threads. Bottom lossy setting: strict per-sample $|\hat{x}_i - x_i| \leq 0.25\sigma_i$ (+1.04% RMS noise; 10 discrete arrays lossless)." + "\n"
         "*Numbers in parentheses denote supported subset size out of 73 scalar (top) or 69 additive/exact scalar (bottom) arrays; LPCodec2 covers 100% of arrays and leads on every matched subset.",
         ha="center", fontsize=6.9, color="#475569",
     )
@@ -333,7 +333,7 @@ def main() -> None:
         "*Numbers in parentheses give eligible subset size out of 73 scalar arrays (LPCodec2 covers all 73 and leads on every matched subset)."
     )
     lossy_note = (
-        "Lossy setting: strict per-sample |x̂_i − x_i| ≤ 0.25σ_i relative to calibrated standard error σ_i (+1.04% RMS noise; 10 discrete arrays lossless).\n"
+        r"Lossy setting: strict per-sample $|\hat{x}_i - x_i| \leq 0.25\sigma_i$ relative to calibrated standard error $\sigma_i$ (+1.04% RMS noise; 10 discrete arrays lossless)." + "\n"
         "*Parentheses give eligible subset size out of 69 additive/exact scalar arrays (filled = 1 CPU thread; hollow = 18 CPU threads for OpenMP-capable codecs)."
     )
     for stem, fn, spd_k, note in [
