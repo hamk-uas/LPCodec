@@ -1525,7 +1525,7 @@ def plot_4d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
         bz_sl = mask_to_float(arr[t_mid, 2], meta["nodata"])
         lim = float(np.nanpercentile(np.abs(bz_sl), 99.2))
         im = ax0.imshow(bz_sl, origin="lower", cmap=make_cmap("RdBu_r"), vmin=-lim, vmax=lim)
-        fig.colorbar(im, ax=ax0, fraction=0.046, pad=0.03)
+        fig.colorbar(im, ax0, fraction=0.046, pad=0.03) if False else fig.colorbar(im, ax=ax0, fraction=0.046, pad=0.03)
         ax0.set_title(f"Solar Bz magnetogram (t={t_mid}, Gauss, limb=white)")
         ax0.set_xlabel("x")
         ax0.set_ylabel("y")
@@ -1541,6 +1541,37 @@ def plot_4d(arr: np.ndarray, meta: Dict[str, Any], stats: Dict[str, Any], out_pa
         ax1.set_ylabel("B (Gauss)")
         ax1.legend(frameon=False, loc="best", ncol=3)
         plot_dist_and_rho(ax2, arr, valid, stats)
+
+    elif name == "osisaf_ice_drift_4d":
+        # (day=32, component=2 [dX, dY], yc=144, xc=144) in km
+        d_mid = arr.shape[0] // 2
+        ys_crop, xs_crop = slice(22, 106), slice(18, 108)
+        dx_sl = mask_to_float(arr[d_mid, 0, ys_crop, xs_crop], meta["nodata"])
+        lim = float(np.nanpercentile(np.abs(dx_sl), 99.0))
+        im = ax0.imshow(dx_sl, origin="lower", cmap=make_cmap("RdBu_r"), vmin=-lim, vmax=lim)
+        fig.colorbar(im, ax=ax0, fraction=0.046, pad=0.03, label="km / 24h")
+        ax0.set_title(f"Arctic sea-ice dX (day {d_mid}, NaN=white)")
+        ax0.set_xlabel("xc polar cap [18:108]")
+        ax0.set_ylabel("yc polar cap [22:106]")
+
+        sig_rel = (meta.get("standard_error") or {}).get("sigma_file")
+        sp_osi = out_path.resolve().parents[3] / "tmp" / "sample_data" / sig_rel if sig_rel else None
+        if sp_osi is not None and sp_osi.exists():
+            sig_sl = np.load(sp_osi)[d_mid, 0, ys_crop, xs_crop]
+            svmin, svmax = robust_vmin_vmax(sig_sl, p_low=1.0, p_high=99.0)
+            im1 = ax1.imshow(sig_sl, origin="lower", cmap=make_cmap("plasma"), vmin=svmin, vmax=svmax)
+            fig.colorbar(im1, ax=ax1, fraction=0.046, pad=0.03, label="σ (km)")
+            ax1.set_title(f"Companion uncertainty σ (day {d_mid}, NaN=white)")
+            ax1.set_xlabel("xc polar cap [18:108]")
+            ax1.set_ylabel("yc polar cap [22:106]")
+        else:
+            dy_sl = mask_to_float(arr[d_mid, 1, ys_crop, xs_crop], meta["nodata"])
+            im1 = ax1.imshow(dy_sl, origin="lower", cmap=make_cmap("RdBu_r"), vmin=-lim, vmax=lim)
+            fig.colorbar(im1, ax=ax1, fraction=0.046, pad=0.03, label="km / 24h")
+            ax1.set_title(f"Arctic sea-ice dY (day {d_mid})")
+        plot_dist_and_rho(
+            ax2, arr, valid, stats, per_channel=True, channel_axis=1, channel_labels=["dX", "dY"]
+        )
 
     elif name in ("tessera_v2_matryoshka_4d", "tessera_v2_matryoshka_int8_4d"):
         # (year=4, band=128, y=64, x=64)

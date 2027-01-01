@@ -166,6 +166,7 @@ DATASET_TO_STRATUM: Dict[str, str] = {
     "cmip6_ocean_thetao_bitround_4d": "nwp_climate_ocean_grids",
     "noaa_oisst_3d": "nwp_climate_ocean_grids",
     "noaa_ssh_sla_3d": "nwp_climate_ocean_grids",
+    "osisaf_ice_drift_4d": "nwp_climate_ocean_grids",
     "argo_socean_temp_2d": "nwp_climate_ocean_grids",
     "argo_socean_psal_2d": "nwp_climate_ocean_grids",
     # S2: Spaceborne & Airborne SAR (16.0%)

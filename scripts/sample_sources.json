@@ -558,6 +558,17 @@
     "itslive_time_steps": 512,
     "emdb_17000_half1_url": "https://files.wwpdb.org/pub/emdb/structures/EMD-17000/other/emd_17000_half_map_1.map.gz",
     "emdb_17000_half2_url": "https://files.wwpdb.org/pub/emdb/structures/EMD-17000/other/emd_17000_half_map_2.map.gz",
-    "emdb_17000_crop": [26, 154]
+    "emdb_17000_crop": [26, 154],
+    "osisaf_osi435_base": "https://thredds.met.no/thredds/fileServer/osisaf/met.no/ice/drift/435/merged",
+    "osisaf_osi435_nh_dates": [
+      "20250101", "20250102", "20250103", "20250104",
+      "20250105", "20250106", "20250107", "20250108",
+      "20250109", "20250110", "20250111", "20250112",
+      "20250113", "20250114", "20250115", "20250116",
+      "20250117", "20250118", "20250119", "20250120",
+      "20250121", "20250122", "20250123", "20250124",
+      "20250125", "20250126", "20250127", "20250128",
+      "20250129", "20250130", "20250131", "20250201"
+    ]
   }
 }

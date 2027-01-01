@@ -548,6 +548,18 @@
       "data_sha256": "ea2c44ddb2775f690dec253ddba508fbfb6e7c2141787f17bf147252ba544362",
       "npy_sha256": "fe47418658237343c3644abb6bc4f27dcda8af289d0aa7500564e0d50882a98e"
     },
+    "osisaf_ice_drift_4d": {
+      "group": "osisaf_ice_drift",
+      "shape": [
+        32,
+        2,
+        144,
+        144
+      ],
+      "dtype": "float32",
+      "data_sha256": "a1f029ad7206b3bd6680649a8a5dbb0927595a8b9c0c3a523362993f1f2c623d",
+      "npy_sha256": "608a54d00cd522079500a431374c1f5b500c640b79c0e17ffd584eae72bf34fc"
+    },
     "pam_audiomoth_bird_1d": {
       "group": "biodiversity_pam",
       "shape": [
@@ -1117,6 +1129,20 @@
       "dtype": "float32",
       "data_sha256": "375462b58c041914113795c5aaca4ecef2d5b144af80960b52fda5a2ca0c26f9",
       "npy_sha256": "8479e7cf71847b05b44d93a2498e77648172ec66e7c507c355a35b4840b565d9"
+    },
+    "osisaf_ice_drift_4d": {
+      "group": "osisaf_ice_drift",
+      "file": "sigma/osisaf_ice_drift_4d_sigma.npy",
+      "kind": "companion_array",
+      "shape": [
+        32,
+        1,
+        144,
+        144
+      ],
+      "dtype": "float32",
+      "data_sha256": "30ad6d212c0db259ea25705209a0a6efcfab9bbfecc29f53a40a72094be1952c",
+      "npy_sha256": "7af15a8d8b431ab46bf2594d8fbecfe9942743400f18f28197c24a0f17767348"
     },
     "sdo_hmi_bvec_4d": {
       "group": "sdo_hmi",

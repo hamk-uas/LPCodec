@@ -281,7 +281,7 @@ def bench_matched_subsets(loaded: list[dict[str, Any]]) -> dict[str, Any]:
     additive_items = [
         it for it in scalar_items if (it["meta"].get("standard_error") or {}).get("error_model") != "multiplicative"
     ]
-    assert len(additive_items) == 69
+    assert len(additive_items) == len(scalar_items) - 4
 
     # Warm up thread pool
     _ = lpcodec2_encode_decode_tier(additive_items[0]["arr"], additive_items[0]["meta"], additive_items[0]["sigma_arr"], "pm_0.25_sigma", effort="default", num_threads=0)

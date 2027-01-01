@@ -3204,6 +3204,113 @@ def build_noaa_oisst(ctx: DownloadContext, full: bool) -> List[Dict[str, Any]]:
         maybe_cleanup_raw(ctx, raw_files)
 
 
+def build_osisaf_ice_drift(ctx: DownloadContext, full: bool) -> List[Dict[str, Any]]:
+    base = SIGMA_EXP_SRC["osisaf_osi435_base"]
+    dates: List[str] = list(SIGMA_EXP_SRC["osisaf_osi435_nh_dates"])
+    if full:
+        dates = [f"202501{d:02d}" for d in range(1, 32)] + [f"202502{d:02d}" for d in range(1, 29)]
+    fill_f32 = np.float32(-1e10)
+    fill_val = float(fill_f32)
+    tasks = [
+        (
+            d,
+            f"{base}/{d[:4]}/{d[4:6]}/ice_drift_nh_ease2-750_icdr-v0p1_24h-{d}1200.nc",
+            ctx.raw_dir / "osisaf_osi435" / f"ice_drift_nh_ease2-750_icdr-v0p1_24h-{d}1200.nc",
+        )
+        for d in dates
+    ]
+    raw_files = [t[2] for t in tasks]
+    try:
+        # Fetch sequentially to respect MET Norway THREDDS single-session Terms of Service.
+        for _d, url, dest in tasks:
+            download_to_file(url, dest, timeout=max(ctx.timeout, 90.0))
+
+        drift_days: List[np.ndarray] = []
+        unc_days: List[np.ndarray] = []
+        for _d, _url, p in tasks:
+            if netCDF4 is not None:
+                ds = netCDF4.Dataset(p)
+                ds.set_auto_maskandscale(False)
+                dx_v = np.ascontiguousarray(ds.variables["dX"][0, :, :], dtype="<f4")
+                dy_v = np.ascontiguousarray(ds.variables["dY"][0, :, :], dtype="<f4")
+                un_v = np.ascontiguousarray(ds.variables["uncert_dX_and_dY"][0, :, :], dtype="<f4")
+                ds.close()
+            elif h5py is not None:
+                with h5py.File(p, "r") as f:
+                    dx_v = np.ascontiguousarray(f["dX"][0, :, :], dtype="<f4")
+                    dy_v = np.ascontiguousarray(f["dY"][0, :, :], dtype="<f4")
+                    un_v = np.ascontiguousarray(f["uncert_dX_and_dY"][0, :, :], dtype="<f4")
+            else:
+                raise RuntimeError("Reading EUMETSAT OSI SAF OSI-435 NetCDF4 requires `netCDF4` or `h5py`.")
+            drift_days.append(np.stack([dx_v, dy_v], axis=0))
+            unc_days.append(un_v[np.newaxis, :, :])
+
+        drift_cube = np.ascontiguousarray(np.stack(drift_days, axis=0), dtype="<f4")
+        unc_raw = np.ascontiguousarray(np.stack(unc_days, axis=0), dtype="<f4")
+        valid_vec = (
+            (drift_cube[:, 0:1, :, :] != fill_f32)
+            & (drift_cube[:, 1:2, :, :] != fill_f32)
+            & np.isfinite(drift_cube[:, 0:1, :, :])
+            & np.isfinite(drift_cube[:, 1:2, :, :])
+        )
+        ok_unc = valid_vec & (unc_raw != fill_f32) & np.isfinite(unc_raw) & (unc_raw > 0.0)
+        err_sigma = np.where(ok_unc, unc_raw, np.float32(np.nan))
+        if np.any(valid_vec & ~ok_unc) and np.any(ok_unc):
+            med_u = np.float32(np.median(err_sigma[ok_unc]))
+            err_sigma = np.where(valid_vec & ~ok_unc, med_u, err_sigma)
+
+        se = build_companion_standard_error(
+            ctx.out_dir,
+            name="osisaf_ice_drift_4d",
+            data_arr=drift_cube,
+            nodata=fill_val,
+            sigma_arr=err_sigma,
+            method=(
+                "Official EUMETSAT OSI SAF `OSI-435` per-pixel 1-sigma drift-vector component uncertainty "
+                "(`uncert_dX_and_dY`, km; `standard_name = sea_ice_x_displacement standard_error`), "
+                "broadcast across `[dX, dY]`."
+            ),
+            units_note="km 24-hour sea-ice displacement",
+            fill_missing_valid_with_median=True,
+        )
+        valid_pct = 100.0 * float(np.mean(drift_cube != fill_f32))
+        return [
+            save_sample_array(
+                ctx,
+                name="osisaf_ice_drift_4d",
+                arr=drift_cube,
+                axes=["day", "component", "yc", "xc"],
+                nodata=fill_val,
+                source_name=(
+                    "EUMETSAT OSI SAF Global Low Resolution Sea-Ice Drift ICDR v1 (`OSI-435`, complementing "
+                    "`OSI-455`, NH 2025-01-01..02-01, MET Norway THREDDS)"
+                ),
+                source_url="https://osi-saf.eumetsat.int/products/osi-435-complementing-osi-455",
+                license_or_origin="CC BY 4.0 (Copyright EUMETSAT / OSI SAF / Norwegian Meteorological Institute)",
+                description=(
+                    f"4D 32-day Northern Hemisphere 75 km EASE2 sea-ice drift displacement vector time series "
+                    f"({drift_cube.shape[0]}x{drift_cube.shape[1]}x{drift_cube.shape[2]}x{drift_cube.shape[3]}, "
+                    f"[day, dX/dY, yc, xc], float32 km, ~{100.0 - valid_pct:.1f}% open-ocean/land `-1e10` fill) "
+                    "from SSMIS + AMSR2 continuous maximum cross-correlation with ERA5 free-drift backup."
+                ),
+                regime_tags=[
+                    "4d",
+                    "float32",
+                    "cryosphere",
+                    "sea_ice_drift",
+                    "vector_field",
+                    "sentinel_nodata",
+                    "zero_crossing",
+                    "time_series",
+                    "native_sigma",
+                ],
+                standard_error=se,
+            )
+        ]
+    finally:
+        maybe_cleanup_raw(ctx, raw_files)
+
+
 def build_itslive_glacier(ctx: DownloadContext, full: bool) -> List[Dict[str, Any]]:
     base = SIGMA_EXP_SRC["itslive_jakobshavn_base"]
     cys = [int(v) for v in SIGMA_EXP_SRC["itslive_chunk_y"]]
@@ -4395,6 +4502,22 @@ DATASET_SPECS: List[DatasetSpec] = [
             {"name": "noaa_oisst_3d", "ndim": 3, "dtype": "int16"},
         ],
         builder=build_noaa_oisst,
+    ),
+    DatasetSpec(
+        group="osisaf_ice_drift",
+        domain="eo",
+        description="4D 32-day EUMETSAT OSI SAF OSI-435 NH 75 km EASE2 sea-ice drift vectors (float32 km + native uncert_dX_and_dY)",
+        source_name="EUMETSAT OSI SAF / MET Norway THREDDS (OSI-435)",
+        license_or_origin="CC BY 4.0 (Copyright EUMETSAT)",
+        approx_download_mb=6.5,
+        recipe_inputs={
+            "base": SIGMA_EXP_SRC["osisaf_osi435_base"],
+            "dates": SIGMA_EXP_SRC["osisaf_osi435_nh_dates"],
+        },
+        outputs=[
+            {"name": "osisaf_ice_drift_4d", "ndim": 4, "dtype": "float32"},
+        ],
+        builder=build_osisaf_ice_drift,
     ),
     DatasetSpec(
         group="itslive_glacier",

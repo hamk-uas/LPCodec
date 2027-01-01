@@ -6,6 +6,15 @@ On the `main` branch, `paper/main.tex` and `paper/main.pdf` are written **from s
 
 ---
 
+## v2.1 (Working Draft) — January 1, 2027 (`LPCodec v2.0.5`)
+
+- **Added EUMETSAT OSI SAF `OSI-435` polar sea-ice drift dataset (`osisaf_ice_drift_4d`) to the development corpus and Appendix A (`78` arrays, `641.9 MB`, `31` companion `sigma/` maps):**
+  - Integrated 32 consecutive daily Northern Hemisphere 75 km EASE2 sea-ice drift vector grids (`32 × 2 × 144 × 144` `float32` km `[day, dX/dY, yc, xc]`, `_FillValue = -1e10`, `92.8%` open-ocean/land fill) from the EUMETSAT Ocean and Sea Ice SAF Global Low Resolution Sea-Ice Drift Interim Climate Data Record (`OSI-435`, complementing `OSI-455`, CC BY 4.0) paired with its official per-pixel 1-sigma drift-vector uncertainty (`uncert_dX_and_dY`, median `2.83 km`, broadcast across `[dX, dY]`).
+  - `LPCodec2` leads lossless compression on `osisaf_ice_drift_4d` at `1.90` bits/element (`16.84×`, ahead of `OpenZL` `2.16`, `Pcodec` `2.35`, `GeoZL` `3.62`, and `Blosc+Zstd` `3.92`) and reaches `130.03×` at `±0.25σ`, `166.66×` at `±0.50σ`, `215.26×` at `±1.00σ`, and `278.28×` (`0.115` bits/element) at `VQ-Xovr` (`-48.5%` smaller than `LPCodec1` at `±0.25σ`), lifting 78-array 13-stratum `GLOBAL-VOL` storage compression to `2.28×` lossless (`2.34×` with producer pre-processing) and `6.84×` at `±0.25σ`.
+  - Refreshed `docs/sample_datasets.md`, `paper/appendix_corpus.tex`, `paper/appendix_rd/osisaf_ice_drift_4d.pdf`, `paper/fig_global_vol_summary.pdf`, `paper/fig_speed_pareto.pdf`, all `docs/images/*` light/dark corpus figures, and version-pinned `docs/experiments/metrics_manifest.json`.
+
+---
+
 ## v2.0 (`v1.10`) — December 31, 2026 (`LPCodec v2.0.5`, aiXiv `submission_id=2617`, Addressing Official Reviews `2478`, `2649`, and `2790` on `v1.9`)
 
 - **Mathematical, bibliographic, empirical, and visual audit closure (`paper/main.tex`, `paper/appendix_corpus.tex`, `paper/metadata.json`, `docs/design.md`, `docs/experiments/`, `scripts/exp_paper_supplementary_benchmarks.py`, `scripts/check_numbers.py`):**

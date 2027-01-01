@@ -87,6 +87,9 @@ def _draw_panel_a(
     gz_m: float,
     pco_m: float,
     flc_m: float,
+    n_scalar: int = 74,
+    n_gz: int = 61,
+    n_pco: int = 66,
     *,
     standalone: bool = False,
 ) -> None:
@@ -118,20 +121,20 @@ def _draw_panel_a(
     ax1.set_xlim(0, max(max(vals_a), max((b[3] or 0.0) for b in ll_bars)) * 1.34)
     ax1.set_xlabel("Archive-Volume-Weighted Lossless Ratio (× — higher is better)", fontsize=9.2 if standalone else 8.5)
     ax1.set_title(
-        "Scalar Lossless Archive-Weighted Ratio (73 Arrays)"
+        f"Scalar Lossless Archive-Weighted Ratio ({n_scalar} Arrays)"
         if standalone
-        else "(a) Scalar Lossless Archive-Weighted Ratio (73 Arrays)",
+        else f"(a) Scalar Lossless Archive-Weighted Ratio ({n_scalar} Arrays)",
         fontweight="bold",
         fontsize=10.6 if standalone else 8.8,
         pad=8 if standalone else 6,
     )
     note_txt = (
         "Vertical tick | (and parenthetical ratio) shows lossless raw-sensor/clock pre-processing on 8 datasets.\n"
-        f"*Subset-restricted codecs: LPCodec2 achieves {gz_m:.2f}× on GeoZL's 60 arrays and {pco_m:.2f}× on Pcodec's 65."
+        f"*Subset-restricted codecs: LPCodec2 achieves {gz_m:.2f}× on GeoZL's {n_gz} arrays and {pco_m:.2f}× on Pcodec's {n_pco}."
         if standalone
         else (
             "Vertical tick | (parenthetical) = after lossless raw-sensor/clock pre-processing on 8 datasets.\n"
-            f"*Subset-restricted: LPCodec2 achieves {gz_m:.2f}× on GeoZL's 60 and {pco_m:.2f}× on Pcodec's 65."
+            f"*Subset-restricted: LPCodec2 achieves {gz_m:.2f}× on GeoZL's {n_gz} and {pco_m:.2f}× on Pcodec's {n_pco}."
         )
     )
     ax1.text(
@@ -149,6 +152,7 @@ def _draw_panel_b(
     ax2: plt.Axes,
     gv_dith: list[float],
     gv_undith: list[float],
+    n_all: int = 78,
     *,
     standalone: bool = False,
 ) -> None:
@@ -177,9 +181,9 @@ def _draw_panel_b(
     ax2.set_ylim(0, max(gv_undith) * 1.19)
     ax2.set_ylabel("13-Stratum Volume-Weighted Ratio (× — higher is better)", fontsize=9.2 if standalone else 8.5)
     ax2.set_title(
-        "All 77 Arrays Across Calibrated Error Tiers (Archive-Weighted)"
+        f"All {n_all} Arrays Across Calibrated Error Tiers (Archive-Weighted)"
         if standalone
-        else "(b) All 77 Arrays Across Calibrated Error Tiers (Archive-Weighted)",
+        else f"(b) All {n_all} Arrays Across Calibrated Error Tiers (Archive-Weighted)",
         fontweight="bold",
         fontsize=10.6 if standalone else 8.8,
         pad=8 if standalone else 6,
@@ -316,21 +320,25 @@ def main() -> None:
             w_tot += w
         return w_tot / frac
 
+    n_all = int(tol_doc["num_datasets"])
+    n_scalar = len(ec_doc["lossless_per_dataset"])
+    n_gz = int(ls_sum["geozl-med-entropy"]["n_datasets"])
+    n_pco = int(ls_sum["pco-8"]["n_datasets"])
     lpc_scalar_cr = subset_cr("lpcodecd", use_preproc=False) or float(ls_sum["lpcodecd-1t"]["gvol_cr"])
     ll_bars = [
-        ("LPCodec2 (73/73)", lpc_scalar_cr, "#0b6e4f", subset_cr("lpcodecd", use_preproc=True)),
-        ("OpenZL-Gen (73/73)", float(ls_sum["openzl-generic"]["gvol_cr"]), "#d97706", subset_cr("openzl", use_preproc=True)),
-        ("GeoZL-MED* (60/73)", float(ls_sum["geozl-med-entropy"]["gvol_cr"]), "#3b82f6", subset_cr("geozl", use_preproc=True)),
-        ("Pcodec-8* (65/73)", float(ls_sum["pco-8"]["gvol_cr"]), "#7c3aed", subset_cr("pco8", use_preproc=True)),
+        (f"LPCodec2 ({n_scalar}/{n_scalar})", lpc_scalar_cr, "#0b6e4f", subset_cr("lpcodecd", use_preproc=True)),
+        (f"OpenZL-Gen ({n_scalar}/{n_scalar})", float(ls_sum["openzl-generic"]["gvol_cr"]), "#d97706", subset_cr("openzl", use_preproc=True)),
+        (f"GeoZL-MED* ({n_gz}/{n_scalar})", float(ls_sum["geozl-med-entropy"]["gvol_cr"]), "#3b82f6", subset_cr("geozl", use_preproc=True)),
+        (f"Pcodec-8* ({n_pco}/{n_scalar})", float(ls_sum["pco-8"]["gvol_cr"]), "#7c3aed", subset_cr("pco8", use_preproc=True)),
         (
-            "ByteShuf+Zstd (73/73)",
+            f"ByteShuf+Zstd ({n_scalar}/{n_scalar})",
             float(ls_sum["byteshuf-zstd3"]["gvol_cr"]),
             "#475569",
             ec_preproc_cr("byteshuf-zstd3", lambda a: bytes(blosc_byte.encode(a))),
         ),
-        ("Blosc+BitShf (73/73)", float(ls_sum["blosc-zstd3-bitshuffle"]["gvol_cr"]), "#64748b", subset_cr("bshuf_zstd3", use_preproc=True)),
+        (f"Blosc+BitShf ({n_scalar}/{n_scalar})", float(ls_sum["blosc-zstd3-bitshuffle"]["gvol_cr"]), "#64748b", subset_cr("bshuf_zstd3", use_preproc=True)),
         (
-            "Zstd-3 (73/73)",
+            f"Zstd-3 ({n_scalar}/{n_scalar})",
             float(ls_sum["zstd-c3"]["gvol_cr"]),
             "#94a3b8",
             ec_preproc_cr("zstd-c3", lambda a: zstd_c3.compress(a.tobytes())),
@@ -350,13 +358,13 @@ def main() -> None:
     gs_top = fig.add_gridspec(1, 2, width_ratios=[1.08, 1.0], left=0.128, right=0.985, top=0.925, bottom=0.680, wspace=0.24)
     gs_bot = fig.add_gridspec(1, 1, left=0.225, right=0.985, top=0.585, bottom=0.052)
     fig.suptitle(
-        "Worldwide Archive-Volume-Weighted Storage Compression (GLOBAL-VOL Across 13 Strata, 77-Array Corpus)",
+        f"Worldwide Archive-Volume-Weighted Storage Compression (GLOBAL-VOL Across 13 Strata, {n_all}-Array Corpus)",
         fontsize=11.7,
         fontweight="bold",
         y=0.974,
     )
-    _draw_panel_a(fig.add_subplot(gs_top[0, 0]), ll_bars, gz_m, pco_m, flc_m)
-    _draw_panel_b(fig.add_subplot(gs_top[0, 1]), gv_dith, gv_undith)
+    _draw_panel_a(fig.add_subplot(gs_top[0, 0]), ll_bars, gz_m, pco_m, flc_m, n_scalar, n_gz, n_pco)
+    _draw_panel_b(fig.add_subplot(gs_top[0, 1]), gv_dith, gv_undith, n_all)
     _draw_panel_c(fig.add_subplot(gs_bot[0, 0]), strata_rows, gv_dith)
 
     OUT_PDF.parent.mkdir(parents=True, exist_ok=True)
@@ -366,12 +374,12 @@ def main() -> None:
 
     # Standalone split panels for zoom-free Markdown reading (light + dark PNGs & SVGs)
     fig_a, ax_a = plt.subplots(figsize=(9.0, 4.9), dpi=180)
-    _draw_panel_a(ax_a, ll_bars, gz_m, pco_m, flc_m, standalone=True)
+    _draw_panel_a(ax_a, ll_bars, gz_m, pco_m, flc_m, n_scalar, n_gz, n_pco, standalone=True)
     save_light_and_dark_png(fig_a, OUT_PNG.with_name("global_vol_summary_a_lossless.png"))
     plt.close(fig_a)
 
     fig_b, ax_b = plt.subplots(figsize=(8.8, 4.9), dpi=180)
-    _draw_panel_b(ax_b, gv_dith, gv_undith, standalone=True)
+    _draw_panel_b(ax_b, gv_dith, gv_undith, n_all, standalone=True)
     save_light_and_dark_png(fig_b, OUT_PNG.with_name("global_vol_summary_b_tiers.png"))
     plt.close(fig_b)
 

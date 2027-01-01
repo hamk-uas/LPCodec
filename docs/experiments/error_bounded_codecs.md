@@ -1,6 +1,6 @@
 # Comparison Against Earth-Observation & HPC Scientific Compressors (`OpenZL`, `GeoZL`, `Pcodec`, `Falcons`, `LERC`, `JPEG-LS`, `Quant+Pcodec`, `Safeguards`, `SPERR`, `SZ3`, `SZ2`, `ZFP` & `MGARD`)
 
-Reproducible head-to-head evaluation of formally verified **`LPCodec2`** (`crates/lpcodec` `2.0.0`, `4,105` verified Verus items, `0` errors) on the **77-array development corpus** (`tmp/sample_data/`; for post-freeze unseen holdout evaluation across 600 external arrays, see [`heldout_v2_evaluation.md`](./heldout_v2_evaluation.md)) against both the codecs catalogued in [`earth-compress/benchmark`](https://github.com/earth-compress/benchmark) and canonical high-performance-computing (*HPC*) error-bounded compressors:
+Reproducible head-to-head evaluation of formally verified **`LPCodec2`** (`crates/lpcodec` `2.0.5`, `4,634` verified Verus items, `0` errors) on the **78-array development corpus** (`tmp/sample_data/`; for post-freeze unseen holdout evaluation across 600 external arrays, see [`heldout_v2_evaluation.md`](./heldout_v2_evaluation.md)) against both the codecs catalogued in [`earth-compress/benchmark`](https://github.com/earth-compress/benchmark) and canonical high-performance-computing (*HPC*) error-bounded compressors:
 
 - **Structured & General-Purpose Lossless Codecs:**
   - **Meta `OpenZL 0.3.0`** (`openzl-generic` level 7, `openzl-delta-fieldlz`, and `openzl-delta-pivco`),
@@ -25,11 +25,11 @@ Host specifications: `Intel(R) Core(TM) Ultra 5 125H (18 logical CPUs, x86_64) |
 
 ![Scalar lossless worldwide archive-volume-weighted compression ratio (GLOBAL-VOL)](../images/global_vol_summary_a_lossless-dark.png)
 
-*Figure 1(a): Lossless `GLOBAL-VOL` storage compression across the 73 scalar arrays (`Effort::Default` on `LPCodec2`, default presets on external codecs). Fractions such as `(60/73)` denote supported array subsets; the vertical tick `\|` (and parenthetical ratio) shows lossless compression after raw-sensor calibration and timestamp hygiene on 8 datasets.*
+*Figure 1(a): Lossless `GLOBAL-VOL` storage compression across the 74 scalar arrays (`Effort::Default` on `LPCodec2`, default presets on external codecs). Fractions such as `(61/74)` denote supported array subsets; the vertical tick `\|` (and parenthetical ratio) shows lossless compression after raw-sensor calibration and timestamp hygiene on 8 datasets.*
 
-![All 77 arrays across calibrated error tiers (13-stratum GLOBAL-VOL)](../images/global_vol_summary_b_tiers-dark.png)
+![All 78 arrays across calibrated error tiers (13-stratum GLOBAL-VOL)](../images/global_vol_summary_b_tiers-dark.png)
 
-*Figure 1(b): `LPCodec2` (`Effort::Default`) across all 77 arrays comparing exact **Lossless** (`0` error) alongside four calibrated error-bounded lossy tiers (dithered `DitherMode::Auto` vs. undithered `DitherMode::None`). At **`±0.25σ`**, **`±0.50σ`**, and **`±1.00σ`**, every continuous array enforces strict per-sample error $`|\hat{x}_i - x_i| \le c\,\sigma_i`$ relative to its instrument/calibrated standard error $`\sigma_i`$ (`+1.04%`, `+4.08%`, `+15.47%` RMS white noise, while the 10 discrete/categorical/segmentation/clock arrays stay **strictly lossless**); **`VQ Crossover`** sets $`e_{\max,i} = \max(2\sigma_i,\; 1.5\,\sigma_{\text{innov}}\cdot\sigma_i/\sigma_{\text{med}})`$ (`~1 bit/value`, median `+112%` noise).*
+*Figure 1(b): `LPCodec2` (`Effort::Default`) across all 78 arrays comparing exact **Lossless** (`0` error) alongside four calibrated error-bounded lossy tiers (dithered `DitherMode::Auto` vs. undithered `DitherMode::None`). At **`±0.25σ`**, **`±0.50σ`**, and **`±1.00σ`**, every continuous array enforces strict per-sample error $`|\hat{x}_i - x_i| \le c\,\sigma_i`$ relative to its instrument/calibrated standard error $`\sigma_i`$ (`+1.04%`, `+4.08%`, `+15.47%` RMS white noise, while the 10 discrete/categorical/segmentation/clock arrays stay **strictly lossless**); **`VQ Crossover`** sets $`e_{\max,i} = \max(2\sigma_i,\; 1.5\,\sigma_{\text{innov}}\cdot\sigma_i/\sigma_{\text{med}})`$ (`~1 bit/value`, median `+112%` noise).*
 
 ![Breakdown across all 13 worldwide scientific archive strata](../images/global_vol_summary_c_strata-dark.png)
 
@@ -37,58 +37,58 @@ Host specifications: `Intel(R) Core(TM) Ultra 5 125H (18 logical CPUs, x86_64) |
 
 ### 1.2 Single-Threaded (`1 Thread`) & Multi-Threaded (`18 Threads`) Throughput vs. Ratio
 
-![Lossless compression speed vs. archive-weighted ratio (73 scalar arrays)](../images/speed_pareto_a_lossless_encode-dark.png)
+![Lossless compression speed vs. archive-weighted ratio (74 scalar arrays)](../images/speed_pareto_a_lossless_encode-dark.png)
 
-*Figure 2(a): Exact lossless compression speed (`MB/s`, log scale) vs. `GLOBAL-VOL` ratio across the 73 scalar arrays (`1 thread` = solid markers; `18 threads` = hollow markers and dashed `LPCodec2` curve across `Effort::Best`, `Default`, `Fast`).*
+*Figure 2(a): Exact lossless compression speed (`MB/s`, log scale) vs. `GLOBAL-VOL` ratio across the 74 scalar arrays (`1 thread` = solid markers; `18 threads` = hollow markers and dashed `LPCodec2` curve across `Effort::Best`, `Default`, `Fast`).*
 
-![Lossless decompression speed vs. archive-weighted ratio (73 scalar arrays)](../images/speed_pareto_b_lossless_decode-dark.png)
+![Lossless decompression speed vs. archive-weighted ratio (74 scalar arrays)](../images/speed_pareto_b_lossless_decode-dark.png)
 
-*Figure 2(b): Exact lossless decompression speed (`MB/s`, log scale) vs. `GLOBAL-VOL` ratio across the 73 scalar arrays (`1 thread` and `18 threads`).*
+*Figure 2(b): Exact lossless decompression speed (`MB/s`, log scale) vs. `GLOBAL-VOL` ratio across the 74 scalar arrays (`1 thread` and `18 threads`).*
 
 ![Calibrated ±0.25σ error-bounded compression speed vs. archive-weighted ratio](../images/speed_pareto_c_lossy_encode-dark.png)
 
-*Figure 2(c): Calibrated **`±0.25σ`** error-bounded compression speed vs. `GLOBAL-VOL` ratio across the 69 additive-tolerance and exact-discrete scalar arrays (strict per-sample bound $`|\hat{x}_i - x_i| \le 0.25\,\sigma_i`$, `+1.04%` RMS noise inflation; 10 discrete arrays kept lossless; external codecs run on `1 thread`).*
+*Figure 2(c): Calibrated **`±0.25σ`** error-bounded compression speed vs. `GLOBAL-VOL` ratio across the 70 additive-tolerance and exact-discrete scalar arrays (strict per-sample bound $`|\hat{x}_i - x_i| \le 0.25\,\sigma_i`$, `+1.04%` RMS noise inflation; 10 discrete arrays kept lossless; external codecs run on `1 thread`).*
 
 ![Calibrated ±0.25σ error-bounded decompression speed vs. archive-weighted ratio](../images/speed_pareto_d_lossy_decode-dark.png)
 
 *Figure 2(d): Calibrated **`±0.25σ`** error-bounded decompression speed vs. `GLOBAL-VOL` ratio under the same per-sample $`|\hat{x}_i - x_i| \le 0.25\,\sigma_i`$ setting (`1 thread` and `18 threads`).*
 
-### 1.3 Lossless Mode Table Across All 73 Scalar Arrays (`598.0 MB`, 13-Stratum `GLOBAL-VOL`)
+### 1.3 Lossless Mode Table Across All 74 Scalar Arrays (`603.3 MB`, 13-Stratum `GLOBAL-VOL`)
 
 Because several competitor codecs restrict dimensionality (e.g., `GeoZL` requires `>= 2D`, `LERC` requires `2D/3D`, `ZFP` requires `1D–4D`) or data types (e.g., `Pcodec` excludes `8`-bit types, `JPEG-LS` supports `2D/3D` `uint8`/`uint16`), every row below reports **both** the codec's 13-stratum worldwide scientific archive storage compression (`GLOBAL-VOL`) on its eligible arrays **and** `LPCodec2`'s `GLOBAL-VOL` compression on **that exact same subset**:
 
 | Codec | Eligible Arrays (`Raw MB`) | Codec `GLOBAL-VOL` | **`LPCodec2` Matched Subset** | Worldwide Bytes Saved (Codec vs. `LPCodec2`) | Throughput (`Enc / Dec MB/s`) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`LPCodec2` Default (`MT`, 18 threads)** | **73 / 73 (`598.0 MB`)** | **`2.45x`** | **`2.45x`** | **`59.1%` vs. `59.1%`** | `91.3 / 822.9` *(Python; `93.6 / 902.1` native Rust; `155.5 / 821.6` Fast)* |
-| **`LPCodec2` Default (`1T`)** | **73 / 73 (`598.0 MB`)** | **`2.45x`** | **`2.45x`** | **`59.1%` vs. `59.1%`** | `16.8 / 144.8` *(Python; `17.0 / 148.8` native Rust; `26.5 / 147.6` Fast)* |
-| *(Retired `LPCodec1 v0.5.0`, historical baseline)* | *73 / 73 (`598.0 MB`)* | *`2.33x`* | *`2.45x`* | *`-13.24 MB` corpus savings in `LPCodec2`* | *`42.2 / 181.7` (`1T`), `271.1 / 1050.7` (`18T`)* |
-| **Meta `OpenZL-Generic` (`0.3.0`, level 7)** | **73 / 73 (`598.0 MB`)** | `2.14x` | **`2.45x`** (`+14.5%`) | `53.2%` vs. **`59.1%`** | `47.0 / 853.0` (`1T`) |
-| `ByteShuf + Zstd-3` | 73 / 73 (`598.0 MB`) | `1.88x` | **`2.45x`** (`+30.3%`) | `46.8%` vs. **`59.1%`** | `239.8 / 1654.4` (`1T`) |
-| `Blosc-Zstd3-Bitshuffle` (EOPF Zarr std) | 73 / 73 (`598.0 MB`) | `1.80x` | **`2.45x`** (`+36.1%`) | `44.5%` vs. **`59.1%`** | `338.8 / 1410.2` (`1T`) |
-| `Zstd-3` | 73 / 73 (`598.0 MB`) | `1.73x` | **`2.45x`** (`+41.6%`) | `42.2%` vs. **`59.1%`** | `344.6 / 1284.7` (`1T`) |
-| **`Pcodec-8` (`1.1.0`)** | 65 / 73 (`553.1 MB`) | `2.01x` | **`2.30x`** (`+14.4%`) | `50.3%` vs. **`56.5%`** | `182.5 / 1648.1` (`1T`) |
-| **`GeoZL-Med-Entropy` (`0.31.0`, `>= 2D`)** | 60 / 73 (`545.6 MB`) | `2.02x` | **`2.46x`** (`+21.8%`) | `50.5%` vs. **`59.3%`** | `611.4 / 621.1` (`1T`) |
-| `GeoZL-Med-Pivco` (`>= 2D`) | 60 / 73 (`545.6 MB`) | `1.98x` | **`2.46x`** (`+24.2%`) | `49.6%` vs. **`59.3%`** | `296.3 / 1020.0` (`1T`) |
-| `GeoZL-Planar-Pivco` (`>= 2D`) | 60 / 73 (`545.6 MB`) | `1.94x` | **`2.46x`** (`+26.8%`) | `48.5%` vs. **`59.3%`** | `312.1 / 1923.6` (`1T`) |
-| `GeoZL-Planar-Pfor` (`>= 2D`) | 60 / 73 (`545.6 MB`) | `1.80x` | **`2.46x`** (`+36.7%`) | `44.4%` vs. **`59.3%`** | `602.6 / 3153.4` (`1T`) |
-| `OpenZL-Delta-FieldLZ` (`integers`) | 41 / 73 (`365.1 MB`) | `2.40x` | **`3.14x`** (`+30.8%`) | `58.3%` vs. **`68.2%`** | `39.9 / 732.7` (`1T`) |
-| `OpenZL-Delta-Pivco` (`>=16-bit ints`) | 33 / 73 (`320.2 MB`) | `2.05x` | **`2.74x`** (`+33.7%`) | `51.2%` vs. **`63.5%`** | `691.0 / 1614.1` (`1T`) |
-| `HDiff + Zstd-9` (`>= 2D integers`) | 31 / 73 (`321.2 MB`) | `2.27x` | **`3.15x`** (`+38.8%`) | `55.9%` vs. **`68.3%`** | `68.9 / 500.8` (`1T`) |
-| `Falcons 1.1.0` Lossless (`1D–4D i8..f64`) | 72 / 73 (`589.6 MB`) | `1.65x` | **`2.50x`** (`+51.5%`) | `39.4%` vs. **`60.0%`** | `238.6 / 889.8` (`1T`; `237.6 / 897.6` `MT`) |
-| `LERC 4.0` lossless (`2D/3D`) | 42 / 73 (`389.4 MB`) | `1.64x` | **`2.74x`** (`+67.1%`) | `39.1%` vs. **`63.5%`** | `208.9 / 795.9` (`1T`) |
-| `JPEG-LS / CharLS` lossless (`2D/3D u8/u16`) | 12 / 73 (`112.4 MB`) | `3.54x` | **`4.34x`** (`+22.6%`) | `71.7%` vs. **`77.0%`** | `115.6 / 122.1` (`1T`) |
-| `ZFP 1.0.1` Reversible (`1D–4D i32..f64`) | 37 / 73 (`248.0 MB`) | `1.20x` | **`2.16x`** (`+80.0%`) | `17.0%` vs. **`53.7%`** | `142.5 / 104.7` (`1T`) |
+| **`LPCodec2` Default (`MT`, 18 threads)** | **74 / 74 (`603.3 MB`)** | **`2.48x`** | **`2.48x`** | **`59.8%` vs. `59.8%`** | `169.1 / 966.2` *(Python; `174.5 / 1,034.8` native Rust; `219.9 / 956.4` Fast)* |
+| **`LPCodec2` Default (`1T`)** | **74 / 74 (`603.3 MB`)** | **`2.48x`** | **`2.48x`** | **`59.8%` vs. `59.8%`** | `24.9 / 186.5` *(Python; `33.3 / 189.3` Fast)* |
+| *(Retired `LPCodec1 v0.5.0`, historical baseline)* | *74 / 74 (`603.3 MB`)* | *`2.37x`* | *`2.48x`* | *`-13.24 MB` corpus savings in `LPCodec2`* | *`42.2 / 181.7` (`1T`), `271.1 / 1050.7` (`18T`)* |
+| **Meta `OpenZL-Generic` (`0.3.0`, level 7)** | **74 / 74 (`603.3 MB`)** | `2.17x` | **`2.48x`** (`+14.3%`) | `54.0%` vs. **`59.8%`** | `47.3 / 859.2` (`1T`) |
+| `ByteShuf + Zstd-3` | 74 / 74 (`603.3 MB`) | `1.92x` | **`2.48x`** (`+29.2%`) | `47.8%` vs. **`59.8%`** | `240.8 / 1661.5` (`1T`) |
+| `Blosc-Zstd3-Bitshuffle` (EOPF Zarr std) | 74 / 74 (`603.3 MB`) | `1.83x` | **`2.48x`** (`+35.5%`) | `45.5%` vs. **`59.8%`** | `339.0 / 1408.0` (`1T`) |
+| `Zstd-3` | 74 / 74 (`603.3 MB`) | `1.76x` | **`2.48x`** (`+40.9%`) | `43.2%` vs. **`59.8%`** | `346.7 / 1291.7` (`1T`) |
+| **`Pcodec-8` (`1.1.0`)** | 66 / 74 (`558.4 MB`) | `2.05x` | **`2.34x`** (`+14.1%`) | `51.2%` vs. **`57.3%`** | `183.6 / 1650.3` (`1T`) |
+| **`GeoZL-Med-Entropy` (`0.31.0`, `>= 2D`)** | 61 / 74 (`550.9 MB`) | `2.06x` | **`2.50x`** (`+21.4%`) | `51.4%` vs. **`60.0%`** | `608.8 / 619.4` (`1T`) |
+| `GeoZL-Med-Pivco` (`>= 2D`) | 61 / 74 (`550.9 MB`) | `2.02x` | **`2.50x`** (`+23.8%`) | `50.5%` vs. **`60.0%`** | `296.6 / 1020.1` (`1T`) |
+| `GeoZL-Planar-Pivco` (`>= 2D`) | 61 / 74 (`550.9 MB`) | `1.98x` | **`2.50x`** (`+26.3%`) | `49.5%` vs. **`60.0%`** | `312.6 / 1922.2` (`1T`) |
+| `GeoZL-Planar-Pfor` (`>= 2D`) | 61 / 74 (`550.9 MB`) | `1.84x` | **`2.50x`** (`+35.9%`) | `45.6%` vs. **`60.0%`** | `606.2 / 3168.8` (`1T`) |
+| `OpenZL-Delta-FieldLZ` (`integers`) | 41 / 74 (`365.1 MB`) | `2.39x` | **`3.13x`** (`+31.0%`) | `58.2%` vs. **`68.1%`** | `39.9 / 732.7` (`1T`) |
+| `OpenZL-Delta-Pivco` (`>=16-bit ints`) | 33 / 74 (`320.2 MB`) | `2.05x` | **`2.73x`** (`+33.2%`) | `51.1%` vs. **`63.4%`** | `691.0 / 1614.1` (`1T`) |
+| `HDiff + Zstd-9` (`>= 2D integers`) | 31 / 74 (`321.2 MB`) | `2.27x` | **`3.14x`** (`+38.3%`) | `55.9%` vs. **`68.2%`** | `68.9 / 500.8` (`1T`) |
+| `Falcons 1.1.0` Lossless (`1D–4D i8..f64`) | 73 / 74 (`594.9 MB`) | `1.68x` | **`2.54x`** (`+51.2%`) | `40.5%` vs. **`60.6%`** | `227.8 / 914.0` (`1T`; `229.8 / 918.2` `MT`) |
+| `LERC 4.0` lossless (`2D/3D`) | 42 / 74 (`389.4 MB`) | `1.65x` | **`2.73x`** (`+65.5%`) | `39.6%` vs. **`63.4%`** | `208.9 / 795.9` (`1T`) |
+| `JPEG-LS / CharLS` lossless (`2D/3D u8/u16`) | 12 / 74 (`112.4 MB`) | `3.54x` | **`4.34x`** (`+22.6%`) | `71.7%` vs. **`77.0%`** | `115.6 / 122.1` (`1T`) |
+| `ZFP 1.0.1` Reversible (`1D–4D i32..f64`) | 38 / 74 (`253.3 MB`) | `1.23x` | **`2.22x`** (`+80.5%`) | `18.8%` vs. **`55.0%`** | `143.6 / 105.7` (`1T`) |
 
-*(\*Weighted corpus ratio on all 73 scalar arrays; `LPCodecD` beats every universal and domain-specialized lossless baseline on its own supported subset while remaining 100% integer-decoded and Verus-verified.)*
+*(\*Weighted corpus ratio on all 74 scalar arrays; `LPCodecD` beats every universal and domain-specialized lossless baseline on its own supported subset while remaining 100% integer-decoded and Verus-verified.)*
 
 ### 1.4 Where Dictionary (`OpenZL`) & Multi-Bin (`Pcodec`) Codecs Lead Losslessly — and Holistic Archive Design
 
-Across all 77 datasets (`73` scalar + `4` complex), `LPCodecD` is #1 or within `< 8%` of the best lossless codec on **70 arrays** (including 12th-order linear-predictive `FLAC-8` on the 5 acoustic waveforms, and `argo_socean_temp_2d` at `5.26` vs. `Pcodec` `5.99` and `OpenZL` `5.03` bits/element via `±1 ULP` `DecimalScale` detection). The **only 7 datasets** where `OpenZL` or `Pcodec` leads losslessly by `>= 10%` share a clear upstream structural cause—discrete low-bit-depth readings expanded onto irregular grids that inject empty binary gap bits between rungs:
+Across all 78 datasets (`74` scalar + `4` complex), `LPCodecD` is #1 or within `< 10%` of the best lossless codec on **70 arrays** (including 12th-order linear-predictive `FLAC-8` on the 5 acoustic waveforms, `osisaf_ice_drift_4d` at `1.90` vs. `OpenZL` `2.16` and `Pcodec` `2.35` bits/element, and `argo_socean_temp_2d` at `5.26` vs. `Pcodec` `5.99` and `OpenZL` `5.03` bits/element via `±1 ULP` `DecimalScale` detection). The **remaining datasets** where `OpenZL` or `Pcodec` leads losslessly by `>= 10%` share a clear upstream structural cause—discrete low-bit-depth readings expanded onto irregular grids that inject empty binary gap bits between rungs:
 
 1. **Non-linear lookup tables & stretched detector ladders (`goes18_abi_rrqpe_3d`: `LPCodecD` `3.76` vs. `OpenZL` `2.69` b/el; `cells3d_confocal_4d`: `11.29` vs. `10.28` b/el):** `goes18_abi_rrqpe_3d` uses only `1,720` discrete `uint16` Z–R rainfall lookup codes (`33 -> 596 ...`), and `cells3d_confocal_4d` stretches 13-bit photomultiplier counts (`8,563` levels) across `0..65535`. Monotone rank compaction (`x -> rank(x)`) ahead of `LPCodecD` reaches `2.49` and `10.22` b/el (#1 on both), but embedding a `1.5–2.5 KB` lookup table in every `32 KB` Zarr chunk header would cost `0.4–1.2` b/el of framing overhead; storing raw retrieval/detector integers with a dataset-wide Zarr or Climate-and-Forecast (`CF`) lookup/scale table achieves the full gain at `0 B/chunk`.
 2. **Per-gate fractional calibration multipliers (`jason3_waveforms_2d`: `14.25` vs. `OpenZL` `10.01` b/el):** Ground SGDR processing multiplies `~8`-bit (`174–229` levels) Poseidon-3B radar counts by `104` distinct gate gains (`1001.8..1044.7`) and rounds to `int32` (`gcd = 1`). `OpenZL`'s `FieldLZ` matches repeated `int32` gate tokens (`10.01` b/el), whereas archiving uncalibrated gate counts + a `104`-float gate-gain attribute compresses to `~5.4` b/el.
 3. **Discrete polar-to-Cartesian float expansion (`openneuro_mri_t2star_complex_3d`: `48.6` vs. `OpenZL` `31.3` b/complex):** Converting `11–13`-bit discrete NIfTI magnitude and phase images to `mag * exp(i * phase)` produces repeated 8-byte `complex64` pairs matched by `OpenZL`; at physical scanner noise (`±0.25σ`), `LPCodecD` compresses the complex volume `5.88×` (`10.9` b/complex) without phase-wrap cliffs.
-4. **Redundant broker timestamps, variable sub-frame polling & sub-bit orbital curvature (`pco_airq_kafkats_1d` `8.54` vs. `OpenZL` `3.80`, `pco_airq_timestamp_1d` `18.86` vs. `Pcodec` `14.99`, and `jason3_altitude_1d` `2.45` vs. `OpenZL` `1.56` b/el):** In `pco_airq_*`, a single Plantower PMS5003 optical particle counter ticks every `~870.6 ms` while the host logger steps by `{1, 2, 3}` hardware sub-frames (`~871, 1741, 2612 ms`) and `KafkaTimestamp` duplicates the 64-bit sensor epoch plus `~15 ± 2 ms` network ingestion lag. Storing broker arrival lag as a millisecond integer offset (`kafkats_ms - timestamp_ms`) drops `LPCodec2` from `8.54 → 3.29 b/el` (`Pcodec` `4.29 → 2.95`, `OpenZL` `3.80 → 2.95`), separating the integer `870.6 ms` tick index from microsecond jitter drops `pco_airq_timestamp_1d` from `18.86 → 16.68 b/el` in `LPCodec2`, and across all 8 calibration-curve and clock-normalized datasets (marked by black vertical lines `|` on the lossless bars in Panel (a) above and Appendix A), 77-array `LPCodec2` lossless `GLOBAL-VOL` rises from **`2.25×` to `2.31×`**. Meanwhile, `jason3_altitude_1d` is already compressed `13.1×` (`96.5%` of 2nd differences in `{-1, 0, +1, +2}`, where `OpenZL` packs multi-sample `(0, 0, +1)` curvature runs below single-symbol `H₀ = 1.99` b/el).
+4. **Redundant broker timestamps, variable sub-frame polling & sub-bit orbital curvature (`pco_airq_kafkats_1d` `8.54` vs. `OpenZL` `3.80`, `pco_airq_timestamp_1d` `18.86` vs. `Pcodec` `14.99`, and `jason3_altitude_1d` `2.45` vs. `OpenZL` `1.56` b/el):** In `pco_airq_*`, a single Plantower PMS5003 optical particle counter ticks every `~870.6 ms` while the host logger steps by `{1, 2, 3}` hardware sub-frames (`~871, 1741, 2612 ms`) and `KafkaTimestamp` duplicates the 64-bit sensor epoch plus `~15 ± 2 ms` network ingestion lag. Storing broker arrival lag as a millisecond integer offset (`kafkats_ms - timestamp_ms`) drops `LPCodec2` from `8.54 → 3.29 b/el` (`Pcodec` `4.29 → 2.95`, `OpenZL` `3.80 → 2.95`), separating the integer `870.6 ms` tick index from microsecond jitter drops `pco_airq_timestamp_1d` from `18.86 → 16.68 b/el` in `LPCodec2`, and across all 8 calibration-curve and clock-normalized datasets (marked by black vertical lines `|` on the lossless bars in Panel (a) above and Appendix A), 78-array `LPCodec2` lossless `GLOBAL-VOL` rises from **`2.28×` to `2.34×`**. Meanwhile, `jason3_altitude_1d` is already compressed `13.1×` (`96.5%` of 2nd differences in `{-1, 0, +1, +2}`, where `OpenZL` packs multi-sample `(0, 0, +1)` curvature runs below single-symbol `H₀ = 1.99` b/el).
 
 ---
 

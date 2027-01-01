@@ -241,6 +241,17 @@ DATASET_GUIDANCE: dict[str, dict[str, str]] = {
             "spatiotemporal prediction captures rapid cloud motion while single-band slices stay fast to read."
         ),
     },
+    "osisaf_ice_drift_4d": {
+        "summary": "Daily polar sea-ice drift displacement vector time series with per-pixel retrieval uncertainty.",
+        "guidance": (
+            "Stack orthogonal grid-eastward and grid-northward displacement components in one multi-dimensional floating-point array with "
+            "open-ocean and land cells declared as missing data rather than storing derived endpoint latitudes and longitudes (which can "
+            "be reconstructed from the projection grid) or converting vectors into speed and wrapped direction (which introduces angular "
+            "cliffs). Pass the archive's companion per-pixel standard-error grid directly into bounded-error encoding with subtractive "
+            "dithering enabled and exact-zero pinning disabled so nominal pack-ice cells receive tighter step sizes than marginal-ice or "
+            "wind-filled zones while basin-wide sea-ice flux integrals remain unbiased."
+        ),
+    },
     "hsi_indian_pines_3d": {
         "summary": "Airborne agricultural and forest hyperspectral radiance cube across contiguous wavelength channels.",
         "guidance": (

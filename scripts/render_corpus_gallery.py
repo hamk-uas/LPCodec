@@ -37,8 +37,8 @@ DEFAULT_MD_OUT = ROOT / "docs" / "sample_datasets.md"
 DOMAIN_SECTIONS: List[Tuple[str, str, str]] = [
     (
         "eo",
-        "1. Earth Observation (`EO`, 1D–5D — 31 Arrays)",
-        "Satellite, airborne, and in-situ measurements of Earth's oceans, atmosphere, ice sheets, and land surface, spanning 1D orbital tracks, 2D vertical profiles and swaths, 3D global reanalysis and hyperspectral cubes, 4D infrared sounders, and 5D weather forecast ensembles.",
+        "1. Earth Observation (`EO`, 1D–5D — 32 Arrays)",
+        "Satellite, airborne, and in-situ measurements of Earth's oceans, atmosphere, sea ice, ice sheets, and land surface, spanning 1D orbital tracks, 2D vertical profiles and swaths, 3D global reanalysis and hyperspectral cubes, 4D sea-ice drift and infrared sounders, and 5D weather forecast ensembles.",
     ),
     (
         "sits",
@@ -236,6 +236,10 @@ DATASET_NARRATIVES: Dict[str, str] = {
     "goes18_abi_radm_4d": (
         "Forty-eight 1-minute rapid-scan geostationary frames across four infrared channels (`128 × 128` pixels) from `GOES-18`, paired with per-band noise estimates. "
         "Because the four infrared bands have very different numeric dynamic ranges and detector noise floors, per-band step sizing (`LPCodecD`) avoids locking all four bands to the finest channel's step."
+    ),
+    "osisaf_ice_drift_4d": (
+        "Thirty-two consecutive daily Northern Hemisphere sea-ice drift vector grids (`32` days × `2` displacement components `[dX, dY]` × `144 × 144` `75 km` polar `EASE2` cells, `float32` in `km`, `92.8%` open-ocean/land `-1e10` fill) "
+        "from the `EUMETSAT OSI SAF` Global Low Resolution Sea-Ice Drift Interim Climate Data Record (`OSI-435`, complementing `OSI-455`), paired with official per-pixel 1-sigma retrieval uncertainty (`uncert_dX_and_dY`, median `2.83 km`, rising from `~2.6 km` in nominal `SSMIS`+`AMSR2` cross-correlation pack ice to `4–13 km` along marginal-ice, neighbor-corrected, and `ERA5` wind-filled zones)."
     ),
     "wb2_ifs_ens_5d": (
         "Five-dimensional global weather forecast ensemble (`4` forecast start dates × `8` perturbed ensemble members × `32` six-hourly lead times × `64 × 32` grid) of 10-meter wind (`m/s`) from the "
@@ -533,11 +537,13 @@ def render_markdown(
     tot_mib = sum(s["nbytes"] for s in ordered) / (1024 * 1024)
     n_scalar = sum(1 for s in ordered if not s["is_complex"])
     n_complex = sum(1 for s in ordered if s["is_complex"])
+    n_groups = len({s.get("group", s["name"]) for s in ordered})
+    n_sigma = sum(1 for s in ordered if (s.get("standard_error") or {}).get("sigma_file"))
 
     lines: List[str] = [
         f"# `LPCodecD` Development Corpus: Unified {len(ordered)}-Dataset Visual Gallery & Global Volume Guide",
         "",
-        f"This document is the unified visual reference and technical guide for all **{len(ordered)} arrays (`48` groups, `{tot_mb:.1f} MB` / `{tot_mib:.1f} MiB` uncompressed across 10 domains: `{n_scalar}` scalar integer/floating-point arrays and `{n_complex}` complex-valued arrays, paired with `30` companion `sigma/` standard-error arrays)** in the `lpcodec2` development corpus. Every dataset below is fetched reproducibly by [scripts/download_samples.py](../scripts/download_samples.py), calibrated by [scripts/noise_estimation.py](../scripts/noise_estimation.py), weighted by worldwide scientific archive volume via [scripts/volume_weights.py](../scripts/volume_weights.py), verified against SHA-256 checksums in [scripts/sample_checksums.json](../scripts/sample_checksums.json), and rendered with a uniform three-panel diagnostic figure by [scripts/visualize_samples.py](../scripts/visualize_samples.py) and [scripts/render_corpus_gallery.py](../scripts/render_corpus_gallery.py).",
+        f"This document is the unified visual reference and technical guide for all **{len(ordered)} arrays (`{n_groups}` groups, `{tot_mb:.1f} MB` / `{tot_mib:.1f} MiB` uncompressed across 10 domains: `{n_scalar}` scalar integer/floating-point arrays and `{n_complex}` complex-valued arrays, paired with `{n_sigma}` companion `sigma/` standard-error arrays)** in the `lpcodec2` development corpus. Every dataset below is fetched reproducibly by [scripts/download_samples.py](../scripts/download_samples.py), calibrated by [scripts/noise_estimation.py](../scripts/noise_estimation.py), weighted by worldwide scientific archive volume via [scripts/volume_weights.py](../scripts/volume_weights.py), verified against SHA-256 checksums in [scripts/sample_checksums.json](../scripts/sample_checksums.json), and rendered with a uniform three-panel diagnostic figure by [scripts/visualize_samples.py](../scripts/visualize_samples.py) and [scripts/render_corpus_gallery.py](../scripts/render_corpus_gallery.py).",
         "",
         "Each dataset entry is written in plain language for a multidisciplinary readership — explaining what physical instrument or numerical model produced the array, what its three diagnostic panels show, how its uncertainty tolerance is calibrated, and how `LPCodecD` (Phase-1A) compares against `LPCodec1` across lossless and bounded-error modes.",
         "",
@@ -553,7 +559,7 @@ def render_markdown(
         f"> **Post-Freeze Held-Out Isolation (`lpcodec_heldout_v2`):** All {len(ordered)} arrays in this gallery are open for `LPCodecD` prototyping, profiling, and ablation studies. Final evaluation after format freeze will use a **new, strictly unseen `lpcodec_heldout_v2` benchmark**; never inspect or tune against `lpcodec_heldout_v2` candidates during development.",
         "",
         "```sh",
-        f"# List all 48 dataset groups, download incrementally into ./tmp/sample_data/, and verify {len(ordered)} + 30 SHA-256 checksums",
+        f"# List all {n_groups} dataset groups, download incrementally into ./tmp/sample_data/, and verify {len(ordered)} + {n_sigma} SHA-256 checksums",
         "python3 scripts/download_samples.py --list",
         "python3 scripts/download_samples.py",
         "python3 scripts/download_samples.py --verify",
@@ -661,7 +667,7 @@ def render_markdown(
             "",
             "No dataset binaries are committed to git; [scripts/download_samples.py](../scripts/download_samples.py) fetches slices directly from public open-data archives into `./tmp/sample_data/` and records `source_name`, `source_url`, and `license_or_origin` per array in `manifest.json`:",
             "",
-            "- **Copernicus Sentinel, ESA WorldCover, USDA Cropland Data Layer, International Argo & ECMWF / ARCO-ERA5 / WeatherBench 2 (`sentinel1_rtc_4d`, `sentinel2_l2a_4d`, `hls_s30_*`, `usda_cdl_crops_3d`, `tropomi_co_*`, `era5_*_3d`, `wb2_ifs_ens_5d`, `esa_worldcover_2d`, `argo_socean_*_2d`):** Modified Copernicus Sentinel and C3S ERA5 data processed by ESA, NASA/USGS HLS, KNMI, and Google ARCO-ERA5; © ESA WorldCover 2021 (**CC BY 4.0**); USDA NASS Cropland Data Layer (**Public Domain**); International Argo Program / CSIRO float `5905023` (**CC BY 4.0**); WeatherBench 2 (Rasp et al., 2024, **CC BY 4.0**).",
+            "- **Copernicus Sentinel, EUMETSAT OSI SAF, ESA WorldCover, USDA Cropland Data Layer, International Argo & ECMWF / ARCO-ERA5 / WeatherBench 2 (`sentinel1_rtc_4d`, `sentinel2_l2a_4d`, `osisaf_ice_drift_4d`, `hls_s30_*`, `usda_cdl_crops_3d`, `tropomi_co_*`, `era5_*_3d`, `wb2_ifs_ens_5d`, `esa_worldcover_2d`, `argo_socean_*_2d`):** Modified Copernicus Sentinel and C3S ERA5 data processed by ESA, NASA/USGS HLS, KNMI, and Google ARCO-ERA5; Copyright EUMETSAT / OSI SAF / Norwegian Meteorological Institute (`OSI-435` sea-ice drift ICDR, **CC BY 4.0**); © ESA WorldCover 2021 (**CC BY 4.0**); USDA NASS Cropland Data Layer (**Public Domain**); International Argo Program / CSIRO float `5905023` (**CC BY 4.0**); WeatherBench 2 (Rasp et al., 2024, **CC BY 4.0**).",
             "- **NOAA / NASA Earth, Cryosphere & Space Science (`jason3_*`, `goes18_abi_*`, `noaa_ssh_sla_3d`, `noaa_oisst_3d`, `itslive_glacier_vel_3d`, `cris_fs_*`, `aviris_cuprite_3d`, `hsi_*_3d`, `tess_wasp18b_lc_1d`, `wmap_cmb_healpix_1d`, `jwst_*_3d`):** U.S. Government public-domain archives courtesy of NOAA NESDIS/NCEI/CoastWatch, CNES/EUMETSAT, NASA JPL AVIRIS & MEaSUREs `ITS_LIVE v2`, NASA GSFC LAMBDA, and NASA/MIT/ESA/CSA/STScI MAST, plus ROSIS-03 Pavia University courtesy Prof. Paolo Gamba.",
             "- **ACTRIS / FMI Cloudnet & WCRP CMIP6 (`cloudnet_*_2d`, `cmip6_ocean_*_4d`):** Finnish Meteorological Institute / ACTRIS Cloudnet (Hyytiälä, **CC BY 4.0**) and NASA GISS (`GISS-E2-1-G`, **CC BY 4.0**).",
             "- **GeoTessera (`tessera_embeddings_4d`, `tessera_scales_3d`, `tessera_v2_matryoshka_*_4d`):** University of Cambridge / Source Cooperative (`ucam-eo/geotessera`, **CC BY 4.0** / **CC0 1.0**).",

@@ -922,8 +922,8 @@
       "stratum_id": "nwp_climate_ocean_grids",
       "stratum_label": "Weather NWP, Climate Reanalysis & Ocean Grids",
       "stratum_global_share": 0.275,
-      "weight_all": 0.025,
-      "weight_scalar": 0.025
+      "weight_all": 0.02291667,
+      "weight_scalar": 0.02291667
     },
     "source_url": "https://argo-gdac-sandbox.s3-eu-west-3.amazonaws.com/pub/dac/csiro/5905023/5905023_prof.nc",
     "license_or_origin": "CC BY 4.0 (International Argo Program / CSIRO)"
@@ -998,8 +998,8 @@
       "stratum_id": "nwp_climate_ocean_grids",
       "stratum_label": "Weather NWP, Climate Reanalysis & Ocean Grids",
       "stratum_global_share": 0.275,
-      "weight_all": 0.025,
-      "weight_scalar": 0.025
+      "weight_all": 0.02291667,
+      "weight_scalar": 0.02291667
     },
     "source_url": "https://argo-gdac-sandbox.s3-eu-west-3.amazonaws.com/pub/dac/csiro/5905023/5905023_prof.nc",
     "license_or_origin": "CC BY 4.0 (International Argo Program / CSIRO)"
@@ -2143,8 +2143,8 @@
       "stratum_id": "nwp_climate_ocean_grids",
       "stratum_label": "Weather NWP, Climate Reanalysis & Ocean Grids",
       "stratum_global_share": 0.275,
-      "weight_all": 0.025,
-      "weight_scalar": 0.025
+      "weight_all": 0.02291667,
+      "weight_scalar": 0.02291667
     },
     "source_url": "https://storage.googleapis.com/gcp-public-data-arco-era5/ar/1959-2022-6h-512x256_equiangular_conservative.zarr/mean_sea_level_pressure/0.0.0",
     "license_or_origin": "Copernicus C3S License (ECMWF ERA5 / Google Public Data)"
@@ -2213,8 +2213,8 @@
       "stratum_id": "nwp_climate_ocean_grids",
       "stratum_label": "Weather NWP, Climate Reanalysis & Ocean Grids",
       "stratum_global_share": 0.275,
-      "weight_all": 0.025,
-      "weight_scalar": 0.025
+      "weight_all": 0.02291667,
+      "weight_scalar": 0.02291667
     },
     "source_url": "https://storage.googleapis.com/gcp-public-data-arco-era5/ar/1959-2022-6h-512x256_equiangular_conservative.zarr/total_precipitation_6hr/0.0.0",
     "license_or_origin": "Copernicus C3S License (ECMWF ERA5 / Google Public Data)"
@@ -2283,8 +2283,8 @@
       "stratum_id": "nwp_climate_ocean_grids",
       "stratum_label": "Weather NWP, Climate Reanalysis & Ocean Grids",
       "stratum_global_share": 0.275,
-      "weight_all": 0.025,
-      "weight_scalar": 0.025
+      "weight_all": 0.02291667,
+      "weight_scalar": 0.02291667
     },
     "source_url": "https://storage.googleapis.com/gcp-public-data-arco-era5/ar/1959-2022-6h-512x256_equiangular_conservative.zarr/sea_surface_temperature/0.0.0",
     "license_or_origin": "Copernicus C3S License (ECMWF ERA5 / Google Public Data)"
@@ -2352,8 +2352,8 @@
       "stratum_id": "nwp_climate_ocean_grids",
       "stratum_label": "Weather NWP, Climate Reanalysis & Ocean Grids",
       "stratum_global_share": 0.275,
-      "weight_all": 0.025,
-      "weight_scalar": 0.025
+      "weight_all": 0.02291667,
+      "weight_scalar": 0.02291667
     },
     "source_url": "https://storage.googleapis.com/gcp-public-data-arco-era5/ar/1959-2022-6h-512x256_equiangular_conservative.zarr/10m_u_component_of_wind/0.0.0",
     "license_or_origin": "Copernicus C3S License (ECMWF ERA5 / Google Public Data)"
@@ -3481,8 +3481,8 @@
       "stratum_id": "nwp_climate_ocean_grids",
       "stratum_label": "Weather NWP, Climate Reanalysis & Ocean Grids",
       "stratum_global_share": 0.275,
-      "weight_all": 0.025,
-      "weight_scalar": 0.025
+      "weight_all": 0.02291667,
+      "weight_scalar": 0.02291667
     },
     "source_url": "https://noaa-cdr-sea-surface-temp-optimum-interpolation-pds.s3.amazonaws.com/data/v2.1/avhrr/202407/oisst-avhrr-v02r01.20240701.nc",
     "license_or_origin": "Public Domain (NOAA NCEI)"
@@ -3550,8 +3550,8 @@
       "stratum_id": "nwp_climate_ocean_grids",
       "stratum_label": "Weather NWP, Climate Reanalysis & Ocean Grids",
       "stratum_global_share": 0.275,
-      "weight_all": 0.025,
-      "weight_scalar": 0.025
+      "weight_all": 0.02291667,
+      "weight_scalar": 0.02291667
     },
     "source_url": "https://coastwatch.pfeg.noaa.gov/erddap/griddap/nesdisSSH1day.nc?sla[(2024-05-01T00:00:00Z):1:(2024-07-03T00:00:00Z)][(24.0):1:(40.0)][(-82.0):1:(-50.0)]",
     "license_or_origin": "NOAA CoastWatch / NESDIS Public Domain"
@@ -4363,8 +4363,8 @@
       "stratum_id": "nwp_climate_ocean_grids",
       "stratum_label": "Weather NWP, Climate Reanalysis & Ocean Grids",
       "stratum_global_share": 0.275,
-      "weight_all": 0.025,
-      "weight_scalar": 0.025
+      "weight_all": 0.02291667,
+      "weight_scalar": 0.02291667
     },
     "source_url": "https://cmip6-pds.s3.us-west-2.amazonaws.com/CMIP6/CMIP/NASA-GISS/GISS-E2-1-G/historical/r1i1p1f1/Omon/thetao/gn/v20180827/thetao/0.0.0.0",
     "license_or_origin": "CMIP6 CC BY 4.0 (AWS Open Data)"
@@ -4435,8 +4435,8 @@
       "stratum_id": "nwp_climate_ocean_grids",
       "stratum_label": "Weather NWP, Climate Reanalysis & Ocean Grids",
       "stratum_global_share": 0.275,
-      "weight_all": 0.025,
-      "weight_scalar": 0.025
+      "weight_all": 0.02291667,
+      "weight_scalar": 0.02291667
     },
     "source_url": "https://cmip6-pds.s3.us-west-2.amazonaws.com/CMIP6/CMIP/NASA-GISS/GISS-E2-1-G/historical/r1i1p1f1/Omon/thetao/gn/v20180827/thetao/0.0.0.0",
     "license_or_origin": "CMIP6 CC BY 4.0 (derived via IEEE-754 half-to-even BitRound)"
@@ -5109,6 +5109,94 @@
     "license_or_origin": "CC0 / PDDL (OpenNeuro)"
   },
   {
+    "name": "osisaf_ice_drift_4d",
+    "group": "osisaf_ice_drift",
+    "domain": "eo",
+    "ndim": 4,
+    "shape": [
+      32,
+      2,
+      144,
+      144
+    ],
+    "axes": [
+      "day",
+      "component",
+      "yc",
+      "xc"
+    ],
+    "dtype": "float32",
+    "is_complex": false,
+    "nodata": -10000000000.0,
+    "nodata_pct": 92.77,
+    "zero_pct": 0.0,
+    "nbytes": 5308416,
+    "unique_approx": 95400,
+    "p0": -41.8716926574707,
+    "p1": -23.589947795867918,
+    "p5": -15.434973001480103,
+    "p50": -1.0299471616744995,
+    "p95": 11.625355005264282,
+    "p99": 19.73845863342284,
+    "p100": 41.24100875854492,
+    "rhos": [
+      0.6548,
+      0.1114,
+      0.9249,
+      0.9236
+    ],
+    "rhos_im": null,
+    "rhos_abs": null,
+    "rhos_complex_abs": null,
+    "rhos_complex_deg": null,
+    "min_tz": 0,
+    "description": "4D 32-day Northern Hemisphere 75 km EASE2 sea-ice drift displacement vector time series (32x2x144x144, [day, dX/dY, yc, xc], float32 km, ~92.8% open-ocean/land `-1e10` fill) from SSMIS + AMSR2 continuous maximum cross-correlation with ERA5 free-drift backup.",
+    "source_name": "EUMETSAT OSI SAF Global Low Resolution Sea-Ice Drift ICDR v1 (`OSI-435`, complementing `OSI-455`, NH 2025-01-01..02-01, MET Norway THREDDS)",
+    "regime_tags": [
+      "4d",
+      "float32",
+      "cryosphere",
+      "sea_ice_drift",
+      "vector_field",
+      "sentinel_nodata",
+      "zero_crossing",
+      "time_series",
+      "native_sigma"
+    ],
+    "standard_error": {
+      "kind": "companion_array",
+      "error_model": "additive",
+      "method": "Official EUMETSAT OSI SAF `OSI-435` per-pixel 1-sigma drift-vector component uncertainty (`uncert_dX_and_dY`, km; `standard_name = sea_ice_x_displacement standard_error`), broadcast across `[dX, dY]`.",
+      "units_note": "km 24-hour sea-ice displacement",
+      "sigma_file": "sigma/osisaf_ice_drift_4d_sigma.npy",
+      "sigma_dtype": "float32",
+      "sigma_shape": [
+        32,
+        1,
+        144,
+        144
+      ],
+      "sigma_nbytes": 2654208,
+      "sigma_scalar": 2.82613873,
+      "sigma_p10": 2.56199384,
+      "sigma_p90": 4.95625162,
+      "data_sha256": "30ad6d212c0db259ea25705209a0a6efcfab9bbfecc29f53a40a72094be1952c",
+      "npy_sha256": "7af15a8d8b431ab46bf2594d8fbecfe9942743400f18f28197c24a0f17767348",
+      "innovation_sigma": 1.554404,
+      "vq_crossover_max_error": 5.65227746,
+      "vq_crossover_sigma_mult": 2.0
+    },
+    "global_volume": {
+      "stratum_id": "nwp_climate_ocean_grids",
+      "stratum_label": "Weather NWP, Climate Reanalysis & Ocean Grids",
+      "stratum_global_share": 0.275,
+      "weight_all": 0.02291667,
+      "weight_scalar": 0.02291667
+    },
+    "source_url": "https://osi-saf.eumetsat.int/products/osi-435-complementing-osi-455",
+    "license_or_origin": "CC BY 4.0 (Copyright EUMETSAT / OSI SAF / Norwegian Meteorological Institute)"
+  },
+  {
     "name": "sdo_hmi_bvec_4d",
     "group": "sdo_hmi",
     "domain": "astrophysics",
@@ -5733,8 +5821,8 @@
       "stratum_id": "nwp_climate_ocean_grids",
       "stratum_label": "Weather NWP, Climate Reanalysis & Ocean Grids",
       "stratum_global_share": 0.275,
-      "weight_all": 0.025,
-      "weight_scalar": 0.025
+      "weight_all": 0.02291667,
+      "weight_scalar": 0.02291667
     },
     "source_url": "https://storage.googleapis.com/weatherbench2/datasets/ifs_ens/2018-2022-64x32_equiangular_conservative.zarr/10m_u_component_of_wind/0.0.0.0.0",
     "license_or_origin": "ECMWF / WeatherBench2 CC BY 4.0 (Google Cloud Public Data)"
