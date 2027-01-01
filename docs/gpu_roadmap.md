@@ -215,8 +215,6 @@ Phase 0: Conformance & Fuzz Oracle (crates/lpcodec-gpu-conformance)
 
 ### Phase 0 — Differential Conformance Suite & Benchmark Harness (`crates/lpcodec-gpu-conformance`)
 
-> **Started (host only).** [`crates/lpcodec-gpu-conformance`](../crates/lpcodec-gpu-conformance) generates uncommitted `LPGC` golden vectors and checks the C ABI `lpcodec_gpu_decode` against verified `decode_array_rev0` / partial gather / `decode_array_as`. Synthetic cases plus an optional capped corpus prefix are covered. This is not yet the Phase-0 exit: there is no GPU backend, no device sanitizer run, and `bench` times the CPU oracle only.
-
 - **Deliverables:**
 
     - Language-agnostic test-vector generator exporting golden `(compressed_bytes, expected_decoded_bytes, partial_box_specs, out_dtype_specs)` across all `77` corpus arrays plus synthetic corner cases (every `Rev0Dtype` `1..=64`-bit width, `SmoothKnot`, `FloatShotCompand`, `ShortGapKalman`, `Palette` Lehmer-code permutation subsets, rail nudges, and truncated/corrupted streams).
@@ -229,7 +227,7 @@ Phase 0: Conformance & Fuzz Oracle (crates/lpcodec-gpu-conformance)
 - **Why First:** Addresses the largest immediate bottleneck (>85% of ML training hardware) and validates the decoupled Stage-A/Stage-B + L2-arena kernel architecture under `compute-sanitizer`.
 - **Phase 1a Deliverables (End-to-End Fast Path + Hybrid Fallback):**
 
-    - Portable C++20 header core (`include/lpcodec_gpu/`) with thin `CUDA` intrinsics (`WARP_SIZE = 32`, L2 tile arena + `<= 32 KiB` shared-memory budget so AMD `LDS`, Apple `Metal`, and WebGPU compatibility are baked in from day one). **Started, host only:** [`crates/lpcodec-cuda/include/lpcodec_gpu/`](../crates/lpcodec-cuda/include/lpcodec_gpu/) has the SRAM/L2 budgets, an LSB-first bit reader, and `Threefry-4x32-12` checked against `lpcodec::threefry4x32_12`. No CUDA kernel is launched; device execution waits until the NVIDIA kernel module is active.
+    - Portable C++20 header core (`include/lpcodec_gpu/`) with thin `CUDA` intrinsics (`WARP_SIZE = 32`, L2 tile arena + `<= 32 KiB` shared-memory budget so AMD `LDS`, Apple `Metal`, and WebGPU compatibility are baked in from day one).
     - Decoupled Stage-A/Stage-B batched GPU decoder covering the `~95%+` hot Revision-`0` modes (`Raw`/`Constant`/`AllNodata`, `8/16/32`-bit & `f16/bf16/f32` lossless `Lp`, and `Uniform`/`ExactSlices`/`SmoothKnot` `dither_cond` + `PIPE`), fused ML input stem (`decode_array_as` `bf16`/`fp16` nearest-even + stochastic rounding, sub-chunk halo cropping, `NaN` masking, linear normalization), and automatic per-chunk fallback to [`crates/lpcodec`](../crates/lpcodec) on rare modes so end-to-end Zarr → PyTorch `DataLoader` speedups are measurable immediately.
     - Python bindings in `lpcodec-py`: batched GPU path in `LpcodecCodec`, vendor-neutral DLPack `BufferPrototype` (`PyTorch` + `JAX` + `CuPy`), `kvikio` GPUDirect Storage/Remote integration, and canonical `(array_id, chunk_id, tile_id)` VRAM/pinned-RAM sub-chunk cache + async-stream PyTorch `DataLoader` helper.
 
