@@ -1033,24 +1033,35 @@ def build_wasm_docs(out_dir: Path, version: str) -> None:
         REPO_ROOT / "crates" / "lpcodec-wasm" / "js" / "index.d.ts",
         "lpcodec-wasm",
     )
+    decode_items = parse_dts_file(
+        REPO_ROOT / "crates" / "lpcodec-wasm" / "js" / "decode.d.ts",
+        "lpcodec-wasm/decode",
+    )
     zarrita_items = parse_dts_file(
         REPO_ROOT / "crates" / "lpcodec-wasm" / "js" / "zarrita.d.ts",
         "lpcodec-wasm/zarrita",
+    )
+    zarrita_decode_items = parse_dts_file(
+        REPO_ROOT / "crates" / "lpcodec-wasm" / "js" / "zarrita_decode.d.ts",
+        "lpcodec-wasm/zarrita-decode",
     )
     wasm_dir = out_dir / "wasm"
     wasm_dir.mkdir(parents=True, exist_ok=True)
     html_out = render_api_reference_page(
         title="WebAssembly & zarrita.js TypeScript / JavaScript API Reference",
         subtitle=(
-            "Zero-dependency browser and Node.js WebAssembly bindings (<code>lpcodec-wasm</code>) and Zarr v3 "
-            "<code>zarrita.js</code> codec adapter (<code>lpcodec-wasm/zarrita</code>) with HTTP Range sub-chunk "
-            "partial decoding."
+            "Zero-dependency browser and Node.js WebAssembly bindings (<code>lpcodec-wasm</code> &amp; "
+            "<code>lpcodec-wasm/decode</code> at <code>~154 KiB</code> gzipped) and Zarr v3 "
+            "<code>zarrita.js</code> codec adapters (<code>lpcodec-wasm/zarrita</code> &amp; "
+            "<code>lpcodec-wasm/zarrita-decode</code>) with HTTP Range sub-chunk partial decoding."
         ),
         version=version,
         active="wasm",
         groups=[
             ("wasm-core", "Core WebAssembly API (lpcodec-wasm)", core_items),
+            ("wasm-decode", "Decode-Only WebAssembly Subpath (lpcodec-wasm/decode)", decode_items),
             ("wasm-zarrita", "Zarr v3 zarrita.js Adapter & HTTP Range Box Reader (lpcodec-wasm/zarrita)", zarrita_items),
+            ("wasm-zarrita-decode", "Decode-Only zarrita.js Subpath (lpcodec-wasm/zarrita-decode)", zarrita_decode_items),
         ],
         guide_markdowns=[
             ("WebAssembly & zarrita Usage Guide", REPO_ROOT / "crates" / "lpcodec-wasm" / "README.md"),

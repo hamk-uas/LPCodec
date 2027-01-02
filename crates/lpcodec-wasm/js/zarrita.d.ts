@@ -6,6 +6,22 @@ import type {
   WasmInitInput,
 } from "./index.js";
 
+/** Decode-only Zarr v3 `array_to_bytes` codec adapter for `zarrita.js` backed by `lpcodec_wasm_decode.wasm`. */
+export declare class LpcodecZarritaDecodeCodec {
+  readonly kind = "array_to_bytes";
+  constructor(
+    configuration?: Record<string, unknown>,
+    meta?: ZarritaLikeChunkMeta,
+    wasmOpts?: { wasmInput?: WasmInitInput; decodeWasmInput?: WasmInitInput }
+  );
+  static fromConfig(
+    configuration: Record<string, unknown> | undefined,
+    meta: ZarritaLikeChunkMeta
+  ): LpcodecZarritaDecodeCodec;
+  decode(bytes: Uint8Array): Promise<ZarritaLikeChunk>;
+  encode(chunk?: ZarritaLikeChunk): Promise<never>;
+}
+
 /** Array metadata passed by `zarrita.js` to `array_to_bytes` codecs (`complex64`/`complex128` supported via trailing `(..., 2)` reshape). */
 export interface ZarritaLikeChunkMeta {
   dataType: string;
@@ -52,12 +68,20 @@ export declare function inspectZarrCodec(
   options?: { storeOptions?: { signal?: AbortSignal } }
 ): Promise<LpcodecZarrCodecInfo | null>;
 
-/** Register `"lpcodec"` and its canonical extension URI in `zarrita`'s `registry` map. */
+/** Register `"lpcodec"` and its canonical extension URI in `zarrita`'s `registry` map (lazy-loads `lpcodec_wasm_decode.wasm` on reads and `lpcodec_wasm.wasm` only if encoding). */
 export declare function registerLpcodec<
   R extends Map<string, () => unknown>
 >(
   registry: R,
-  options?: { wasmInput?: WasmInitInput }
+  options?: { wasmInput?: WasmInitInput; decodeWasmInput?: WasmInitInput }
+): R;
+
+/** Register decode-only `"lpcodec"` in `zarrita`'s `registry` map (`lpcodec_wasm_decode.wasm` only). */
+export declare function registerLpcodecDecode<
+  R extends Map<string, () => unknown>
+>(
+  registry: R,
+  options?: { wasmInput?: WasmInitInput; decodeWasmInput?: WasmInitInput }
 ): R;
 
 /** `zarrita`-compatible key-value store supporting optional HTTP `Range` (`getRange`) reads. */

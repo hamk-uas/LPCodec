@@ -51,7 +51,7 @@ export type RoundingSpec =
   | { mode: "stochastic"; seed?: bigint | number | Uint32Array | readonly number[] | null };
 
 /** Custom WebAssembly module source accepted by `initLpcodec`, `configureLpcodec`, `registerLpcodec`, and async reader/writer options. */
-export type WasmInitInput = Response | BufferSource | WebAssembly.Module | URL | string;
+export type WasmInitInput = Response | ArrayBufferView | ArrayBuffer | WebAssembly.Module | URL | string;
 
 /** Reader-side `outDtype` conversion and rounding options. */
 export interface DecodeOptions {
@@ -141,6 +141,15 @@ export type DitherSpec =
   | { mode: "none" | "auto" | "auto_with_relative" }
   | { mode: "seeded" | "seeded_with_relative"; key: Uint32Array | number[] | bigint };
 
+/** Missing-data sentinel specification (`"nan"`, scalar value, or explicit `{ kind, bits }`). */
+export type NodataSpec =
+  | number
+  | bigint
+  | "nan"
+  | { kind: "none" | "float_nan" }
+  | { kind: "bits"; bits: bigint | number }
+  | null;
+
 /** Options controlling `LPCodec2` chunk compression (`effort`, `tolerance`, `nodata`, sub-chunking, and `dither`). */
 export interface EncodeOptions {
   effort?: "fast" | "default" | "best";
@@ -151,7 +160,7 @@ export interface EncodeOptions {
   noiseSigmaMapShape?: readonly number[];
   stepOverSigma?: number;
   nanSigmaPolicy?: "error" | "lossless";
-  nodata?: number | bigint | "nan" | { kind: "none" | "float_nan" } | { kind: "bits"; bits: bigint | number } | null;
+  nodata?: NodataSpec;
   subchunkTargetElems?: number;
   subchunkShape?: number[] | null;
   maxSubchunkShape?: readonly (number | null | undefined)[] | null;
@@ -201,10 +210,18 @@ export declare const DEFAULT_MAX_ELEMENTS: number;
 /** Thrown by `inspectChunkPrefix*` when a byte prefix is shorter than the chunk header + sub-chunk directory. */
 export declare class TruncatedInputError extends Error {}
 
-/** Set a default `wasmInput` used by subsequent `initLpcodec()` / partial-read calls when no per-call `wasmInput` is passed. */
-export declare function configureLpcodec(options?: { wasmInput?: WasmInitInput }): void;
+/** Set default `wasmInput` and/or `decodeWasmInput` sources used by lazy WASM initialization. */
+export declare function configureLpcodec(options?: {
+  wasmInput?: WasmInitInput;
+  decodeWasmInput?: WasmInitInput;
+}): void;
 
-/** Initialize and cache the WebAssembly module (called automatically by async functions). */
+/** Initialize and cache the lightweight decode-only WebAssembly module (`lpcodec_wasm_decode.wasm`, ~154 KiB gzipped). */
+export declare function initLpcodecDecode(
+  wasmInput?: WasmInitInput
+): Promise<void>;
+
+/** Initialize and cache the full encode + decode WebAssembly module (`lpcodec_wasm.wasm`). */
 export declare function initLpcodec(
   wasmInput?: WasmInitInput
 ): Promise<void>;

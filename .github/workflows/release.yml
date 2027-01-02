@@ -68,6 +68,7 @@ jobs:
         run: |
           cargo test --workspace --locked
           cargo clippy -p lpcodec-zarrs -p lpcodec-cli -p lpcodec-capi -p lpcodec-wasm -p lpcodec-micro --no-deps --all-targets -- -D warnings
+          cargo clippy -p lpcodec-wasm --no-default-features --no-deps -- -D warnings
 
       - name: Verify crates.io package tarballs
         run: |
@@ -266,14 +267,14 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Build lpcodec_wasm.wasm, run zarrita tests, and pack npm tarball
+      - name: Build stripped lpcodec-wasm bundles, run zarrita + TypeScript tests, and pack npm tarball
         run: |
-          cargo build --release --locked --target wasm32-unknown-unknown -p lpcodec-wasm
-          mkdir -p crates/lpcodec-wasm/pkg /tmp/zarrita-rel dist
-          cp target/wasm32-unknown-unknown/release/lpcodec_wasm.wasm crates/lpcodec-wasm/pkg/lpcodec_wasm.wasm
+          python3 scripts/build_wasm.py
+          mkdir -p /tmp/zarrita-rel dist
           printf '{"private":true}\n' > /tmp/zarrita-rel/package.json
-          npm --prefix /tmp/zarrita-rel install --no-audit --no-fund zarrita
+          npm --prefix /tmp/zarrita-rel install --no-audit --no-fund zarrita "typescript@~5.9.0"
           ZARRITA_MODULE_PATH="/tmp/zarrita-rel/node_modules/zarrita/dist/src/index.js" \
+            TYPESCRIPT_MODULE_PATH="/tmp/zarrita-rel/package.json" \
             node crates/lpcodec-wasm/tests/test_wasm_zarrita.mjs
           npm pack --pack-destination dist ./crates/lpcodec-wasm
 

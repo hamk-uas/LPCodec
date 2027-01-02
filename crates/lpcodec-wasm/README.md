@@ -41,7 +41,27 @@ await iterSubchunkBox(arr, [0, 0, 0], [0, 0, 0], [4, 128, 128], (sc) => {
 }, { outDtype: "float32", nodataToNan: true });
 ```
 
-Custom CSP / explicit WASM asset URLs are exported cleanly via `"lpcodec-wasm/lpcodec_wasm.wasm"` (e.g. `import wasmUrl from "lpcodec-wasm/lpcodec_wasm.wasm?url"; registerLpcodec(zarr.registry, { wasmInput: wasmUrl });`, or pass `{ wasmInput: wasmUrl }` directly to `get`, `getSubchunkBox`, or `readSubchunkBox`), with zero Node.js built-ins imported in browser or Web Worker bundles. Use `inspectZarrCodec(arr)` to read back the full `"lpcodec"` compression options stored in `zarr.json` (unsharded or `sharding_indexed`).
+Custom CSP / explicit WASM asset URLs are exported cleanly via `"lpcodec-wasm/lpcodec_wasm.wasm"` and `"lpcodec-wasm/lpcodec_wasm_decode.wasm"` (e.g. `import decodeWasmUrl from "lpcodec-wasm/lpcodec_wasm_decode.wasm?url"; registerLpcodecDecode(zarr.registry, { wasmInput: decodeWasmUrl });`), with zero Node.js built-ins imported in browser or Web Worker bundles. Use `inspectZarrCodec(arr)` to read back the full `"lpcodec"` compression options stored in `zarr.json` (unsharded or `sharding_indexed`).
+
+## Minimal Bundle Size & Decode-Only Subpaths (`~154 KiB` gzipped)
+
+`lpcodec-wasm` ships two stripped, LTO-compacted WebAssembly binaries (with `0 B` of GPU code):
+
+- **`lpcodec_wasm_decode.wasm` (`430.9 KiB` raw / `154.1 KiB` gzipped):** Full Revision-`0` decoder, `outDtype` conversion, and HTTP `Range` sub-chunk partial-box reader.
+- **`lpcodec_wasm.wasm` (`1,584.5 KiB` raw / `549.6 KiB` gzipped):** Full workstation encoder + decoder + zero-transcode muxer + zero-drift re-encoder.
+
+Even when importing `"lpcodec-wasm"` or `"lpcodec-wasm/zarrita"`, read operations (`decode`, `readSubchunkBox`, `get`, `getSubchunkBox`, `LpcodecZarritaCodec.decode`) **lazily fetch only `lpcodec_wasm_decode.wasm` over HTTP** and upgrade to `lpcodec_wasm.wasm` only if an `encode` API is called. Read-only browser viewers that want bundlers (Vite, Rollup, Webpack, esbuild) to omit encoder JS and `lpcodec_wasm.wasm` from `dist/` altogether can import the dedicated decode-only entry points:
+
+```ts
+import * as zarr from "zarrita";
+import { registerLpcodecDecode, get, slice } from "lpcodec-wasm/zarrita-decode";
+// Or direct chunk / HTTP Range decoding without zarrita:
+import { decode, readSubchunkBox } from "lpcodec-wasm/decode";
+
+registerLpcodecDecode(zarr.registry);
+const arr = await zarr.open(new zarr.FetchStore("https://example.org/cube.zarr"), { kind: "array" });
+const patch = await get(arr, [0, slice(0, 128), slice(0, 128)]);
+```
 
 ## Direct Buffer API
 
@@ -78,9 +98,10 @@ const relEncoded = await encode(samples, "float32", [64, 64], {
 ## Building from Source
 
 ```sh
-cargo build --release --locked --target wasm32-unknown-unknown -p lpcodec-wasm
-cp target/wasm32-unknown-unknown/release/lpcodec_wasm.wasm crates/lpcodec-wasm/pkg/lpcodec_wasm.wasm
+python3 scripts/build_wasm.py
 ```
+
+This builds and strips both `crates/lpcodec-wasm/pkg/lpcodec_wasm_decode.wasm` (`--no-default-features`) and `crates/lpcodec-wasm/pkg/lpcodec_wasm.wasm` using the workspace `wasm-release` profile (`opt-level = "s"`, `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`).
 
 Prebuilt packages are published to npm (`npm install lpcodec-wasm`). For `lpcodec-wasm-<version>.tgz` tarballs, see [HAMK's releases](https://github.com/hamk-uas/LPCodec/releases) for follow-up releases or the [original LPCodec1 v0.5.0 release](https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.5.0) for legacy packages.
 

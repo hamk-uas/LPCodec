@@ -48,7 +48,9 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Run Clippy on production Rust adapters, CLI, C-ABI, WASM, and Micro
-        run: cargo clippy -p lpcodec-zarrs -p lpcodec-cli -p lpcodec-capi -p lpcodec-wasm -p lpcodec-micro --no-deps --all-targets -- -D warnings
+        run: |
+          cargo clippy -p lpcodec-zarrs -p lpcodec-cli -p lpcodec-capi -p lpcodec-wasm -p lpcodec-micro --no-deps --all-targets -- -D warnings
+          cargo clippy -p lpcodec-wasm --no-default-features --no-deps -- -D warnings
 
       - name: Verify crates.io packaging metadata and tarballs
         run: |
@@ -100,13 +102,13 @@ jobs:
       - name: Verify multi-language API docs build and internal links
         run: .venv/bin/python scripts/build_pages_docs.py --out /tmp/lpcodec-pages-site --python "$PWD/.venv/bin/python"
 
-      - name: Build lpcodec-wasm and run zarrita + Python Zarr v3 interop tests
+      - name: Build stripped lpcodec-wasm bundles and run zarrita + TypeScript + Python Zarr v3 interop tests
         run: |
-          cargo build --release --locked --target wasm32-unknown-unknown -p lpcodec-wasm
-          mkdir -p crates/lpcodec-wasm/pkg /tmp/zarrita-ci
-          cp target/wasm32-unknown-unknown/release/lpcodec_wasm.wasm crates/lpcodec-wasm/pkg/lpcodec_wasm.wasm
+          python3 scripts/build_wasm.py
+          mkdir -p /tmp/zarrita-ci
           printf '{"private":true}\n' > /tmp/zarrita-ci/package.json
-          npm --prefix /tmp/zarrita-ci install --no-audit --no-fund zarrita
+          npm --prefix /tmp/zarrita-ci install --no-audit --no-fund zarrita "typescript@~5.9.0"
           ZARRITA_MODULE_PATH="/tmp/zarrita-ci/node_modules/zarrita/dist/src/index.js" \
+            TYPESCRIPT_MODULE_PATH="/tmp/zarrita-ci/package.json" \
             PYTHON_LP_BIN="$PWD/.venv/bin/python" \
             node crates/lpcodec-wasm/tests/test_wasm_zarrita.mjs

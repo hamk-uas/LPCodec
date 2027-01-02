@@ -13,7 +13,7 @@ On an 18-thread workstation CPU ([README.md](../README.md)), `LPCodec2` decodes 
 3. **Cloud-native 3D/4D browser visualization & client GPUs:** Single-threaded WebAssembly (`wasm32`, `~60–150 MB/s`) and uncompressed CPU-to-GPU uploads bottleneck interactive volume rendering, geospatial digital twins, and browser ML.
 4. **High-rate scientific instrument ingest:** X-ray free-electron lasers (*XFELs*), cryo-electron microscopy (*Cryo-EM*) cameras, distributed acoustic sensing (*DAS*) arrays, and radio telescopes stream raw detector frames at `2–50+ GB/s`.
 
-Because `LPCodec2` uses **100% integer-only decoding**, **stateless byte-aligned tiles (*sub-chunks*)** indexed by an upfront byte-length directory, and a **GPU-native 32-bit counter-based random number generator (`Threefry-4x32-12`)** for subtractive dithering, both decoding and encoding map cleanly onto modern GPUs. This document prioritizes GPU investments by real-world impact, establishes hard compute-vs.-bandwidth (*roofline*) boundaries to avoid low-payoff dead ends, details the shared multi-vendor kernel architecture, and defines a five-phase execution roadmap across **NVIDIA (`CUDA`)**, **AMD (`ROCm`/`HIP`)**, **WebGPU (`WGSL` / Rust `wgpu` covering browsers, Apple `Metal`, Intel `Arc`, and `DirectX 12`)**, and **Intel (`SYCL` / Level Zero)**.
+Because `LPCodec2` uses **100% integer-only decoding**, **stateless byte-aligned tiles (*sub-chunks*)** indexed by an upfront byte-length directory, and a **GPU-native 32-bit counter-based random number generator (`Threefry-4x32-12`)** for subtractive dithering, both decoding and encoding map cleanly onto modern GPUs. This document prioritizes GPU investments by real-world impact, establishes hard compute-vs.-bandwidth (*roofline*) boundaries to avoid low-payoff dead ends, details a **vendor-agnostic single-source kernel architecture** (delegating all chunk header and sub-chunk directory parsing to Verus-verified [`crates/lpcodec`](../crates/lpcodec) on the host rather than duplicating parser logic), and defines a sequenced execution roadmap centered on **single-source Vulkan 1.3 `SPIR-V`** (covering **NVIDIA**, **AMD**, **Intel `Arc`**, **Apple `MoltenVK`**, and **headless `Mesa llvmpipe` CPU CI**, with zero-copy `VK_KHR_external_memory_fd` / `DMA-BUF` VRAM slab export into **PyTorch**, **CuPy**, and **JAX** `CUDA`/`ROCm` `DLPack` tensors) alongside **WebGPU (`WGSL`)** for browsers.
 
 ---
 
@@ -178,8 +178,8 @@ Deductive formal verification in Verus covers [`crates/lpcodec`](../crates/lpcod
 
 1. **Decoder Bit-Exactness & Safety Gate (`0` bits of tolerance):**
 
-    - Every GPU decoder backend (`CUDA`, `HIP`, `WGSL`/`wgpu`, `SYCL`) MUST produce **100% byte-for-byte identical output** (`memcmp == 0`) to `lpcodec::decode_array_rev0` and `decode_array_as` across all `77` development corpus arrays (`1D`–`5D`, all `12` scalar types, `complex64`/`128`, `1..=63`-bit `IntBits`/`UintBits`, `Palette`, `SmoothKnot`, `FloatShotCompand`, `PIPE`, `ShortGapKalman`, and reader-side stochastic rounding).
-    - Adversarial/mutated bitstream fuzzing MUST verify no out-of-bounds shared/global memory accesses (`compute-sanitizer --tool memcheck` / `initcheck` / `racecheck` on CUDA, `rocgdb`/address sanitizer on HIP, bounds checks in WGSL) and deterministic error reporting on malformed inputs.
+    - Every GPU decoder backend (`Vulkan SPIR-V`, `WebGPU WGSL`) MUST produce **100% byte-for-byte identical output** (`memcmp == 0`) to `lpcodec::decode_array_rev0` and `decode_array_as` across all `78` development corpus arrays (`1D`–`5D`, all `12` scalar types, `complex64`/`128`, `1..=63`-bit `IntBits`/`UintBits`, `Palette`, `SmoothKnot`, `FloatShotCompand`, `PIPE`, `ShortGapKalman`, and reader-side stochastic rounding).
+    - Adversarial/mutated bitstream fuzzing MUST verify no out-of-bounds shared/global memory accesses (`VK_LAYER_KHRONOS_validation` GPU-Assisted Validation, `Mesa llvmpipe` CPU sanitizers in CI, and bounds checks in `SPIR-V`/`WGSL`) and deterministic error reporting on malformed inputs.
 
 2. **Encoder Soundness, Statistical White-Error & Ratio Gate:**
 
@@ -187,94 +187,82 @@ Deductive formal verification in Verus covers [`crates/lpcodec`](../crates/lpcod
 
 ---
 
-## 5. Sequenced Multi-Vendor Execution Roadmap
+## 5. Sequenced Vendor-Agnostic Execution Roadmap
 
 ```text
 Phase 0: Conformance & Fuzz Oracle (crates/lpcodec-gpu-conformance)
    │
-   ├──► Phase 1a: NVIDIA CUDA Hot-Mode Decoder + Fused ML Stem + Zarr v3 / kvikio / DLPack
-   │       │      (C++20 core: L2 arena + <=32 KiB SRAM, automatic CPU fallback on rare modes)
+   ├──► Phase 1: Single-Source Vulkan 1.3 SPIR-V Decoder + Zero-Copy DLPack Slabs
+   │       │     (Verus `crates/lpcodec` host header/directory parser + offline-compiled SPIR-V
+   │       │      + lightweight `ash` runner + `VK_KHR_external_memory_fd` -> CUDA/ROCm DLPack
+   │       │      + headless `Mesa llvmpipe` CPU Vulkan CI on every pull request)
    │       ▼
-   │    Phase 1b: 100% Pure-GPU Revision-0 Long-Tail Mode Coverage (0 CPU fallbacks)
-   │       │
-   │       ▼
-   │    Phase 2: NVIDIA CUDA Batch Encoder (Lossless + Hyperplane dither_cond / PIPE)
-   │       │
-   │       ▼
-   │    Phase 3: AMD ROCm / HIP Decoder & Encoder (>95% shared C++20 kernel code)
+   │    Phase 2: Single-Source Vulkan 1.3 SPIR-V Batch Encoder
+   │             (Lossless + hyperplane `dither_cond` / `PIPE` stream compaction)
    │
-   ├──► Phase 4: WebGPU (WGSL) Decoder ──► Browser zarrita.js (lpcodec-webgpu)
-   │                                   └─► Native Rust wgpu: Apple Metal, Intel Arc, DX12
+   ├──► Phase 3: Browser WebGPU (`WGSL`) Decoder ──► `zarrita.js` (`lpcodec-wasm/webgpu`)
    │
-   ├──► Phase 5: Specialized HPC & Edge Silicon (Intel SYCL/Max + FPGA LPCodec-Micro IP)
+   ├──► Phase 4: Hardware Texture Block Transcoding (`BC6H` / `BC4` / `ASTC`) & FPGA `LPCodec-Micro` IP
    │
-   └──► Independent Parallel Host Track: CPU SIMD (AVX2 / AVX-512 / NEON / wasm-simd128)
+   └──► Independent Parallel Host Track: CPU SIMD (`AVX2` / `AVX-512` / `NEON` / `wasm-simd128`)
 ```
 
-> **Local Hardware Note:** Workstation development targets `CUDA` (`nvcc` + GeForce RTX 4070 Ti SUPER `sm_89` once the NVIDIA kernel module is active) alongside immediately available `Vulkan 1.4` (`Intel Arc` + `llvmpipe`) for `wgpu`/`WGSL` validation.
+### Architectural Principle: Zero Vendor Lock-In & Zero Parser Duplication
+
+To keep the repository compact, auditable, and free of duplicated per-vendor codebases:
+
+1. **Verus-verified host header & directory parsing (`0` duplicated framing code):** Chunk headers, sub-chunk byte directories, `ChunkLossySpec`, `SmoothKnot` tables, and box-query tile plans are parsed on the host by [`crates/lpcodec`](../crates/lpcodec) (`parse_chunk_directory` and `plan_box_partial_decode`, `> 150 GB/s` equivalent host throughput) and passed to the GPU as compact flat descriptors.
+2. **Offline-compiled `SPIR-V` + thin `ash` runtime (`0` runtime compiler bloat):** Device kernels compile offline to portable Vulkan 1.3 `SPIR-V` (`shaderInt64`, `<= 32 KiB` workgroup SRAM, subgroup-size-independent barriers across `8`/`16`/`32`/`64`-lane subgroups) and load directly via `ash` with `VkPipelineCache`—avoiding both multi-hundred-crate runtime shader compilers and vendor-locked `nvcc`/`hipcc` forks.
+3. **Producer-owned exportable VRAM slabs for zero-copy `PyTorch` / `CuPy` / `JAX` handoff:** Because ML frameworks expect `kDLCUDA` or `kDLROCM` device pointers rather than `kDLVulkan`, the Vulkan runtime allocates persistent `VkExportMemoryAllocateInfo` (`OPAQUE_FD` / `DMA-BUF` / `OPAQUE_WIN32`) VRAM slabs, imports each slab once into a `CUdeviceptr` (`cudaImportExternalMemory`) or `hipDeviceptr_t` (`hipImportExternalMemory`), and synchronizes batches via external GPU semaphores with **zero VRAM-to-VRAM copies**.
+4. **Mandatory GPU-free PR CI via `Mesa llvmpipe` (`Lavapipe`):** Every pull request runs the full `SPIR-V` compute suite headlessly on standard CPU runners under `Mesa llvmpipe` (`subgroupSize = 8`), catching bit-exactness regressions and subgroup-width assumptions without requiring proprietary GPU runners.
 
 ### Phase 0 — Differential Conformance Suite & Benchmark Harness (`crates/lpcodec-gpu-conformance`)
 
 - **Deliverables:**
 
-    - Language-agnostic test-vector generator exporting golden `(compressed_bytes, expected_decoded_bytes, partial_box_specs, out_dtype_specs)` across all `77` corpus arrays plus synthetic corner cases (every `Rev0Dtype` `1..=64`-bit width, `SmoothKnot`, `FloatShotCompand`, `ShortGapKalman`, `Palette` Lehmer-code permutation subsets, rail nudges, and truncated/corrupted streams).
-    - End-to-end throughput & roofline benchmark measuring both kernel-only `GB/s` (VRAM → VRAM) and end-to-end streaming `GB/s` (NVMe/HTTP Range → canonical VRAM sub-chunk cache → cropped output tensor).
+    - Language-agnostic test-vector generator exporting golden `(compressed_bytes, expected_decoded_bytes, partial_box_specs, out_dtype_specs)` across all `78` corpus arrays plus synthetic corner cases (every `Rev0Dtype` `1..=64`-bit width, `SmoothKnot`, `FloatShotCompand`, `ShortGapKalman`, `Palette` Lehmer-code permutation subsets, rail nudges, and truncated/corrupted streams).
+    - End-to-end throughput & roofline benchmark measuring both kernel-only `GB/s` (VRAM → VRAM) and end-to-end streaming `GB/s` (pinned DMA / VRAM sub-chunk cache → cropped `DLPack` output tensor).
 
-- **Exit Criteria:** Automated single-command conformance check runnable against any C ABI, Python DLPack, or WebGPU backend.
+- **Exit Criteria:** Automated single-command conformance check runnable in standard GitHub Actions CI (`Mesa llvmpipe`) and on discrete/integrated GPUs.
 
-### Phase 1a & 1b — NVIDIA CUDA Decoder, Fused ML Stem & Zarr v3 GPUDirect (`lpcodec-cuda` Decode)
+### Phase 1 — Single-Source Vulkan 1.3 `SPIR-V` Decoder & Zero-Copy `DLPack` Integration (`crates/lpcodec-vulkan`)
 
-- **Why First:** Addresses the largest immediate bottleneck (>85% of ML training hardware) and validates the decoupled Stage-A/Stage-B + L2-arena kernel architecture under `compute-sanitizer`.
-- **Phase 1a Deliverables (End-to-End Fast Path + Hybrid Fallback):**
-
-    - Portable C++20 header core (`include/lpcodec_gpu/`) with thin `CUDA` intrinsics (`WARP_SIZE = 32`, L2 tile arena + `<= 32 KiB` shared-memory budget so AMD `LDS`, Apple `Metal`, and WebGPU compatibility are baked in from day one).
-    - Decoupled Stage-A/Stage-B batched GPU decoder covering the `~95%+` hot Revision-`0` modes (`Raw`/`Constant`/`AllNodata`, `8/16/32`-bit & `f16/bf16/f32` lossless `Lp`, and `Uniform`/`ExactSlices`/`SmoothKnot` `dither_cond` + `PIPE`), fused ML input stem (`decode_array_as` `bf16`/`fp16` nearest-even + stochastic rounding, sub-chunk halo cropping, `NaN` masking, linear normalization), and automatic per-chunk fallback to [`crates/lpcodec`](../crates/lpcodec) on rare modes so end-to-end Zarr → PyTorch `DataLoader` speedups are measurable immediately.
-    - Python bindings in `lpcodec-py`: batched GPU path in `LpcodecCodec`, vendor-neutral DLPack `BufferPrototype` (`PyTorch` + `JAX` + `CuPy`), `kvikio` GPUDirect Storage/Remote integration, and canonical `(array_id, chunk_id, tile_id)` VRAM/pinned-RAM sub-chunk cache + async-stream PyTorch `DataLoader` helper.
-
-- **Phase 1b Deliverables (Complete Revision-`0` Long-Tail Coverage):**
-
-    - Pure-GPU implementations of all remaining Revision-`0` modes: `1..=63`-bit packed `IntBits`/`UintBits`, `64`-bit lossless types, `DecimalScale` (`128`-bit `soft_ieee_mul_i64` + ULP residual stream), `SignSplitCenteredMag`, `FloatShotCompand`, `ShortGapKalman`, `Palette` Lehmer subsets + 3D causal neighbor-match with dynamic alphabet exclusion, and semantic categorical overlays (`0` host fallbacks).
-
-- **Exit Criteria:** `100%` Phase-0 bit-exactness + `compute-sanitizer` (`memcheck`/`initcheck`/`racecheck`) clean across all `77` corpus arrays and fuzz vectors; `>= 10–25+ GB/s` batched decode on Ada/Hopper GPUs (`>= 15×` over 18-thread CPU on `±0.25σ` dithered corpora).
-
-### Phase 2 — NVIDIA CUDA Batch Encoder (`lpcodec-cuda` Encode)
-
-- **Why Second:** Unlocks petabyte-scale archive creation, `scripts/transcode_archive.py` GPU acceleration, and live `10+ GB/s` detector ingest without encumbering the codebase with bespoke recrop transcoders.
+- **Why First:** One compact, vendor-neutral `SPIR-V` + `ash` implementation simultaneously accelerates **NVIDIA**, **AMD**, **Intel `Arc`**, and **Apple Silicon (`MoltenVK`)** at `20+ GB/s` VRAM→VRAM without locking `LPCodec` into parallel vendor-specific C++ codebases.
 - **Deliverables:**
 
-    - Cooperative GPU tile encoder (`Effort::Fast` and `Effort::Default`): single-step parallel lossless `AR(2)`/pre-transforms, warp-reduced `OLS` and `DualEntropyHist`, anti-diagonal hyperplane closed-loop `dither_cond` quantizer, parallel 3-band `PIPE` stream compaction + `ExclusiveScan` bit packing, and in-place GPU witness verification with quantized `ScMode::Raw` fallback.
+    - Decoupled Stage-A/Stage-B `SPIR-V` tile kernels (`L2` tile arena + `<= 32 KiB` shared workgroup SRAM) covering Revision-`0` lossless and lossy modes (`Raw`/`Constant`/`AllNodata`, `1..=64`-bit integers, `f16`/`bf16`/`f32`/`f64`, `dither_cond` + `PIPE`, `SmoothKnot`, `FloatShotCompand`, `ShortGapKalman`, `Palette` Lehmer subsets, and fused `bf16`/`fp16` nearest-even + stochastic-rounding ML input stems), with automatic per-tile fallback to [`crates/lpcodec`](../crates/lpcodec) on oversized `> 32,768`-element tiles.
+    - Persistent exportable Vulkan VRAM slab pool (`VK_KHR_external_memory_fd` / `DMA-BUF` / `OPAQUE_WIN32`) + external-semaphore bridge exporting zero-copy `DLPack` tensors (`kDLCUDA` / `kDLROCM`) and pinned `HOST_VISIBLE | HOST_CACHED` PCIe DMA staging rings.
+    - Optional Python integration (`lpcodec-py`) with batched `LpcodecCodec` GPU decode, canonical `(array_id, chunk_id, tile_id)` sub-chunk caching, and `DLPack` `BufferPrototype`—keeping default `pip install lpcodec` `100%` CPU-only and GPU-bloat-free.
+
+- **Exit Criteria:** `100%` Phase-0 `memcmp == 0` bit-exactness across `NVIDIA`, `AMD`, `Intel`, and `Mesa llvmpipe` (`subgroupSize = 8`) CI on all `78` corpus arrays; `>= 15–25+ GB/s` VRAM→VRAM batched decode on workstation/datacenter GPUs.
+
+### Phase 2 — Single-Source Vulkan 1.3 `SPIR-V` Batch Encoder
+
+- **Why Second:** Unlocks petabyte-scale archive creation, `scripts/transcode_archive.py` GPU acceleration, and live `10+ GB/s` detector ingest across all GPU vendors from the same `ash` + `SPIR-V` runtime.
+- **Deliverables:**
+
+    - Cooperative `SPIR-V` tile encoder (`Effort::Fast` and `Effort::Default`): single-step parallel lossless `AR(2)`/pre-transforms, subgroup/workgroup-reduced `OLS` and `DualEntropyHist`, anti-diagonal hyperplane closed-loop `dither_cond` quantizer, parallel 3-band `PIPE` stream compaction + `ExclusiveScan` bit packing, and in-place GPU witness verification with quantized `ScMode::Raw` fallback.
     - Batched `LpcodecCodec.encode` GPU dispatch in `lpcodec-py` and `lpcodec-zarrs` + GPU offload flag in `scripts/transcode_archive.py`.
 
 - **Exit Criteria:** `100%` Verus decode & statistical white-error gate pass; `<= 1.0%` `GLOBAL-VOL` ratio gap vs. CPU `Effort::Fast`/`Default`; `>= 5–20+ GB/s` GPU encode (`50×–150×` over 18-thread CPU lossy encode).
 
-### Phase 3 — AMD `ROCm` / `HIP` Decoder & Encoder (`lpcodec-hip`)
+### Phase 3 — Browser WebGPU (`WGSL`) Decoder (`lpcodec-wasm` + `zarrita.js`)
 
-- **Why Third:** Unlocks flagship European and US exascale supercomputers (`LUMI`, `Frontier`, `El Capitan`, `MI250X`/`MI300X`) used heavily by climate, ocean, and radio astronomy (`SKA`) communities at minimal incremental engineering cost.
+- **Why Third:** Unlocks zero-install browser GPU decoding (`zarrita.js`) where `64`-bit `SPIR-V` (`shaderInt64`) is unavailable, uploading `2.25×–17×` smaller compressed HTTP `Range` sub-chunks directly to the browser GPU.
 - **Deliverables:**
 
-    - `HIP` backend compiling the Phase 1–2 C++20 tile headers under `hipcc` (`WARP_SIZE = 64` on Instinct CDNA, `32` on Radeon RDNA, reusing the identical L2 arena + `<= 32 KiB` `LDS` layout).
-    - Integration with `hipFile` / ROCm RDMA and PyTorch ROCm via the Phase-1 DLPack `BufferPrototype`.
+    - Browser `WGSL` compute shaders (`32`-bit fast paths for `Threefry-4x32-12` and `eff_width <= 25` `AR(2)` + `vec2<u32>` `(lo, hi)` exact wide-integer helpers) and `getGpuBuffer` / `getGpuTexture` helpers in `lpcodec-wasm/zarrita`.
 
-- **Exit Criteria:** `100%` Phase-0 bit-exactness and statistical gates on both CDNA (`wave64`) and RDNA (`wave32`).
+- **Exit Criteria:** `100%` Phase-0 bit-exactness across Chromium, WebKit, and Firefox WebGPU.
 
-### Phase 4 — WebGPU (`WGSL`) Engine for Browsers & Cross-Platform Client GPUs (`lpcodec-webgpu` + `lpcodec-wgpu`)
-
-- **Why Fourth:** One `WGSL` compute implementation simultaneously unlocks zero-install browser GPU decoding (`zarrita.js`) **and** native Rust GPU support across **Apple Silicon (`Metal`, `32 KiB` threadgroup limit)**, **Intel `Arc` (`Vulkan`)**, and **Windows (`DirectX 12`)** without maintaining separate Metal or HLSL codebases.
-- **Deliverables:**
-
-    - `WGSL` compute shaders implementing Stage-A/Stage-B decoding over an L2-cached `storage` tile arena + `16–32 KiB` `var<workgroup>` SRAM window, native `32`-bit fast paths (`Threefry-4x32-12` and `eff_width <= 25` `AR(2)`), a `vec2<u32>` `(lo, hi)` exact `64`/`128`-bit integer helper module for wide types, `u32` word-packed sub-32-bit stores, and optional `"subgroups"` acceleration (with workgroup-barrier fallback).
-    - Browser package additions (`getGpuBuffer` / `getGpuTexture` in `lpcodec-wasm/zarrita`) and native Rust `crates/lpcodec-wgpu` (enabling `wgpu::Features::SHADER_INT64` and `SUBGROUP` when available on native Vulkan/Metal/DX12).
-
-- **Exit Criteria:** `100%` Phase-0 bit-exactness across Chromium/WebKit/Firefox WebGPU and native `wgpu` (`Vulkan`, `Metal`, `DX12`).
-
-### Phase 5 — Specialized Datacenter & Edge Silicon (`lpcodec-sycl` & Hardware FPGA IP)
+### Phase 4 — Direct GPU Compressed Texture Transcoding & Edge FPGA Silicon
 
 - **Deliverables:**
 
-    - **Intel `SYCL` / Level Zero (`lpcodec-sycl`):** Native `sycl::sub_group` + `SLM` port for Aurora-class Intel Data Center GPU Max deployments requiring Linux `DMA-BUF` RDMA and zero-copy `torch.xpu` / `dpctl` integration.
+    - **VRAM-resident hardware block transcoding (`BC6H` / `BC4` / `ASTC`):** Optional compute epilogue transcoding decoded `LPCodec2` 2D/3D tiles in shared SRAM directly into hardware-sampled GPU texture blocks (`4×–8×` smaller VRAM footprint with native trilinear hardware sampling for scientific 3D volume renderers and geospatial viewers).
     - **Streaming Hardware/FPGA Tile Encoder (`LPCodec-Micro` RTL):** Pipelined register-transfer-level (*RTL*, SystemVerilog / high-level synthesis *HLS*) implementation of [`crates/lpcodec-micro`](../crates/lpcodec-micro) (`1..=32`-bit zero-heap integer / analog-to-digital converter *ADC* tile encoding) for spacecraft payloads and synchrotron/XFEL detector front-ends, emitting standard `"LPCodec2"` tiles ready for `30+ GB/s` cloud Zarr assembly via `mux_subchunk_frames`.
 
 ### Independent Parallel Host Track — Multi-Architecture CPU SIMD (`AVX2` / `AVX-512` / `NEON` / `wasm-simd128`)
 
-- **Why Decoupled from GPU Phases:** Accelerates every default CPU caller (`zarr-python`, `zarrs`, CLI, browsers without WebGPU) immediately without waiting on GPU milestones, while staying outside the Verus `0`-`unsafe` core (`crates/lpcodec`) and validating every tile/buffer differentially against `crates/lpcodec` in Phase-0 CI.
-- **Deliverables:** Multi-block SIMD `Threefry-4x32-12`, table-accelerated `Subexp`/`Rice` bit unpacking, and multi-fiber `AR(2)` / pre-transform kernels targeting `2×–3.5×` faster single-thread CPU decode and encode.
+- **Why Decoupled from GPU Phases:** Accelerates every default CPU and browser caller (`zarr-python`, `zarrs`, CLI, `lpcodec-wasm` on `wasm-simd128` without WebGPU) immediately without waiting on GPU milestones, while staying outside the Verus `0`-`unsafe` core (`crates/lpcodec`) and validating every tile/buffer differentially against `crates/lpcodec` in CI.
+- **Deliverables:** Multi-block SIMD `Threefry-4x32-12`, table-accelerated `Subexp`/`Rice` bit unpacking, and multi-fiber `AR(2)` / pre-transform kernels targeting `2×–3.5×` faster single-thread CPU and `wasm-simd128` decode and encode.

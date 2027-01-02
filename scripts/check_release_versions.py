@@ -179,6 +179,10 @@ def main() -> int:
             "crates/lpcodec-wasm/js/index.mjs MAGIC",
             re.search(r'^export const MAGIC\s*=\s*"([^"]+)";', (ROOT / "crates/lpcodec-wasm/js/index.mjs").read_text(encoding="utf-8"), flags=re.MULTILINE),
         ),
+        (
+            "crates/lpcodec-wasm/js/decode.mjs MAGIC",
+            re.search(r'^export const MAGIC\s*=\s*"([^"]+)";', (ROOT / "crates/lpcodec-wasm/js/decode.mjs").read_text(encoding="utf-8"), flags=re.MULTILINE),
+        ),
     ]
     magic_errors: list[str] = []
     for label, match in magic_checks:

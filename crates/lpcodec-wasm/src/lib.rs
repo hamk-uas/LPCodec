@@ -16,15 +16,18 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 
 use lpcodec::{
-    BoxPartialDecodePlan, ChunkDirectory, DecodeOutputSpec, DimPlan, DitherMode, Dtype, Effort,
-    EncodeConfig, InvalidMapEntryPolicy, LpcodecError, NodataValue, OrderStrategy, Rev0Dtype,
-    RoundingMode, Tolerance, ValidRange, cast_raw_element, decode_array_as_with_threads,
-    decode_array_rev0, decode_array_with_threads, derive_chunk_key, encode_array,
-    encode_array_heteroscedastic_with_policy, encode_array_noise_sigma_map_with_policy,
-    encode_packed_array_rev0, encode_subchunk_frame_at_index,
-    gather_box_partial_decode_as_with_threads, gather_box_partial_decode_with_threads,
-    mux_subchunk_frames, parse_chunk_directory, parse_chunk_directory_prefix,
-    plan_box_partial_decode, reencode_preserving_dither,
+    BoxPartialDecodePlan, ChunkDirectory, DecodeOutputSpec, Dtype, LpcodecError, NodataValue,
+    Rev0Dtype, RoundingMode, cast_raw_element, decode_array_as_with_threads, decode_array_rev0,
+    decode_array_with_threads, derive_chunk_key, gather_box_partial_decode_as_with_threads,
+    gather_box_partial_decode_with_threads, parse_chunk_directory, parse_chunk_directory_prefix,
+    plan_box_partial_decode,
+};
+#[cfg(feature = "encode")]
+use lpcodec::{
+    DimPlan, DitherMode, Effort, EncodeConfig, InvalidMapEntryPolicy, OrderStrategy, Tolerance,
+    ValidRange, encode_array, encode_array_heteroscedastic_with_policy,
+    encode_array_noise_sigma_map_with_policy, encode_packed_array_rev0,
+    encode_subchunk_frame_at_index, mux_subchunk_frames, reencode_preserving_dither,
 };
 
 pub const LPW_OK: u32 = 0;
@@ -70,10 +73,15 @@ struct WasmState {
     last_out_dtype_id: u32,
     last_err: String,
     last_meta: MetaState,
+    #[cfg(feature = "encode")]
     last_encode_mode_dithered: usize,
+    #[cfg(feature = "encode")]
     pending_max_sc_shape: Option<Vec<usize>>,
+    #[cfg(feature = "encode")]
     pending_map_policy: u32,
+    #[cfg(feature = "encode")]
     pending_valid_range: ValidRange,
+    #[cfg(feature = "encode")]
     pending_categorical_values: Vec<u64>,
     last_packed_bit_width: u32,
     last_packed_signed: u32,
@@ -453,7 +461,7 @@ pub extern "C" fn lpw_meta_dither_key_word(idx: usize) -> u32 {
     STATE.with(|c| c.borrow().last_meta.dither_key.get(idx).copied().unwrap_or(0))
 }
 
-/// Decode a full `LPCodec1` chunk buffer into `LAST_OUT` and `LAST_META`.
+/// Decode a full `LPCodec2` chunk buffer into `LAST_OUT` and `LAST_META`.
 ///
 /// # Safety
 /// `enc_ptr` must point to `enc_len` readable bytes when `enc_len > 0`.
@@ -481,7 +489,7 @@ pub unsafe extern "C" fn lpw_decode(
     })
 }
 
-/// Decode a full `LPCodec1` chunk buffer with reader-side `out_dtype`, `rounding`,
+/// Decode a full `LPCodec2` chunk buffer with reader-side `out_dtype`, `rounding`,
 /// `saturate_overflow`, and `nodata_to_nan` into `LAST_OUT` and `LAST_META`.
 ///
 /// - `out_dtype_id`: `-1` to keep stored dtype, or `0..=11`
@@ -533,7 +541,7 @@ pub unsafe extern "C" fn lpw_decode_ex(
     })
 }
 
-/// Parse an `LPCodec1` chunk directory and store it in a reusable handle (`>= 1`, `0` on error)
+/// Parse an `LPCodec2` chunk directory and store it in a reusable handle (`>= 1`, `0` on error)
 /// for streaming `decodeSubchunks` without copying the full compressed chunk on every tile.
 ///
 /// # Safety
@@ -722,7 +730,7 @@ pub unsafe extern "C" fn lpw_dir_decode_tile(
     })
 }
 
-/// Parse a full `LPCodec1` chunk header and directory into `LAST_META`.
+/// Parse a full `LPCodec2` chunk header and directory into `LAST_META`.
 ///
 /// # Safety
 /// `enc_ptr` must point to `enc_len` readable bytes when `enc_len > 0`.
@@ -745,7 +753,7 @@ pub unsafe extern "C" fn lpw_inspect(
     })
 }
 
-/// Parse an `LPCodec1` chunk header and directory from a byte prefix into `LAST_META`.
+/// Parse an `LPCodec2` chunk header and directory from a byte prefix into `LAST_META`.
 /// Returns `LPW_ERR_TRUNCATED` (`2`) when the prefix window needs to be widened.
 ///
 /// # Safety
@@ -1339,6 +1347,7 @@ pub unsafe extern "C" fn lpw_derive_chunk_key(
     })
 }
 
+#[cfg(feature = "encode")]
 #[unsafe(no_mangle)]
 pub extern "C" fn lpw_last_encode_mode_dithered() -> usize {
     STATE.with(|c| c.borrow().last_encode_mode_dithered)
@@ -1348,6 +1357,7 @@ pub extern "C" fn lpw_last_encode_mode_dithered() -> usize {
 ///
 /// # Safety
 /// `ptr` must point to `ndim` readable `u32` words when `ndim > 0`.
+#[cfg(feature = "encode")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lpw_set_encode_max_sc_shape(ptr: *const u32, ndim: usize) -> u32 {
     guard_u32(|| {
@@ -1366,6 +1376,7 @@ pub unsafe extern "C" fn lpw_set_encode_max_sc_shape(ptr: *const u32, ndim: usiz
 }
 
 /// Configure `InvalidMapEntryPolicy` (`0 = Error`, `1 = Lossless`) for the next `lpw_encode` call.
+#[cfg(feature = "encode")]
 #[unsafe(no_mangle)]
 pub extern "C" fn lpw_set_encode_map_policy(policy_id: u32) -> u32 {
     if policy_id > 1 {
@@ -1376,6 +1387,7 @@ pub extern "C" fn lpw_set_encode_map_policy(policy_id: u32) -> u32 {
 }
 
 /// Configure `ValidRange` (`0=None`, `1=NonNegative`, `2=StrictlyPositive`, `3=Bounds`) for the next encode call.
+#[cfg(feature = "encode")]
 #[unsafe(no_mangle)]
 pub extern "C" fn lpw_set_encode_valid_range(
     mode: u32,
@@ -1416,6 +1428,7 @@ pub extern "C" fn lpw_set_encode_valid_range(
 ///
 /// # Safety
 /// `pairs_ptr` must point to `2 * count` readable `u32` words when `count > 0`.
+#[cfg(feature = "encode")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lpw_set_encode_categorical_u64_pairs(
     pairs_ptr: *const u32,
@@ -1454,6 +1467,7 @@ pub unsafe extern "C" fn lpw_set_encode_categorical_u64_pairs(
 ///
 /// # Safety
 /// All non-empty pointer/length pairs must reference valid initialized WASM linear-memory slices.
+#[cfg(feature = "encode")]
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn lpw_encode(
@@ -1684,6 +1698,7 @@ pub unsafe extern "C" fn lpw_encode(
 ///
 /// # Safety
 /// All non-empty pointer/length pairs must reference valid initialized WASM linear-memory slices.
+#[cfg(feature = "encode")]
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn lpw_reencode(
@@ -1769,6 +1784,7 @@ pub unsafe extern "C" fn lpw_reencode(
 ///
 /// # Safety
 /// `concat_ptr` must point to `concat_len` readable bytes and `lens_ptr` to `num_frames` readable `u32` words.
+#[cfg(feature = "encode")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lpw_mux_subchunk_frames(
     concat_ptr: *const u8,
@@ -1812,6 +1828,7 @@ pub unsafe extern "C" fn lpw_mux_subchunk_frames(
 ///
 /// # Safety
 /// All non-empty pointer/length pairs must reference valid initialized WASM linear-memory slices.
+#[cfg(feature = "encode")]
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn lpw_encode_frame_at_index(
@@ -1953,6 +1970,7 @@ pub unsafe extern "C" fn lpw_encode_frame_at_index(
 ///
 /// # Safety
 /// All non-empty pointer/length pairs must reference valid initialized WASM linear-memory slices.
+#[cfg(feature = "encode")]
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn lpw_encode_packed(
@@ -2178,6 +2196,7 @@ pub extern "C" fn lpw_packed_shape_at(axis: usize) -> usize {
     STATE.with(|c| c.borrow().last_packed_shape.get(axis).copied().unwrap_or(0))
 }
 
+#[cfg(feature = "encode")]
 fn parse_wasm_tolerance(
     tol_mode: u32,
     tol_param_a: f64,
@@ -2295,6 +2314,7 @@ fn parse_wasm_tolerance(
 ///
 /// # Safety
 /// `src_ptr` must point to `src_len` readable bytes when `src_len > 0`.
+#[cfg(feature = "encode")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lpw_pack_int_lsb(
     src_ptr: *const u8,
@@ -2456,7 +2476,7 @@ pub unsafe extern "C" fn lpw_unpack_int_lsb(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "encode"))]
 mod tests {
     use super::*;
 

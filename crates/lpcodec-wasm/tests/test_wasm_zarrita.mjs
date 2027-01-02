@@ -647,7 +647,14 @@ await initLpcodec();
     const isoDir = await fs.mkdtemp(path.join(os.tmpdir(), "lpcodec_custom_wasm_"));
     try {
       await fs.mkdir(path.join(isoDir, "js"), { recursive: true });
-      for (const fname of ["index.mjs", "zarrita.mjs", "_file_loader_node.mjs", "_file_loader_web.mjs"]) {
+      for (const fname of [
+        "index.mjs",
+        "decode.mjs",
+        "zarrita.mjs",
+        "zarrita_decode.mjs",
+        "_file_loader_node.mjs",
+        "_file_loader_web.mjs",
+      ]) {
         await fs.copyFile(path.join(pkgDir, "js", fname), path.join(isoDir, "js", fname));
       }
       await fs.copyFile(path.join(pkgDir, "package.json"), path.join(isoDir, "package.json"));
@@ -1463,5 +1470,228 @@ cz[:] = np.linspace(60.0, 83.0, 24)
     assert.equal(legacyInfo?.configuration?.effort, "default");
   }
 }
+
+// 6. Decode-only bundle isolation (`decode.mjs` / `zarrita_decode.mjs`) & lazy full-encoder upgrade
+{
+  const jsDir = new URL("../js/", import.meta.url);
+  const decodeSrc = await fs.readFile(new URL("decode.mjs", jsDir), "utf8");
+  const zarritaDecodeSrc = await fs.readFile(new URL("zarrita_decode.mjs", jsDir), "utf8");
+  assert.ok(
+    !decodeSrc.includes("lpcodec_wasm.wasm"),
+    "decode.mjs must not reference the full encoder lpcodec_wasm.wasm asset"
+  );
+  assert.ok(
+    !zarritaDecodeSrc.includes("lpcodec_wasm.wasm"),
+    "zarrita_decode.mjs must not reference the full encoder lpcodec_wasm.wasm asset"
+  );
+
+  const tmpHetPath = path.join(os.tmpdir(), `lpcodec_wasm_decode_only_${process.pid}.bin`);
+  await fs.writeFile(tmpHetPath, hetBytes);
+  try {
+    // 6a. Fresh child process importing ONLY decode.mjs & zarrita_decode.mjs:
+    execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+        import assert from "node:assert/strict";
+        import fs from "node:fs/promises";
+        import { decode, readSubchunkBox, inspectChunk } from "./crates/lpcodec-wasm/js/decode.mjs";
+        import { LpcodecZarritaDecodeCodec, registerLpcodecDecode } from "./crates/lpcodec-wasm/js/zarrita_decode.mjs";
+
+        const bytes = await fs.readFile(${JSON.stringify(tmpHetPath)});
+        const meta = await inspectChunk(bytes);
+        assert.deepEqual(meta.shape, [8, 16, 16]);
+        const dec = await decode(bytes, { outDtype: "float16" });
+        assert.equal(dec.dtype, "float16");
+        assert.equal(dec.data.length, 8 * 16 * 16);
+        const box = await readSubchunkBox(
+          (off, len) => (len === undefined ? bytes.subarray(off) : bytes.subarray(off, off + len)),
+          [2, 0, 0],
+          [2, 8, 8]
+        );
+        assert.equal(box.tilesFetched, 1);
+
+        const reg = new Map();
+        registerLpcodecDecode(reg);
+        const CodecCls = await reg.get("lpcodec")();
+        const zc = CodecCls.fromConfig({}, { dataType: "float32", shape: [8, 16, 16] });
+        const zdec = await zc.decode(bytes);
+        assert.deepEqual(zdec.shape, [8, 16, 16]);
+        await assert.rejects(() => zc.encode(zdec), /read-only/);
+        `,
+      ],
+      { cwd: path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../..") }
+    );
+
+    // 6b. Fresh child process verifying lazy decode-first -> automatic full-WASM upgrade on encode():
+    execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+        import assert from "node:assert/strict";
+        import fs from "node:fs/promises";
+        import { decode, encode, encodeSync } from "./crates/lpcodec-wasm/js/index.mjs";
+
+        const bytes = await fs.readFile(${JSON.stringify(tmpHetPath)});
+        const firstDec = await decode(bytes);
+        assert.equal(firstDec.data.length, 8 * 16 * 16);
+        assert.throws(
+          () => encodeSync(new Float32Array(16), "float32", [4, 4]),
+          /decode-only module is active/
+        );
+        const reEnc = await encode(new Float32Array([1, 2, 3, 4]), "float32", [2, 2]);
+        const secondDec = await decode(reEnc);
+        assert.deepEqual(Array.from(secondDec.data), [1, 2, 3, 4]);
+        `,
+      ],
+      { cwd: path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../..") }
+    );
+
+    // 6c. Sequential `configureLpcodec({ wasmInput, decodeWasmInput })` and concurrent
+    //     `initLpcodecDecode` + `initLpcodec` race must NEVER downgrade an active encoder WASM:
+    execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+        import assert from "node:assert/strict";
+        import fs from "node:fs/promises";
+        import {
+          configureLpcodec,
+          decode,
+          encodeSync,
+          initLpcodec,
+          initLpcodecDecode,
+        } from "./crates/lpcodec-wasm/js/index.mjs";
+
+        const fullBytes = await fs.readFile("./crates/lpcodec-wasm/pkg/lpcodec_wasm.wasm");
+        const decBytes = await fs.readFile("./crates/lpcodec-wasm/pkg/lpcodec_wasm_decode.wasm");
+        configureLpcodec({ wasmInput: fullBytes, decodeWasmInput: decBytes });
+        await initLpcodec();
+        const enc1 = encodeSync(new Float32Array([1, 2, 3, 4]), "float32", [4]);
+        const dec1 = await decode(enc1);
+        assert.deepEqual(Array.from(dec1.data), [1, 2, 3, 4]);
+        // Must still have full encoder exports after await decode(...)!
+        const enc2 = encodeSync(new Float32Array([5, 6, 7, 8]), "float32", [4]);
+        assert.ok(enc2.byteLength > 8);
+        `,
+      ],
+      { cwd: path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../..") }
+    );
+
+    execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+        import assert from "node:assert/strict";
+        import fs from "node:fs/promises";
+        import { encodeSync, initLpcodec, initLpcodecDecode } from "./crates/lpcodec-wasm/js/index.mjs";
+
+        const fullBytes = await fs.readFile("./crates/lpcodec-wasm/pkg/lpcodec_wasm.wasm");
+        const decBytes = await fs.readFile("./crates/lpcodec-wasm/pkg/lpcodec_wasm_decode.wasm");
+        let releaseSlow;
+        const slowDecodeResp = new Response(
+          new ReadableStream({
+            start(ctrl) {
+              releaseSlow = () => {
+                ctrl.enqueue(decBytes);
+                ctrl.close();
+              };
+            },
+          }),
+          { headers: { "content-type": "application/wasm" } }
+        );
+        const pSlowDec = initLpcodecDecode(slowDecodeResp);
+        await initLpcodec(fullBytes);
+        releaseSlow();
+        await pSlowDec;
+        const enc = encodeSync(new Float32Array([9, 10, 11, 12]), "float32", [4]);
+        assert.ok(enc.byteLength > 8);
+        `,
+      ],
+      { cwd: path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../..") }
+    );
+
+    // 6d. TypeScript `.d.ts` package exports & `Uint8Array` compatibility check (`Bundler` & `NodeNext`):
+    const tsPath = process.env.TYPESCRIPT_MODULE_PATH;
+    if (tsPath) {
+      const { createRequire } = await import("node:module");
+      const req = createRequire(tsPath.endsWith("package.json") ? tsPath : import.meta.url);
+      const ts = tsPath.endsWith("package.json") ? req("typescript") : req(tsPath);
+      const pkgRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+      const consumerSrc = `
+import { encode, decode as decodeFull } from "lpcodec-wasm";
+import { decode, readSubchunkBox } from "lpcodec-wasm/decode";
+import { registerLpcodec, get as getFull } from "lpcodec-wasm/zarrita";
+import { registerLpcodecDecode, get, slice } from "lpcodec-wasm/zarrita-decode";
+
+export async function verifyTypes(u8: Uint8Array) {
+  const enc = await encode(new Float32Array([1, 2, 3, 4]), "float32", [2, 2]);
+  const dec1 = await decode(u8);
+  const dec2 = await decodeFull(enc);
+  const box = await readSubchunkBox((off) => u8.subarray(off), [0, 0], [1, 1]);
+  const s = slice(0, 2);
+  return { shape1: dec1.shape, shape2: dec2.shape, box, s, get, getFull, registerLpcodec, registerLpcodecDecode };
+}
+`;
+      for (const [label, modRes, modKind] of [
+        ["Bundler", ts.ModuleResolutionKind.Bundler, ts.ModuleKind.ESNext],
+        ["NodeNext", ts.ModuleResolutionKind.NodeNext, ts.ModuleKind.NodeNext],
+      ]) {
+        const opts = {
+          noEmit: true,
+          strict: true,
+          skipLibCheck: false,
+          module: modKind,
+          moduleResolution: modRes,
+          target: ts.ScriptTarget.ES2022,
+        };
+        const host = ts.createCompilerHost(opts);
+        const origGetSourceFile = host.getSourceFile.bind(host);
+        const origFileExists = host.fileExists.bind(host);
+        const origDirExists = host.directoryExists.bind(host);
+        const origReadFile = host.readFile.bind(host);
+        const mapVirt = (p) => p.replace("/virtual_ts_app/node_modules/lpcodec-wasm", pkgRoot);
+        host.fileExists = (p) => p === "/virtual_ts_app/index.ts" || origFileExists(mapVirt(p));
+        host.directoryExists = (p) =>
+          p === "/virtual_ts_app" || p === "/virtual_ts_app/node_modules" || origDirExists(mapVirt(p));
+        host.realpath = (p) => p;
+        host.readFile = (p) => (p === "/virtual_ts_app/index.ts" ? consumerSrc : origReadFile(mapVirt(p)));
+        host.getSourceFile = (p, lv, onErr, sc) =>
+          p === "/virtual_ts_app/index.ts"
+            ? ts.createSourceFile(p, consumerSrc, lv)
+            : origGetSourceFile(mapVirt(p), lv, onErr, sc);
+        host.getCurrentDirectory = () => "/virtual_ts_app";
+        const prog = ts.createProgram(["/virtual_ts_app/index.ts"], opts, host);
+        const diags = ts.getPreEmitDiagnostics(prog);
+        assert.equal(
+          diags.length,
+          0,
+          `TypeScript (${label}) diagnostics: ` +
+            diags.map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\\n")).join("; ")
+        );
+        const sf = prog.getSourceFile("/virtual_ts_app/index.ts");
+        const checker = prog.getTypeChecker();
+        const sym = checker.getSymbolsInScope(sf, ts.SymbolFlags.Function).find((s) => s.name === "verifyTypes");
+        const sigStr = checker.typeToString(checker.getTypeOfSymbolAtLocation(sym, sf));
+        assert.ok(
+          sigStr.includes("shape1: number[]") && !sigStr.includes("shape1: any") && !sigStr.includes("s: any"),
+          `unexpected degraded TypeScript signature (${label}): ${sigStr}`
+        );
+      }
+      console.log("lpcodec-wasm TypeScript declaration checks (Bundler & NodeNext) passed!");
+    }
+  } finally {
+    await fs.rm(tmpHetPath, { force: true });
+  }
+}
+
 console.log("lpcodec-wasm outDtype & sub-chunk streaming tests passed!");
 

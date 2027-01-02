@@ -8,6 +8,7 @@
   "files": [
     "js/",
     "pkg/lpcodec_wasm.wasm",
+    "pkg/lpcodec_wasm_decode.wasm",
     "README.md",
     "LICENSE"
   ],
@@ -24,11 +25,20 @@
       "types": "./js/index.d.ts",
       "default": "./js/index.mjs"
     },
+    "./decode": {
+      "types": "./js/decode.d.ts",
+      "default": "./js/decode.mjs"
+    },
     "./zarrita": {
       "types": "./js/zarrita.d.ts",
       "default": "./js/zarrita.mjs"
     },
-    "./lpcodec_wasm.wasm": "./pkg/lpcodec_wasm.wasm"
+    "./zarrita-decode": {
+      "types": "./js/zarrita_decode.d.ts",
+      "default": "./js/zarrita_decode.mjs"
+    },
+    "./lpcodec_wasm.wasm": "./pkg/lpcodec_wasm.wasm",
+    "./lpcodec_wasm_decode.wasm": "./pkg/lpcodec_wasm_decode.wasm"
   },
   "peerDependencies": {
     "zarrita": ">=0.5.0"

@@ -24,3 +24,10 @@ repository = "https://github.com/hamk-uas/LPCodec"
 [profile.release]
 opt-level = 3
 lto = "thin"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

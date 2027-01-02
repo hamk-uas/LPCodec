@@ -255,13 +255,13 @@ python3 scripts/download_samples.py --verify
 | :--- | :--- |
 | [crates/lpcodec](crates/lpcodec) | Formally verified **`LPCodec2`** (`b"LPCodec2"`) core Rust crate (`4,634 verified, 0 errors` in Verus, zero runtime dependencies, `1`–`64`-bit integers + floats + partial reads + zero-transcode muxing). |
 | [crates/lpcodec-lab](crates/lpcodec-lab) | Experimental research & ablation crate matching `LPCodec2` ([docs/format_spec.md](docs/format_spec.md)). |
-| [crates/lpcodec-bench](crates/lpcodec-bench) | Command-line benchmark runner comparing verified `LPCodec2` and external codecs across the 77-array corpus (`Lossless`, `±0.25σ`/`±0.50σ`/`±1.00σ`, Matryoshka-weighted tiers, `VQ-Xovr`, and 13-stratum `GLOBAL-VOL` worldwide scientific archive weighting). |
+| [crates/lpcodec-bench](crates/lpcodec-bench) | Command-line benchmark runner comparing verified `LPCodec2` and external codecs across the 78-array corpus (`Lossless`, `±0.25σ`/`±0.50σ`/`±1.00σ`, Matryoshka-weighted tiers, `VQ-Xovr`, and 13-stratum `GLOBAL-VOL` worldwide scientific archive weighting). |
 | [crates/lpcodec-zarrs](crates/lpcodec-zarrs) | Plugin (`"lpcodec"`) for the Rust `zarrs` Zarr v3 library, including HTTP byte-range partial tile reads. |
 | [crates/lpcodec-py](crates/lpcodec-py) | Python bindings (`"lpcodec"`) for NumPy, Zarr v3, and `numcodecs`. |
-| [crates/lpcodec-wasm](crates/lpcodec-wasm) | WebAssembly package and JavaScript/TypeScript `zarrita.js` Zarr v3 browser plugin (`"lpcodec"`). |
+| [crates/lpcodec-wasm](crates/lpcodec-wasm) | Zero-dependency WebAssembly package (`~154 KiB` gzipped decode-only / `~550 KiB` full) and JavaScript/TypeScript `zarrita.js` Zarr v3 browser plugin (`"lpcodec"`). |
 | [crates/lpcodec-cli](crates/lpcodec-cli) & [crates/lpcodec-capi](crates/lpcodec-capi) | Standalone `lpcodec` command-line tool (`mux`, `slice`, `inspect`) and C99/C++11 shared/static library (`include/lpcodec.h`). |
 | [crates/lpcodec-micro](crates/lpcodec-micro) | Zero-allocation `b"LPCodec2"` Rust (`#![no_std]`) and single-header C99 (`lpcodec_micro.h`) encoder for low-power 32-bit `RV32IMAC` microcontrollers without floating-point hardware (`1..=32`-bit packed & `i32` ADC sensors, <!-- m:micro.rv32_full_plain -->`12,685 B` full / <!-- m:micro.rv32_min_plain -->`4,946 B` minimal `.text`). |
-| [docs/](docs) | Design overview ([design.md](docs/design.md)), `b"LPCodec2"` wire specification & compatibility contract ([format_spec.md](docs/format_spec.md)), Verus verification architecture & TCB ([verification.md](docs/verification.md)), research roadmap ([lpcodec2_guidance.md](docs/lpcodec2_guidance.md)), 77-dataset guide & global volume census ([sample_datasets.md](docs/sample_datasets.md)), and experiment reports. |
+| [docs/](docs) | Design overview ([design.md](docs/design.md)), `b"LPCodec2"` wire specification & compatibility contract ([format_spec.md](docs/format_spec.md)), Verus verification architecture & TCB ([verification.md](docs/verification.md)), GPU acceleration roadmap ([gpu_roadmap.md](docs/gpu_roadmap.md)), research roadmap ([lpcodec2_guidance.md](docs/lpcodec2_guidance.md)), 78-dataset guide & global volume census ([sample_datasets.md](docs/sample_datasets.md)), and experiment reports. |
 | [paper/](paper) | Standalone technical paper draft ([main.tex](paper/main.tex), [main.pdf](paper/main.pdf), [metadata.json](paper/metadata.json), [CHANGELOG.md](paper/CHANGELOG.md)), written from scratch for a multidisciplinary audience. |
 | [AGENTS.md](AGENTS.md) | Contributor and AI-agent guide covering naming rules, plain-language documentation standards, mathematical invariants, and verification workflow. |
 
@@ -316,6 +316,7 @@ Because `LPCodec2` (`b"LPCodec2"`) is defined strictly by its verified decoder s
 - **`LPCodec2` Bitstream Format, Compatibility & Extendability Specification:** [docs/format_spec.md](docs/format_spec.md)
 - **Deductive Verus Verification Architecture & Trusted Computing Base:** [docs/verification.md](docs/verification.md)
 - **Comparing `LPCodec1` vs. `LPCodec2` & Cross-Generation Migration Guide:** [docs/lpcodec1_vs_lpcodec2.md](docs/lpcodec1_vs_lpcodec2.md)
+- **GPU Acceleration Architecture & Multi-Vendor Roadmap:** [docs/gpu_roadmap.md](docs/gpu_roadmap.md)
 - **Research Roadmap & Design Trade-Offs:** [docs/lpcodec2_guidance.md](docs/lpcodec2_guidance.md)
 - **78-Dataset Corpus Guide & Global Volume Weighting:** [docs/sample_datasets.md](docs/sample_datasets.md)
 - **Post-Freeze 600-Array Unseen Holdout Evaluation (`lpcodec_heldout_v2`):** [docs/experiments/heldout_v2_evaluation.md](docs/experiments/heldout_v2_evaluation.md)
