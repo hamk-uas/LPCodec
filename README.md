@@ -1,4 +1,4 @@
-# LPCodec (`v2.0.5` — `LPCodec2`)
+# LPCodec (`v2.1.0` — `LPCodec2`)
 
 **Paper:** *LPCodec: Multi-Dimensional Array Compression with Unbiased White Lossy Error and Machine-Checked Correctness* — [**aiXiv (`aixiv.261209.000004`)**](https://aixiv.science/abs/aixiv.261209.000004) · [**Paper PDF (aiXiv)**](https://aixiv.science/pdf/aixiv.261209.000004.pdf) · [**Latest Repo PDF (`paper/main.pdf`)**](paper/main.pdf)
 

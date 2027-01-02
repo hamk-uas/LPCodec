@@ -6,8 +6,10 @@ On the `main` branch, `paper/main.tex` and `paper/main.pdf` are written **from s
 
 ---
 
-## v2.1 (Working Draft) — January 1, 2027 (`LPCodec v2.0.5`)
+## v2.1 (Working Draft) — January 2, 2027 (`LPCodec v2.1.0`)
 
+- **Decode-only `154.1 KiB` gzipped WebAssembly split (`lpcodec-wasm/decode`, `lpcodec-wasm/zarrita-decode`) & vendor-agnostic GPU roadmap (`docs/gpu_roadmap.md`, `LPCodec v2.1.0`):**
+  - Split `lpcodec-wasm` with an opt-out `encode` Cargo feature and `wasm-release` fat-LTO/strip profile (`scripts/build_wasm.py`), cutting browser/Node.js read-only WASM to `154.1 KiB` gzipped (`430.9 KiB` raw, `4.6×` smaller) with lazy decode-only loading on reads and tree-shaken `/decode` and `/zarrita-decode` subpaths, and documented the vendor-agnostic Vulkan 1.3 `SPIR-V` + Verus host header/directory parser + zero-copy external-memory `DLPack` slab roadmap in `docs/gpu_roadmap.md`.
 - **Added EUMETSAT OSI SAF `OSI-435` polar sea-ice drift dataset (`osisaf_ice_drift_4d`) to the development corpus and Appendix A (`78` arrays, `641.9 MB`, `31` companion `sigma/` maps):**
   - Integrated 32 consecutive daily Northern Hemisphere 75 km EASE2 sea-ice drift vector grids (`32 × 2 × 144 × 144` `float32` km `[day, dX/dY, yc, xc]`, `_FillValue = -1e10`, `92.8%` open-ocean/land fill) from the EUMETSAT Ocean and Sea Ice SAF Global Low Resolution Sea-Ice Drift Interim Climate Data Record (`OSI-435`, complementing `OSI-455`, CC BY 4.0) paired with its official per-pixel 1-sigma drift-vector uncertainty (`uncert_dX_and_dY`, median `2.83 km`, broadcast across `[dX, dY]`).
   - `LPCodec2` leads lossless compression on `osisaf_ice_drift_4d` at `1.90` bits/element (`16.84×`, ahead of `OpenZL` `2.16`, `Pcodec` `2.35`, `GeoZL` `3.62`, and `Blosc+Zstd` `3.92`) and reaches `130.03×` at `±0.25σ`, `166.66×` at `±0.50σ`, `215.26×` at `±1.00σ`, and `278.28×` (`0.115` bits/element) at `VQ-Xovr` (`-48.5%` smaller than `LPCodec1` at `±0.25σ`), lifting 78-array 13-stratum `GLOBAL-VOL` storage compression to `2.28×` lossless (`2.34×` with producer pre-processing) and `6.84×` at `±0.25σ`.

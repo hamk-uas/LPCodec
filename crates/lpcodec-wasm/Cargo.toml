@@ -18,4 +18,4 @@ default = ["encode"]
 encode = []
 
 [dependencies]
-lpcodec = { version = "2.0.5", path = "../lpcodec" }
+lpcodec = { version = "2.1.0", path = "../lpcodec" }
